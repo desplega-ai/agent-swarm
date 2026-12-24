@@ -5,6 +5,7 @@ import { runAppAction } from "../apps/action-runner";
 import { AppNameSchema } from "../apps/definition";
 import { appDefinitionNeedsRepair, getApp } from "../apps/store";
 import { getAgentById } from "../be/db";
+import { isExtensionCaller } from "../extensions/dispatcher";
 import { can } from "../rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "./utils";
 
@@ -14,7 +15,7 @@ export function registerAppActionRunTool(server: McpServer) {
     {
       title: "Run an app action",
       description:
-        "Run a declared app action as an agent. A script or task action returns `run` with `settled`; pass `waitSeconds` (up to 25) to wait for every run the action's script launched or called, then `app-action-status` while `run.settled` is false. Scripts and extensions cannot invoke this tool.",
+        "Run a declared app action as an agent. A script or task action returns `run` with `settled`; pass `waitSeconds` (up to 25) to wait for every run the action's script launched or called, then `app-action-status` while `run.settled` is false. Input is checked against the action's `params` and `validate` first (refused with `issues`). Scripts call it as `ctx.swarm.app_actionRun` and run as their owning agent; a call that would repeat an action already in its origin chain is refused. Extensions cannot invoke this tool.",
       // An action runs a script, a sync, or a task: it can write rows and reach external sources.
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       rbac: { permission: "app.use" },
@@ -43,8 +44,8 @@ export function registerAppActionRunTool(server: McpServer) {
       }),
     },
     async ({ appId, action, input, waitSeconds }, info) => {
-      if (info.callOrigin === "script-sdk" || info.callOrigin === "extension")
-        return toolErr("Scripts and extensions cannot run app actions.");
+      if (isExtensionCaller(info))
+        return toolErr("Extensions cannot run app actions.", { data: { code: "forbidden" } });
       if (!info.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       const agent = await getAgentById(info.agentId);
       const decision = can({
@@ -63,6 +64,7 @@ export function registerAppActionRunTool(server: McpServer) {
         name: action,
         input,
         actor: `agent:${info.agentId}`,
+        ...(info.sourceTaskId ? { callerTaskId: info.sourceTaskId } : {}),
         caller: { kind: "agent", id: info.agentId, ...(agent?.name ? { name: agent.name } : {}) },
       });
       if (output.status !== 200)

@@ -5,7 +5,7 @@ import { normalizeAssetKey } from "../assets/key";
 import { sourceMoveError, sourceOfKey } from "../assets/source-key";
 import { auditAssetKeysAsync } from "../be/asset-key-audit";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
-import { resolveHttpRequesterUserId } from "../be/audit-user";
+import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import {
   AssetKeyMovesBlockedError,
   getRootTaskChain,
@@ -14,6 +14,7 @@ import {
   moveAssetKey,
   upsertAssetKeyMapping,
 } from "../be/db";
+import { detachAsset } from "../be/resources/asset-detach";
 import { getScriptById } from "../be/scripts/db";
 import { getSessionRoot } from "../be/session-shares";
 import { getStorage } from "../be/storage";
@@ -24,12 +25,15 @@ import {
   AssetKeyMappingSchema,
   AssetKeySchema,
   AssetSummarySchema,
+  ExtensionAssetKindSchema,
+  ManagedBySchema,
 } from "../types";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
-import { requestPrincipal, requireAuthKind } from "./request-principal";
+import { requestPrincipal, requireAuthKind, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { canReadSession, hasSessionWrite, SESSION_READ_DENIED } from "./session-access";
-import { jsonError } from "./utils";
+import { jsonError, respondResourceError } from "./utils";
 
 const AssetKeyAuditIssueSchema = z.object({
   severity: z.enum(["fatal", "warning"]),
@@ -186,6 +190,35 @@ const moveAssetRoute = route({
   },
 });
 
+const detachAssetRoute = route({
+  method: "post",
+  path: "/api/assets/{kind}/{id}/detach",
+  pattern: ["api", "assets", null, null, "detach"],
+  operationId: "assets_detach_from_extension",
+  summary: "Detach an asset from its extension",
+  description:
+    "Takes a script, schedule, workflow, skill, app or page out of the extension that manages it. An agent profile cannot be detached (400): only its extension updates or removes it. Its tracking state becomes `replaced`: the extension fields become editable, and extension upgrades skip the asset. Deletes and copies nothing. Idempotent: `detached` is false when the asset was already replaced. An agent that detaches a page becomes its owner, also when a person detached it before. Needs `extension.asset.detach`: the agent that installed the extension, a lead, the operator or a user (with RBAC on, an admin user). Recorded in the RBAC audit and in the extension's run log (`asset.detach`).",
+  tags: ["Assets"],
+  params: z.object({ kind: ExtensionAssetKindSchema, id: z.string().min(1) }),
+  responses: {
+    200: {
+      description: "The asset is detached",
+      schema: z.object({
+        kind: ExtensionAssetKindSchema,
+        id: z.string(),
+        name: z.string(),
+        detached: z.boolean(),
+        managedBy: ManagedBySchema,
+      }),
+    },
+    400: { description: "The kind is agent-profile, which cannot be detached" },
+    403: { description: "Not the extension's owner, a lead, the operator or a user" },
+    404: { description: "Asset not found, or no extension manages it" },
+    409: { description: "Assets of a built-in extension cannot be detached" },
+  },
+  rbac: { permission: "extension.asset.detach" },
+});
+
 export async function canMutateTaskNamespace(
   task: { id: string; agentId: string | null; creatorAgentId?: string },
   myAgentId: string | undefined,
@@ -298,6 +331,27 @@ export async function handleAssets(
         return true;
       }
       jsonError(res, error instanceof Error ? error.message : String(error), 400);
+    }
+    return true;
+  }
+
+  if (detachAssetRoute.match(req.method, pathSegments)) {
+    const parsed = await detachAssetRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    try {
+      const result = await detachAsset(
+        await writePrincipal(getRequestAuth(req), myAgentId),
+        parsed.params.kind,
+        parsed.params.id,
+        {
+          userId: await resolveHttpAuditUserId(req, myAgentId),
+          agentId: myAgentId ?? null,
+        },
+      );
+      detachAssetRoute.respond(res, 200, result);
+    } catch (error) {
+      if (respondResourceError(res, error)) return true;
+      throw error;
     }
     return true;
   }

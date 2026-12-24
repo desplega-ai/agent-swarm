@@ -157,6 +157,15 @@ export function workflowsContract(engine: ContractEngine): void {
       expect(await repo.listRunLineageWorkflowIds("leaf", 32)).toEqual(["w3", "w2", "w1"]);
       expect(await repo.listRunLineageWorkflowIds("leaf", 1)).toEqual(["w3", "w2"]);
       expect(await repo.listRunLineage("missing", 32)).toEqual([]);
+      // A deleted ancestor workflow leaves the top row with a dangling parent link.
+      await repo.deleteStepsOfWorkflow("w1");
+      await repo.deleteRunsOfWorkflow("w1");
+      expect((await repo.listRunLineage("leaf", 32)).at(-1)).toEqual({
+        id: "mid",
+        status: "running",
+        parentStepId: "root-s",
+        depth: 1,
+      });
     });
 
     test("listChildRunIds orders by parent run, step, then attempt", async () => {
@@ -539,7 +548,13 @@ export function workflowsContract(engine: ContractEngine): void {
       expect(await repo.findWorkflowById("missing")).toBeNull();
       const updated = await repo.updateWorkflowColumns(
         "w1",
-        { enabled: true, cooldown: null, vcsRepo: "org/repo", updatedByAgentId: null },
+        {
+          enabled: true,
+          cooldown: null,
+          vcsRepo: "org/repo",
+          updatedByAgentId: null,
+          createdByAgentId: "agent-b",
+        },
         T2,
       );
       expect(updated).toMatchObject({
@@ -547,6 +562,7 @@ export function workflowsContract(engine: ContractEngine): void {
         cooldown: null,
         vcs_repo: "org/repo",
         updatedByAgentId: null,
+        createdByAgentId: "agent-b",
         lastUpdatedAt: T2,
         name: "w1",
       });
@@ -625,6 +641,23 @@ export function workflowsContract(engine: ContractEngine): void {
       await storage.executor.run(sql`DELETE FROM workflow_runs WHERE id = 'r4'`);
       expect(await repo.deleteWorkflow("w2")).toBe(1);
       expect(await repo.deleteWorkflow("w2")).toBe(0);
+    });
+
+    test("listActiveRunTriggers: running and waiting runs of the named workflow, newest first", async () => {
+      await workflow("w1");
+      await workflow("w2");
+      await run("old");
+      await run("new", { status: "waiting" });
+      await run("done", { status: "completed" });
+      await run("other", { workflowId: "w2" });
+      await storage.executor.run(
+        sql`UPDATE workflow_runs SET "startedAt" = ${T1} WHERE id = 'new'`,
+      );
+      expect(await repo.listActiveRunTriggers("w1")).toEqual([
+        { id: "new", triggerData: '{"a":1}' },
+        { id: "old", triggerData: '{"a":1}' },
+      ]);
+      expect(await repo.listActiveRunTriggers("none")).toEqual([]);
     });
 
     test("run rows: insert, update, list pages, counts, latest", async () => {
@@ -937,7 +970,12 @@ export function workflowsContract(engine: ContractEngine): void {
       await run("r1", { status: "waiting" });
       await step("s1", "r1", { status: "waiting" });
       const row = await repo.insertApproval(
-        approval("a1", { workflowRunId: "r1", workflowRunStepId: "s1", timeoutSeconds: 60 }),
+        approval("a1", {
+          workflowRunId: "r1",
+          workflowRunStepId: "s1",
+          timeoutSeconds: 60,
+          createdByAgentId: "extension:ext-1@1",
+        }),
       );
       expect(row).toMatchObject({
         id: "a1",
@@ -945,6 +983,7 @@ export function workflowsContract(engine: ContractEngine): void {
         responses: null,
         approvals: null,
         timeoutSeconds: 60,
+        createdByAgentId: "extension:ext-1@1",
         createdAt: T0,
         updatedAt: T0,
         cancellationNotificationClaims: null,

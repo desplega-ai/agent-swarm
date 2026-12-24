@@ -65,6 +65,7 @@ for (const path of [
   "hooks/use-autosave",
   "hooks/use-codex-device-flow",
   "hooks/use-copy-to-clipboard",
+  "hooks/use-grok-build-auth-flow",
   "hooks/use-minute-clock",
   "lib/ai-providers",
   "lib/config",
@@ -354,6 +355,73 @@ describe("ProviderSetupPanel: Codex device sign-in", () => {
   });
 });
 
+describe("ProviderSetupPanel: Grok browser sign-in", () => {
+  const grok = findAiProvider("grok-build")!;
+  const status = (value: string, extra = {}) =>
+    json({ status: value, email: null, keyExpiresAt: null, error: null, ...extra });
+
+  test("links to the sign-in page, waits, then lists the key with its expiry", async () => {
+    let answer: (r: Response) => void = () => {};
+    let keys: unknown[] = [];
+    routes["GET /api/config/pool-keys"] = () => json({ ...EMPTY_POOL("GROK_BUILD_API_KEY"), keys });
+    routes["POST /api/grok-build/auth"] = () =>
+      json({
+        flowId: "flow-1",
+        authorizationUrl: "https://login.test/approve",
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      });
+    routes["GET /api/grok-build/auth/flow-1"] = () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    routes["DELETE /api/grok-build/auth/flow-1"] = () => json({ cancelled: true });
+    const view = await mount(<ProviderSetupPanel provider={grok} onOpenChange={() => {}} />);
+    await settle();
+    // A pasted key stays possible.
+    expect(document.body.querySelector('input[type="password"]')).not.toBeNull();
+
+    await click(button("Sign in with Grok"));
+    await settle();
+    const link = document.body.querySelector<HTMLAnchorElement>(
+      'a[href="https://login.test/approve"]',
+    );
+    expect(link?.target).toBe("_blank");
+    await act(async () => answer(status("pending")));
+    await settle();
+    expect(text()).toContain("Waiting for your approval.");
+    await click(button("Cancel"));
+    await settle();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(true);
+
+    await click(button("Sign in with Grok"));
+    await settle();
+    await act(async () => answer(status("expired")));
+    await settle();
+    expect(text()).toContain("The sign-in expired. Start again.");
+
+    await click(button("Try again"));
+    await settle();
+    const keyExpiresAt = "2099-03-22T12:00:00.000Z";
+    keys = [
+      {
+        index: 0,
+        suffix: "zz123",
+        status: "ok",
+        error: null,
+        checkedAt: null,
+        rateLimitedUntil: null,
+        expiresAt: keyExpiresAt,
+      },
+    ];
+    await act(async () => answer(status("complete", { email: "ops@acme.dev", keyExpiresAt })));
+    await settle();
+    expect(text()).toContain("Signed in as ops@acme.dev.");
+    expect(text()).toContain("Key ending zz123");
+    expect(text().match(/Expires Mar 22, 2099/g)).toHaveLength(2);
+    await view.cleanup();
+  });
+});
+
 // ─── Remove from the key row menu ───────────────────────────────────────────
 
 async function openMenuAndRemove(label: string, confirm: string) {
@@ -565,6 +633,55 @@ describe("PoolKeyRow: usage limits", () => {
     expect(text()).toContain("Blocked byPrevious period, current state unknown");
     expect(text()).toContain("Balance 125.50");
     await view.cleanup();
+  });
+});
+
+describe("PoolKeyRow: Mistral", () => {
+  test("a key reads as a plan only when Mistral reported an allowance", async () => {
+    routes["GET /api/keys/plans"] = () => json({ checkedAt: "2026-12-22", plans: [] });
+    const status = {
+      id: "mistral-1",
+      keyType: "MISTRAL_API_KEY",
+      keySuffix: "ab123",
+      scope: "global",
+      provider: "vibe",
+      rateLimitWindows: {},
+    } as unknown as ApiKeyStatus;
+    const planStatus: ApiKeyStatus = {
+      ...status,
+      rateLimitWindows: {
+        "mistral:plan": {
+          source: "mistral",
+          label: "Monthly",
+          status: "allowed",
+          utilization: 0.425,
+          resetsAt: Math.floor(Date.now() / 1000) + 86_400,
+          lastSeenAt: new Date().toISOString(),
+        },
+      },
+    };
+    for (const [row, shown, absent] of [
+      [planStatus, "57% left", "Pay per token"],
+      [status, "Pay per token", "% left"],
+    ] as const) {
+      const view = await mount(
+        <ul>
+          <PoolKeyRow
+            provider={findAiProvider("mistral-vibe")!}
+            poolKey={{
+              ...providerKey("MISTRAL_API_KEY", 0, "ab123", "Key ending ab123"),
+              status: row,
+              statuses: [row],
+            }}
+            readOnly={false}
+          />
+        </ul>,
+      );
+      await settle();
+      expect(text()).toContain(shown);
+      expect(text()).not.toContain(absent);
+      await view.cleanup();
+    }
   });
 });
 

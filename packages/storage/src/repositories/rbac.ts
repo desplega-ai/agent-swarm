@@ -29,7 +29,7 @@ export type RoleSummaryRow = {
 };
 
 export type PermissionAuditInsert = {
-  principalType: "agent" | "user" | "operator" | "guest";
+  principalType: "agent" | "user" | "operator" | "guest" | "extension";
   principalId: string | null;
   originatorUserId: string | null;
   verb: string;

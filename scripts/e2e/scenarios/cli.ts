@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { type CliResult, runCli } from "../cli";
 import {
   createMigratedPostgresDatabase,
@@ -197,10 +198,35 @@ export const cliConnect: Scenario = {
       !(await Bun.file(`${connected.cwd}/.mcp.json.bak`).exists()),
       "connect --restore left the .mcp.json backup",
     );
+
+    // Connect a project that already runs a formatter, then reconnect it.
+    const settingsPath = `${dry.cwd}/.claude/settings.local.json`;
+    const formatter = { matcher: "Edit", hooks: [{ type: "command", command: "format-file" }] };
+    const projectHooks = { PostToolUse: [formatter], SessionEnd: [formatter] };
+    await Bun.write(settingsPath, JSON.stringify({ hooks: projectHooks }));
+    for (const attempt of [1, 2]) {
+      const result = await runCli(["connect", "-y"], { cwd: dry.cwd, env });
+      expectExit(result, 0, `connect attempt ${attempt}`);
+      const hooks = asRecord((await readJson(settingsPath)).hooks);
+      expect(
+        isDeepStrictEqual(hooks.SessionEnd, projectHooks.SessionEnd),
+        "unrelated hooks changed",
+      );
+      expect(
+        isDeepStrictEqual(hooks.PostToolUse, [
+          formatter,
+          {
+            matcher: "*",
+            hooks: [{ type: "command", command: "bunx @desplega.ai/agent-swarm@latest hook" }],
+          },
+        ]),
+        `connect attempt ${attempt} should keep the formatter and install the swarm hook once`,
+      );
+    }
   },
 };
 
-/** worker-token create, rotate and revoke against the booted API; the printed token acts as its agent. */
+/** worker-token create, rotate, revoke and status against the booted API; the printed token acts as its agent. */
 export const cliWorkerToken: Scenario = {
   name: "cli-worker-token",
   order: 15,
@@ -223,6 +249,38 @@ export const cliWorkerToken: Scenario = {
       [200],
       "read self with the created token",
     );
+
+    // The API records the credential itself: the same registration, first with each key.
+    const rowOf = async () => {
+      const status = await runCli(["worker-token", "status", ...api]);
+      expectExit(status, 0, "worker-token status");
+      return status.stdout.split("\n").find((line) => line.startsWith(`${name} `)) ?? "";
+    };
+    const unregistered = await rowOf();
+    expect(unregistered.includes("unknown"), `status before registration: ${unregistered}`);
+    const runtimeInstanceId = crypto.randomUUID();
+    for (const [auth, label] of [
+      [{ agentId }, "shared key"],
+      [{ apiKey: first }, "worker token"],
+    ] as const) {
+      expectStatus(
+        await ctx.api("POST", "/api/agents", { ...auth, body: { name, runtimeInstanceId } }),
+        [200],
+        `register with the ${label}`,
+      );
+      const row = await rowOf();
+      expect(row.includes(label), `worker-token status does not show ${label}: ${row}`);
+    }
+    const denied = await runCli([
+      "worker-token",
+      "status",
+      "--api-url",
+      ctx.baseUrl,
+      "--api-key",
+      first,
+    ]);
+    expectExit(denied, 1, "worker-token status with a worker token");
+    expectOutput(denied, "failed (403)", "worker-token status with a worker token");
 
     const rotated = await runCli([
       "worker-token",

@@ -1,25 +1,35 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import { z } from "zod";
 import { resolveHttpAuditActor, resolveHttpAuditUserId } from "../be/audit-user";
 import {
-  createSkill,
-  deleteSkill,
-  deleteSkillFile,
   getAgentSkills,
   getSkillById,
   getSkillFile,
   getSkillFiles,
-  installSkill,
   listSkillFileManifest,
   listSkills,
   searchSkills,
-  setSkillUpdatedBy,
-  uninstallSkill,
-  updateSkill,
-  upsertSkillFile,
-  upsertSkillFiles,
 } from "../be/db";
-import { parseSkillContent } from "../be/skill-parser";
+import { oneWithManagedBy, withManagedBy } from "../be/extensions/ownership";
+import {
+  assertCanCreateSkill,
+  assertCanInstallRemoteSkill,
+  assertCanSyncRemoteSkills,
+  assertCanUpdateSkill,
+  assertCanWriteSkillFiles,
+  createSkillFor,
+  deleteSkillFileFor,
+  deleteSkillFor,
+  installRemoteSkillFor,
+  installSkillFor,
+  type SkillUpdateData,
+  syncRemoteSkillsFor,
+  uninstallSkillFor,
+  updateSkillFor,
+  upsertSkillFileFor,
+  upsertSkillFilesFor,
+} from "../be/resources/skills";
 import {
   buildSkillsBundle,
   computeAgentSkillsSignature,
@@ -28,20 +38,18 @@ import {
 import { getSkillUsageDetail, getSkillUsageSummary, SKILL_USAGE_WINDOWS } from "../be/skill-usage";
 import { workerWritesRestricted } from "../be/worker-write-restriction";
 import { fetchRemoteSkillFile } from "../github/skill-file";
-import { can, type PermissionVerb, type RbacResource } from "../rbac";
+import type { RbacPrincipal } from "../rbac";
 import {
   AgentSkillSchema,
+  ManagedBySchema,
   SkillFileSchema,
   SkillSchema,
   SkillWithInstallInfoSchema,
 } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
-import { refuseAgentTokenWithout, writePrincipal } from "./request-principal";
+import { resolvePrincipalFromAuth, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
-import { jsonError } from "./utils";
-
-const SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE =
-  "This skill is system-managed and cannot be edited from the UI; it is re-seeded on each start. Fork it under a new name to customize.";
+import { jsonError, MANAGED_ASSET_CONFLICT, respondResourceError } from "./utils";
 
 const skillFileBodySchema = z.object({
   content: z.string(),
@@ -59,8 +67,11 @@ const skillFileWithPathSchema = skillFileBodySchema.extend({
 /** Bundled-file manifest entry — `SkillFile` minus the heavy `content` field. */
 const skillFileManifestEntrySchema = SkillFileSchema.omit({ content: true });
 
+/** A skill read: `managedBy` names the extension that owns it. */
+const SkillWithManagedBySchema = SkillSchema.extend({ managedBy: ManagedBySchema.optional() });
+
 const skillsListResponseSchema = z.object({
-  skills: z.array(SkillSchema),
+  skills: z.array(SkillWithManagedBySchema),
   total: z.number(),
 });
 
@@ -318,7 +329,7 @@ const getSkillRoute = route({
   auth: { apiKey: true },
   params: z.object({ id: z.string() }),
   responses: {
-    200: { description: "Skill details", schema: SkillSchema },
+    200: { description: "Skill details", schema: SkillWithManagedBySchema },
     404: { description: "Skill not found" },
   },
 });
@@ -354,6 +365,7 @@ const bulkUpsertSkillFilesRoute = route({
     200: { description: "Skill files upserted", schema: bulkUpsertSkillFilesResponseSchema },
     400: { description: "Validation error" },
     404: { description: "Skill not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -387,6 +399,7 @@ const upsertSkillFileRoute = route({
     200: { description: "Skill file upserted", schema: skillFileWithSkillResponseSchema },
     400: { description: "Validation error" },
     404: { description: "Skill not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -403,6 +416,7 @@ const deleteSkillFileRoute = route({
   responses: {
     200: { description: "Skill file deleted", schema: deleteSkillFileResponseSchema },
     404: { description: "Skill or file not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -438,9 +452,13 @@ const updateSkillRoute = route({
   params: z.object({ id: z.string() }),
   body: z.record(z.string(), z.unknown()),
   responses: {
-    200: { description: "Skill updated", schema: skillWrapperResponseSchema },
+    200: {
+      description: "Skill updated",
+      schema: z.object({ skill: SkillWithManagedBySchema }),
+    },
     403: { description: "System-managed skills cannot be edited" },
     404: { description: "Skill not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -457,6 +475,7 @@ const deleteSkillRoute = route({
     200: { description: "Skill deleted", schema: deleteSuccessResponseSchema },
     403: { description: "System-managed skills cannot be deleted" },
     404: { description: "Skill not found" },
+    409: { description: MANAGED_ASSET_CONFLICT },
   },
 });
 
@@ -588,45 +607,18 @@ const getAgentSkillsBundleRoute = route({
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
 /**
- * Skill write check for RESTRICT_WORKER_WRITES. It judges every agent caller, including
- * a worker that sends the shared key with its agent id. A user and the operator pass:
- * admission checks a user's role.
+ * The caller of a skill write. With RESTRICT_WORKER_WRITES on, every agent caller is
+ * checked, including a worker that sends the shared key with its agent id. Off, only
+ * an agent session token (aseph_) is checked: the shared key stays the operator even
+ * with an X-Agent-ID, as before the checks moved to src/be/resources/skills.ts.
  */
-async function refuseRestrictedSkillWrite(
+async function skillWriter(
   req: IncomingMessage,
-  res: ServerResponse,
-  agentId: string | undefined,
-  verb: PermissionVerb,
-  resource: RbacResource = { kind: "none" },
-): Promise<boolean> {
-  const principal = await writePrincipal(getRequestAuth(req), agentId, "anonymous-agent");
-  if (principal.kind === "user" || principal.kind === "operator") return false;
-  if (
-    resource.kind === "agent" &&
-    principal.kind === "agent" &&
-    principal.agentId &&
-    principal.agentId === resource.agentId
-  )
-    return false;
-  if (can({ principal, verb, resource, source: "http" }).allow) return false;
-  jsonError(res, "Forbidden: this skill change requires the lead agent or the skill owner.", 403);
-  return true;
-}
-
-/**
- * The same check in both modes, for the call sites whose condition does not change:
- * the restricted check when RESTRICT_WORKER_WRITES is on, else the agent-token check.
- */
-async function refuseSkillWrite(
-  req: IncomingMessage,
-  res: ServerResponse,
-  agentId: string | undefined,
-  verb: PermissionVerb,
-  resource?: RbacResource,
-): Promise<boolean> {
-  return workerWritesRestricted()
-    ? refuseRestrictedSkillWrite(req, res, agentId, verb, resource)
-    : refuseAgentTokenWithout(req, res, verb, resource);
+  myAgentId: string | undefined,
+): Promise<RbacPrincipal> {
+  const auth = getRequestAuth(req);
+  if (workerWritesRestricted()) return writePrincipal(auth, myAgentId, "anonymous-agent");
+  return (await resolvePrincipalFromAuth(auth, undefined)) ?? { kind: "operator" };
 }
 
 export async function handleSkills(
@@ -675,7 +667,13 @@ export async function handleSkills(
   if (installRemoteRoute.match(req.method, pathSegments)) {
     const parsed = await installRemoteRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (await refuseSkillWrite(req, res, myAgentId, "skill.install.global")) return true;
+    const writer = await skillWriter(req, myAgentId);
+    try {
+      assertCanInstallRemoteSkill(writer, "http");
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
+    }
 
     try {
       const branch = "main";
@@ -707,23 +705,28 @@ export async function handleSkills(
         description = `Complex skill from ${parsed.body.sourceRepo}`;
       }
 
-      const skill = await createSkill({
-        name,
-        description,
-        content,
-        type: "remote",
-        scope: (parsed.body.scope as "global" | "swarm") ?? "global",
-        sourceUrl: rawUrl,
-        sourceRepo: parsed.body.sourceRepo,
-        sourcePath: parsed.body.sourcePath,
-        sourceBranch: branch,
-        isComplex: parsed.body.isComplex ?? false,
-        createdByAgentId: myAgentId ?? null,
-        createdBy: await resolveHttpAuditUserId(req, myAgentId),
-      });
+      const skill = await installRemoteSkillFor(
+        writer,
+        {
+          name,
+          description,
+          content,
+          type: "remote",
+          scope: (parsed.body.scope as "global" | "swarm") ?? "global",
+          sourceUrl: rawUrl,
+          sourceRepo: parsed.body.sourceRepo,
+          sourcePath: parsed.body.sourcePath,
+          sourceBranch: branch,
+          isComplex: parsed.body.isComplex ?? false,
+          createdByAgentId: myAgentId ?? null,
+          createdBy: await resolveHttpAuditUserId(req, myAgentId),
+        },
+        { source: "http" },
+      );
 
       installRemoteRoute.respond(res, 201, { skill });
     } catch (err) {
+      if (respondResourceError(res, err)) return true;
       jsonError(res, err instanceof Error ? err.message : "Unknown error", 400);
     }
     return true;
@@ -734,25 +737,24 @@ export async function handleSkills(
     const parsed = await syncRemoteRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    if (workerWritesRestricted()) {
-      const target = parsed.body.skillId ? await getSkillById(parsed.body.skillId) : null;
-      if (
-        await refuseRestrictedSkillWrite(req, res, myAgentId, "skill.update.any", {
-          kind: "owned",
-          ownerAgentId: target?.ownerAgentId ?? null,
-        })
-      )
-        return true;
+    const writer = await skillWriter(req, myAgentId);
+    const target = parsed.body.skillId ? await getSkillById(parsed.body.skillId) : null;
+    try {
+      assertCanSyncRemoteSkills(writer, target, "http");
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
     }
     const remoteSkills = parsed.body.skillId
-      ? await (async () => {
-          const s = await getSkillById(parsed.body.skillId!);
-          return s && s.type === "remote" ? [s] : [];
-        })()
+      ? target && target.type === "remote"
+        ? [target]
+        : []
       : await listSkills({ type: "remote" });
 
     let updated = 0;
     const errors: string[] = [];
+    // `edit` marks a content change, which counts as updated once it commits.
+    const writes: { id: string; name: string; edit: boolean; changes: SkillUpdateData }[] = [];
     // A content change is attributed to the caller; a lastFetchedAt-only
     // touch is a fetch, not an edit, and leaves the audit pair alone.
     const actor = await resolveHttpAuditActor(req, myAgentId);
@@ -775,30 +777,53 @@ export async function handleSkills(
 
         if (parsed.body.force || newHash !== skill.sourceHash) {
           const pm = parseSkillContent(newContent);
-          await updateSkill(skill.id, {
-            content: newContent,
-            name: pm.name,
-            description: pm.description,
-            allowedTools: pm.allowedTools,
-            model: pm.model,
-            effort: pm.effort,
-            context: pm.context,
-            agent: pm.agent,
-            disableModelInvocation: pm.disableModelInvocation,
-            userInvocable: pm.userInvocable,
-            sourceHash: newHash,
-            lastFetchedAt: now,
-            updatedBy: actor.userId,
-            updatedByAgentId: actor.agentId,
+          writes.push({
+            id: skill.id,
+            name: skill.name,
+            edit: true,
+            changes: {
+              content: newContent,
+              name: pm.name,
+              description: pm.description,
+              allowedTools: pm.allowedTools,
+              model: pm.model,
+              effort: pm.effort,
+              context: pm.context,
+              agent: pm.agent,
+              disableModelInvocation: pm.disableModelInvocation,
+              userInvocable: pm.userInvocable,
+              sourceHash: newHash,
+              lastFetchedAt: now,
+              updatedBy: actor.userId,
+              updatedByAgentId: actor.agentId,
+            },
           });
-          updated++;
         } else {
-          // Content unchanged — still update lastFetchedAt
-          await updateSkill(skill.id, { lastFetchedAt: now });
+          // Content unchanged: still update lastFetchedAt
+          writes.push({
+            id: skill.id,
+            name: skill.name,
+            edit: false,
+            changes: { lastFetchedAt: now },
+          });
         }
       } catch (err) {
         errors.push(`${skill.name}: ${err instanceof Error ? err.message : "Unknown"}`);
       }
+    }
+    // The fetches stay outside the transaction: one operation writes what they returned.
+    try {
+      const { failed } = await syncRemoteSkillsFor(writer, parsed.body.skillId ?? null, writes, {
+        source: "http",
+      });
+      for (const write of writes) {
+        const failure = failed.find((f) => f.id === write.id);
+        if (failure) errors.push(`${write.name}: ${failure.message}`);
+        else if (write.edit) updated++;
+      }
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
     }
 
     syncRemoteRoute.respond(res, 200, { updated, checked: remoteSkills.length, errors });
@@ -829,25 +854,14 @@ export async function handleSkills(
     const parsed = await installSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    const skill = await getSkillById(parsed.params.id);
-    if (!skill) {
-      jsonError(res, "Skill not found", 404);
-      return true;
-    }
-    const installTarget = { kind: "agent", agentId: parsed.body.agentId } as const;
-    if (
-      workerWritesRestricted()
-        ? await refuseRestrictedSkillWrite(req, res, myAgentId, "skill.install.any", installTarget)
-        : parsed.body.agentId !== myAgentId &&
-          (await refuseAgentTokenWithout(req, res, "skill.install.any", installTarget))
-    ) {
-      return true;
-    }
-
+    const writer = await skillWriter(req, myAgentId);
     try {
-      const agentSkill = await installSkill(parsed.body.agentId, parsed.params.id);
+      const agentSkill = await installSkillFor(writer, parsed.params.id, parsed.body.agentId, {
+        source: "http",
+      });
       installSkillRoute.respond(res, 200, { agentSkill });
     } catch (err) {
+      if (respondResourceError(res, err)) return true;
       jsonError(res, err instanceof Error ? err.message : "Install failed", 400);
     }
     return true;
@@ -857,24 +871,17 @@ export async function handleSkills(
   if (uninstallSkillRoute.match(req.method, pathSegments)) {
     const parsed = await uninstallSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const uninstallTarget = { kind: "agent", agentId: parsed.params.agentId } as const;
-    if (
-      workerWritesRestricted()
-        ? await refuseRestrictedSkillWrite(
-            req,
-            res,
-            myAgentId,
-            "skill.uninstall.any",
-            uninstallTarget,
-          )
-        : parsed.params.agentId !== myAgentId &&
-          (await refuseAgentTokenWithout(req, res, "skill.uninstall.any", uninstallTarget))
-    ) {
-      return true;
-    }
 
-    const removed = await uninstallSkill(parsed.params.agentId, parsed.params.id);
-    uninstallSkillRoute.respond(res, 200, { success: removed });
+    const writer = await skillWriter(req, myAgentId);
+    try {
+      const removed = await uninstallSkillFor(writer, parsed.params.id, parsed.params.agentId, {
+        source: "http",
+      });
+      uninstallSkillRoute.respond(res, 200, { success: removed });
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
+    }
     return true;
   }
 
@@ -926,7 +933,10 @@ export async function handleSkills(
           includeContent,
         });
 
-    listSkillsRoute.respond(res, 200, { skills, total: skills.length });
+    listSkillsRoute.respond(res, 200, {
+      skills: await withManagedBy("skill", skills),
+      total: skills.length,
+    });
     return true;
   }
 
@@ -951,34 +961,23 @@ export async function handleSkills(
     const parsed = await bulkUpsertSkillFilesRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    const skill = await getSkillById(parsed.params.id);
-    if (!skill) {
-      jsonError(res, "Skill not found", 404);
-      return true;
-    }
-    if (
-      await refuseSkillWrite(req, res, myAgentId, "skill.update.any", {
-        kind: "owned",
-        ownerAgentId: skill.ownerAgentId,
-      })
-    ) {
-      return true;
-    }
-    if (skill.systemDefault) {
-      jsonError(res, SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE, 403);
-      return true;
-    }
-
+    const writer = await skillWriter(req, myAgentId);
     try {
-      const files = await upsertSkillFiles(parsed.params.id, parsed.body.files);
-      await setSkillUpdatedBy(parsed.params.id, await resolveHttpAuditActor(req, myAgentId));
-      const updatedSkill = await getSkillById(parsed.params.id);
+      const actor = await resolveHttpAuditActor(req, myAgentId);
+      const { files, skill } = await upsertSkillFilesFor(
+        writer,
+        parsed.params.id,
+        parsed.body.files,
+        actor,
+        { source: "http" },
+      );
       bulkUpsertSkillFilesRoute.respond(res, 200, {
         files,
         total: files.length,
-        skill: updatedSkill,
+        skill,
       });
     } catch (err) {
+      if (respondResourceError(res, err)) return true;
       jsonError(res, err instanceof Error ? err.message : "Failed to upsert files", 400);
     }
     return true;
@@ -1013,33 +1012,31 @@ export async function handleSkills(
     const parsed = await upsertSkillFileRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    const skill = await getSkillById(parsed.params.id);
-    if (!skill) {
+    const existing = await getSkillById(parsed.params.id);
+    if (!existing) {
       jsonError(res, "Skill not found", 404);
       return true;
     }
-    if (
-      await refuseSkillWrite(req, res, myAgentId, "skill.update.any", {
-        kind: "owned",
-        ownerAgentId: skill.ownerAgentId,
-      })
-    ) {
-      return true;
-    }
-    if (skill.systemDefault) {
-      jsonError(res, SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE, 403);
-      return true;
+    const writer = await skillWriter(req, myAgentId);
+    try {
+      assertCanWriteSkillFiles(writer, existing, "http");
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
     }
 
     try {
-      const file = await upsertSkillFile(parsed.params.id, {
-        path: decodeSkillFilePath(pathSegments),
-        ...parsed.body,
-      });
-      await setSkillUpdatedBy(parsed.params.id, await resolveHttpAuditActor(req, myAgentId));
-      const updatedSkill = await getSkillById(parsed.params.id);
-      upsertSkillFileRoute.respond(res, 200, { file, skill: updatedSkill });
+      const actor = await resolveHttpAuditActor(req, myAgentId);
+      const { file, skill } = await upsertSkillFileFor(
+        writer,
+        parsed.params.id,
+        { path: decodeSkillFilePath(pathSegments), ...parsed.body },
+        actor,
+        { source: "http" },
+      );
+      upsertSkillFileRoute.respond(res, 200, { file, skill });
     } catch (err) {
+      if (respondResourceError(res, err)) return true;
       jsonError(res, err instanceof Error ? err.message : "Failed to upsert file", 400);
     }
     return true;
@@ -1050,34 +1047,31 @@ export async function handleSkills(
     const parsed = await deleteSkillFileRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    const skill = await getSkillById(parsed.params.id);
-    if (!skill) {
+    const existing = await getSkillById(parsed.params.id);
+    if (!existing) {
       jsonError(res, "Skill not found", 404);
       return true;
     }
-    if (
-      await refuseSkillWrite(req, res, myAgentId, "skill.update.any", {
-        kind: "owned",
-        ownerAgentId: skill.ownerAgentId,
-      })
-    ) {
-      return true;
-    }
-    if (skill.systemDefault) {
-      jsonError(res, SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE, 403);
-      return true;
+    const writer = await skillWriter(req, myAgentId);
+    try {
+      assertCanWriteSkillFiles(writer, existing, "http");
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
     }
 
     try {
-      const deleted = await deleteSkillFile(parsed.params.id, decodeSkillFilePath(pathSegments));
-      if (!deleted) {
-        jsonError(res, "Skill file not found", 404);
-        return true;
-      }
-      await setSkillUpdatedBy(parsed.params.id, await resolveHttpAuditActor(req, myAgentId));
-      const updatedSkill = await getSkillById(parsed.params.id);
-      deleteSkillFileRoute.respond(res, 200, { success: true, skill: updatedSkill });
+      const actor = await resolveHttpAuditActor(req, myAgentId);
+      const skill = await deleteSkillFileFor(
+        writer,
+        parsed.params.id,
+        decodeSkillFilePath(pathSegments),
+        actor,
+        { source: "http" },
+      );
+      deleteSkillFileRoute.respond(res, 200, { success: true, skill });
     } catch (err) {
+      if (respondResourceError(res, err)) return true;
       jsonError(res, err instanceof Error ? err.message : "Invalid file path", 400);
     }
     return true;
@@ -1093,7 +1087,7 @@ export async function handleSkills(
       jsonError(res, "Skill not found", 404);
       return true;
     }
-    getSkillRoute.respond(res, 200, skill);
+    getSkillRoute.respond(res, 200, await oneWithManagedBy("skill", skill));
     return true;
   }
 
@@ -1101,48 +1095,41 @@ export async function handleSkills(
   if (createSkillRoute.match(req.method, pathSegments)) {
     const parsed = await createSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (workerWritesRestricted()) {
-      const { ownerAgentId, scope, systemDefault } = parsed.body;
-      const selfScoped = ownerAgentId && (scope ?? "agent") === "agent" && !systemDefault;
-      if (
-        await refuseRestrictedSkillWrite(
-          req,
-          res,
-          myAgentId,
-          "skill.create.swarm",
-          selfScoped ? { kind: "agent", agentId: ownerAgentId } : { kind: "none" },
-        )
-      )
-        return true;
-    } else if (
-      ((parsed.body.scope ?? "agent") !== "agent" || parsed.body.systemDefault === true) &&
-      (await refuseAgentTokenWithout(req, res, "skill.create.swarm"))
-    ) {
-      return true;
+    const writer = await skillWriter(req, myAgentId);
+    try {
+      assertCanCreateSkill(writer, parsed.body, "http");
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
     }
 
     try {
       const pm = parseSkillContent(parsed.body.content);
-      const skill = await createSkill({
-        name: pm.name,
-        description: pm.description,
-        content: parsed.body.content,
-        type: (parsed.body.type as "remote" | "personal") ?? "personal",
-        scope: (parsed.body.scope as "global" | "swarm" | "agent") ?? "agent",
-        ownerAgentId: parsed.body.ownerAgentId,
-        allowedTools: pm.allowedTools,
-        model: pm.model,
-        effort: pm.effort,
-        context: pm.context,
-        agent: pm.agent,
-        disableModelInvocation: pm.disableModelInvocation,
-        userInvocable: pm.userInvocable,
-        systemDefault: parsed.body.systemDefault,
-        createdByAgentId: myAgentId ?? null,
-        createdBy: await resolveHttpAuditUserId(req, myAgentId),
-      });
+      const skill = await createSkillFor(
+        writer,
+        {
+          name: pm.name,
+          description: pm.description,
+          content: parsed.body.content,
+          type: (parsed.body.type as "remote" | "personal") ?? "personal",
+          scope: (parsed.body.scope as "global" | "swarm" | "agent") ?? "agent",
+          ownerAgentId: parsed.body.ownerAgentId,
+          allowedTools: pm.allowedTools,
+          model: pm.model,
+          effort: pm.effort,
+          context: pm.context,
+          agent: pm.agent,
+          disableModelInvocation: pm.disableModelInvocation,
+          userInvocable: pm.userInvocable,
+          systemDefault: parsed.body.systemDefault,
+          createdByAgentId: myAgentId ?? null,
+          createdBy: await resolveHttpAuditUserId(req, myAgentId),
+        },
+        { source: "http" },
+      );
       createSkillRoute.respond(res, 201, { skill });
     } catch (err) {
+      if (respondResourceError(res, err)) return true;
       jsonError(res, err instanceof Error ? err.message : "Create failed", 400);
     }
     return true;
@@ -1153,8 +1140,7 @@ export async function handleSkills(
     const parsed = await updateSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    const restricted = workerWritesRestricted();
-    if (restricted) {
+    if (workerWritesRestricted()) {
       const field = z.boolean().optional().safeParse(parsed.body.systemDefault);
       if (!field.success) {
         jsonError(res, `Validation error: systemDefault: ${field.error.issues[0]!.message}`, 400);
@@ -1167,47 +1153,12 @@ export async function handleSkills(
       jsonError(res, "Skill not found", 404);
       return true;
     }
-    const owned = { kind: "owned", ownerAgentId: existing.ownerAgentId } as const;
-    if (await refuseSkillWrite(req, res, myAgentId, "skill.update.any", owned)) return true;
-    // Widening a skill to every agent, or handing it to another owner, is a lead decision.
-    const { scope, systemDefault, ownerAgentId } = parsed.body;
-    if (
-      ((scope !== undefined && scope !== existing.scope && scope !== "agent") ||
-        systemDefault === true ||
-        (Object.hasOwn(parsed.body, "ownerAgentId") && ownerAgentId !== existing.ownerAgentId)) &&
-      (await refuseSkillWrite(req, res, myAgentId, "skill.promote.swarm", owned))
-    ) {
-      return true;
-    }
-
-    const protectedSystemDefaultFields = [
-      "content",
-      "name",
-      "description",
-      "type",
-      "scope",
-      "ownerAgentId",
-      "sourceUrl",
-      "sourceRepo",
-      "sourcePath",
-      "sourceBranch",
-      "sourceHash",
-      "isComplex",
-      "allowedTools",
-      "model",
-      "effort",
-      "context",
-      "agent",
-      "disableModelInvocation",
-      "userInvocable",
-      "systemDefault",
-    ];
-    if (
-      existing.systemDefault &&
-      protectedSystemDefaultFields.some((field) => Object.hasOwn(parsed.body, field))
-    ) {
-      jsonError(res, SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE, 403);
-      return true;
+    const writer = await skillWriter(req, myAgentId);
+    try {
+      assertCanUpdateSkill(writer, existing, parsed.body, "http");
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
     }
 
     const updates: Record<string, unknown> = {};
@@ -1232,12 +1183,15 @@ export async function handleSkills(
     updates.updatedBy = actor.userId;
     updates.updatedByAgentId = actor.agentId;
 
-    const skill = await updateSkill(parsed.params.id, updates as Parameters<typeof updateSkill>[1]);
-    if (!skill) {
-      jsonError(res, "Skill not found", 404);
-      return true;
+    try {
+      const skill = await updateSkillFor(writer, parsed.params.id, updates as SkillUpdateData, {
+        source: "http",
+      });
+      updateSkillRoute.respond(res, 200, { skill: await oneWithManagedBy("skill", skill) });
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
     }
-    updateSkillRoute.respond(res, 200, { skill });
     return true;
   }
 
@@ -1246,30 +1200,14 @@ export async function handleSkills(
     const parsed = await deleteSkillRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
-    const existing = await getSkillById(parsed.params.id);
-    if (!existing) {
-      jsonError(res, "Skill not found", 404);
-      return true;
+    const writer = await skillWriter(req, myAgentId);
+    try {
+      await deleteSkillFor(writer, parsed.params.id, { source: "http" });
+      deleteSkillRoute.respond(res, 200, { success: true });
+    } catch (err) {
+      if (respondResourceError(res, err)) return true;
+      throw err;
     }
-    if (
-      await refuseSkillWrite(req, res, myAgentId, "skill.delete.any", {
-        kind: "owned",
-        ownerAgentId: existing.ownerAgentId,
-      })
-    ) {
-      return true;
-    }
-    if (existing.systemDefault) {
-      jsonError(res, SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE, 403);
-      return true;
-    }
-
-    const deleted = await deleteSkill(parsed.params.id);
-    if (!deleted) {
-      jsonError(res, "Skill not found", 404);
-      return true;
-    }
-    deleteSkillRoute.respond(res, 200, { success: true });
     return true;
   }
 

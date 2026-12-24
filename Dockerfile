@@ -3,7 +3,7 @@
 # Multi-stage build: compiles to standalone binary for minimal image size
 
 # Stage 1: Build the binary (pinned — keep in sync with Dockerfile.worker's builder)
-FROM oven/bun:1.4.4 AS builder
+FROM oven/bun:1.5.0 AS builder
 
 WORKDIR /build
 
@@ -17,20 +17,23 @@ COPY package.json bun.lock* bunfig.toml ./
 COPY apps/ui/package.json ./apps/ui/package.json
 COPY apps/templates-ui/package.json ./apps/templates-ui/package.json
 COPY apps/evals/package.json ./apps/evals/package.json
+COPY packages/extensions/package.json ./packages/extensions/package.json
 COPY packages/model-catalog/package.json ./packages/model-catalog/package.json
 COPY packages/model-routing/package.json ./packages/model-routing/package.json
 COPY packages/storage/package.json ./packages/storage/package.json
 COPY packages/storage-sqlite/package.json ./packages/storage-sqlite/package.json
 COPY packages/storage-postgres/package.json ./packages/storage-postgres/package.json
-# Retry transient extraction failures with a clean dependency tree.
-# The cache mount keeps downloaded packages across local rebuilds and never lands in a layer.
-RUN --mount=type=cache,id=bun-install-cache,target=/bun-install-cache,sharing=locked \
-    export BUN_INSTALL_CACHE_DIR=/bun-install-cache; \
-    for attempt in 1 2 3; do \
-        bun install --frozen-lockfile && break; \
-        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
-        rm -rf node_modules && sleep 2 || exit 1; \
-    done
+# Retry with a clean dependency tree: npm answers a burst from one address with 403 for some
+# seconds, and an extraction can fail. The wait grows, about 50 s in all.
+# Without the packages of apps/*: the binary imports none, and they are 40% of the install.
+# The cache is a plain directory, removed at the end: from a cache mount, another file system,
+# Bun copies every file instead of linking it (24 s against 17 s on a hosted runner).
+RUN export BUN_INSTALL_CACHE_DIR=/tmp/bun-install-cache; \
+    for attempt in 1 2 3 4 5; do \
+        bun install --frozen-lockfile --filter '!./apps/*' && break; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+        rm -rf node_modules && sleep $((attempt * 5)) || exit 1; \
+    done && rm -rf "$BUN_INSTALL_CACHE_DIR"
 # Bundles and staged files built from node_modules alone sit above the source
 # COPYs, so a src/ edit does not rebuild them. tsconfig.json is copied first
 # because bun build reads it.
@@ -71,6 +74,7 @@ RUN mkdir -p script-types/node_modules && cd node_modules && \
       | tar --null -cf - -T - \
       | tar -xf - -C /build/script-types/node_modules
 
+COPY packages/extensions/ ./packages/extensions/
 COPY packages/model-catalog/ ./packages/model-catalog/
 COPY packages/model-routing/ ./packages/model-routing/
 COPY packages/storage/ ./packages/storage/
@@ -144,10 +148,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # deployments without embedding any Google OAuth client secret in source code.
 # Keep AGY_VERSION, AGY_BUILD, both SHA-512 pins, Dockerfile.worker, and
 # AGY_PINNED_VERSION in src/providers/antigravity-adapter.ts in sync.
-ARG AGY_VERSION=1.5.31
-ARG AGY_BUILD=6688508300099584
-ARG AGY_SHA512_AMD64=b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b
-ARG AGY_SHA512_ARM64=1d9356f01104f43ad851009ad0afd28edf909fe8e3d217469714841a44e38f788617468fa46990b95a53d3e56b7fe3602b76dc8781364215ddd6d498cd1527b9
+ARG AGY_VERSION=1.6.4
+ARG AGY_BUILD=4620199824064512
+ARG AGY_SHA512_AMD64=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
+ARG AGY_SHA512_ARM64=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -219,6 +223,9 @@ COPY --from=builder /build/script-workflows-runtime/ /app/script-workflows-runti
 # Copy compiled binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm-api /usr/local/bin/agent-swarm-api
+# The binary embeds the Space Mono font for chat card images; its OFL asks that
+# the copyright and license ship with it.
+COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt
 
 ENV PORT=3013
 ENV DATABASE_PATH=/app/data/agent-swarm-db.sqlite

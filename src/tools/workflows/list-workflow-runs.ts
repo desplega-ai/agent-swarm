@@ -1,8 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { listWorkflowRunsPage } from "@/be/db";
+import { extensionManages, outOfScope } from "@/tools/extension-scope";
 import {
   createToolRegistrar,
+  requestExtension,
   type SwarmToolResult,
   swarmToolOutputSchema,
   toolErr,
@@ -119,6 +121,12 @@ export const registerListWorkflowRunsTool = (server: McpServer) => {
           .optional(),
       }),
     },
-    async (args) => await listWorkflowRunsHandler(args),
+    async (args, requestInfo) => {
+      const extension = requestExtension(requestInfo);
+      if (extension && !(await extensionManages(extension, "workflow", args.workflowId))) {
+        return outOfScope("workflow", args.workflowId);
+      }
+      return await listWorkflowRunsHandler(args);
+    },
   );
 };

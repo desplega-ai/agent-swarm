@@ -20,6 +20,8 @@ import {
   getAgentHeader,
   getPendingApprovalsForTasks,
   getRootTaskChain,
+  getSteeringMessagesForTasks,
+  getTaskAttachmentsForTasks,
   getTaskById,
   getTasksDispatchedFrom,
   listRecentSessions,
@@ -78,7 +80,9 @@ import {
   SessionOwnerSchema,
   SessionSharesSchema,
   SessionSharesUpdateSchema,
+  SteeringMessageSchema,
   SteerModeSchema,
+  TaskAttachmentSchema,
 } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
@@ -86,7 +90,7 @@ import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { canMutateTaskNamespace } from "./assets";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
 import { createListTotalCache } from "./list-total-cache";
-import { agentFirstPrincipal, authUserId, requireAuthKind } from "./request-principal";
+import { authUserId, requireWorkerTokenManager } from "./request-principal";
 import { route } from "./route-def";
 import {
   deniesNonOwnerTaskWrite,
@@ -94,6 +98,7 @@ import {
   resolveSessionActor,
   type SessionActor,
   sessionAccessFor,
+  sessionShareDenial,
   withReadAll,
 } from "./session-access";
 import { jsonError } from "./utils";
@@ -221,6 +226,8 @@ const TaskWithSteeringSchema = AgentTaskSchema.extend({
   uiSpec: TaskUiSpecSchema.nullable(),
   isLeadTask: z.boolean(),
   supportedSteerModes: z.array(SteerModeSchema),
+  attachments: z.array(TaskAttachmentSchema).optional(),
+  steeringMessages: z.array(SteeringMessageSchema).optional(),
 });
 
 // ─── Route Definitions ───────────────────────────────────────────────────────
@@ -316,11 +323,15 @@ const mintAgentTokenRoute = route({
   operationId: "agents_mintWorkerToken",
   summary: "Mint an agent-bound worker token",
   description:
-    "Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given. Fails with 409 when the agent already holds an active token.",
+    "Returns the token once. A worker runs on it in place of the swarm API key and acts only as this agent. Creates the agent when it does not exist and `name` is given, with the given role. An existing agent keeps its name and role. Fails with 409 when the agent already holds an active token.",
   tags: ["Sessions"],
   params: z.object({ id: z.string().min(1) }),
   body: z
-    .object({ name: z.string().min(1).optional(), ttlMs: agentTokenTtl })
+    .object({
+      name: z.string().min(1).optional(),
+      isLead: z.boolean().optional().describe("Role of a new agent. Default false."),
+      ttlMs: agentTokenTtl,
+    })
     .strict()
     .optional(),
   responses: {
@@ -383,6 +394,16 @@ const revokeAgentTokenRoute = route({
 
 const AGENT_TOKEN_ROUTES = [mintAgentTokenRoute, rotateAgentTokenRoute, revokeAgentTokenRoute];
 
+/** Whether an agent with this role may act on any agent (a lead). */
+function actsOnAnyAgent(agent: { agentId: string; isLead: boolean }): boolean {
+  return can({
+    principal: { kind: "agent", ...agent },
+    verb: "agent.act.any",
+    resource: { kind: "agent", agentId: agent.agentId },
+    source: "http",
+  }).allow;
+}
+
 /**
  * Gate the worker-token routes. Only an operator key or a user may manage
  * them, never a session token. The principal is agent-first: an operator key
@@ -394,24 +415,8 @@ async function ensureAgentTokenManager(
   res: ServerResponse,
   agentId: string,
 ): Promise<boolean> {
-  const auth = requireAuthKind(
-    req,
-    res,
-    ["operator", "user"],
-    "Worker tokens require operator or user credentials",
-  );
+  const auth = await requireWorkerTokenManager(req, res, { kind: "agent", agentId });
   if (!auth) return false;
-  const header = req.headers["x-agent-id"];
-  const decision = can({
-    principal: await agentFirstPrincipal(req, Array.isArray(header) ? header[0] : header),
-    verb: "agent.token.manage",
-    resource: { kind: "agent", agentId },
-    source: "http",
-  });
-  if (!decision.allow) {
-    jsonError(res, decision.reason, 403);
-    return false;
-  }
   // A worker token carries the target agent's privileges and reads that
   // agent's resolved config, global secrets included. A user without a
   // grant-all role must already hold both, and may not manage the token of an
@@ -421,13 +426,7 @@ async function ensureAgentTokenManager(
     const grant = await getUserGrant(userId);
     if (!grant.grantsAll) {
       const target = await getAgentHeader(agentId);
-      const targetActsOnAny = can({
-        principal: { kind: "agent", agentId, isLead: target?.isLead ?? false },
-        verb: "agent.act.any",
-        resource: { kind: "agent", agentId },
-        source: "http",
-      }).allow;
-      if (targetActsOnAny) {
+      if (actsOnAnyAgent({ agentId, isLead: target?.isLead ?? false })) {
         jsonError(res, "A lead agent's worker token requires a grant-all role", 403);
         return false;
       }
@@ -458,6 +457,17 @@ async function handleAgentTokens(
     const parsed = await mintAgentTokenRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const agentId = parsed.params.id;
+    // ensureAgentTokenManager checks the role of an agent that exists; this one may be new.
+    const userId = authUserId(getRequestAuth(req));
+    if (
+      userId &&
+      isRbacEnabled() &&
+      actsOnAnyAgent({ agentId, isLead: parsed.body?.isLead ?? false }) &&
+      !(await getUserGrant(userId)).grantsAll
+    ) {
+      jsonError(res, "A lead agent's worker token requires a grant-all role", 403);
+      return true;
+    }
     const result = await getStorage()
       .transaction(async () => {
         let agentCreated = false;
@@ -467,7 +477,7 @@ async function handleAgentTokens(
           await createAgent({
             id: agentId,
             name: parsed.body.name,
-            isLead: false,
+            isLead: parsed.body.isLead ?? false,
             status: "offline",
             capabilities: [],
             maxTasks: 1,
@@ -864,6 +874,14 @@ const getSession = route({
   summary: "Get a session — root task + the entire descendant chain",
   tags: ["Sessions"],
   params: z.object({ rootTaskId: z.string() }),
+  query: z.object({
+    view: z
+      .enum(["core"])
+      .optional()
+      .describe(
+        "`core` leaves out what `GET /api/sessions/{rootTaskId}/extras` returns: `citations` is empty, `uiSpec` is null, `attachments` and `steeringMessages` are absent, and `extrasOmitted` is true. Omit it for the full response.",
+      ),
+  }),
   responses: {
     200: {
       description:
@@ -880,6 +898,42 @@ const getSession = route({
         readState: z.enum(["unread", "read", "later", "done"]).optional(),
         /** Newest chain activity: the read cursor that "mark read" writes. With `readState`. */
         lastActivityAt: z.string().optional(),
+        /** Active shares of this session, batched to avoid a separate `/shares` round-trip. */
+        shares: SessionSharesSchema.optional(),
+        /** Set by `view=core`: the tasks carry no extras. */
+        extrasOmitted: z.literal(true).optional(),
+      }),
+    },
+    401: { description: "Unauthorized" },
+    403: { description: "The caller has no access to this session" },
+    404: { description: "Root task not found" },
+  },
+  auth: { apiKey: true },
+});
+
+const getSessionExtras = route({
+  method: "get",
+  path: "/api/sessions/{rootTaskId}/extras",
+  pattern: ["api", "sessions", null, "extras"],
+  session: { taskParam: "rootTaskId" },
+  summary: "Get the extras of every task in a session",
+  description:
+    "What `view=core` leaves out of `GET /api/sessions/{rootTaskId}`: citations, UI spec, attachments and steering messages, by task id, for the same tasks.",
+  tags: ["Sessions"],
+  params: z.object({ rootTaskId: z.string() }),
+  responses: {
+    200: {
+      description: "Extras by task id",
+      schema: z.object({
+        tasks: z.record(
+          z.string(),
+          TaskWithSteeringSchema.pick({
+            citations: true,
+            uiSpec: true,
+            attachments: true,
+            steeringMessages: true,
+          }).required(),
+        ),
       }),
     },
     401: { description: "Unauthorized" },
@@ -939,6 +993,55 @@ async function accessForRoot(
   return actor.kind === "bypass"
     ? "owner"
     : withReadAll(actor, await sessionAccessForRoot(actor.userId, root));
+}
+
+/** The root, the chain, and the caller's access. Null: the error response is already sent. */
+async function loadReadableSession(
+  req: IncomingMessage,
+  res: ServerResponse,
+  rootTaskId: string,
+  myAgentId: string | undefined,
+) {
+  const root = await getTaskById(rootTaskId);
+  if (!root) {
+    jsonError(res, "Root task not found", 404);
+    return null;
+  }
+  // The route accepts any task id; access follows the topmost root.
+  // Top-level roots (`parentTaskId === null`) already know their own root
+  // without walking `listTaskAncestors`.
+  const isTopLevelRoot = !root.parentTaskId;
+  const sessionRoot = (isTopLevelRoot ? null : await getSessionRoot(root.id)) ?? {
+    id: root.id,
+    requestedByUserId: root.requestedByUserId ?? null,
+    scheduleId: root.scheduleId ?? null,
+  };
+  const actor = await resolveSessionActor(req, myAgentId);
+  const access = await accessForRoot(actor, sessionRoot);
+  if (access === "none") {
+    jsonError(res, "You don't have access to this session. Ask the owner to share it.", 403);
+    return null;
+  }
+  const rawChain = await getRootTaskChain(root.id, { isRoot: isTopLevelRoot });
+  const chain = await withDispatchedTasks(rawChain, sessionRoot.id, actor);
+  const tasks = chain.some((task) => task.id === root.id) ? chain : [root, ...chain];
+  return { root, sessionRoot, actor, access, chain, tasks };
+}
+
+/** Citations, UI specs, attachments and steering messages of many tasks, in one parallel wave. */
+async function loadTaskExtras(taskIds: string[]) {
+  const [citations, uiSpecs, attachments, steeringMessages] = await Promise.all([
+    getTaskCitationsForTasks(taskIds),
+    getTaskUiSpecsForTasks(taskIds),
+    getTaskAttachmentsForTasks(taskIds),
+    getSteeringMessagesForTasks(taskIds),
+  ]);
+  return (taskId: string) => ({
+    citations: citations.get(taskId) ?? [],
+    uiSpec: uiSpecs.get(taskId) ?? null,
+    attachments: attachments.get(taskId) ?? [],
+    steeringMessages: steeringMessages.get(taskId) ?? [],
+  });
 }
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
@@ -1106,17 +1209,14 @@ export async function handleSessions(
       offset: parsed.query.offset,
     };
     // List responses default to slim (root is a task summary); `?fields=full` restores it.
-    const sessions =
-      parsed.query.fields === "full"
-        ? await listRecentSessions(baseOpts)
-        : await listRecentSessions({ ...baseOpts, slim: true });
-    // Filter-aware total: same WHERE as the list query, so the UI pager
-    // reflects the filtered result set. Page 1 counts; later pages reuse it
-    // for 30 s (keyed without the request clock).
+    // Run the page query and total count in parallel (on page 1 both hit the DB).
     const { now: _now, ...totalKey } = filterOpts;
-    const total = await sessionTotals.get(totalKey, parsed.query.offset, () =>
-      countSessions(filterOpts),
-    );
+    const [sessions, total] = await Promise.all([
+      parsed.query.fields === "full"
+        ? listRecentSessions(baseOpts)
+        : listRecentSessions({ ...baseOpts, slim: true }),
+      sessionTotals.get(totalKey, parsed.query.offset, () => countSessions(filterOpts)),
+    ]);
     listSessions.respond(res, 200, {
       sessions,
       total,
@@ -1302,55 +1402,36 @@ export async function handleSessions(
   if (getSession.match(req.method, pathSegments)) {
     const parsed = await getSession.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const root = await getTaskById(parsed.params.rootTaskId);
-    if (!root) {
-      jsonError(res, "Root task not found", 404);
-      return true;
-    }
-    // The route accepts any task id; access follows the topmost root.
-    const sessionRoot = (await getSessionRoot(root.id)) ?? {
-      id: root.id,
-      requestedByUserId: root.requestedByUserId ?? null,
-    };
-    const actor = await resolveSessionActor(req, myAgentId);
-    const access = await accessForRoot(actor, sessionRoot);
-    if (access === "none") {
-      jsonError(res, "You don't have access to this session. Ask the owner to share it.", 403);
-      return true;
-    }
-    const ownerUser = sessionRoot.requestedByUserId
-      ? await findUserById(sessionRoot.requestedByUserId)
-      : null;
+    const session = await loadReadableSession(req, res, parsed.params.rootTaskId, myAgentId);
+    if (!session) return true;
+    const { root, sessionRoot, actor, access, chain, tasks } = session;
+    const taskIds = tasks.map((task) => task.id);
+    const core = parsed.query.view === "core";
+    // One parallel wave. The header and the turns need everything here but the extras.
+    const [ownerUser, steering, extras, approvals, read, groupKey, activeShares] =
+      await Promise.all([
+        sessionRoot.requestedByUserId ? findUserById(sessionRoot.requestedByUserId) : null,
+        getTaskSteeringFieldsForTasks(tasks),
+        core ? null : loadTaskExtras(taskIds),
+        getPendingApprovalsForTasks(taskIds),
+        // The viewer's read state, so a client marks a session read on open
+        // without the list row (the same rule as `GET /api/sessions`).
+        actor.kind === "user" && actor.userId
+          ? getSessionReadState(sessionRoot.id, actor.userId, undefined, actor.readAll)
+          : null,
+        getSessionGroupKey(root),
+        listActiveSessionShares(sessionRoot.id),
+      ]);
     const owner = sessionRoot.requestedByUserId
       ? {
           id: sessionRoot.requestedByUserId,
           name: ownerUser?.name ?? sessionRoot.requestedByUserId,
         }
       : null;
-    const chain = await withDispatchedTasks(
-      await getRootTaskChain(parsed.params.rootTaskId),
-      sessionRoot.id,
-      actor,
-    );
-    // Load steering, citations, UI specs and pending approvals for the already loaded chain.
-    const tasks = [root, ...chain];
-    const [steering, citations, uiSpecs, approvals, read, groupKey] = await Promise.all([
-      getTaskSteeringFieldsForTasks(tasks),
-      getTaskCitationsForTasks(tasks.map((task) => task.id)),
-      getTaskUiSpecsForTasks(tasks.map((task) => task.id)),
-      getPendingApprovalsForTasks(tasks.map((task) => task.id)),
-      // The viewer's read state, so a client marks a session read on open
-      // without the list row (the same rule as `GET /api/sessions`).
-      actor.kind === "user" && actor.userId
-        ? getSessionReadState(sessionRoot.id, actor.userId, undefined, actor.readAll)
-        : Promise.resolve(null),
-      getSessionGroupKey(root),
-    ]);
     const decorate = (task: AgentTask) => ({
       ...task,
       ...steering.get(task.id)!,
-      citations: citations.get(task.id)!,
-      uiSpec: uiSpecs.get(task.id) ?? null,
+      ...(extras ? extras(task.id) : { citations: [], uiSpec: null }),
     });
     getSession.respond(res, 200, {
       root: decorate(root),
@@ -1360,6 +1441,21 @@ export async function handleSessions(
       groupKey,
       ...(approvals.length ? { approvals } : {}),
       ...(read ?? {}),
+      shares: toSessionSharesState(activeShares),
+      ...(core ? { extrasOmitted: true as const } : {}),
+    });
+    return true;
+  }
+
+  if (getSessionExtras.match(req.method, pathSegments)) {
+    const parsed = await getSessionExtras.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const session = await loadReadableSession(req, res, parsed.params.rootTaskId, myAgentId);
+    if (!session) return true;
+    const taskIds = session.tasks.map((task) => task.id);
+    const extras = await loadTaskExtras(taskIds);
+    getSessionExtras.respond(res, 200, {
+      tasks: Object.fromEntries(taskIds.map((id) => [id, extras(id)])),
     });
     return true;
   }
@@ -1388,16 +1484,13 @@ export async function handleSessions(
   if (putSessionShares.match(req.method, pathSegments)) {
     const parsed = await putSessionShares.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const actor = await resolveSessionActor(req, myAgentId);
-    // Sharing is a dashboard action: a person, or the operator key itself.
-    const principal = await agentFirstPrincipal(req, myAgentId);
-    if (
-      !can({ principal, verb: "session.share", resource: { kind: "none" }, source: "http" }).allow
-    ) {
-      jsonError(res, "Only the session owner can share it", 403);
+    const root = await getSessionRoot(parsed.params.rootTaskId);
+    const userIds = [...new Set(parsed.body.users.map((user) => user.userId))];
+    const denial = await sessionShareDenial(req, myAgentId, root, userIds);
+    if (denial) {
+      jsonError(res, denial.error, denial.status);
       return true;
     }
-    const root = await getSessionRoot(parsed.params.rootTaskId);
     if (!root) {
       jsonError(res, "Root task not found", 404);
       return true;
@@ -1406,21 +1499,11 @@ export async function handleSessions(
       jsonError(res, "This session has no owner, so it is already open to everyone", 409);
       return true;
     }
-    if (actor.kind === "user" && actor.userId !== root.requestedByUserId) {
-      jsonError(res, "Only the session owner can share it", 403);
-      return true;
-    }
-    const userIds = [...new Set(parsed.body.users.map((user) => user.userId))];
     if (userIds.length !== parsed.body.users.length) {
       jsonError(res, "Each user may appear only once", 400);
       return true;
     }
-    for (const userId of userIds) {
-      if (!(await findUserById(userId))) {
-        jsonError(res, `Unknown user ${userId}`, 400);
-        return true;
-      }
-    }
+    const actor = await resolveSessionActor(req, myAgentId);
     const state = await setSessionShares(
       root,
       parsed.body,

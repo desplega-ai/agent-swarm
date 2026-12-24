@@ -75,6 +75,17 @@ const enumColumnsMatch: [
 ] = [true, true, true, true];
 void enumColumnsMatch;
 
+function parseTaskMetadata(raw: string): Record<string, unknown> | undefined {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function toTask(row: TaskRow): AgentTask {
   return rowToAgentTask(row);
 }
@@ -349,6 +360,7 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
       ? normalizeOutputSchema(JSON.parse(row.outputSchema))
       : undefined,
     followUpConfig,
+    metadata: row.metadata ? parseTaskMetadata(row.metadata) : undefined,
     contextKey: row.contextKey ?? undefined,
     compactionCount: row.compactionCount ?? undefined,
     peakContextPercent: row.peakContextPercent ?? undefined,
@@ -940,6 +952,14 @@ export async function getPendingChatRelayTasks(
     createdAt: row.relay_created_at,
     lastError: row.relay_last_error,
   }));
+}
+
+/**
+ * Relay a task to its Chat SDK thread once it is terminal, for a task type the
+ * relay triggers do not cover (decision D9: no new trigger rules). Idempotent.
+ */
+export async function enqueueChatRelay(taskId: string): Promise<boolean> {
+  return (await getStorage().repos.messaging.enqueueChatRelay(taskId)) > 0;
 }
 
 /**

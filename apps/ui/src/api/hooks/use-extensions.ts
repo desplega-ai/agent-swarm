@@ -1,15 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import type { Extension, ExtensionInstallInput, ExtensionPatchInput } from "@/api/types";
+import type {
+  Extension,
+  ExtensionCatalogItem,
+  ExtensionInstallInput,
+  ExtensionInstallSource,
+  ExtensionPatchInput,
+  ExtensionRuntimeGrantsChange,
+} from "@/api/types";
 import { api } from "../client";
 
 /** Run-log tail refresh cadence while the detail page is mounted. */
 const RUNS_REFETCH_MS = 10_000;
 
-export function useExtensions() {
+export function useExtensions({ enabled = true }: ExtensionQueryOptions = {}) {
   return useQuery({
     queryKey: ["extensions"],
     queryFn: () => api.fetchExtensions(),
+    enabled,
   });
 }
 
@@ -30,6 +38,8 @@ export function useExtension(
     queryKey: ["extension", id],
     queryFn: () => api.fetchExtension(id as string),
     enabled: enabled && !!id,
+    // A setup moves on its own: the Lead asks, a person answers, a sweep cancels.
+    refetchInterval: (query) => (query.state.data?.setupState ? RUNS_REFETCH_MS : false),
   });
 }
 
@@ -93,6 +103,45 @@ export function useExtensionCatalog() {
   });
 }
 
+/** Each refresh asks a remote service, so its answer stays fresh longer than the default. */
+const REGISTRY_STALE_MS = 60_000;
+
+/** The extensions of the remote registry. A registry that is down can take 10 s to say so. */
+export function useExtensionRegistry({ enabled = true }: ExtensionQueryOptions = {}) {
+  return useQuery({
+    queryKey: ["extension-registry"],
+    queryFn: () => api.fetchExtensionRegistry(),
+    enabled,
+    staleTime: REGISTRY_STALE_MS,
+    retry: false,
+  });
+}
+
+/** One extension of the remote registry. `null` data: the registry does not have it. */
+export function useRegistryExtension(
+  name: string | undefined,
+  { enabled = true }: ExtensionQueryOptions = {},
+) {
+  return useQuery({
+    queryKey: ["extension-registry", name],
+    queryFn: () => api.fetchRegistryExtension(name as string),
+    enabled: enabled && !!name,
+    staleTime: REGISTRY_STALE_MS,
+    retry: false,
+  });
+}
+
+/** The files of one registry version. The hash names the content, so it never goes stale. */
+export function useRegistryExtensionContent(registry: ExtensionInstallSource["registry"]) {
+  return useQuery({
+    queryKey: ["extension-registry", registry?.name, registry],
+    queryFn: () => api.fetchRegistryExtensionContent(registry!),
+    enabled: !!registry,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+}
+
 /**
  * Invalidate every query that reads an extension after a write. The catalog
  * carries each template's installed state, so it is refreshed on every write.
@@ -129,6 +178,10 @@ export function useDeleteExtension(id: string) {
       queryClient.setQueryData<Extension[]>(["extensions"], (list) =>
         list?.filter((extension) => extension.id !== id),
       );
+      // The catalog names the installation too: a page that reads it would ask for a 404.
+      queryClient.setQueryData<ExtensionCatalogItem[]>(["extension-catalog"], (list) =>
+        list?.map((item) => (item.installed?.id === id ? { ...item, installed: null } : item)),
+      );
       invalidate();
       // The record is gone; drop its per-id caches instead of refetching a 404.
       queryClient.removeQueries({ queryKey: ["extension", id] });
@@ -154,6 +207,15 @@ export function useEnableExtension(id: string) {
   });
 }
 
+export function useRunExtensionSetup(id: string) {
+  const invalidate = useExtensionInvalidator();
+  return useMutation({
+    mutationFn: () => api.runExtensionSetup(id),
+    // Also on a refusal: the page shows a state that changed meanwhile.
+    onSettled: () => invalidate(id),
+  });
+}
+
 export function useDisableExtension(id: string) {
   const invalidate = useExtensionInvalidator();
   return useMutation({
@@ -165,7 +227,26 @@ export function useDisableExtension(id: string) {
 export function useActivateExtensionVersion(id: string) {
   const invalidate = useExtensionInvalidator();
   return useMutation({
-    mutationFn: (version: number) => api.activateExtensionVersion(id, version),
+    mutationFn: ({ version, force = false }: { version: number; force?: boolean }) =>
+      api.activateExtensionVersion(id, version, force),
     onSuccess: () => invalidate(id),
+  });
+}
+
+/**
+ * Add and remove runtime grants of one stored version. Admin only. A grant change shows in the
+ * extension detail (`runtimeOperations`) and in its run log. The mutation resolves after that
+ * refetch, so a caller that clears its draft on success shows the saved grants at once.
+ */
+export function useChangeExtensionRuntimeGrants(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ExtensionRuntimeGrantsChange) =>
+      api.changeExtensionRuntimeGrants(id, input),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["extension", id] }),
+        queryClient.invalidateQueries({ queryKey: ["extension-runs", id] }),
+      ]),
   });
 }

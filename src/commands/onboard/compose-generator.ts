@@ -23,6 +23,8 @@ const BIND_ADDRESS_PREFIX = "${AGENT_SWARM_BIND_ADDRESS:+${AGENT_SWARM_BIND_ADDR
 // biome-ignore lint/suspicious/noTemplateCurlyInString: Docker Compose env var syntax
 const ENV_API_KEY = "      - API_KEY=${API_KEY}";
 // biome-ignore lint/suspicious/noTemplateCurlyInString: Docker Compose env var syntax
+const ENV_WORKER_TOKEN_EXCHANGE = "      - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}";
+// biome-ignore lint/suspicious/noTemplateCurlyInString: Docker Compose env var syntax
 const ENV_INSTALL_METHOD = "      - INSTALL_METHOD=${INSTALL_METHOD}";
 // biome-ignore lint/suspicious/noTemplateCurlyInString: Docker Compose env var syntax
 const ENV_INSTALL_PRESET = "      - INSTALL_PRESET=${INSTALL_PRESET:-}";
@@ -318,6 +320,7 @@ export function generateCompose(state: OnboardState): string {
     lines.push("    environment:");
     appendProviderEnvironment(lines, state, true);
     lines.push(ENV_API_KEY);
+    lines.push(ENV_WORKER_TOKEN_EXCHANGE);
     lines.push(ENV_ANONYMIZED_TELEMETRY);
     lines.push(ENV_TELEMETRY_ENV);
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Docker Compose env var syntax

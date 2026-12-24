@@ -64,6 +64,9 @@
     "secretCiphertext": {
       "exempt": "ciphertext"
     },
+    "eventTypes": {
+      "exempt": "enum or fixed-format value"
+    },
     "status": {
       "exempt": "enum or fixed-format value"
     },
@@ -243,6 +246,32 @@
       "exempt": "identifier"
     }
   },
+  "agent_profiles": {
+    "id": {
+      "exempt": "identifier"
+    },
+    "name": {
+      "pending": "unassigned: no batch yet scrubs this writer"
+    },
+    "description": {
+      "pending": "unassigned: no batch yet scrubs this writer"
+    },
+    "payload": {
+      "pending": "unassigned: no batch yet scrubs this writer"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    },
+    "updatedAt": {
+      "exempt": "timestamp"
+    },
+    "created_by": {
+      "exempt": "identifier"
+    },
+    "updated_by": {
+      "exempt": "identifier"
+    }
+  },
   "agent_skills": {
     "id": {
       "exempt": "identifier"
@@ -381,6 +410,10 @@
     },
     "outputSchema": {
       "pending": "unassigned: no batch yet scrubs this writer"
+    },
+    "metadata": "scrubbed",
+    "originChain": {
+      "exempt": "identifier"
     },
     "credentialKeySuffix": {
       "pending": "unassigned: no batch yet scrubs this writer"
@@ -607,6 +640,9 @@
     },
     "runtime_provision_retry_at": {
       "exempt": "timestamp"
+    },
+    "sourceAgentProfileId": {
+      "exempt": "identifier"
     }
   },
   "api_key_status": {
@@ -653,6 +689,9 @@
     "providerAccount": "scrubbed",
     "spendCap": {
       "exempt": "enum or fixed-format value"
+    },
+    "expiresAt": {
+      "exempt": "timestamp"
     },
     "rateLimitWindows": {
       "pending": "unassigned: no batch yet scrubs this writer"
@@ -728,6 +767,9 @@
       "exempt": "identifier"
     },
     "sourceTaskId": {
+      "exempt": "identifier"
+    },
+    "createdByAgentId": {
       "exempt": "identifier"
     },
     "status": {
@@ -1180,6 +1222,9 @@
     "seededHash": {
       "exempt": "hash or digest"
     },
+    "state": {
+      "exempt": "enum or fixed-format value"
+    },
     "created_by": {
       "exempt": "identifier"
     },
@@ -1214,6 +1259,55 @@
     },
     "updated_by": {
       "exempt": "identifier"
+    }
+  },
+  "extension_permissions": {
+    "extensionId": {
+      "exempt": "identifier"
+    },
+    "operation": {
+      "exempt": "enum or fixed-format value"
+    },
+    "contentHash": {
+      "exempt": "hash or digest"
+    },
+    "created_by": {
+      "exempt": "identifier"
+    },
+    "updated_by": {
+      "exempt": "identifier"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    }
+  },
+  "extension_run_credentials": {
+    "id": {
+      "exempt": "identifier"
+    },
+    "tokenHash": {
+      "exempt": "hash or digest"
+    },
+    "extensionId": {
+      "exempt": "identifier"
+    },
+    "contentHash": {
+      "exempt": "hash or digest"
+    },
+    "sourceStepId": {
+      "exempt": "identifier"
+    },
+    "sourceScriptRunId": {
+      "exempt": "identifier"
+    },
+    "objectChain": {
+      "exempt": "JSON array of origin chain entries written by the API from the workflow run; re-entry checks compare it byte-exact"
+    },
+    "expiresAt": {
+      "exempt": "timestamp"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
     }
   },
   "extension_runs": {
@@ -1272,6 +1366,9 @@
     },
     "updated_by": {
       "exempt": "identifier"
+    },
+    "identityMode": {
+      "exempt": "enum or fixed-format value"
     }
   },
   "extensions": {
@@ -1308,6 +1405,12 @@
     "createdByAgentId": {
       "exempt": "identifier"
     },
+    "identityMode": {
+      "exempt": "enum or fixed-format value"
+    },
+    "source": {
+      "exempt": "enum or fixed-format value"
+    },
     "created_by": {
       "exempt": "identifier"
     },
@@ -1319,7 +1422,11 @@
     },
     "updatedAt": {
       "exempt": "timestamp"
-    }
+    },
+    "setupTaskId": {
+      "exempt": "identifier"
+    },
+    "setupScript": "scrubbed"
   },
   "harness_model_support": {
     "harness": {
@@ -1450,6 +1557,31 @@
     "updated_by": {
       "exempt": "identifier"
     }
+  },
+  "object_events": {
+    "id": { "exempt": "identifier" },
+    "kind": { "exempt": "enum or fixed-format value" },
+    "ref": "scrubbed",
+    "verb": { "exempt": "enum or fixed-format value" },
+    "actor": "scrubbed",
+    "occurredAt": { "exempt": "timestamp" },
+    "source": { "exempt": "enum or fixed-format value" },
+    "data": "scrubbed",
+    "dedupKey": "scrubbed",
+    "createdAt": { "exempt": "timestamp" }
+  },
+  "links": {
+    "id": { "exempt": "identifier" },
+    "fromKind": { "exempt": "enum or fixed-format value" },
+    "fromRef": { "exempt": "identifier" },
+    "relation": { "exempt": "enum or fixed-format value" },
+    "toKind": { "exempt": "enum or fixed-format value" },
+    "toRef": "scrubbed",
+    "toUrl": "scrubbed",
+    "writer": { "exempt": "enum or fixed-format value" },
+    "createdAt": { "exempt": "timestamp" },
+    "created_by": { "exempt": "identifier" },
+    "updated_by": { "exempt": "identifier" }
   },
   "mcp_servers": {
     "id": {
@@ -2274,7 +2406,10 @@
     "external_handle": {
       "exempt": "provider handle must round trip byte exact"
     },
-    "provision_error": "scrubbed"
+    "provision_error": "scrubbed",
+    "image": {
+      "exempt": "provider image reference"
+    }
   },
   "scheduled_tasks": {
     "id": {
@@ -3980,6 +4115,9 @@
     "workflowId": {
       "exempt": "identifier"
     },
+    "originChain": {
+      "exempt": "identifier"
+    },
     "status": {
       "exempt": "enum or fixed-format value"
     },
@@ -4202,6 +4340,9 @@
     },
     "workspace": {
       "exempt": "JSON workspace mount path, slot count and size"
+    },
+    "identity": {
+      "exempt": "workload identity name, a provider account reference"
     },
     "resolved_image": {
       "exempt": "provider artifact reference"

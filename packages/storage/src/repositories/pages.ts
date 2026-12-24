@@ -1,4 +1,4 @@
-import { jsonText, likeAsciiCi } from "../dialect";
+import { forUpdate, jsonText, likeAsciiCi } from "../dialect";
 import type { SqlExecutor } from "../executor";
 import { EMPTY, type SqlQuery, sql, sqlJoin, sqlWhere } from "../sql";
 
@@ -155,7 +155,8 @@ export interface PagesRepository {
   findApp(id: string): Promise<AppRow | null>;
   /**
    * Newest first, then id. `pattern` is a LIKE pattern with `\` escapes,
-   * matched against name or description, folding ASCII case.
+   * matched against name (as stored, and with its dashes as spaces) or description, folding
+   * ASCII case.
    */
   listApps(filter: { pattern?: string; limit?: number }): Promise<AppRow[]>;
   /** Oldest first, then id. */
@@ -165,6 +166,15 @@ export interface PagesRepository {
   deleteAppFavorites(appId: string): Promise<void>;
   deleteApp(id: string): Promise<number>;
   appExists(id: string): Promise<boolean>;
+  /** The oldest app with exactly this name (names are not unique), or null. */
+  findOldestAppIdByName(name: string): Promise<string | null>;
+  /** A person keeps state on the app: a saved user config (any scope) or a favorite. */
+  appHasUserState(appId: string): Promise<boolean>;
+  /**
+   * Lock the app row until the transaction ends (Postgres `FOR UPDATE`; SQLite holds its write
+   * lock already). A concurrent user-config insert waits on its foreign key. False: no such app.
+   */
+  lockApp(appId: string): Promise<boolean>;
   getAppDefinition(id: string): Promise<string | null>;
   /** The columns a recovery snapshot copies, read raw. */
   getStoredApp(
@@ -254,6 +264,10 @@ export interface PagesRepository {
   countPages(f: PageFilter): Promise<number>;
   /** Sets the given columns and `updatedAt`. */
   updatePage(id: string, update: PageColumnUpdate, updatedAt: string): Promise<PageRow | null>;
+  /** Sets the owner of the page. The caller checks that the owner has no page with this slug. */
+  setPageOwner(id: string, agentId: string): Promise<void>;
+  /** A person marked the page as a favorite. */
+  pageIsFavorite(id: string): Promise<boolean>;
   /** Deletes the page, its favorites and its `task:page:<id>` kv namespace. Returns the page change count. */
   deletePageCascade(id: string): Promise<number>;
   incrementPageViewCount(id: string): Promise<number>;
@@ -318,14 +332,12 @@ export abstract class BasePagesRepository implements PagesRepository {
   }
 
   listApps(filter: { pattern?: string; limit?: number }): Promise<AppRow[]> {
+    const { pattern } = filter;
+    const matches = (column: SqlQuery) => sql`${likeAsciiCi(column, sql`${pattern ?? ""}`, "\\")}`;
     const where =
-      filter.pattern === undefined
+      pattern === undefined
         ? sql``
-        : sql` WHERE ${likeAsciiCi(sql`name`, sql`${filter.pattern}`, "\\")} OR ${likeAsciiCi(
-            sql`description`,
-            sql`${filter.pattern}`,
-            "\\",
-          )}`;
+        : sql` WHERE ${matches(sql`name`)} OR ${matches(sql`replace(name, '-', ' ')`)} OR ${matches(sql`description`)}`;
     const limit = filter.limit === undefined ? sql`` : sql` LIMIT ${filter.limit}`;
     return this.db.query<AppRow>(
       sql`SELECT ${APP_COLUMNS} FROM apps${where} ORDER BY created_at DESC, id${limit}`,
@@ -359,6 +371,25 @@ export abstract class BasePagesRepository implements PagesRepository {
 
   async appExists(id: string): Promise<boolean> {
     return (await this.db.get(sql`SELECT 1 AS present FROM apps WHERE id = ${id}`)) !== null;
+  }
+
+  async findOldestAppIdByName(name: string): Promise<string | null> {
+    const row = await this.db.get<{ id: string }>(
+      sql`SELECT id FROM apps WHERE name = ${name} ORDER BY created_at ASC, id ASC LIMIT 1`,
+    );
+    return row?.id ?? null;
+  }
+
+  async lockApp(appId: string): Promise<boolean> {
+    return (await this.db.get(sql`SELECT id FROM apps WHERE id = ${appId}${forUpdate}`)) !== null;
+  }
+
+  async appHasUserState(appId: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT 1 AS present WHERE
+        EXISTS (SELECT 1 FROM app_user_config WHERE "appId" = ${appId})
+        OR EXISTS (SELECT 1 FROM user_favorites WHERE "itemType" = 'app' AND "itemId" = ${appId})`);
+    return row !== null;
   }
 
   async getAppDefinition(id: string): Promise<string | null> {
@@ -650,6 +681,16 @@ export abstract class BasePagesRepository implements PagesRepository {
     return this.db.get<PageRow>(
       sql`UPDATE pages SET ${sqlJoin(sets, sql`, `)} WHERE id = ${id} RETURNING *`,
     );
+  }
+
+  async setPageOwner(id: string, agentId: string): Promise<void> {
+    await this.db.run(sql`UPDATE pages SET "agentId" = ${agentId} WHERE id = ${id}`);
+  }
+
+  async pageIsFavorite(id: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT 1 AS present FROM user_favorites WHERE "itemType" = 'page' AND "itemId" = ${id} LIMIT 1`);
+    return row !== null;
   }
 
   async deletePageCascade(id: string): Promise<number> {

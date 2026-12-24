@@ -298,6 +298,23 @@ export const platformbSlackTools: Scenario = {
           .some((call) => call.ok && call.args.channel === channelId),
         "chat.postMessage was not journaled for the channel",
       );
+      // `*` bullets and spaced asterisks are not italic; `*text*` still is.
+      outcome = expectToolOk(
+        await callTool(leadConn, "slack-post", {
+          channelId,
+          message: `* one\n* two\n* three\n\n* **API**: up\n* *web*: down\n\n2 * 3 * 4 is an *italic phrase* ${marker}`,
+        }),
+        "slack-post with asterisk bullets",
+      );
+      const bulletText = `* one\n* two\n* three\n\n* *API*: up\n* _web_: down\n\n2 * 3 * 4 is an _italic phrase_ ${marker}`;
+      const bullets = ctx.slack
+        .messages(channelId)
+        .find((message) => message.ts === outcome.data.messageTs);
+      expect(
+        bullets?.text === bulletText &&
+          JSON.stringify(bullets.blocks).includes(JSON.stringify(bulletText)),
+        `Asterisk bullets reached Slack as ${JSON.stringify(bullets)}`,
+      );
       const blocksText = `custom block ${marker}`;
       outcome = expectToolOk(
         await callTool(leadConn, "slack-post", {

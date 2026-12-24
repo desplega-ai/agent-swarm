@@ -10,6 +10,7 @@ import {
   exchangeDirectGoogleAuthCode,
   parseAntigravityAuthorizationInput,
   resolveAgyBinary,
+  resolveAntigravityOAuthBaseUrl,
   startAgyCliOAuthSession,
 } from "../providers/antigravity-oauth/flow";
 import {
@@ -39,10 +40,11 @@ const StartResponseSchema = z.object({
 });
 
 const CompleteResponseSchema = z.object({
-  status: z.enum(["complete", "failed", "expired"]),
+  status: z.enum(["complete", "failed", "expired", "select_plan"]),
   slot: z.number().int().min(0).max(MAX_ANTIGRAVITY_OAUTH_SLOT).optional(),
   email: z.string().nullable().optional(),
   error: z.string().optional(),
+  plans: z.array(z.string()).optional(),
 });
 
 const CancelResponseSchema = z.object({
@@ -76,7 +78,8 @@ const completeAuthFlow = route({
   params: z.object({ flowId: z.string().uuid() }),
   bodyRequired: true,
   body: z.object({
-    code: z.string().min(1),
+    code: z.string().min(1).optional(),
+    plan: z.number().int().positive().optional(),
     slot: z.number().int().min(0).max(MAX_ANTIGRAVITY_OAUTH_SLOT).optional(),
   }),
   responses: {
@@ -129,6 +132,8 @@ type ActiveFlow =
     }
   | {
       kind: "cli";
+      plans?: string[];
+      slot?: number;
       expiresAt: number;
       timer: ReturnType<typeof setTimeout>;
       session: AgyCliOAuthSession;
@@ -378,9 +383,18 @@ export async function handleAntigravityOAuthAuth(
     const flowId = crypto.randomUUID();
     const expiresAt = Date.now() + FLOW_TTL_MS;
 
-    // Prefer direct PKCE HTTP flow when configured (e.g. loopback emulator/test
-    // or explicit OAuth client secret); otherwise spawn `agy acp --login`.
-    const directFlow = await createDirectGoogleOAuthFlow(process.env);
+    // Only read binary overrides from the deployment env, never from swarm_config.
+    const agyBinary = resolveAgyBinary({
+      PATH: process.env.PATH,
+      AGY_BINARY: getDeploymentEnvValue("AGY_BINARY"),
+      ANTIGRAVITY_BINARY: getDeploymentEnvValue("ANTIGRAVITY_BINARY"),
+    });
+
+    // The CLI supports business plan selection. Keep the direct flow for the
+    // loopback emulator and deployments that have no CLI.
+    const useDirect =
+      !agyBinary || resolveAntigravityOAuthBaseUrl(process.env.ANTIGRAVITY_OAUTH_BASE_URL);
+    const directFlow = useDirect ? await createDirectGoogleOAuthFlow(process.env) : null;
     if (directFlow) {
       if (!(await registerActiveFlow(flowId, { kind: "direct", expiresAt, flow: directFlow }))) {
         jsonError(
@@ -399,12 +413,6 @@ export async function handleAntigravityOAuthAuth(
       return true;
     }
 
-    // Only read binary overrides from the deployment env, never from swarm_config.
-    const agyBinary = resolveAgyBinary({
-      PATH: process.env.PATH,
-      AGY_BINARY: getDeploymentEnvValue("AGY_BINARY"),
-      ANTIGRAVITY_BINARY: getDeploymentEnvValue("ANTIGRAVITY_BINARY"),
-    });
     if (!agyBinary) {
       jsonError(
         res,
@@ -438,7 +446,11 @@ export async function handleAntigravityOAuthAuth(
     }
 
     try {
-      const session = await startAgyCliOAuthSession({ binary: agyBinary, remote: true });
+      const session = await startAgyCliOAuthSession({
+        binary: agyBinary,
+        remote: true,
+        unified: true,
+      });
       const reserved = activeFlows.get(flowId);
       if (!reserved || reserved.kind !== "starting" || reserved.cancelled) {
         // Cancelled or reset while starting: hold slot until the spawned CLI exits.
@@ -481,14 +493,20 @@ export async function handleAntigravityOAuthAuth(
       return true;
     }
 
-    const rawInput = parsed.body.code.trim();
+    const plan = parsed.body.plan;
+    const plans = existing.kind === "cli" ? existing.plans : undefined;
+    const rawInput = parsed.body.code?.trim() ?? "";
+    if (plans ? plan === undefined || plan > plans.length || rawInput : plan !== undefined) {
+      jsonError(res, "Select an available Antigravity plan at the plan selection step.", 400);
+      return true;
+    }
     const extracted = parseAntigravityAuthorizationInput(rawInput);
-    if (!extracted.code) {
+    if (!plans && (!extracted.code || /[\r\n]/.test(rawInput))) {
       await beginCliTeardown(parsed.params.flowId, existing);
       jsonError(res, "Paste the authorization code or the full callback URL.", 400);
       return true;
     }
-    registerVolatileSecret(extracted.code, "antigravity-auth-code");
+    if (extracted.code) registerVolatileSecret(extracted.code, "antigravity-auth-code");
 
     // Hold the concurrency reservation until the CLI subprocess exits (or the
     // direct exchange finishes), and honor cancellation before persisting.
@@ -508,11 +526,21 @@ export async function handleAntigravityOAuthAuth(
     };
     await registerActiveFlow(parsed.params.flowId, completingState);
     const liveEntry = activeFlows.get(parsed.params.flowId);
-    const activeCompleting = liveEntry?.kind === "completing" ? liveEntry : completingState;
+    if (liveEntry?.kind !== "completing") {
+      resolveCompleteDone();
+      jsonError(res, "Antigravity sign-in flow was cancelled.", 409);
+      return true;
+    }
+    const activeCompleting = liveEntry;
 
     let creds: AntigravityOAuthCredentials;
+    let awaitingPlan = false;
     try {
       if (existing.kind === "direct") {
+        if (!extracted.code) {
+          jsonError(res, "Paste the authorization code or the full callback URL.", 400);
+          return true;
+        }
         if (extracted.state && extracted.state !== existing.flow.state) {
           jsonError(res, "OAuth state mismatch. Start sign-in again.", 400);
           return true;
@@ -528,7 +556,24 @@ export async function handleAntigravityOAuthAuth(
           signal: abortController.signal,
         });
       } else {
-        creds = await existing.session.complete(rawInput);
+        const next = await existing.session.advance(plan ?? rawInput);
+        if ("plans" in next && !activeCompleting.cancelled) {
+          activeFlows.set(parsed.params.flowId, {
+            ...existing,
+            timer: activeCompleting.timer,
+            plans: next.plans,
+            slot: parsed.body.slot,
+          });
+          awaitingPlan = true;
+          completeAuthFlow.respond(res, 200, { status: "select_plan", plans: next.plans });
+          return true;
+        }
+        if ("plans" in next) {
+          await existing.session.cancel();
+          jsonError(res, "Antigravity sign-in flow was cancelled.", 409);
+          return true;
+        }
+        creds = next;
       }
 
       if (activeCompleting.cancelled) {
@@ -540,7 +585,10 @@ export async function handleAntigravityOAuthAuth(
       // and reports cancelled: false instead of claiming success while saving.
       activeCompleting.persisting = true;
       try {
-        const { slot, configKey } = await persistCredentials(creds, parsed.body.slot);
+        const { slot, configKey } = await persistCredentials(
+          creds,
+          existing.kind === "cli" && plans ? existing.slot : parsed.body.slot,
+        );
         await runConfigWriteSideEffects("global", configKey, JSON.stringify(creds));
         completeAuthFlow.respond(res, 200, {
           status: "complete",
@@ -561,7 +609,7 @@ export async function handleAntigravityOAuthAuth(
       jsonError(res, scrubSecrets(message).slice(0, 300), 502);
       return true;
     } finally {
-      takeActiveFlow(parsed.params.flowId);
+      if (!awaitingPlan) takeActiveFlow(parsed.params.flowId);
       resolveCompleteDone();
     }
   }

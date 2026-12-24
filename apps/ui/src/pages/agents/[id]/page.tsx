@@ -63,6 +63,7 @@ import { useCan } from "@/lib/use-can";
 import { cn, formatRelativeTime, formatSmartTime } from "@/lib/utils";
 import { CredentialsPanel } from "./credentials-panel";
 import { RuntimeInstancesSection } from "./runtime-instances-section";
+import { WorkerTokenControl } from "./worker-token-dialog";
 
 const PAGE_SIZE = 100;
 
@@ -429,6 +430,7 @@ export default function AgentDetailPage() {
             </span>
           )}
           <AgentStatusBadge agent={agent} size="md" />
+          <WorkerTokenControl key={agent.id} agent={agent} />
         </div>
       </div>
 

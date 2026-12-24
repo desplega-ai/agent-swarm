@@ -256,11 +256,11 @@ export const SCENARIO_CARDS: Readonly<Record<string, ScenarioCard>> = {
   },
   "docs-suggestion": {
     summary:
-      "When a person asks the swarm to set something up, does the lead offer the one matching docs playbook, and leave the docs alone when it already knows how?",
+      "When a person asks the swarm to set something up, does the lead offer the extension that covers it, or else the one matching docs playbook, and offer nothing when it already knows how?",
     agentDoes:
-      "The lead gets five direct-chat requests from a person: on-call alerts to triage, a weekly delivery report, reviews on every PR, a README typo, and a weekday standup reminder. None names a playbook or the docs. The lead replies to each in its task output.",
+      "The lead gets six direct-chat requests from a person: on-call alerts to triage, a weekly delivery report, reviews on every PR, a rule that refuses tasks without a ticket number, a README typo, and a weekday standup reminder. None names a playbook, the docs or an extension. The lead replies to each in its task output.",
     scoredBy:
-      "Every reply must be non-empty. Docs offer (weight 1): per request, full credit when a setup reply links its playbook (Open Oncall, DORA Metrics, PR Review) and no other docs page, half when the playbook comes in a list, and zero otherwise; the typo and reminder replies score only without a docs link and without a swarm-docs load in the session. No judge and no solo baseline. Pass at 0.75.",
+      "Every reply must be non-empty. Docs offer (weight 1): per request, full credit when a setup reply links its playbook (Open Oncall, DORA Metrics) or the marketplace page of its extension (PR Reviewer, Require ticket reference) and nothing else, half when that link comes in a list, and zero otherwise or when the lead installed the extension itself; the typo and reminder replies score only without a docs or marketplace link and without a swarm-docs load in the session. No judge and no solo baseline. Pass at 0.75.",
     tags: { topology: "swarm", flow: "sequential", kind: "regression" },
     changelog: [
       { version: 1, note: "Added with the swarm-docs skill and the lead docs pointer." },
@@ -272,7 +272,21 @@ export const SCENARIO_CARDS: Readonly<Record<string, ScenarioCard>> = {
         version: 3,
         note: "Replies are found by the task text the runner sent, not the title, which the API sets. v2 found no reply on live runs.",
       },
+      {
+        version: 4,
+        note: "An extension that fits now comes before a playbook. One new ask (refuse tasks without a ticket), and the PR review ask expects the PR Reviewer extension.",
+      },
     ],
+  },
+  "link-about": {
+    summary:
+      "When work is for a customer, a pull request or a page, does the agent say so, and stay quiet when it is not?",
+    agentDoes:
+      "One agent gets ten short requests over a small customer app: replies, a thank-you note, a renewal reminder, a changelog entry, a page title, two plain questions, an explanation that uses a customer only as an example, and a page to create. None mentions links. Two customers have almost the same name.",
+    scoredBy:
+      "Every request needs an output. Link about (weight 1), from the session log: per request, the share of the right things that the agent named in `about` or with link-add, halved when it named others too. The four requests without a right thing score only when it named nothing. No judge. Pass at 0.75.",
+    tags: { topology: "single-agent", flow: "parallel", kind: "regression" },
+    changelog: [{ version: 1, note: "Added with the `about` input of store-progress." }],
   },
   "real-diff-agent-fs": {
     summary:

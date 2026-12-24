@@ -111,6 +111,8 @@ const DEVIN_CREDENTIAL_KEYS = ["DEVIN_API_KEY", "DEVIN_ORG_ID"];
 const CREDENTIAL_KEYS = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
   "OPENAI_API_KEY",
   "OPENROUTER_API_KEY",
   "CODEX_OAUTH",
@@ -119,11 +121,13 @@ const CREDENTIAL_KEYS = [
   "DEEPSEEK_API_KEY",
   "AMP_API_KEY",
   "CURSOR_API_KEY",
+  "GROK_BUILD_API_KEY",
   "XAI_API_KEY",
   "ANTIGRAVITY_OAUTH",
   "GEMINI_API_KEY",
   "AGY_ADC_AUTH",
   "OPENCODE_API_KEY",
+  "MISTRAL_API_KEY",
   // OpenAI-compatible registry provider keys, canonical and alias.
   ...openAICompatibleKeyVars(),
   ...DEVIN_CREDENTIAL_KEYS,
@@ -297,6 +301,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   const catalogQuery = useModelsCatalog();
   const snapshotLoaded = useModelsSnapshot();
   const liveCatalog = catalogQuery.data?.providers ?? null;
+  const claudeWorkerReady = agent.harnessProvider === "claude" && agent.credStatus?.ready === true;
   const getModelGroups = useCallback(
     (targetHarness: LocalHarnessProvider) =>
       modelGroupsForHarness(
@@ -307,6 +312,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
         liveCatalog,
         liveOpencodeGoModels,
         targetHarness === "pi" ? reportedPiModelIds : null,
+        claudeWorkerReady,
       ),
     [
       configs,
@@ -315,6 +321,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
       liveCatalog,
       liveOpencodeGoModels,
       reportedPiModelIds,
+      claudeWorkerReady,
     ],
   );
   const groups = useMemo(() => getModelGroups(harness), [getModelGroups, harness]);
@@ -439,20 +446,23 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
     setAcpModelEnvKey(configuredValue(configs, "ACP_MODEL_ENV_KEY"));
   }, [syncKey, agent.harnessProvider, configs, initialHarness, liveCatalog, getModelGroups]);
 
-  // A default picked before the lazily loaded snapshot landed came from the
-  // registry sections alone: pick it again once the snapshot is in, unless the
-  // user chose a model since. Other in-progress edits stay as they are.
-  const repickedWithSnapshot = useRef(false);
+  // A default picked before the lazily loaded snapshot and the credentials
+  // landed came from the registry sections alone, with every group disabled:
+  // pick it again once they are in, unless the user chose a model since. Other
+  // in-progress edits stay as they are.
+  const defaultInputsReady =
+    snapshotLoaded && !configsQuery.isPending && !envPresenceQuery.isPending;
+  const repicked = useRef(false);
   useEffect(() => {
-    if (!snapshotLoaded || repickedWithSnapshot.current) return;
-    repickedWithSnapshot.current = true;
+    if (!defaultInputsReady || repicked.current) return;
+    repicked.current = true;
     if (autoPickedModel.current === null || autoPickedModel.current !== model) return;
     const next = pickDefaultModelForHarness(harness, groups, liveCatalog);
     autoPickedModel.current = next;
     if (next === model) return;
     setModel(next);
     setEffort((current) => effortAfterChange(current, harness, next, liveCatalog));
-  }, [snapshotLoaded, harness, groups, liveCatalog, model]);
+  }, [defaultInputsReady, harness, groups, liveCatalog, model]);
 
   const lastAgentId = useRef(agent.id);
 

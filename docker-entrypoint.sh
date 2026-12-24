@@ -71,6 +71,65 @@ wait_for_api_ready() {
 
 wait_for_api_ready "$MCP_URL"
 
+# ─── Worker token exchange (WORKER_TOKEN_EXCHANGE, off by default) ───────────
+# Trades the shared swarm key for this agent's own worker token before any step
+# reads config, writes a file, or runs setup code. A failure stops the boot: a
+# worker never continues on the shared key while the switch is on.
+# BEGIN exchange_worker_token (run by src/tests/entrypoint-worker-token.test.ts)
+exchange_worker_token() {
+    local token="" shared_keys=() drop=() key entry name value
+
+    # An older boot may have left the shared key in this file on a volume. The
+    # MCP config step below writes it again, except for claude-managed.
+    rm -f /workspace/.mcp.json || echo "[entrypoint] WARNING: could not remove the old /workspace/.mcp.json"
+
+    # A session token (set by hand, or by a runtime pool) needs no exchange.
+    for key in "$API_KEY" "${AGENT_SWARM_API_KEY:-}"; do
+        case "$key" in
+            "") ;;
+            aseph_*) token="${token:-$key}" ;;
+            *) shared_keys+=("$key") ;;
+        esac
+    done
+    [ "${#shared_keys[@]}" -gt 0 ] || return 0
+
+    if [ -z "$token" ]; then
+        # The key goes over stdin and the token comes back on stdout, so
+        # neither shows up in `ps` or in the logs.
+        token="$(printf '%s' "${AGENT_SWARM_API_KEY:-$API_KEY}" | /usr/local/bin/bun --no-orphans \
+            /usr/local/lib/agent-swarm/entrypoint-worker-token.ts "$MCP_URL")" || exit 1
+    fi
+
+    while IFS= read -r -d '' entry; do
+        name="${entry%%=*}"
+        value="${entry#*=}"
+        [ "$name" != "API_KEY" ] || continue
+        for key in "${shared_keys[@]}"; do
+            if [ "$value" = "$key" ]; then
+                drop+=(-u "$name")
+            elif [[ "$value" == *"$key"* ]]; then
+                echo "[entrypoint] WARNING: $name contains the shared swarm key. Remove it from this container."
+            fi
+        done
+    done < <(env -0)
+
+    # Start this script again: /proc/<pid>/environ keeps the environment a
+    # process started with, so an unset alone leaves the shared key readable
+    # there. The second run finds only the token and continues.
+    export API_KEY="$token"
+    exec env "${drop[@]}" PATH="$WORKER_PATH" "$0" "$@"
+}
+
+case "$(printf '%s' "${WORKER_TOKEN_EXCHANGE:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|1) exchange_worker_token "$@" ;;
+    ""|false|0) ;;
+    *)
+        echo "[entrypoint] FATAL: WORKER_TOKEN_EXCHANGE must be true or false."
+        exit 1
+        ;;
+esac
+# END exchange_worker_token
+
 if [ "$HARNESS_PROVIDER" = "pi" ]; then
     # Pi-mono auth: ANTHROPIC_API_KEY, OPENROUTER_API_KEY, NAN_API_KEY (or its
     # HELMCODE_API_NAN alias), HELMCODE_API_KEY, or auth.json must exist — UNLESS MODEL_OVERRIDE selects amazon-bedrock, in which case
@@ -97,8 +156,12 @@ elif [ "$HARNESS_PROVIDER" = "amp" ]; then
         echo "Warning: amp provider has no credentials yet (AMP_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
     fi
 elif [ "$HARNESS_PROVIDER" = "grok" ]; then
-    if [ -z "$XAI_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
-        echo "Warning: grok provider has no credentials yet (XAI_API_KEY or OPENROUTER_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
+    if [ -z "${GROK_BUILD_API_KEY:-}" ] && [ -z "$XAI_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
+        echo "Warning: grok provider has no credentials yet (GROK_BUILD_API_KEY, XAI_API_KEY or OPENROUTER_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
+    fi
+elif [ "$HARNESS_PROVIDER" = "vibe" ]; then
+    if [ -z "${MISTRAL_API_KEY:-}" ]; then
+        echo "Warning: vibe provider has no credentials yet (MISTRAL_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
     fi
 elif [ "$HARNESS_PROVIDER" = "fx" ]; then
     # fx reaches models through OpenRouter (openrouter/<vendor>/<id>), OpenAI

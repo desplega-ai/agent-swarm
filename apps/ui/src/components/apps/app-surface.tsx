@@ -117,6 +117,7 @@ import { useLocalToggle } from "@/hooks/use-local-toggle";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { useVersionedAppReferences } from "@/hooks/use-versioned-app-references";
 import { useVersionedValue } from "@/hooks/use-versioned-value";
+import { appTitle } from "@/lib/app-title";
 import { getConfig } from "@/lib/config";
 import {
   type ActionHandlerMap,
@@ -521,6 +522,8 @@ export interface AppSurfaceProps {
    * paths).
    */
   navigate?: NavigateFunction;
+  /** Extra icon buttons for the default view's header row, before the app's own. */
+  hostActions?: React.ReactNode;
 }
 
 /**
@@ -536,6 +539,7 @@ export function AppSurface({
   mode = "default",
   pageName,
   navigate: navigateProp,
+  hostActions,
 }: AppSurfaceProps) {
   const [autoReload] = useLocalToggle("entity-auto-reload", false);
   const appRevision = useMemo(
@@ -1422,20 +1426,22 @@ export function AppSurface({
           >
             <FocusRegistryProvider value={focusRegistryRef.current}>
               <AppShell
+                appId={app.id}
                 items={shellItems}
                 activePage={activePageName}
                 onNavigate={(href) => navigate(href)}
-                appName={app.name}
+                appName={appTitle(app)}
                 appDescription={app.description ?? undefined}
                 // The default view has no page header above the canvas: the app's own
                 // controls move into the shell header as icon buttons.
                 appActions={
                   mode === "default" ? (
                     <AppHeaderActions
-                      title={app.name}
+                      title={appTitle(app)}
                       appIds={[...definitionsByApp.keys()]}
                       settingsApp={app}
                       sheetHeader={phoneSheetHeader}
+                      extra={hostActions}
                     />
                   ) : phoneSheetHeader ? (
                     <PageActions title={activePage.title ?? activePageName} more={phoneSheetHeader}>
@@ -1513,7 +1519,7 @@ export function AppSurface({
         onClickCapture={appVersion.markInteraction}
         data-testid="app-runtime"
         data-theme={appThemeAttr}
-        title={app.name}
+        title={appTitle(app)}
         icon={<LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />}
         // Both keep the CURRENT page (and its params), not the default page.
         exitTo={urlWithMode(location, null)}
@@ -1548,13 +1554,14 @@ export function AppSurface({
         <PageHeader
           // A phone folds the actions into one "more" button beside the
           // description (`PageActions`), so the row stays a single line.
-          title={app.name}
+          title={appTitle(app)}
           description={app.description ?? undefined}
           action={
             <AppHeaderActions
-              title={app.name}
+              title={appTitle(app)}
               appIds={[...definitionsByApp.keys()]}
               settingsApp={app}
+              extra={hostActions}
             />
           }
         />
@@ -1599,9 +1606,12 @@ function AppHeaderActions({
   appIds,
   settingsApp,
   sheetHeader,
+  extra,
 }: {
   /** The app's name: names the phone action sheet. */
   title: string;
+  /** Icon buttons of the host page. A phone shows them beside the "more" button. */
+  extra?: React.ReactNode;
   /** Phone only: content above the sheet's rows (the page description and actions). */
   sheetHeader?: React.ReactNode;
   appIds: string[];
@@ -1632,6 +1642,7 @@ function AppHeaderActions({
     <>
       <PageActions
         title={title}
+        primary={extra}
         more={
           <>
             {sheetHeader}
@@ -1677,6 +1688,7 @@ function AppHeaderActions({
         {/* Icon-only: these are app chrome, not the app's own actions, so they stay
             quiet next to the page's buttons. The dashboard breadcrumb links All apps. */}
         <div className="flex items-center gap-0.5">
+          {extra}
           <HeaderIconButton asChild label="Open full" tooltip="Full screen">
             <Link to={fullUrl}>
               <Maximize2 className="size-3.5" />
@@ -1716,7 +1728,7 @@ function AppHeaderActions({
       {settingsApp && (
         <AppSettingsDrawer
           appId={settingsApp.id}
-          appName={settingsApp.name}
+          appName={appTitle(settingsApp)}
           appDefaultTheme={settingsApp.definition.theme}
           appIcon={settingsApp.definition.icon}
           open={settingsOpen}

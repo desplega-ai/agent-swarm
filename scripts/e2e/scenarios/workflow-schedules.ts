@@ -322,6 +322,21 @@ export const workflowSchedules: Scenario = {
         "a disabled schedule has no next run",
       );
 
+      for (const method of ["PUT", "PATCH"] as const) {
+        expectStatus(
+          await ctx.api(method, `/api/schedules/${offId}`, {
+            body: { enabled: true, cronExpression: "", intervalMs: null },
+          }),
+          [400],
+          `${method} rejects resuming with an empty cron`,
+        );
+      }
+      const paused = asRecord((await ctx.api("GET", `/api/schedules/${offId}`)).json);
+      expect(
+        paused.enabled === false && paused.cronExpression === YEARLY,
+        "rejected edits leave the original cron paused",
+      );
+
       const noTiming = await ctx.api("POST", "/api/schedules", {
         body: { name: name("notiming"), taskTemplate: "x" },
       });
@@ -500,6 +515,42 @@ export const workflowSchedules: Scenario = {
         asRecord(intervalTimezone.json).nextRunAt === taskSchedule.nextRunAt,
         "a timezone edit preserves the next interval run",
       );
+      // A dashboard save sends both timing fields, even for a description-only edit.
+      for (const method of ["PUT", "PATCH"] as const) {
+        const edited = await ctx.api(method, `/api/schedules/${taskScheduleId}`, {
+          body: { description: method, intervalMs: HOUR_MS, cronExpression: null },
+        });
+        expectStatus(edited, [200], `${method} saves an unchanged interval`);
+        const saved = asRecord(edited.json);
+        expect(
+          saved.description === method && saved.nextRunAt === taskSchedule.nextRunAt,
+          `${method} should preserve ${taskSchedule.nextRunAt}, got ${saved.nextRunAt}`,
+        );
+      }
+      // Race a pause with an enable while both can still read the enabled interval.
+      // Either write may win, but an enabled response or stored row must have a next run.
+      const intervalPath = `/api/schedules/${taskScheduleId}`;
+      const setEnabled = async (enabled: boolean) => {
+        const response = await ctx.api("PATCH", intervalPath, { body: { enabled } });
+        expectStatus(response, [200], `set interval enabled=${enabled}`);
+        const schedule = asRecord(response.json);
+        expect(schedule.enabled === enabled, `PATCH returns enabled=${enabled}`);
+        if (enabled) expectNextRun(schedule, "enable response");
+      };
+      function expectNextRun(schedule: Record<string, unknown>, source: string) {
+        expect(
+          typeof schedule.nextRunAt === "string" && Date.parse(schedule.nextRunAt) > Date.now(),
+          `${source} after concurrent pause and enable needs a future nextRunAt, got ${schedule.nextRunAt}`,
+        );
+      }
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await Promise.all([setEnabled(false), setEnabled(true)]);
+        const read = await ctx.api("GET", intervalPath);
+        expectStatus(read, [200], "read the interval after concurrent updates");
+        const schedule = asRecord(read.json);
+        if (schedule.enabled === false) await setEnabled(true);
+        else expectNextRun(schedule, "stored schedule");
+      }
       const renamed = await ctx.api("PATCH", `/api/schedules/${flowId}`, {
         body: { name: name("flow-renamed") },
       });
@@ -878,6 +929,12 @@ export const workflowSchedules: Scenario = {
         "patch-schedule by name merges fields",
       );
       for (const toolName of ["update-schedule", "patch-schedule"] as const) {
+        await callToolErr(
+          connection,
+          toolName,
+          { scheduleId: toolFlowId, cronExpression: "", intervalMs: null },
+          "intervalMs or cronExpression",
+        );
         await callToolErr(
           connection,
           toolName,

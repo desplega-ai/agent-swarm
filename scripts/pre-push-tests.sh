@@ -101,12 +101,14 @@ if [[ "$probe_status" -eq 134 ]]; then
     src/tests/apps-sync-engine.test.ts \
     src/tests/connection-embedded-auth.test.ts \
     src/tests/heartbeat-jev-gate-credentials.test.ts \
+    src/tests/ontology-origin-guard.test.ts \
     src/tests/sandboxed-process.test.ts \
     src/tests/schedule-target-type.test.ts \
     src/tests/script-api-credential.test.ts \
     src/tests/script-connections-sql.test.ts \
     src/tests/script-connections.test.ts \
     src/tests/script-executor-conformance.test.ts \
+    src/tests/script-native-eperm-teardown.test.ts \
     src/tests/script-native-sandbox-identity.test.ts \
     src/tests/script-native-startup.test.ts \
     src/tests/script-native-unawaited-drain.test.ts \
@@ -124,6 +126,7 @@ if [[ "$probe_status" -eq 134 ]]; then
     src/tests/workflow-engine-v2.test.ts \
     src/tests/workflow-executors.test.ts \
     src/tests/workflow-foreach-bodies.test.ts \
+    src/tests/workflow-script-identity.test.ts \
     src/tests/workflow-script-step-runs.test.ts \
     src/tests/workflow-swarm-script.test.ts
 elif [[ "$probe_status" -ne 0 ]]; then

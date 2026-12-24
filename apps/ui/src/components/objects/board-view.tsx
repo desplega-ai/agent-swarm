@@ -104,6 +104,24 @@ export default function BoardView({
   const live = useRef(true);
   const [conflict, setConflict] = useState<{ version: number | null } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  /** Fit once: polls and the viewer's own pan and zoom keep their view. */
+  const fitted = useRef(false);
+
+  // Zoom to fit the whole board (never above 100%) once, when Excalidraw has
+  // measured the box as shown: a board in a hidden tab measures 0x0, and its
+  // size updates a render after the tab opens.
+  const fit = (appState: AppState) => {
+    const api = apiRef.current;
+    const box = boxRef.current?.getBoundingClientRect();
+    if (fitted.current || !api || !box?.width || !box.height) return;
+    if (Math.abs(appState.width - box.width) > 1 || Math.abs(appState.height - box.height) > 1) {
+      return;
+    }
+    fitted.current = true;
+    const elements = api.getSceneElements();
+    if (elements.length > 0) api.scrollToContent(elements, { fitToContent: true, maxZoom: 1 });
+  };
 
   const dirty = (appState?: Partial<AppState>) => {
     const api = apiRef.current;
@@ -186,6 +204,7 @@ export default function BoardView({
   }, []);
 
   const onChange = (_elements: readonly ExcalidrawElement[], appState: AppState) => {
+    fit(appState);
     // The first change is the loaded scene: restoring it may bump versions, so it is the baseline.
     if (savedKey.current === null && apiRef.current) {
       savedKey.current = sceneKey(apiRef.current.getSceneElements(), appState);
@@ -208,7 +227,7 @@ export default function BoardView({
   };
 
   return (
-    <div className="relative h-full">
+    <div ref={boxRef} className="relative h-full">
       {conflict ? (
         <div
           role="alert"

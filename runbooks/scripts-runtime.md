@@ -21,7 +21,7 @@ Just-bash over a `MountableFs`. `/afs` is the invoking agent's default agent-fs 
 
 ## SDK surface
 
-Derived from MCP tool registry at build time via `scripts/bundle-script-types.ts`. Curated allowlist in `src/scripts-runtime/sdk-allowlist.ts`.
+Derived from MCP tool registry at build time via `scripts/bundle-script-types.ts`. Curated method list in `packages/extensions/src/script-sdk.ts`, its rules in `src/scripts-runtime/sdk-allowlist.ts`.
 
 Failed calls that throw use `SwarmToolError` (`src/scripts-runtime/swarm-tool-error.ts`): a `code`, the SDK method in `tool`, and `status` for HTTP failures. Keep existing message text when you add a throw site. One JS source defines the class for the native SDK, the QuickJS prelude and the QuickJS `swarm-sdk` module, cached on a `Symbol.for` global so `instanceof` holds across bundle copies. `quickjs-runner.ts` carries `code`, `tool`, `status` and `suggestions` across the boundary. An unknown `ctx.swarm` name is `unknown_tool` with suggestions; a tool in `ALL_TOOLS` but not in `SDK_TOOL_NAME_MAP` is `not_exposed`.
 
@@ -41,6 +41,6 @@ Tool-call idempotency (`src/be/scripts/tool-call-idempotency.ts`): `POST /api/mc
 
 ## New MCP tools
 
-Registration belongs in `SDK_TOOL_NAME_MAP`, or in `EXCLUDED_TOOLS` with a reason.
+Registration belongs in `SDK_TOOL_NAME_MAP` (`packages/extensions/src/script-sdk.ts`), or in `EXCLUDED_TOOLS` with a reason.
 [check-sdk-tool-registration.ts](../scripts/check-sdk-tool-registration.ts) enforces coverage.
 The shared [MCP tool contract](./mcp-tool-results.md) covers result construction and schemas.

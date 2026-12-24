@@ -1,0 +1,155 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Comms adherence gate",
+  "category": "Slack",
+  "tags": ["slack", "comms", "guardrail", "tone", "plain-language", "jev"],
+  "highlights": [
+    "Judge each Slack post against the rules of the requester",
+    "Run in shadow mode first, then enforce",
+    "Block a failing post one time per task"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "pricing": { "kind": "free" },
+  "needs": [
+    {
+      "kind": "secret",
+      "label": "TYPESAFE_API_KEY or OPENROUTER_API_KEY",
+      "note": "A global secret. Without one, every check lets the message pass.",
+      "keys": ["TYPESAFE_API_KEY", "OPENROUTER_API_KEY"]
+    },
+    {
+      "kind": "integration",
+      "label": "Slack",
+      "note": "A connected Slack app",
+      "integration": "slack"
+    }
+  ],
+  "settings": [
+    {
+      "key": "mode",
+      "hint": "off, shadow or enforce",
+      "type": "text",
+      "default": "shadow"
+    },
+    {
+      "key": "plainMode",
+      "hint": "off, shadow or enforce for the plain rubric",
+      "type": "text",
+      "default": "shadow"
+    },
+    {
+      "key": "threshold",
+      "hint": "Minimum passing score for preference dimensions (0 to 1)",
+      "type": "number",
+      "default": 0.5,
+      "advanced": true
+    },
+    {
+      "key": "plainThreshold",
+      "hint": "Minimum passing score for the plain rubric (0 to 1)",
+      "type": "number",
+      "default": 0.25,
+      "advanced": true
+    },
+    {
+      "key": "timeoutMs",
+      "hint": "Judge call timeout in milliseconds",
+      "type": "number",
+      "default": 4000,
+      "advanced": true
+    },
+    {
+      "key": "maxBlocksPerTask",
+      "hint": "Maximum blocked calls per task before allowing through",
+      "type": "number",
+      "default": 1,
+      "advanced": true
+    },
+    {
+      "key": "provider",
+      "hint": "Judge provider: auto, typesafe or openrouter",
+      "type": "text",
+      "default": "auto",
+      "advanced": true
+    },
+    {
+      "key": "model",
+      "hint": "Jev model name on TypeSafe",
+      "type": "text",
+      "default": "jev-latest",
+      "advanced": true
+    },
+    {
+      "key": "openrouterModel",
+      "hint": "Jev model name on OpenRouter",
+      "type": "text",
+      "default": "typesafe/jev-1.13",
+      "advanced": true
+    },
+    {
+      "key": "apiKey",
+      "hint": "Optional explicit TypeSafe API key override",
+      "type": "text",
+      "advanced": true
+    }
+  ],
+  "related": ["slack-reply-gate", "require-verification-note", "notify-on-complete"],
+  "hooks": [
+    {
+      "event": "pre.tool.call",
+      "summary": "Scores outgoing Slack posts and completed Slack task outputs against requester comms preferences and a plain-language rubric. Blocks up to maxBlocksPerTask times in enforce mode.",
+      "example": {
+        "input": {
+          "tool": "slack-reply",
+          "args": {
+            "taskId": "8f3a1c2d-9b41-4c22-a70e-1234567890ab",
+            "message": "p50 delta +120ms vs baseline (n=37); error rate 2.1% -> 0.4%."
+          },
+          "requestInfo": {
+            "agentId": "lead",
+            "callOrigin": "mcp"
+          }
+        },
+        "decision": {
+          "action": "block",
+          "reason": "Comms gate: this message is not in plain words for Alex.\nplain (0.14 vs 0.25): a reader outside the swarm cannot follow it on first read.\nRewrite the message with the `comms` skill (Simpler mode): common words, one idea per sentence, every number with a unit and a direction word, shorthand explained or replaced. Keep every number, name, link and hedge verbatim, then call slack-reply again."
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "event",
+        "type": "event",
+        "eventKind": "slack",
+        "header": "Draft to Slack",
+        "meta": "agent",
+        "body": "\"Deployed. All good now!!\"",
+        "detail": "Hook: pre.tool.call"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Checks tone",
+        "detail": "Judges draft against requester comms rules and plain rubric"
+      },
+      {
+        "id": "result",
+        "type": "result",
+        "resultKind": "refused",
+        "tone": "blocked",
+        "badge": "Blocked",
+        "preview": "\"Deployed. All good now!!\"",
+        "body": "Breaks the comms rules of the requester",
+        "detail": "Runs in shadow mode first, then enforces"
+      }
+    ],
+    "edges": [
+      { "id": "e-in", "source": "event", "target": "ext", "tone": "incoming" },
+      { "id": "e-out", "source": "ext", "target": "result", "tone": "blocked" }
+    ]
+  }
+}

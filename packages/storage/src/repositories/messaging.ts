@@ -109,6 +109,11 @@ export interface MessagingRepository {
 
   // ---- chat_relay_obligations ----
   /**
+   * Adds a relay obligation for a task whose type the relay triggers do not
+   * cover. The row waits until the task is terminal. Idempotent.
+   */
+  enqueueChatRelay(taskId: string): Promise<number>;
+  /**
    * Terminal tasks with a pending chat relay out of backoff at `now`, whose
    * `task:chat-sdk:<adapter>:` contextKey names one of `adapters` (lowercase
    * letters only; none returns no rows). Same order as the Slack relay list.
@@ -180,6 +185,11 @@ export interface MessagingRepository {
 
   // ---- channel_read_state ----
   setChannelLastRead(agentId: string, channelId: string, now: string): Promise<void>;
+  /** Advance to the observed message without rewinding a newer read mark. */
+  advanceChannelLastRead(
+    agentId: string,
+    through: Pick<ChannelMessageRow, "id" | "channelId" | "createdAt">,
+  ): Promise<void>;
   findChannelReadState(agentId: string, channelId: string): Promise<ChannelReadStateRow | null>;
   /** One agent's read state in every channel it has one, in no particular order. */
   listChannelReadStates(agentId: string): Promise<(ChannelReadStateRow & { channelId: string })[]>;
@@ -303,6 +313,13 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
   }
 
   // ---- chat_relay_obligations ----
+
+  async enqueueChatRelay(taskId: string): Promise<number> {
+    const result = await this.db.run(sql`
+      INSERT INTO chat_relay_obligations (task_id) VALUES (${taskId})
+      ON CONFLICT DO NOTHING`);
+    return result.changes;
+  }
 
   abstract listPendingChatRelayTasks(
     now: string,
@@ -515,6 +532,27 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
       INSERT INTO channel_read_state ("agentId", "channelId", "lastReadAt")
       VALUES (${agentId}, ${channelId}, ${now})
       ON CONFLICT("agentId", "channelId") DO UPDATE SET "lastReadAt" = ${now}`);
+  }
+
+  async advanceChannelLastRead(
+    agentId: string,
+    through: Pick<ChannelMessageRow, "id" | "channelId" | "createdAt">,
+  ): Promise<void> {
+    // The cursor only stores milliseconds. If another message joined the same
+    // millisecond between fetch and acknowledgement, leave the batch unread.
+    // A later reply from the reader is excluded from unread pages, so it
+    // must not prevent the last incoming message in that millisecond from advancing.
+    await this.db.run(sql`
+      INSERT INTO channel_read_state ("agentId", "channelId", "lastReadAt")
+      SELECT ${agentId}, ${through.channelId}, ${through.createdAt}
+      WHERE ${through.id} = (
+        SELECT m.id FROM channel_messages m
+        WHERE m."channelId" = ${through.channelId} AND m."createdAt" = ${through.createdAt}
+          AND (m."agentId" IS NULL OR m."agentId" != ${agentId} OR m.id = ${through.id})
+        ORDER BY ${this.insertionOrder("m")} DESC LIMIT 1
+      )
+      ON CONFLICT("agentId", "channelId") DO UPDATE SET "lastReadAt" = excluded."lastReadAt"
+      WHERE channel_read_state."lastReadAt" < excluded."lastReadAt"`);
   }
 
   findChannelReadState(agentId: string, channelId: string): Promise<ChannelReadStateRow | null> {

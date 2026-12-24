@@ -35,6 +35,10 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [store-progress](#store-progress)
   - [my-agent-info](#my-agent-info)
   - [cancel-task](#cancel-task)
+  - [task-action-run](#task-action-run)
+  - [link-add](#link-add)
+  - [link-list](#link-list)
+  - [link-remove](#link-remove)
   - [submit-improvement](#submit-improvement)
   - [resolve-user](#resolve-user)
   - [manage-user](#manage-user)
@@ -65,9 +69,11 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [extension-enable](#extension-enable)
   - [extension-disable](#extension-disable)
   - [extension-activate-version](#extension-activate-version)
+  - [extension-asset-detach](#extension-asset-detach)
   - [extension-catalog](#extension-catalog)
   - [extension-install](#extension-install)
   - [extension-list](#extension-list)
+  - [extension-search](#extension-search)
   - [runtime-pool-list](#runtime-pool-list)
   - [runtime-pool-upsert](#runtime-pool-upsert)
   - [runtime-pool-delete](#runtime-pool-delete)
@@ -336,6 +342,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `task` | `string` | Yes | - | The task description to send. |
 | `key` | `unknown` | No | - | Logical namespace key. Child tasks inherit their parent namespace when provided. |
 | `offerMode` | `boolean` | No | false | If true, offer the task instead of direct assign (agent must accept/reject). |
+| `status` | `backlog` | No | - | Initial status. 'backlog' parks the task with no owner: no agent can claim it from the pool until task-action from_backlog moves it there. Omit agentId and offerMode; no auto-route to the parent's worker. |
 | `taskType` | `string` | No | - | Task type (e.g., 'bug', 'feature', 'review'). |
 | `tags` | `array` | No | - | Tags for filtering (e.g., ['urgent', 'frontend']). |
 | `requiredCapabilities` | `array` | No | - | Capabilities required for pool routing. |
@@ -362,6 +369,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `requestedByUserId` | `string` | No | - | Registered requester ID (32 lowercase hexadecimal characters). When omitted, inherited from the caller's current task so the attribution flows through multi-hop delegation automatically. Only lead agents can name a user other than the requester of their current task. |
 | `followUpConfig` | `unknown` | No | - | Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set. A clean completion creates one only when a person waits in a conversation (Slack, email, chat, dashboard session), the task is scheduled, or `onCompleted` is set. Set `onCompleted` whenever a next step depends on the result, for example routing a reviewer after a coder's PR; without it, a clean completion outside a conversation or schedule wakes nobody. `onFailed` adds failure-specific instructions. `disabled: true` suppresses every follow-up, failures included: use it only when you wait for the task inline. |
 | `outputSchema` | `object` | No | - | Optional JSON Schema the assignee's final output must satisfy. store-progress rejects a completion that does not match. Supported keywords: type, required, properties, enum, const, items. When omitted, the child inherits the schema of its parent task (your current task by default). An empty object {} means no schema: the child stores none and inherits none. |
+| `metadata` | `unknown` | No | - | Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }` to run a prepared native agent on supporting harnesses). |
 
 ### create-task-plan
 
@@ -379,7 +387,7 @@ List model profiles: named harness + model + effort combinations. Pass a profile
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `harness` | `claude \| codex \| pi \| devin \| claude-managed \| opencode \| acp \| dsh \| amp \| cursor \| grok \| fx \| antigravity` | No | - | Only profiles for this harness (claude, codex, pi, ...). |
+| `harness` | `claude \| codex \| pi \| devin \| claude-managed \| opencode \| acp \| dsh \| amp \| cursor \| grok \| fx \| antigravity \| vibe` | No | - | Only profiles for this harness (claude, codex, pi, ...). |
 
 ### check-model-profile
 
@@ -416,8 +424,9 @@ Stores the progress of a specific task. Can also mark task as completed, failed,
 | `status` | `completed \| failed \| skipped \| in_progress \| pending` | No | - | Set to 'completed' or 'failed' to finish the task. Set 'skipped' to end a task that is not yours to handle (a Slack thread message addressed to someone else, or one you have nothing to add to); it posts nothing to the thread, creates no follow-up, and needs a one-line reason in failureReason. Never skip an explicit @mention of you or work assigned to you. 'in_progress' and 'pending' store progress only and do not change task status. |
 | `output` | `string` | No | - | The task result (used when completing). For Slack-originated tasks, this is published verbatim in the thread's outcome card. Keep free-text output under 120 words by default. Name the result and every artifact link, plus any IDs the human needs. Link documents instead of inlining them; omit process narration, transcripts, and restatements of the brief. Name planned or hypothetical work by its title, never `#N`; link only PRs/issues that exist and that you mean. Exceed the target only when requested depth, enumerated results, essential evidence, caveats, or instructions require it, or when the task's outputSchema requires longer output. When the task carries an outputSchema, output must be JSON matching it. |
 | `failureReason` | `string` | No | - | The reason for failure (used when failing), or the one-line reason for a skip (required with status 'skipped'). |
-| `attachments` | `array` | No | - | Pointers to artifacts (no inline data: upload to agent-fs first). Accumulates across calls; de-duped by sha256 or (kind, pointer, name). agent-fs pointers are verified before the task changes. |
-| `citations` | `array` | No | - | Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). A refused completion lists the problems. |
+| `attachments` | `array` | No | - | Pointers to artifacts (no inline data: upload to agent-fs first). Accumulates across calls; de-duped by sha256 or (kind, pointer, name). agent-fs pointers must exist in the drive or the call is refused. shared-fs is a worker-volume path people cannot open: upload it with `agent-fs write <path> --file <local>` and attach kind agent-fs. |
+| `citations` | `array` | No | - | Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). An agent-fs ref is a drive path that must exist (never a worker-disk path) or the call is refused. A refused completion lists the problems. |
+| `about` | `unknown` | No | - | - |
 | `uiSpec` | `unknown` | No | - | Optional rich card next to output. See the ui-spec skill. |
 | `learning` | `unknown` | No | - | A lesson to keep. Add one only when it would change how the next agent works: a gotcha, a dead end, a pattern that worked. Line 1 of text is the title. Line 2 is the rule, as "When X, do Y"; evidence goes after it, since recall shows only the first 300 characters. Not a learning: a status or pass/fail line, a restatement of this call's progress or output, text already in a skill, a claim you did not verify. Text under 80 characters, or contained in this call's progress or output, is rejected. Stored as a swarm memory at /learnings/<workstream>/<slug>, tagged "learning" and tied to this task. Expires after 30 days. At most ~500 tokens and 5 kebab tags. workstream defaults to the task's repo name, else "general". Send it on or before the completing call: a call on a finished task stores nothing. A failed learning write is reported in the result and never blocks the progress update. |
 | `persistMemory` | `boolean` | No | - | Persist task_completion memory for automatic/recurring tasks (manual tasks persist by default). |
@@ -443,6 +452,51 @@ Cancel a task that is pending or in progress. Only the lead or task creator can 
 |-----------|------|----------|---------|-------------|
 | `taskId` | `uuid` | Yes | - | The ID of the task to cancel. |
 | `reason` | `string` | No | - | Reason for cancellation. |
+
+### task-action-run
+
+**Run a built-in task action**
+
+Run a built-in action on a swarm task. `swarm:task.cancel` (input `{task, reason?}`) cancels a pending or running task; `swarm:task.reopen` (input `{task, agentId?, unassign?}`) returns a failed task to the queue and records the caller's origin chain on it, so a workflow that reopens a task does not start again when that task fails again. Input keys the action does not declare are refused. Authorized by the task verbs (lead or task creator), not app permissions. Scripts call it as `ctx.swarm.task_actionRun`; extensions cannot.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `action` | `unknown` | Yes | - | - |
+| `input` | `object` | Yes | - | - |
+
+### link-add
+
+**Link two things**
+
+Say how two things in or outside the swarm belong together, for example a customer row `about` a PR, or a page that `uses` an app query. The swarm itself links a task to what it makes, changes, attaches, cites and works on. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `from` | `unknown` | Yes | - | - |
+| `relation` | `unknown` | Yes | - | Reads from -> to, for example `customer about PR` or `page uses query`. |
+| `to` | `unknown` | Yes | - | - |
+
+### link-list
+
+**List links**
+
+Everything linked to one thing, in both directions, newest first: the tasks that made, changed or work on a PR, page, file or app row, and the links added by hand.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `of` | `unknown` | Yes | - | - |
+| `relation` | `unknown` | No | - | - |
+| `limit` | `number` | No | 50 | - |
+
+### link-remove
+
+**Remove a link**
+
+Remove a link that you added with link-add; a lead can remove any link added by hand. Links that the swarm writes itself stay.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `id` | `string` | Yes | - | Link id from link-list or link-add. |
 
 ### submit-improvement
 
@@ -857,12 +911,24 @@ Unload and disable an installed extension. Requires a lead, operator, or dashboa
 
 **Extension Activate Version**
 
-Activate a stored extension version, reloading it if enabled. Requires a lead, operator, or dashboard user.
+Activate a stored extension version, reloading it if enabled. Requires a lead, operator, or dashboard user. Activation is consent: when the caller may grant runtime operations (an admin), or the version is exactly the catalog entry of its name in this image, the version first gets the supported operations its code uses. Without consent, an upgrade keeps the runtime grants that the extension already has; a rollback keeps none. A version that would still run as the extension without a grant for operations its code uses is refused. So is one with calls that the scan cannot match to a grant, without consent or on the first upgrade of a legacy installation (runtime_grants_missing lists them): an admin activates or grants it, or pass force: true.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `id` | `string` | Yes | - | Installed extension ID from extension-list. |
 | `version` | `number` | Yes | - | Stored version number to activate. |
+| `force` | `boolean` | No | - | Activate even without a grant for operations the version's code uses, and grant nothing. Each call to one is then denied. |
+
+### extension-asset-detach
+
+**Extension Asset Detach**
+
+Detach a script, schedule, workflow, skill, app or page from the extension that manages it. The extension fields of a managed asset are read-only, and a write to one fails with reason managed_by_extension. After the detach, the asset is freely editable and extension upgrades skip it. Deletes and copies nothing. The first agent that detaches a page becomes its owner, also after a person detached it, unless it already has a page with that slug. Any other second call changes nothing. An agent profile cannot be detached: only its extension updates or removes it. Requires the agent that installed the extension, a lead, the operator, or a dashboard user.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `kind` | `script \| schedule \| workflow \| skill \| agent-profile \| app \| page` | Yes | - | The asset kind. |
+| `id` | `string` | Yes | - | The asset ID. |
 
 ### extension-catalog
 
@@ -877,8 +943,9 @@ Activate a stored extension version, reloading it if enabled. Requires a lead, o
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `template` | `string` | No | - | Name of a predefined extension from extension-catalog. Mutually exclusive with manifest and files. |
-| `manifest` | `unknown` | No | - | Inline bundle manifest. Requires files. Needs EXTENSION_ALLOW_INLINE_INSTALL and a lead, operator, or dashboard-user caller. |
-| `files` | `object` | No | - | Inline bundle files keyed by relative path. Requires manifest. |
+| `registry` | `unknown` | No | - | One version of a remote registry extension. Refused for every agent, the Lead included: the error holds the marketplace link for an admin. |
+| `manifest` | `unknown` | No | - | Inline extension manifest. Requires files. Needs EXTENSION_ALLOW_INLINE_INSTALL and a lead, operator, or dashboard-user caller. |
+| `files` | `object` | No | - | Inline extension files keyed by relative path. Requires manifest. |
 | `priority` | `number` | No | - | Handler priority. Lower values run first. |
 | `config` | `object` | No | - | Extension configuration. |
 
@@ -889,6 +956,18 @@ Activate a stored extension version, reloading it if enabled. Requires a lead, o
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `enabledOnly` | `boolean` | No | - | Return only enabled extensions. |
+
+### extension-search
+
+**Extension Search**
+
+Search the extensions that an admin can add to this swarm: the built-in ones and the ones in the extension registry. Each result says what the extension may do, what it needs, whether it is installed, and its marketplace link. This tool installs nothing: give the link to an admin.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `query` | `string` | No | - | What the extension should do, in 1 to 3 keywords, for example `slack digest`. Omit it to browse. |
+| `category` | `string` | No | - | Only this category, for example Slack, Guardrails, Operations or Reporting. |
+| `limit` | `number` | No | 5 | Maximum number of results. |
 
 ### runtime-pool-list
 
@@ -1274,7 +1353,7 @@ Wait for tasks whose results you need, usually children you delegated. Use it in
 
 **Update Scheduled Task**
 
-Update an existing scheduled task. Any registered agent can update schedules; only the creator or a lead can change what one runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs).
+Update an existing scheduled task. Any registered agent can update schedules; only the creator or a lead can change what one runs (targetType, taskTemplate, workflowId, scriptName, scriptArgs, params).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1296,6 +1375,7 @@ Update an existing scheduled task. Any registered agent can update schedules; on
 | `targetAgentId` | `string` | No | - | New target agent ID |
 | `timezone` | `string` | No | - | New timezone |
 | `enabled` | `boolean` | No | - | Enable or disable the schedule |
+| `params` | `object` | No | - | Values of the schedule's parameters (`requiredParams`, rendered as `{{NAME}}`). Replaces the stored object. |
 | `nextRunAt` | `string` | No | - | Replacement deadline for a pending one-time schedule. May be set while enabling it. |
 | `model` | `string` | No | - | Concrete model override for tasks created by this schedule. Set to null to clear. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the group of that tier) or profile "<harness>-<tier>" (same model) instead. Portable model tier for tasks created by this schedule, resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile. Set to null to clear. |
@@ -1329,6 +1409,7 @@ Patch an existing scheduled task by shallow-merging provided fields over the cur
 | `targetAgentId` | `string` | No | - | New target agent ID |
 | `timezone` | `string` | No | - | New timezone |
 | `enabled` | `boolean` | No | - | Enable or disable the schedule |
+| `params` | `object` | No | - | Values of the schedule's parameters (`requiredParams`, rendered as `{{NAME}}`). Replaces the stored object. |
 | `nextRunAt` | `string` | No | - | Replacement deadline for a pending one-time schedule. May be set while enabling it. |
 | `model` | `string` | No | - | Concrete model override for tasks created by this schedule. Set to null to clear. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the group of that tier) or profile "<harness>-<tier>" (same model) instead. Portable model tier for tasks created by this schedule, resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile. Set to null to clear. |
@@ -1644,7 +1725,7 @@ Manually trigger a workflow execution, optionally passing trigger data as contex
 |-----------|------|----------|---------|-------------|
 | `id` | `string` | Yes | - | Workflow ID to trigger |
 | `triggerData` | `object` | No | - | Optional data to pass as trigger context to the workflow |
-| `wait` | `boolean` | No | - | Default true: return after the run's instant steps ran, when it finishes or parks at its first async step. false: return as soon as the run is created and walk it in the background. Use false from a script or step that only needs the runId. |
+| `wait` | `boolean` | No | - | Default true: return after the run's instant steps ran, when it finishes or parks at its first async step. false: return as soon as the run is created and walk it in the background. Use false from a script or step that only needs the runId. An extension's call defaults to false: its hook has a short time limit, and a pre hook holds the request of its event. |
 | `idempotencyKey` | `string` | No | - | Optional, 1-255 visible ASCII characters, scoped to the calling agent and this workflow. The first trigger accepted under a key starts one run; the key is recorded in the run's own transaction and never expires. A retry with the same key and triggerData starts nothing and returns that run (replayed: true), even if the earlier call was killed before it saw the answer. The same key with other triggerData is an error with idempotencyConflict: true. |
 
 ### list-workflow-runs
@@ -1713,7 +1794,7 @@ Send a state and typed questions (noul, choice, score) to a SystemOne decision h
 
 **Request human input**
 
-Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). No Slack message is sent; share the URL yourself.
+Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). No Slack message is sent; share the URL yourself. One exception: from an extension setup task, the person who enabled the extension gets the link.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1726,7 +1807,7 @@ Create an approval request and return at once with the request id and URL. The a
 
 **Cancel approval request**
 
-Cancel a pending approval request by id. Allowed for a lead agent, or for the agent that owns the request's source task. If the request gates a running or waiting workflow run, that run is cancelled too. A request whose explicit timeout passed is already 'timeout' and cannot be cancelled.
+Cancel a pending approval request by id. Allowed for a lead agent, or for the agent that owns the request's source task or, for a workflow approval, the agent its run acts as. If the request gates a running or waiting workflow run, that run is cancelled too. A request whose explicit timeout passed is already 'timeout' and cannot be cancelled.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1898,7 +1979,7 @@ Get an app by ID, including its models, named queries, actions, and json-render 
 
 **App Rows List**
 
-List app rows with equality filters, sorting, and a limit.
+List app rows with equality filters, sorting, and a limit. `expand` attaches the rows that ref columns point at (`$expand.<column>`); `backlinks` attaches the rows of another model whose ref column `via` points at each row (`$backlinks["<model>.<via>"]` as `{rows, hasMore}`, default 20, max 100 per row).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1986,7 +2067,7 @@ Delete matching app rows. Supply at least one equality filter.
 
 **Run an app action**
 
-Run a declared app action as an agent. A script or task action returns `run` with `settled`; pass `waitSeconds` (up to 25) to wait for every run the action's script launched or called, then `app-action-status` while `run.settled` is false. Scripts and extensions cannot invoke this tool.
+Run a declared app action as an agent. A script or task action returns `run` with `settled`; pass `waitSeconds` (up to 25) to wait for every run the action's script launched or called, then `app-action-status` while `run.settled` is false. Input is checked against the action's `params` and `validate` first (refused with `issues`). Scripts call it as `ctx.swarm.app_actionRun` and run as their owning agent; a call that would repeat an action already in its origin chain is refused. Extensions cannot invoke this tool.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -2085,7 +2166,7 @@ What an app page may contain, from the catalog the server validates against. No 
 
 **Run an app query**
 
-Run one declared named app query with optional $param values and return its rows.
+Run one declared named app query with optional $param values and return its rows. `expand` and `backlinks` replace the query's own (see app-rows-list).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -2122,7 +2203,7 @@ Refresh an app's declared sources: pull each selected (model x source) pair and 
 
 **Create or update an app**
 
-Stores a schema-backed app definition with models, queries/actions, pages, reusable elements, optional userConfig fields, an optional top-level theme (a dashboard preset slug for the app's canvas: hive (stock; omit to inherit the viewer's theme), meadow, iris, rose, cobalt, ember, carbon, paper (the warm editorial paper look), plus the classic presets github, vscode, material, solarized, tokyo, monokai, gruvbox, catppuccin; viewers can override it per-user; unknown slugs degrade to the viewer's dashboard theme), and an optional top-level icon shown on the dashboard Apps page, one of { type: "lucide", icon: "<kebab-case lucide icon name>", color?: "#RRGGBB" } (an unrecognized name shows a generic default), { type: "url", url: "https://..." } (https only, no credentials), or { type: "agent-fs", path: "/apps/<appId>/icon.png" } (swarm drive; add orgId and driveId for another drive); the dashboard shows a glyph when an image cannot load, and a patch replaces icon whole, then returns its dashboard URL. userConfig is versioned schema only; each user's values are stored separately, survive rollback, and schema changes are always compatible. Pages may bind a declared field read-only at exactly /user/<field>; pure and bound reusable elements must receive that value through a prop. Elements are private by default: pure elements read declared props, allow $item/$index inside repeats, may expose one leaf ElementSlot, and cannot invoke actions; bound elements may use the defining app's queries/actions, while exported bound elements cannot navigate. Prop kinds include enum with a required non-empty enum values array. Pages or elements reuse them with literal ElementRef targets, and cross-app refs require export: true. Zero-model pure-UI apps are valid. Pass appId to update; breaking a referenced export is blocked by the compatibility gate unless forceElementBreak explicitly names it.
+Stores a schema-backed app definition with models, queries/actions, pages, reusable elements, optional userConfig fields, an optional top-level theme (a dashboard preset slug for the app's canvas: hive (stock; omit to inherit the viewer's theme), meadow, iris, rose, cobalt, ember, carbon, paper (the warm editorial paper look), plus the classic presets github, vscode, material, solarized, tokyo, monokai, gruvbox, catppuccin; viewers can override it per-user; unknown slugs degrade to the viewer's dashboard theme), and an optional top-level icon shown on the dashboard Apps page, one of { type: "lucide", icon: "<kebab-case lucide icon name>", color?: "#RRGGBB" } (an unrecognized name shows a generic default), { type: "url", url: "https://..." } (https only, no credentials), or { type: "agent-fs", path: "/apps/<appId>/icon.png" } (swarm drive; add orgId and driveId for another drive); the dashboard shows a glyph when an image cannot load, and a patch replaces icon whole, and an optional top-level title (at most 80 characters) that the dashboard shows instead of name, then returns its dashboard URL. userConfig is versioned schema only; each user's values are stored separately, survive rollback, and schema changes are always compatible. Pages may bind a declared field read-only at exactly /user/<field>; pure and bound reusable elements must receive that value through a prop. Elements are private by default: pure elements read declared props, allow $item/$index inside repeats, may expose one leaf ElementSlot, and cannot invoke actions; bound elements may use the defining app's queries/actions, while exported bound elements cannot navigate. Prop kinds include enum with a required non-empty enum values array. Pages or elements reuse them with literal ElementRef targets, and cross-app refs require export: true. Zero-model pure-UI apps are valid. Pass appId to update; breaking a referenced export is blocked by the compatibility gate unless forceElementBreak explicitly names it.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|

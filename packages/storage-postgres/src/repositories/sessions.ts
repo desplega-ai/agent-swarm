@@ -35,6 +35,7 @@ import {
   type SessionTokenLookupRow,
   SqlQuery,
   sql,
+  sqlJoin,
   sqlList,
   sqlWhere,
   type TaskAncestorRow,
@@ -110,8 +111,23 @@ function costWhere(filter: SessionCostSummaryFilter): SqlQuery {
   ]);
 }
 
+/** A subscription run: its credential type is one, or its credential has a subscription plan set. */
+function subscriptionWhen(
+  filter: SessionCostSummaryFilter,
+  keyType: SqlQuery,
+  keySuffix: SqlQuery,
+): SqlQuery {
+  const byType = sql`${keyType} IN (${sqlList(filter.subscriptionKeyTypes)})`;
+  const credentials = filter.subscriptionCredentials ?? [];
+  if (credentials.length === 0) return byType;
+  const byCredential = credentials.map(
+    (c) => sql`(${keyType} = ${c.keyType} AND ${keySuffix} = ${c.keySuffix})`,
+  );
+  return sql`(${byType} OR ${sqlJoin(byCredential, sql` OR `)})`;
+}
+
 const subscription = (filter: SessionCostSummaryFilter) =>
-  sql`${CREDENTIAL_TYPE} IN (${sqlList(filter.subscriptionKeyTypes)})`;
+  subscriptionWhen(filter, CREDENTIAL_TYPE, CREDENTIAL_SUFFIX);
 
 type DriftRowParts = {
   ord: number;
@@ -194,6 +210,16 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
       ORDER BY t."createdAt", t."_rowid"`);
   }
 
+  listRootChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]> {
+    return this.db.query(sql`
+      SELECT t.*,
+        (SELECT SUM("totalCostUsd") FROM session_costs WHERE session_costs."taskId" = t.id) AS "totalCostUsd"
+      FROM session_members m
+      JOIN agent_tasks t ON t.id = m."taskId"
+      WHERE m."rootId" = ${rootTaskId}
+      ORDER BY t."createdAt", t."_rowid"`);
+  }
+
   listLogsBySession(sessionId: string, iteration: number): Promise<SessionLogRow[]> {
     return this.db.query<SessionLogRow>(sql`
       SELECT ${LOG_COLUMNS} FROM session_logs WHERE "sessionId" = ${sessionId} AND iteration = ${iteration}
@@ -262,6 +288,7 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
                           OR CAST(${start} AS timestamptz) < applied_at)) AS legacy`);
     const joinTasks = filter.user !== undefined || Number(legacy?.legacy) === 1;
     const credentialType = joinTasks ? CREDENTIAL_TYPE : sql`sc."credentialKeyType"`;
+    const credentialSuffix = joinTasks ? CREDENTIAL_SUFFIX : sql`sc."credentialKeySuffix"`;
     return this.db.query<SessionCostDailySummaryRow>(sql`
       SELECT
         to_char(${UTC_DAY}, 'YYYY-MM-DD') AS date,
@@ -269,7 +296,7 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
         COALESCE(SUM(sc."inputTokens"), 0) AS "inputTokens",
         COALESCE(SUM(sc."outputTokens"), 0) AS "outputTokens",
         COUNT(*) AS sessions,
-        COALESCE(SUM(CASE WHEN ${credentialType} IN (${sqlList(filter.subscriptionKeyTypes)})
+        COALESCE(SUM(CASE WHEN ${subscriptionWhen(filter, credentialType, credentialSuffix)}
           THEN sc."totalCostUsd" ELSE 0 END), 0) AS "subscriptionCostUsd",
         COALESCE(SUM(CASE WHEN ${credentialType} IS NULL
           THEN sc."totalCostUsd" ELSE 0 END), 0) AS "credentialUnattributedCostUsd",
@@ -694,19 +721,5 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
         AND sc.kind = 'harness'
         AND sc."createdAt" >= ${startTs} AND sc."createdAt" < ${throughTs}
       LIMIT ${KEY_WINDOW_USAGE_MAX_ROWS + 1}`);
-  }
-
-  async insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean> {
-    const result = await this.db.run(sql`
-      INSERT INTO pricing
-        (provider, model, token_class, effective_from, price_per_million_usd, "createdAt", "lastUpdatedAt")
-      VALUES (${provider}, ${model}, ${tokenClass}, 0, ${pricePerMillionUsd}, 0, 0)
-      ON CONFLICT DO NOTHING`);
-    return result.changes > 0;
   }
 }

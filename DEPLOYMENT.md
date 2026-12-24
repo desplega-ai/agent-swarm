@@ -223,9 +223,9 @@ Setup, the reader role, the cutover procedure and the limits: [runbooks/postgres
 
 ### Database retention
 
-**New installs start with retention on.** On the boot that creates the database, the server stores `SESSION_LOG_RETENTION_DAYS=30`, `SCRIPT_RUNS_RETENTION_DAYS=30`, `EVENTS_RETENTION_DAYS=90`, `AGENT_LOG_RETENTION_DAYS=90`, `WORKFLOW_RUNS_RETENTION_DAYS=30`, `SESSION_TOKENS_RETENTION_DAYS=7` and `CONTEXT_VERSIONS_KEEP_LATEST=100` as global config rows, and rows past those limits are permanently deleted. Delete a key in Settings → Configuration to turn its sweep off; the server never stores it again. To start without a default, set the key in the environment before the first boot: `0` keeps the sweep off, and a valid value applies as is. An install that already exists is not changed on upgrade, and the next paragraph describes it.
+**New installs start with retention on.** On the boot that creates the database, the server stores `SESSION_LOG_RETENTION_DAYS=30`, `SCRIPT_RUNS_RETENTION_DAYS=30`, `EVENTS_RETENTION_DAYS=90`, `AGENT_LOG_RETENTION_DAYS=90`, `WORKFLOW_RUNS_RETENTION_DAYS=30`, `SESSION_TOKENS_RETENTION_DAYS=7`, `OBJECT_EVENTS_RETENTION_DAYS=90` and `CONTEXT_VERSIONS_KEEP_LATEST=100` as global config rows, and rows past those limits are permanently deleted. Delete a key in Settings → Configuration to turn its sweep off; the server never stores it again. To start without a default, set the key in the environment before the first boot: `0` keeps the sweep off, and a valid value applies as is. An install that already exists is not changed on upgrade, and the next paragraph describes it.
 
-`SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, `SESSION_TOKENS_RETENTION_DAYS`, and `CONTEXT_VERSIONS_KEEP_LATEST` are disabled until you set them. Each `*_RETENTION_DAYS` value permanently deletes rows older than its window. `CONTEXT_VERSIONS_KEEP_LATEST` is a count, not a window: it keeps that many newest `context_versions` rows per agent and field and deletes older profile history, never the newest version. `SCRIPT_RUNS_RETENTION_DAYS` deletes only finished script runs and their journal, never a running or paused run or a run with an idempotency key. `WORKFLOW_RUNS_RETENTION_DAYS` measures terminal run age from completion, keeps trees with live or recent descendants, and removes steps and unreferenced snapshots with expired runs. Tasks and accepted trigger deduplication survive; old run links return 404. Its dry-run count is the currently deletable tree frontier, which grows as parents are removed. `SESSION_TOKENS_RETENTION_DAYS` deletes session tokens revoked or expired more than that many days ago; auth already rejects them. Start with `DB_RETENTION_DRY_RUN=true`, confirm the exact would-delete count through the `agentswarm.db.retention.backlog` metric and `GET /api/metrics`, then enable one table at a time.
+`SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, `SESSION_TOKENS_RETENTION_DAYS`, `OBJECT_EVENTS_RETENTION_DAYS`, and `CONTEXT_VERSIONS_KEEP_LATEST` are disabled until you set them. Each `*_RETENTION_DAYS` value permanently deletes rows older than its window. `CONTEXT_VERSIONS_KEEP_LATEST` is a count, not a window: it keeps that many newest `context_versions` rows per agent and field and deletes older profile history, never the newest version. `SCRIPT_RUNS_RETENTION_DAYS` deletes only finished script runs and their journal, never a running or paused run or a run with an idempotency key. `WORKFLOW_RUNS_RETENTION_DAYS` measures terminal run age from completion, keeps trees with live or recent descendants, and removes steps and unreferenced snapshots with expired runs. Tasks and accepted trigger deduplication survive; old run links return 404. Its dry-run count is the currently deletable tree frontier, which grows as parents are removed. `SESSION_TOKENS_RETENTION_DAYS` deletes session tokens revoked or expired more than that many days ago; auth already rejects them. Start with `DB_RETENTION_DRY_RUN=true`, confirm the exact would-delete count through the `agentswarm.db.retention.backlog` metric and `GET /api/metrics`, then enable one table at a time.
 
 The sweep reads three tuning values on every tick: `DB_RETENTION_TICK_BUDGET_MS` (default `30000`, range `1000`–`300000`), `DB_RETENTION_CATCHUP_INTERVAL_MS` (default `60000`, range `5000`–`3600000`), and `DB_RETENTION_MAX_STATEMENT_MS` (default `250`, range `25`–`5000`). See [runbooks/db-retention.md](./runbooks/db-retention.md) before activation.
 
@@ -280,16 +280,16 @@ bun run docker:build:worker
 # Slim variant (CI/E2E)
 bun run docker:build:worker:slim
 
-# Override the pinned Claude Code version (default: 2.1.348)
+# Override the pinned Claude Code version (default: 2.1.358)
 docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent-swarm-worker .
 ```
 
 Current worker-image defaults in `Dockerfile.worker`:
 
-- `CLAUDE_CODE_VERSION=2.1.348`
-- `PI_CODING_AGENT_VERSION=1.9.1`
-- `CODEX_VERSION=0.178.0`
-- `OPENCODE_VERSION=2.5.1` (installs `@opencode/cli` and `@opencode/sdk`)
+- `CLAUDE_CODE_VERSION=2.1.358`
+- `PI_CODING_AGENT_VERSION=1.11.0`
+- `CODEX_VERSION=0.180.0`
+- `OPENCODE_VERSION=2.6.7` (installs `@opencode/cli` and `@opencode/sdk`)
 
 The image also sets `DISABLE_AUTOUPDATER=1` so Claude Code stays on the pinned version instead of self-updating at runtime.
 
@@ -549,7 +549,7 @@ Keep the API's `stop_grace_period` above `API_DRAIN_MAX_MS` plus the time the AP
 
 API retrieval defaults enable hybrid search and graph expansion, with `MEMORY_DEMOTION_FLOOR=0.5` demoting only memories the agents rated wrong (`1.0` disables demotion). On the API and workers, unset `MEMORY_RATERS` enables `implicit-citation,explicit-self`; set it explicitly empty to disable all raters. The `llm` rater remains opt-in. Without embedding credentials, search falls back to full-text search, then recency when full-text search is unavailable.
 
-The bundled agent-fs service uses version 0.18.53. Provisioning seeds agent display names for readable file ownership.
+The bundled agent-fs service uses version 0.18.58. Provisioning seeds agent display names for readable file ownership.
 
 ## Environment Variables
 
@@ -566,6 +566,7 @@ The bundled agent-fs service uses version 0.18.53. Provisioning seeds agent disp
 | `AWS_REGION` | One of four | Region for AWS Bedrock (alpha). Also set `MODEL_OVERRIDE=amazon-bedrock/<model-id>` and provide the standard AWS credential chain. Alpha: session summaries, memory rating, spend tracking and model tiers may be missing on Bedrock. |
 | `MODEL_OVERRIDE` | Provider-specific | OpenRouter model slug or `amazon-bedrock/<model-id>` for Bedrock. Leave empty for provider defaults. |
 | `API_KEY` | Yes | API key for MCP server |
+| `WORKER_TOKEN_EXCHANGE` | No | `true` makes the container trade the shared `API_KEY` for its own worker token when it starts (default: `false`). Needs `AGENT_ID`. See [Move workers to their own token](https://docs.agent-swarm.dev/docs/ui/configuration#move-workers-to-their-own-token). |
 | `AGENT_ID` | No | Agent UUID (assigned on join if not set). **Keep stable for task resume.** |
 | `AGENT_ROLE` | No | Role: `worker` (default) or `lead` |
 | `AGENT_NAME` | No | Display name for the agent (auto-generated if not set) |
@@ -749,10 +750,11 @@ SLACK_ALLOWED_USER_IDS=U12345678,U87654321           # Comma-separated user IDs 
 # Steer an in-progress task from Slack thread replies (default: lead).
 # Values: off | lead | all. Explicit off preserves normal follow-up task routing.
 # SLACK_THREAD_STEERING=lead
-# SLACK_THREAD_STEERING_MODE=queue  # queue (default) | steer
+# SLACK_THREAD_STEERING_MODE=steer  # steer (default) | queue
 
-# Optional: raw Claude queued steering. Unset auto-probes stock Claude >= 2.1.205.
-# 0/false/off/no keeps `-p`; 1/true/on/yes forces stream-json input.
+# Optional: raw Claude queued steering. 0/false/off/no turns it off on either transport.
+# With CLAUDE_TRANSPORT=cli, unset auto-probes stock Claude >= 2.1.205, false values
+# keep `-p` and 1/true/on/yes forces stream-json input.
 # CLAUDE_QUEUE_STEERING=off
 
 # Task steering is enabled by default. Set `false`/`0` (API + worker containers)

@@ -29,7 +29,9 @@ import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
 import { closeSessionTokenConnections } from "../utils/session-token-connections";
 import { randomChars } from "../utils/short-id";
+import { parseUserAvatar } from "./db/users/avatar";
 import { applyDefaultRole } from "./rbac-roles";
+import { memoizedRead } from "./request-memo";
 import { getStorage } from "./storage";
 import { validateRuntimeTokenTtlHours } from "./swarm-config-guard";
 
@@ -106,6 +108,7 @@ function rowToUser(row: UserRow): User {
     metadata: row.metadata ? (JSON.parse(row.metadata) as Record<string, unknown>) : undefined,
     dailyBudgetUsd: row.dailyBudgetUsd ?? null,
     status: (row.status as "invited" | "active" | "suspended") ?? "active",
+    avatar: parseUserAvatar(row.avatar),
     ...(row.mergedIntoUserId ? { mergedIntoUserId: row.mergedIntoUserId } : {}),
     createdAt: row.createdAt,
     lastUpdatedAt: row.lastUpdatedAt,
@@ -118,8 +121,10 @@ function rowToUser(row: UserRow): User {
 
 /** Single SELECT by primary key. */
 export async function findUserById(id: string): Promise<User | null> {
-  const row = await usersRepo().findUserById(id);
-  return row ? rowToUser(row) : null;
+  return memoizedRead("user", id, async () => {
+    const row = await usersRepo().findUserById(id);
+    return row ? rowToUser(row) : null;
+  });
 }
 
 /**
@@ -900,6 +905,8 @@ async function insertAgentToken(
   agentId: string,
   ttlMs: number | null,
 ): Promise<AgentTokenCredential> {
+  // A worker that gets a new token at each boot must not grow the table forever.
+  const dead = await sessionsRepo().deleteDeadAgentTokens(agentId, new Date().toISOString());
   const expiresAt = storedExpiry(ttlMs);
   // Pass the expiry as the ceiling so it is stored exactly; a TTL recomputed
   // from a later clock read could step past AGENT_TOKEN_NO_EXPIRY into year 10000.
@@ -911,9 +918,10 @@ async function insertAgentToken(
     null,
     expiresAt,
   );
-  getStorage().afterCommit(() =>
-    registerVolatileSecret(token.plaintext, `agent-token:${token.tokenId}`),
-  );
+  getStorage().afterCommit(() => {
+    for (const id of dead) unregisterVolatileSecret(`agent-token:${id}`);
+    registerVolatileSecret(token.plaintext, `agent-token:${token.tokenId}`);
+  });
   return { ...token, expiresAt: publicExpiry(expiresAt) };
 }
 

@@ -32,10 +32,10 @@ FROM mwader/static-ffmpeg:7.0.2@sha256:d9b22f65c2049d73bf8ae556bb4c5c7d45e9fb859
 
 # The runtime Bun binary for worker-base, from the same pinned image as the
 # builder. A separate stage so worker-base does not wait for the compile.
-FROM oven/bun:1.4.4 AS bun
+FROM oven/bun:1.5.0 AS bun
 
 # ─── Stage: builder ──────────────────────────────────────────────────────────
-FROM oven/bun:1.4.4 AS builder
+FROM oven/bun:1.5.0 AS builder
 WORKDIR /build
 # Root package.json declares Bun workspaces (apps/{ui,templates-ui,evals}); their manifests +
 # bunfig.toml (pins linker="hoisted"; the workspace default "isolated" would hide the
@@ -46,20 +46,24 @@ COPY package.json bun.lock* bunfig.toml ./
 COPY apps/ui/package.json ./apps/ui/package.json
 COPY apps/templates-ui/package.json ./apps/templates-ui/package.json
 COPY apps/evals/package.json ./apps/evals/package.json
+COPY packages/extensions/package.json ./packages/extensions/package.json
 COPY packages/model-catalog/package.json ./packages/model-catalog/package.json
 COPY packages/model-routing/package.json ./packages/model-routing/package.json
 COPY packages/storage/package.json ./packages/storage/package.json
 COPY packages/storage-sqlite/package.json ./packages/storage-sqlite/package.json
 COPY packages/storage-postgres/package.json ./packages/storage-postgres/package.json
-# Retry transient extraction failures with a clean dependency tree.
-# The cache mount keeps downloaded packages across local rebuilds and never lands in a layer.
-RUN --mount=type=cache,id=bun-install-cache,target=/bun-install-cache,sharing=locked \
-    export BUN_INSTALL_CACHE_DIR=/bun-install-cache; \
-    for attempt in 1 2 3; do \
-        bun install --frozen-lockfile && break; \
-        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
-        rm -rf node_modules && sleep 2 || exit 1; \
-    done
+# Retry with a clean dependency tree: npm answers a burst from one address with 403 for some
+# seconds, and an extraction can fail. The wait grows, about 50 s in all.
+# Without the packages of apps/*: the binary imports none, and they are 40% of the install.
+# The cache is a plain directory, removed at the end: from a cache mount, another file system,
+# Bun copies every file instead of linking it (24 s against 17 s on a hosted runner).
+RUN export BUN_INSTALL_CACHE_DIR=/tmp/bun-install-cache; \
+    for attempt in 1 2 3 4 5; do \
+        bun install --frozen-lockfile --filter '!./apps/*' && break; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+        rm -rf node_modules && sleep $((attempt * 5)) || exit 1; \
+    done && rm -rf "$BUN_INSTALL_CACHE_DIR"
+COPY packages/extensions/ ./packages/extensions/
 COPY packages/model-catalog/ ./packages/model-catalog/
 COPY packages/model-routing/ ./packages/model-routing/
 COPY packages/storage/ ./packages/storage/
@@ -176,7 +180,7 @@ RUN if ! gh extension install github/gh-stack; then \
 # install.cjs copies its platform binary over the bin/claude.exe placeholder.
 # The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
 # root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
-ARG CLAUDE_CODE_VERSION=2.1.348
+ARG CLAUDE_CODE_VERSION=2.1.358
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -191,7 +195,7 @@ ENV PATH="/home/worker/.local/bin:$PATH"
 # Install pi-mono CLI (alternative harness, selected via HARNESS_PROVIDER=pi)
 # PI_PACKAGE_DIR tells pi-mono where to find its package.json at runtime
 # (needed because bun --compile makes process.execPath resolve to the binary location)
-ARG PI_CODING_AGENT_VERSION=1.9.1
+ARG PI_CODING_AGENT_VERSION=1.11.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
@@ -203,7 +207,7 @@ ENV PI_PACKAGE_DIR=/usr/lib/node_modules/@earendil-works/pi-coding-agent
 # Install Codex CLI (alternative harness, selected via HARNESS_PROVIDER=codex)
 # Pinned version must match direct @openai/codex in package.json. Enforced by
 # scripts/check-codex-default-model.sh and the CI merge gate.
-ARG CODEX_VERSION=0.178.0
+ARG CODEX_VERSION=0.180.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @openai/codex@${CODEX_VERSION} \
@@ -242,7 +246,7 @@ RUN mkdir -p /home/worker/.codex && \
 # build). The CLI, needed only by the ACP target, must run its postinstall to
 # fetch its platform binary, so it installs as `worker` into ~/.opencode.
 # One version for both: they ship from the same release.
-ARG OPENCODE_VERSION=2.5.1
+ARG OPENCODE_VERSION=2.6.7
 RUN NPM_CONFIG_CACHE=/tmp/npm-cache-worker \
     npm install -g --prefix /home/worker/.opencode @opencode/cli@${OPENCODE_VERSION} \
     && rm -rf /tmp/npm-cache-worker /home/worker/.npm \
@@ -270,7 +274,7 @@ ARG SKILLS_CLI_VERSION
 # agent-fs version pins BOTH the skill source tag (here) and the CLI in
 # /opt/global-deps (below). Bump with `bun run bump:agent-fs` so the chart,
 # Compose, and docs pins move in lockstep with this ARG.
-ARG AGENT_FS_VERSION=0.18.53
+ARG AGENT_FS_VERSION=0.18.58
 RUN npx -y skills@${SKILLS_CLI_VERSION} add desplega-ai/agent-fs@v${AGENT_FS_VERSION} --skill agent-fs -g -a claude-code -y \
     && test -e /home/worker/.claude/skills/agent-fs/SKILL.md \
     && rm -rf /home/worker/.npm
@@ -498,8 +502,12 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm /usr/local/bin/agent-swarm
+# The binary embeds the Space Mono font for chat card images; its OFL asks that
+# the copyright and license ship with it.
+COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt
 COPY src/commands/entrypoint-api-readiness.ts /usr/local/lib/agent-swarm/entrypoint-api-readiness.ts
 COPY src/commands/entrypoint-mcp-config.ts /usr/local/lib/agent-swarm/entrypoint-mcp-config.ts
+COPY src/commands/entrypoint-worker-token.ts /usr/local/lib/agent-swarm/entrypoint-worker-token.ts
 
 USER root
 WORKDIR /workspace
@@ -543,6 +551,26 @@ RUN case "$TARGETARCH" in \
     && echo "${glab_sha256}  /tmp/glab.deb" | sha256sum -c - \
     && dpkg -i /tmp/glab.deb \
     && rm /tmp/glab.deb
+
+# Experimental jq clone written in Blood (pre-1.0) for fast filtering and
+# counting of large JSON/NDJSON files. `jq` stays installed and untouched.
+# Uses the x64-baseline build on amd64 so the image does not require newer CPU
+# instructions. Bump BJQ_VERSION and both pins together from
+# https://anoma.ly/release/bjq/cli/stable.json.
+ARG BJQ_VERSION=0.1.2
+ARG BJQ_SHA256_AMD64=20d6d71c8ceeabf250dbb4a508ef7efd6f6315ac42099fea71f4c82c1f0e35e8
+ARG BJQ_SHA256_ARM64=27865a29cc932edbf5f8b4791d7190de9bc5b0781dbd7b99c6d795a58f451ca5
+RUN case "$TARGETARCH" in \
+      amd64) bjq_target="linux-x64-baseline"; bjq_sha256="$BJQ_SHA256_AMD64" ;; \
+      arm64) bjq_target="linux-arm64"; bjq_sha256="$BJQ_SHA256_ARM64" ;; \
+      *) echo "Unsupported bjq architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://anoma.ly/release/bjq/files/${bjq_sha256}/bjq-${BJQ_VERSION}-${bjq_target}.tar.gz" -o /tmp/bjq.tgz \
+    && echo "${bjq_sha256}  /tmp/bjq.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/bjq.tgz --no-same-owner -C /usr/local/bin bjq \
+    && chmod 0755 /usr/local/bin/bjq \
+    && test "$(env -i HOME=/tmp/bjq-home /usr/local/bin/bjq --version)" = "bjq ${BJQ_VERSION}" \
+    && rm -rf /tmp/bjq.tgz /tmp/bjq-home
 
 # Install the Azure CLI (az) + azure-devops extension for Azure Repos.
 # ~600 MB uncompressed, ~130 MB compressed (the .deb bundles its own Python
@@ -722,9 +750,9 @@ USER root
 # auto-upgrade per process (FX_AUTO_UPGRADE=0). The tarball's files are owned
 # by uid 1001, hence --no-same-owner. Bump FX_VERSION, both pins and
 # FX_PINNED_VERSION in src/providers/fx-adapter.ts together.
-ARG FX_VERSION=0.0.20
-ARG FX_SHA512_AMD64=c449b1a8efee21b3d96b283140e1654f3cfe0053e0acf5c4f78ec269fe98c601dbcfb9b026587bc22575621f2f37b316300b4ff187f132b345f90f6f4da7944d
-ARG FX_SHA512_ARM64=1afcd8b0efb5b3e1b050d6f369c4de02b3acd3ec89e17c86549cf78fdd317671aebac2e9162bc0901551a27b878ec31e09687397427b2c8241bf71e170b3f84a
+ARG FX_VERSION=0.0.21
+ARG FX_SHA512_AMD64=e6ddd37924c28e122fbfccc35f261749b888a1e829008efd46cefe2c4e5a9f59f6ee406c718c4f0453636c399949bd1575dda6e3ce08a0336358c823810f86ca
+ARG FX_SHA512_ARM64=b60de74a2fe86d4158765959a3f05692cbfd95841bddc28e5145ef63def1404f9fc15d6ec23b94535673c4d7fe2053895fc20101c11c80f718f69227da8f60e6
 RUN case "$TARGETARCH" in \
       amd64) fx_arch=x86_64; fx_sha512="$FX_SHA512_AMD64" ;; \
       arm64) fx_arch=aarch64; fx_sha512="$FX_SHA512_ARM64" ;; \
@@ -741,10 +769,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.5.31
-ARG AGY_BUILD=6688508300099584
-ARG AGY_SHA512_AMD64=b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b
-ARG AGY_SHA512_ARM64=1d9356f01104f43ad851009ad0afd28edf909fe8e3d217469714841a44e38f788617468fa46990b95a53d3e56b7fe3602b76dc8781364215ddd6d498cd1527b9
+ARG AGY_VERSION=1.6.4
+ARG AGY_BUILD=4620199824064512
+ARG AGY_SHA512_AMD64=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
+ARG AGY_SHA512_ARM64=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -766,9 +794,9 @@ RUN case "$TARGETARCH" in \
 # pinned SHA-512 and unpack it with node's zlib instead. The adapter disables
 # the auto-updater per session (GROK_DISABLE_AUTOUPDATER). Bump GROK_VERSION
 # and both pins together.
-ARG GROK_VERSION=1.0.112
-ARG GROK_SHA512_AMD64=f4540daba096fce2e39c0868f5727db6d2690a092e1ae23ed6ce2f2fcb68a4cd6d67d4371d59eaac4aad1ae07819379825fa83a13c03f19acbb186d435097d39
-ARG GROK_SHA512_ARM64=963dd4c73cc018eb67a6caf4b3c9ed8e0991ce5263c9de6e4d253142bc9055ce18428aef19e0258c38d987af02e4170de8263718d0d7e96755e412dd87839b68
+ARG GROK_VERSION=1.0.116
+ARG GROK_SHA512_AMD64=f2968603156b096951e795bb8562a5fae31a6e5ec19b6c58cd86977e1c85d7e98ff2fa08c971ed14503bf2d6028afa6eefc4c170f75bf47d4baf50520b3143d9
+ARG GROK_SHA512_ARM64=f1c0a7b4da191d7e688879c5387f0a932972846a4a7a7e71b2f7c2b0bd29e0b27cf27bc68d9aecd109ad482ad3242bea95714eb7ec368d48857efe9095bd59e2
 RUN case "$TARGETARCH" in \
       amd64) grok_platform=linux-x64; grok_sha512="$GROK_SHA512_AMD64" ;; \
       arm64) grok_platform=linux-arm64; grok_sha512="$GROK_SHA512_ARM64" ;; \
@@ -781,10 +809,30 @@ RUN case "$TARGETARCH" in \
     && GROK_HOME=/tmp/grok-home GROK_DISABLE_AUTOUPDATER=1 /usr/local/bin/grok --version | grep -q "^grok ${GROK_VERSION} " \
     && rm -rf /tmp/grok.tgz /tmp/grok.br /tmp/grok-home /root/.cache /root/.grok
 
+# Mistral Vibe ACP server (`vibe-acp`, Apache-2.0), the `vibe` harness: the
+# release's PyInstaller bundle (binary plus _internal/), verified against the
+# pinned SHA-512, under /opt with a symlink on PATH. Bump VIBE_VERSION and both
+# pins together.
+ARG VIBE_VERSION=3.2.9
+ARG VIBE_SHA512_AMD64=619ea9a75a613fb7f6abe999d910b440763cadd99cee206ce888079de9e67877b2311290c4020dde3665975bb4502ee5df49e97b42bcd86b39870130248c4ffe
+ARG VIBE_SHA512_ARM64=42d8151998276b7e7f9a81a85208820ece4c3025a9343ae2276ce2d2b05dbd1f06296e2ecdeced230d6e2e2dd14c02727a23c043f721eaee3cba463442cd2141
+RUN case "$TARGETARCH" in \
+      amd64) vibe_arch=x86_64; vibe_sha512="$VIBE_SHA512_AMD64" ;; \
+      arm64) vibe_arch=aarch64; vibe_sha512="$VIBE_SHA512_ARM64" ;; \
+      *) echo "Unsupported vibe architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://github.com/mistralai/mistral-vibe/releases/download/v${VIBE_VERSION}/vibe-acp-linux-${vibe_arch}-${VIBE_VERSION}.tar.gz" -o /tmp/vibe.tgz \
+    && echo "${vibe_sha512}  /tmp/vibe.tgz" | sha512sum -c - \
+    && mkdir -p /opt/vibe-acp \
+    && tar -xzf /tmp/vibe.tgz --no-same-owner -C /opt/vibe-acp \
+    && ln -sf /opt/vibe-acp/vibe-acp /usr/local/bin/vibe-acp \
+    && HOME=/tmp/vibe-home VIBE_HOME=/tmp/vibe-home /usr/local/bin/vibe-acp --version | grep -qx "vibe-acp ${VIBE_VERSION}" \
+    && rm -rf /tmp/vibe.tgz /tmp/vibe-home
+
 # Gemini CLI (Apache-2.0) for HARNESS_PROVIDER=acp with ACP_TARGET=gemini; the
 # adapter launches `gemini --acp`. Its own prefix keeps the ~100 MB install out
 # of the shared global-deps layer. Lifecycle scripts are not needed for ACP.
-ARG GEMINI_CLI_VERSION=0.74.0
+ARG GEMINI_CLI_VERSION=0.74.1
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/gemini-cli --ignore-scripts --no-audit --no-fund \
       "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
@@ -796,7 +844,7 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # carries its JS. Its native helpers (ripgrep, tree-sitter) ship in a platform
 # package the binary cannot embed, so install it here and point the SDK at it.
 # Bump CURSOR_SDK_VERSION with package.json and src/providers/cursor-adapter.ts.
-ARG CURSOR_SDK_VERSION=1.6.0
+ARG CURSOR_SDK_VERSION=1.6.1
 RUN case "$TARGETARCH" in \
       amd64) cursor_platform="linux-x64" ;; \
       arm64) cursor_platform="linux-arm64" ;; \
@@ -815,8 +863,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.3.0-rc.2
-ARG DSH_SHA512=049d2e22be48cca4edde780e37ac30ce5d523534e65383cc1663cede5a5ac4e1a07e4eccae4efae5789ef96a6d9a6ee52bdc1656cd34e3e8956939ae3e400cfc
+ARG DSH_VERSION=0.4.0-alpha.1
+ARG DSH_SHA512=78a604540673ad3c0651ad9dc560fa1b07378d624f8f4ceb9eec985488df914160f826fa7714acac70c31a11634ee3b3aba64afd8fd807e95d9a45349abfad8f
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -828,9 +876,9 @@ RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}
 # Goose (Apache-2.0), the `goose` ACP target (`goose acp`): one static binary
 # from the GitHub release, verified against the release's SHA-256 digests.
 # Bump GOOSE_VERSION and both pins together.
-ARG GOOSE_VERSION=1.63.0
-ARG GOOSE_SHA256_AMD64=8d193e48ebb5deb9fe8f1f151b49127d04c7cfa8d174beb9084ab0c7e7f0842e
-ARG GOOSE_SHA256_ARM64=7b86555205552bd91c17d5e27c57adff5b4202b88194a177500ab57c5d363958
+ARG GOOSE_VERSION=1.64.0
+ARG GOOSE_SHA256_AMD64=a0a1f491f9adf74ed78ba81c0b75465aac3d7ff41dade4ff38c818336ad36b00
+ARG GOOSE_SHA256_ARM64=a07eded07570c758fa02942dadbdb86a2496c9361fad800a51eeae352fe657e3
 RUN case "$TARGETARCH" in \
       amd64) goose_arch=x86_64; goose_sha256="$GOOSE_SHA256_AMD64" ;; \
       arm64) goose_arch=aarch64; goose_sha256="$GOOSE_SHA256_ARM64" ;; \
@@ -849,9 +897,9 @@ RUN case "$TARGETARCH" in \
 # (`kiro-cli-chat` is gone), and only that binary is extracted. Bump
 # KIRO_CLI_VERSION and both pins together. Proprietary (AWS): confirm its
 # licence before publishing.
-ARG KIRO_CLI_VERSION=3.11.0
-ARG KIRO_CLI_SHA256_AMD64=047a0047a7d396dacfe1f4713b1192735fee767e81b77760ca667ed300f988fc
-ARG KIRO_CLI_SHA256_ARM64=e27f3aa97ca1dbcf82c623d8417e02b75e594a380fe7a1819512dc696874acc9
+ARG KIRO_CLI_VERSION=3.14.0
+ARG KIRO_CLI_SHA256_AMD64=bd4b2664823f832994701aca7658d58ba6fd438c35f1146b6e34f5feed424852
+ARG KIRO_CLI_SHA256_ARM64=91f0f9c65e30308d8b59a509ddcecda9f0c3c71cfa93750bff03468b53f4d02b
 RUN case "$TARGETARCH" in \
       amd64) kiro_arch=x86_64; kiro_sha256="$KIRO_CLI_SHA256_AMD64" ;; \
       arm64) kiro_arch=aarch64; kiro_sha256="$KIRO_CLI_SHA256_ARM64" ;; \
@@ -869,7 +917,7 @@ RUN case "$TARGETARCH" in \
 # than the CLI, with that licence included. npm keeps LICENSE.md in the
 # package dir; the copy under /usr/share/doc makes it easy to find. The adapter
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
-ARG COPILOT_CLI_VERSION=1.0.127
+ARG COPILOT_CLI_VERSION=1.0.129
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/copilot-cli --ignore-scripts --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
@@ -880,8 +928,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.30.3), so none run as root.
-ARG QWEN_CODE_VERSION=0.30.3
+# scripts are not needed for ACP (verified on 0.31.0), so none run as root.
+ARG QWEN_CODE_VERSION=0.31.0
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -895,9 +943,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1797393636-g379582
-ARG AMP_SHA512_AMD64=cabbb8d9e96e3e2140acad66de1f057041a307e633f4f84f36123ca0f21b0319dfe108882daa6c936394d773045ea31c30ddedbd15c210291537146afbbb3e2b
-ARG AMP_SHA512_ARM64=30bc113e316488418af101eac6d392df4254371cbc7e8502bbc85220d14fe160308a4904c3877334b9ffed9adc336d3883330d14d76c0dee524c7eb6c6e15714
+ARG AMP_VERSION=0.0.1798041645-g10a51e
+ARG AMP_SHA512_AMD64=be353fc31571ae354e4fd3261ef53bc3ef2ba43fcbb1ad794726e395ec713100d3bf3e57f291bf81fcbaa036d106554606f3f5298ee1f22c60592d249bc0af22
+ARG AMP_SHA512_ARM64=219ce43cf7c2e091e7ef1e676239822f5e3793b542beb392ce4226841243a21a3cf5cf3de3015a53a1ad7970a9f7a02fbd4dbbcf6b8df74d5e43133bc254afd3
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
@@ -978,8 +1026,12 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm /usr/local/bin/agent-swarm
+# The binary embeds the Space Mono font for chat card images; its OFL asks that
+# the copyright and license ship with it.
+COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt
 COPY src/commands/entrypoint-api-readiness.ts /usr/local/lib/agent-swarm/entrypoint-api-readiness.ts
 COPY src/commands/entrypoint-mcp-config.ts /usr/local/lib/agent-swarm/entrypoint-mcp-config.ts
+COPY src/commands/entrypoint-worker-token.ts /usr/local/lib/agent-swarm/entrypoint-worker-token.ts
 
 USER root
 WORKDIR /workspace

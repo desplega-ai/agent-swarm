@@ -15,7 +15,9 @@ import {
   FlaskConical,
   FolderGit2,
   FolderOpen,
+  Gift,
   Globe,
+  Inbox,
   Key,
   KeyRound,
   Layers,
@@ -61,8 +63,10 @@ import {
   INTEGRATIONS,
   type IntegrationCategory,
 } from "../lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "../lib/marketplace-name";
 import { loadModelsSnapshot } from "../lib/models-snapshot";
 import { RBAC_ROLES_MIN_VERSION } from "../lib/rbac-roles";
+import { SESSIONS_V2_MIN_VERSION } from "../lib/sessions-v2";
 import { ADMIN_ONLY_PAGE } from "../lib/use-can";
 import { RouteRedirect } from "./route-redirect";
 import { SessionsRoute as SessionsPage } from "./sessions-route";
@@ -103,6 +107,9 @@ const ModelsSettingsPage = lazyRoute(
   withModelsSnapshot(() => import("@/pages/settings/models-page")),
 );
 const ExtensionsPage = lazyRoute(() => import("@/pages/settings/extensions-page"));
+const InboxPage = lazyRoute(() => import("@/pages/inbox/page"));
+const MarketplacePage = lazyRoute(() => import("@/pages/marketplace/marketplace-page"));
+const MarketplacePackagePage = lazyRoute(() => import("@/pages/marketplace/package-page"));
 const ExtensionCatalogPage = lazyRoute(() => import("@/pages/settings/extension-catalog-page"));
 const RolesPage = lazyRoute(() => import("@/pages/settings/roles-page"));
 const RoleDetailPage = lazyRoute(() => import("@/pages/settings/role-detail-page"));
@@ -376,8 +383,8 @@ export const appRoutes: RouteObject[] = [
         path: "tasks/:id/lineage",
         element: guard(["tasks", "sessions"], <TaskLineagePage />),
       },
-      // One page for both paths (as chat does), so the sessions v2 shell stays
-      // mounted when the focused session changes. It also picks the legacy pages.
+      // One page for both paths (as chat does), so the sessions shell stays
+      // mounted when the focused session changes.
       {
         path: "sessions",
         element: guard(
@@ -387,7 +394,12 @@ export const appRoutes: RouteObject[] = [
           </LinkPreviewScope>,
         ),
         handle: nav(
-          { title: "Sessions", icon: MessageSquare, minVersion: "1.76.0", section: "sessions" },
+          {
+            title: "Sessions",
+            icon: MessageSquare,
+            minVersion: SESSIONS_V2_MIN_VERSION,
+            section: "sessions",
+          },
           { searchOptOut: "the sessions page adds its own palette group" },
         ),
       },
@@ -851,6 +863,33 @@ export const appRoutes: RouteObject[] = [
         path: "apps",
         element: guard("apps", <AppsListingPage />),
         handle: nav({ title: "Apps", icon: LayoutGrid, section: "apps" }, { search: ["apps"] }),
+      },
+      {
+        path: "inbox",
+        element: <InboxPage />,
+        handle: nav({
+          title: "Inbox",
+          icon: Inbox,
+          keywords: ["waiting", "approvals", "needs you"],
+          requires: "new-inbox",
+        }),
+      },
+      {
+        path: "marketplace",
+        element: <MarketplacePage />,
+        handle: nav(
+          {
+            title: MARKETPLACE_NAME,
+            icon: Gift,
+            keywords: ["marketplace", "packages", "extensions", "install", "store"],
+            requires: "marketplace",
+          },
+          { searchOptOut: "extensions are few and the page has its own search" },
+        ),
+      },
+      {
+        path: "marketplace/:name",
+        element: <MarketplacePackagePage />,
       },
       { path: "apps/:id", element: guard("apps", <AppDetailPage />) },
       // A named page of a multi-page app. Same component as `apps/:id` (which

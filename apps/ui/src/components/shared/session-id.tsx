@@ -1,11 +1,11 @@
 import { ExternalLink } from "lucide-react";
-import type { ClaudeProviderMeta, DevinProviderMeta, ProviderName } from "@/api/types";
+import type { AgentTask, ProviderName } from "@/api/types";
 import { MiddleTruncation } from "@/components/ui/middle-truncation";
 
 interface SessionIdProps {
   sessionId: string;
   provider?: ProviderName;
-  providerMeta?: DevinProviderMeta | ClaudeProviderMeta | Record<string, never>;
+  providerMeta?: AgentTask["providerMeta"];
 }
 
 export function SessionId({ sessionId, provider, providerMeta }: SessionIdProps) {

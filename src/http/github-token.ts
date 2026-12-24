@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { mayUseVcsTokens } from "../be/worker-credentials";
 import { getWorkerInstallationToken } from "../github/app";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { resolveRequestPrincipal } from "./request-principal";
@@ -12,7 +13,7 @@ const installationTokenRoute = route({
   pattern: ["api", "github", "installation-token"],
   summary: "Mint a GitHub App installation token for worker git and gh",
   description:
-    "Internal worker endpoint. Returns a short-lived installation token for worker `git` and `gh`. With a `repo` (`owner/name`) whose owner is listed in the deployment env `GITHUB_APP_REPO_OWNERS`, the API resolves that repository's App installation with the App JWT and mints for it; the repository must also be registered in `swarm_repos` on the configured GitHub host (403 otherwise). Any other call mints for the installation in `GITHUB_APP_INSTALLATION_ID`, so single-installation deployments are unchanged and a caller never picks an installation the operator did not list. Only a registered agent (swarm API key plus X-Agent-ID, or an agent or runtime token) may call it; user, guest and ACP task tokens are refused. 404 when the App is not configured, so workers fall back to `GITHUB_TOKEN`.",
+    "Internal worker endpoint. Returns a short-lived installation token for worker `git` and `gh`. With a `repo` (`owner/name`) whose owner is listed in the deployment env `GITHUB_APP_REPO_OWNERS`, the API resolves that repository's App installation with the App JWT and mints for it; the repository must also be registered in `swarm_repos` on the configured GitHub host (403 otherwise). Any other call mints for the installation in `GITHUB_APP_INSTALLATION_ID`, so single-installation deployments are unchanged and a caller never picks an installation the operator did not list. Only a registered agent (swarm API key plus X-Agent-ID, or an agent or runtime token) may call it; user, guest, ACP task and script-run tokens are refused. 404 when the App is not configured, so workers fall back to `GITHUB_TOKEN`.",
   tags: ["GitHub"],
   body: z
     .object({
@@ -61,10 +62,8 @@ export async function handleGitHubToken(
     precedence: "agent-first",
     requireRegisteredAgent: true,
   });
-  // Task tokens are ACP harness credentials (they read no secrets either): refuse them.
-  const auth = getRequestAuth(req);
-  const taskToken = auth?.kind === "agent" && auth.tokenKind === "task";
-  if (principal?.kind !== "agent" || !principal.agentId || taskToken) {
+  const isWorker = await mayUseVcsTokens(getRequestAuth(req));
+  if (principal?.kind !== "agent" || !principal.agentId || !isWorker) {
     jsonError(res, "Only a registered agent may mint a GitHub installation token", 403);
     return true;
   }

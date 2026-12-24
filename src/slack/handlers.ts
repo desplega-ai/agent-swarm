@@ -22,6 +22,7 @@ import {
   enrichSlackUserEmail,
   getSlackUserTeam,
   isOurSlackTeam,
+  resolveSlackParticipant,
   resolveSlackUserId,
 } from "./enrich";
 import { wasEventSeen } from "./event-dedup";
@@ -65,7 +66,11 @@ import {
 } from "./left-threads";
 import { collectSlackMessageFiles, slackInboundMessageText } from "./message-text";
 import { ensureSlackThreadPresentation, isSlackRenderV2Enabled } from "./render-v2";
-import { formatSlackSteeringAck, requestSlackThreadSteering } from "./steering";
+import {
+  autoShareSteeredSession,
+  formatSlackSteeringAck,
+  requestSlackThreadSteering,
+} from "./steering";
 import { bufferThreadMessage, getBufferMessageCount, instantFlush } from "./thread-buffer";
 import { buildSlackThreadSnapshot, type SlackThreadSnapshot } from "./thread-participants";
 import { registerTreeMessage } from "./watcher";
@@ -940,6 +945,18 @@ export function registerMessageHandler(app: App): void {
                 })
               : null;
           if (steering) {
+            // Trust needs the full resolution: an id alone can be an outside
+            // sender attributed by email. Unregistered senders skip the lookup.
+            const senderSlackId = msg.user;
+            await autoShareSteeredSession(steering.task.id, senderSlackId, async () =>
+              requestedByUserId
+                ? resolveSlackParticipant(client, senderSlackId, {
+                    sampleEventType: "message",
+                    sampleContext: msg.text ?? "",
+                    userTeam: msg.user_team,
+                  })
+                : undefined,
+            );
             await ackSlackMessage(client, msg.channel, msg.ts, reactionName("steered"), "steered");
             results.steered.push({
               agentName: agent.name,

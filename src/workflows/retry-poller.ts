@@ -7,7 +7,7 @@ import {
 import { disarmWorkflowTreeRetries, getRunLineageBlock } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import { recordWorkflowStep } from "../telemetry-activity";
-import type { RetryPolicy, ScriptRunCapture } from "../types";
+import type { RetryPolicy, ScriptRunCapture, WorkflowDefinition } from "../types";
 import {
   adoptStoredContext,
   checkpointStep,
@@ -20,6 +20,7 @@ import {
   holdWorkflowRun,
   isStepExecuting,
   scriptBodyInterpolationError,
+  settledRunOutcome,
   walkGraph,
 } from "./engine";
 import type { AsyncExecutorResult } from "./executors/base";
@@ -33,7 +34,7 @@ import { recordSettledScriptStep, type ScriptStepAttempt } from "./script-step-r
 import { rebuildNodeExecutionInput } from "./step-input";
 import { claimAndOweWalk, hasOwedSuccessors, type SuccessorWalkDebt } from "./successor-routing";
 import { getResumeSuccessors } from "./task-step-routing";
-import { runStepValidation, validateOutputSchema } from "./validation";
+import { runStepValidation, validateOutputSchema, validationHaltError } from "./validation";
 
 let pollerTimeout: ReturnType<typeof setTimeout> | null = null;
 /** Bumped by every stop, so a tick in flight can tell that its poller was stopped. */
@@ -136,6 +137,8 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
             requestedByUserId: run.createdBy,
             inputCtx,
             scriptRun: node.type === "swarm-script" ? ({} as ScriptRunCapture) : undefined,
+            // This poller is serial: a retried node never waits for an extension's run slot.
+            noRunSlotWait: true,
           };
 
           if (meta.scriptRun) {
@@ -198,7 +201,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   { successorDebt: drive.successorDebt },
                 );
               } else {
-                await completeRunIfSettled(run.id, ctx);
+                await completeRunIfSettled(workflow.definition, run.id, ctx);
               }
             } else if ("async" in result && (result as AsyncExecutorResult).async) {
               // An async executor (agent-task, foreach) re-dispatched its work —
@@ -244,7 +247,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   await checkpointStepFailure(
                     run.id,
                     step.id,
-                    "Validation failed (mustPass)",
+                    validationHaltError(validationResult),
                     step.retryCount,
                     undefined,
                     { fence },
@@ -319,7 +322,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   { successorDebt },
                 );
               } else {
-                await completeRunIfSettled(run.id, route.ctx);
+                await completeRunIfSettled(workflow.definition, run.id, route.ctx);
               }
             }
           } catch (err) {
@@ -417,7 +420,11 @@ async function isOnlyFailedStep(runId: string, stepId: string): Promise<boolean>
  * other step is running, waiting, or pending a retry — the same rule as the
  * walkGraph finalizer.
  */
-async function completeRunIfSettled(runId: string, ctx: Record<string, unknown>): Promise<void> {
+async function completeRunIfSettled(
+  def: WorkflowDefinition,
+  runId: string,
+  ctx: Record<string, unknown>,
+): Promise<void> {
   await getStorage().transaction(async () => {
     const run = await getWorkflowRun(runId);
     if (!run || (run.status !== "running" && run.status !== "waiting")) return;
@@ -432,7 +439,7 @@ async function completeRunIfSettled(runId: string, ctx: Record<string, unknown>)
     if (live || hasOwedSuccessors(runId)) return;
     await adoptStoredContext(runId, ctx);
     await updateWorkflowRun(runId, {
-      status: "completed",
+      ...settledRunOutcome(def, steps),
       context: ctx,
       finishedAt: new Date().toISOString(),
     });

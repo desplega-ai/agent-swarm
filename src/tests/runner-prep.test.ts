@@ -12,10 +12,12 @@ import {
 import { createKeyedQueue, dispatchPrep, resolvePrepConcurrency } from "../commands/runner-prep";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
-test("prep concurrency defaults to sequential and accepts integers above 1", () => {
-  for (const value of [undefined, "", "0", "1", "-3", "2.5", "many"])
+test("prep concurrency defaults to 4, and 1 or an invalid value is sequential", () => {
+  for (const value of [undefined, "", " "])
+    expect(resolvePrepConcurrency({ RUNNER_PREP_CONCURRENCY: value })).toBe(4);
+  for (const value of ["1", "0", "-3", "2.5", "many"])
     expect(resolvePrepConcurrency({ RUNNER_PREP_CONCURRENCY: value })).toBe(1);
-  expect(resolvePrepConcurrency({ RUNNER_PREP_CONCURRENCY: " 4 " })).toBe(4);
+  expect(resolvePrepConcurrency({ RUNNER_PREP_CONCURRENCY: " 2 " })).toBe(2);
 });
 
 test("same key runs in call order, one at a time, past a rejection", async () => {
@@ -158,6 +160,7 @@ const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 type RunnerResult = {
   end: string;
+  trace: string[];
   started: string[];
   spawns: Array<{ taskId: string; adapter: string; iteration: number; model: string }>;
   finished: string[];
@@ -176,7 +179,13 @@ type RunnerResult = {
 
 async function runRunner(
   scenario: string,
-  env: { prep: number; registration?: string; push?: boolean; harness?: string },
+  env: {
+    prep?: number;
+    maxTasks?: number;
+    registration?: string;
+    push?: boolean;
+    harness?: string;
+  },
 ): Promise<RunnerResult> {
   const directory = mkdtempSync(join(tmpdir(), `runner-parallel-prep-${scenario}-`));
   try {
@@ -201,7 +210,8 @@ async function runRunner(
             CRED_CHECK_DISABLE: "1",
             DATABASE_PATH: ":memory:",
             ANONYMIZED_TELEMETRY: "false",
-            RUNNER_PREP_CONCURRENCY: String(env.prep),
+            ...(env.prep ? { RUNNER_PREP_CONCURRENCY: String(env.prep) } : {}),
+            ...(env.maxTasks ? { MAX_CONCURRENT_TASKS: String(env.maxTasks) } : {}),
             FIXTURE_REGISTRATION: env.registration ?? "ok",
             SWARM_DELIVERY_MODE: env.push ? "push" : "poll",
             RUNNER_PUSH_SAFETY_POLL_MS: "600000",
@@ -251,6 +261,28 @@ for (const prep of [2, 1]) {
     2 * CHILD_PROCESS_TEST_BUDGET_MS,
   );
 }
+
+test(
+  "with one task slot, the default claims the next task only after the current one, as prep 1 does",
+  async () => {
+    const byDefault = await runRunner("limit", { maxTasks: 1 });
+    const sequential = await runRunner("limit", { maxTasks: 1, prep: 1 });
+    expect(byDefault.end).toBe("done");
+    expect(byDefault.trace).toEqual([
+      "claim A",
+      "prep A",
+      "start A",
+      "claim B",
+      "prep B",
+      "start B",
+    ]);
+    expect(sequential.trace).toEqual(byDefault.trace);
+    // Control: with free slots the same default claims B while A is still in prep.
+    const { trace } = await runRunner("limit", { maxTasks: 4 });
+    expect(trace.indexOf("claim B")).toBeLessThan(trace.indexOf("start A"));
+  },
+  2 * CHILD_PROCESS_TEST_BUDGET_MS,
+);
 
 test(
   "a harness swap during prep leaves each task on the adapter, harness and iteration it was claimed with",

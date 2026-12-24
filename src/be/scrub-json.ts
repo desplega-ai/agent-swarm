@@ -46,7 +46,7 @@ export function jsonbStorable<T>(value: T): T {
 export function scrubJsonValue(value: unknown): ScrubbedText {
   const raw = JSON.stringify(value);
   const scrubbed = scrubSecrets(raw);
-  if (!breaksJsonValidity(raw, scrubbed)) return scrubbed;
+  if (scrubbed === raw || !breaksJsonValidity(raw, scrubbed)) return scrubbed;
   // Every string leaf went through scrubSecrets; the brand holds.
   return JSON.stringify(scrubObject(value)) as ScrubbedText;
 }

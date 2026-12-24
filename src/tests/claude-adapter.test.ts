@@ -53,7 +53,11 @@ describe("ClaudeSession spawn env", () => {
   // MAX_THINKING_TOKENS) would leak through and pollute the `toBeUndefined()`
   // assertions. Passing an explicit, minimal `env` sidesteps both — deterministic
   // regardless of the ambient process env the test happens to run in.
-  const CLEAN_ENV: Record<string, string> = { CLAUDE_CODE_OAUTH_TOKEN: "example-test-oauth-token" };
+  // `cli` is pinned: the SDK session spawns only when a `claude` binary is on PATH.
+  const CLEAN_ENV: Record<string, string> = {
+    CLAUDE_CODE_OAUTH_TOKEN: "example-test-oauth-token",
+    CLAUDE_TRANSPORT: "cli",
+  };
 
   beforeEach(() => {
     spawnedEnvs = [];
@@ -108,6 +112,21 @@ describe("ClaudeSession spawn env", () => {
       } finally {
         fetchSpy.mockRestore();
       }
+    });
+  }
+
+  for (const [label, overrides, expected] of [
+    ["default", {}, "5m"],
+    ["explicit", { CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: "1h" }, "1h"],
+  ] as const) {
+    test(`sub-agent prompt cache TTL: ${label}`, async () => {
+      await new ClaudeAdapter(async () => {}).createSession(
+        makeConfig({ env: { ...CLEAN_ENV, ...overrides } }),
+      );
+      expect(spawnedEnvs).toHaveLength(1);
+      expect(spawnedEnvs[0]?.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL).toBe(expected);
+      expect(spawnedEnvs[0]?.CLAUDE_CODE_PROMPT_CACHE_TTL).toBeUndefined();
+      expect(spawnedEnvs[0]?.ENABLE_PROMPT_CACHING_1H).toBe("1");
     });
   }
 
@@ -197,7 +216,7 @@ describe("ClaudeSession processStreams — ProviderResult.output capture", () =>
 
   beforeEach(() => {
     originalClaudeTransport = process.env.CLAUDE_TRANSPORT;
-    delete process.env.CLAUDE_TRANSPORT;
+    process.env.CLAUDE_TRANSPORT = "cli";
     spawnSpy = spyOn(Bun, "spawn");
   });
 

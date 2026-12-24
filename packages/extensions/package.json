@@ -1,0 +1,35 @@
+{
+  "name": "@desplega/extensions",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./agent-profiles": "./src/agent-profiles.ts",
+    "./bundle-path": "./src/bundle-path.ts",
+    "./hashes": "./src/hashes.ts",
+    "./listing": "./src/listing.ts",
+    "./manifest-format": "./src/manifest-format.ts",
+    "./operator-fields": "./src/operator-fields.ts",
+    "./registry": "./src/registry.ts",
+    "./runtime-operations": "./src/runtime-operations.ts",
+    "./runtime-scan": "./src/runtime-scan.ts",
+    "./schemas": "./src/schemas.ts",
+    "./script-sdk": "./src/script-sdk.ts",
+    "./skill-parser": "./src/skill-parser.ts",
+    "./specs": "./src/specs.ts",
+    "./task-content": "./src/task-content.ts",
+    "./validate": "./src/validate.ts"
+  },
+  "scripts": {
+    "tsc": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@asteasolutions/zod-to-openapi": "^8.5.0",
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  }
+}

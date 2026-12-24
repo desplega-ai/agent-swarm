@@ -16,7 +16,7 @@ import {
 import { getStorage } from "../storage";
 import { ensureRuntimeOwnerId, getControllerCommands } from "./controllers";
 import { getRuntimePool, resolvePoolDelivery } from "./db";
-import { isRuntimeWanted, rotatingRuntimes } from "./lifecycle";
+import { isOutdated, isRuntimeWanted, rotatingRuntimes } from "./lifecycle";
 import { runtimeHandle, terminateRuntime } from "./supervisor";
 
 const repo = () => getStorage().repos.runtimePools;
@@ -155,14 +155,17 @@ export async function checkDisconnectedRuntime(runtimeId: string): Promise<void>
         .map(runtimeHandle)
         .filter((h) => h !== null);
       const statuses = staleHandles.length ? await controller.status(staleHandles) : {};
-      const remaining = siblings.filter(
-        (r) =>
-          r.status === "provisioning" ||
-          (r.status === "active" &&
-            (Date.parse(r.lastSeenAt) >= cutoff ||
-              r.id === runtimeId ||
-              statuses[runtimeHandle(r)?.externalId ?? ""] === "paused")),
-      ).length;
+      // As in reapPoolRuntimes: no idle timeout until an image change settles.
+      const remaining = siblings.some((r) => isOutdated(pool, r))
+        ? 0
+        : siblings.filter(
+            (r) =>
+              r.status === "provisioning" ||
+              (r.status === "active" &&
+                (Date.parse(r.lastSeenAt) >= cutoff ||
+                  r.id === runtimeId ||
+                  statuses[runtimeHandle(r)?.externalId ?? ""] === "paused")),
+          ).length;
       await recoverPausedRuntime(
         runtime,
         controller,

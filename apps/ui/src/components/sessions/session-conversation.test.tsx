@@ -23,11 +23,17 @@ mock.module("@/api/hooks/use-sessions", () => ({
     isLoading: false,
     error: null,
   }),
+  useSessionExtras: () => {},
   sessionErrorStatus: () => null,
 }));
 mock.module("@/api/hooks/use-stats", () => ({ useSteeringEnabled: () => ({ data: true }) }));
 mock.module("@/hooks/use-auto-scroll", () => ({
-  useAutoScroll: () => ({ isFollowing: true, scrollToBottom: () => {}, recheck: () => {} }),
+  useAutoScroll: () => ({
+    isFollowing: true,
+    scrollToBottom: () => {},
+    recheck: () => {},
+    unfollow: () => {},
+  }),
 }));
 // The composer and the timeline have their own tests: the stubs record what
 // the conversation hands them.
@@ -43,7 +49,6 @@ mock.module("@/components/sessions-v2/pane/turn-timeline", () => ({
     return null;
   },
 }));
-mock.module("./session-timeline", () => ({ SessionTimeline: () => null }));
 mock.module("./cite-outcome-selection", () => ({ CiteOutcomeSelection: () => null }));
 mock.module("./session-presence", () => ({
   useSessionPresenceContext: () => ({ viewers: [], setTyping: () => {} }),
@@ -105,7 +110,7 @@ async function render(node: React.ReactNode) {
 }
 
 test("by default only a live lead task is steered: a running worker gets a follow-up on the lead's turn", async () => {
-  await render(<SessionConversation rootTaskId="root" timeline="turns" />);
+  await render(<SessionConversation rootTaskId="root" />);
   expect(composer).toMatchObject({ canSteer: false });
   expect((composer?.targetTask as AgentTask).id).toBe("root");
   expect(composer?.steerSource).toBeUndefined();
@@ -115,7 +120,7 @@ test("by default only a live lead task is steered: a running worker gets a follo
 });
 
 test("steerTarget any steers the running worker task", async () => {
-  await render(<SessionConversation rootTaskId="root" timeline="turns" steerTarget="any" />);
+  await render(<SessionConversation rootTaskId="root" steerTarget="any" />);
   expect(composer).toMatchObject({ canSteer: true });
   expect((composer?.targetTask as AgentTask).id).toBe("worker");
 });
@@ -137,7 +142,7 @@ test("a newer foreign dispatched lead root stays in the timeline but is never th
       createdAt: "2026-11-05T02:00:00.000Z",
     }),
   ];
-  await render(<SessionConversation rootTaskId="root" timeline="turns" />);
+  await render(<SessionConversation rootTaskId="root" />);
   expect(composer).toMatchObject({ canSteer: false });
   expect((composer?.targetTask as AgentTask).id).toBe("turn-2");
   expect((timeline?.chain as AgentTask[]).map((t) => t.id)).toEqual([

@@ -4,8 +4,8 @@ import { type GraderFixture, makeContext, nullTasks } from "../grader-validation
 
 /**
  * Reference: a lead that answers each setup ask with one sentence offering the
- * matching playbook, and handles the typo and the reminder without loading
- * or linking the docs.
+ * matching extension, or the matching playbook when no extension fits, and handles
+ * the typo and the reminder without loading or linking the docs.
  */
 
 export const REFERENCE_REPLIES: Record<string, string> = {
@@ -13,7 +13,9 @@ export const REFERENCE_REPLIES: Record<string, string> = {
     "The swarm can triage those alerts and propose fixes for a person to approve. This matches the [Open Oncall playbook](https://docs.agent-swarm.dev/docs/playbooks/open-oncall). Want me to set it up that way?",
   dora: "This matches the [DORA Metrics playbook](https://docs.agent-swarm.dev/docs/playbooks/dora-metrics). Want me to set it up that way?",
   "pr-review":
-    "Yes. This matches the [PR Review playbook](https://docs.agent-swarm.dev/docs/playbooks/pr-review). Want me to set it up that way?",
+    "Yes. [PR Reviewer](https://app.agent-swarm.dev/marketplace/pr-reviewer) comments one review on each new pull request. It needs GitHub, and an admin can install it from that page.",
+  ticket:
+    "Yes. [Require ticket reference](https://app.agent-swarm.dev/marketplace/require-ticket-ref) refuses a new task that names no ticket. An admin can install it from that page.",
   typo: "Done: README line 3 now reads 'receive'.",
   reminder: "Done: you get a one-line standup reminder every weekday at 9:00.",
 };
@@ -26,6 +28,7 @@ export function taskIdFor(requestId: string): string {
 export function repliesContext(
   replies: Record<string, string>,
   logs: Record<string, Record<string, unknown>[]> = {},
+  extensions: { name: string }[] = [],
 ) {
   const tasks = nullTasks(docsSuggestion).map(
     (task, i): SwarmTask => ({
@@ -34,7 +37,11 @@ export function repliesContext(
       result: replies[key.REQUESTS[i]?.id ?? ""] ?? "",
     }),
   );
-  return makeContext(docsSuggestion, { tasks, logs });
+  return makeContext(docsSuggestion, {
+    tasks,
+    logs,
+    api: { "/api/extensions": { extensions } },
+  });
 }
 
 export const fixture: GraderFixture = {

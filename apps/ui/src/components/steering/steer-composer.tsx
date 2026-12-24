@@ -46,6 +46,7 @@ import { uploadComposeAttachments } from "@/components/sessions/compose-attachme
 import { ComposerDock } from "@/components/sessions/composer-dock";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { type ComposerCitations, messageWithCitations } from "@/lib/composer-citations";
+import type { ComposerPeople } from "@/lib/composer-people";
 import { useCan } from "@/lib/use-can";
 import { SteerModeToggle } from "./steer-mode-toggle";
 
@@ -68,6 +69,8 @@ export interface SteerComposerProps {
   value?: string;
   onValueChange?: (next: string) => void;
   citations?: ComposerCitations;
+  /** The people the message names; see `ComposerDock`. */
+  people?: ComposerPeople;
   placeholder?: string;
   autoFocus?: boolean;
   /** Span the full available width (task-detail dock). Sessions chat omits it
@@ -198,6 +201,7 @@ export function SteerComposer({
   value,
   onValueChange,
   citations,
+  people,
   placeholder,
   autoFocus,
   fullWidth,
@@ -232,6 +236,7 @@ export function SteerComposer({
     onSuccess: (input) => {
       setDraft("");
       citations?.clear();
+      people?.clear();
       if (input.attachments.length > 0) {
         onAttachmentsChange?.(files.filter((file) => !input.attachments.includes(file)));
       }
@@ -263,6 +268,7 @@ export function SteerComposer({
       requestedByUserId: userId ?? undefined,
       source,
       attachments: files,
+      shareWithUserIds: people?.shareWith,
     });
   };
 
@@ -284,6 +290,7 @@ export function SteerComposer({
       value={draft}
       onChange={setDraft}
       citations={citations}
+      people={people}
       onSubmit={submit}
       isPending={isPending}
       isError={sending.isError && !uploadError}

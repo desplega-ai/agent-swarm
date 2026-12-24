@@ -1,6 +1,6 @@
 ---
 title: Harness Configuration
-description: Configure the harness (Claude Code, Codex, opencode, pi-mono, Devin, Claude Managed Agents, dsh, Amp, Cursor, Grok, or fx) that powers your agents
+description: Configure the harness (Claude Code, Codex, opencode, pi-mono, Devin, Claude Managed Agents, dsh, Amp, Cursor, Grok, Mistral Vibe, Antigravity, or fx) that powers your agents
 agent:
   offer: true
   when: "Someone wants agents to run on a different harness or coding CLI"
@@ -28,7 +28,9 @@ A **harness** is the runtime that drives the model: Claude Code, Codex, opencode
 | **DeepSeek Harness** | `dsh` | DeepSeek's `@deepseek-ai/dsh` CLI. A model's `openrouter/` prefix selects OpenRouter; bare IDs select DeepSeek's API |
 | **Amp** | `amp` | Sourcegraph's Amp CLI in execute mode. Amp selects the model for each mode on its service |
 | **Cursor** | `cursor` | Cursor's local Agent SDK runtime with Cursor-hosted models |
-| **Grok** | `grok` | xAI's Grok CLI, run as an ACP server with a fresh session home |
+| **Grok** | `grok` | A Grok Build plan through the Grok Build SDK, or xAI's Grok CLI with an API key |
+| **Mistral Vibe** | `vibe` | Mistral's `vibe-acp`, run as an ACP server on a pooled `MISTRAL_API_KEY`. See [Mistral Vibe](/docs/guides/provider-auth/vibe) |
+| **Antigravity** | `antigravity` | Google's `agy` CLI. See [Harness Providers](/docs/guides/harness-providers) |
 | **fx** | `fx` | Vercel Labs' fx agent, run as an ACP server on OpenRouter, OpenAI or Vercel AI Gateway keys |
 
 ## How It Works
@@ -50,7 +52,11 @@ HARNESS_PROVIDER=acp             →  ACPAdapter            →  spawns `ACP_TAR
 HARNESS_PROVIDER=dsh             →  DshAdapter            →  spawns `dsh` in headless JSON mode
 HARNESS_PROVIDER=amp             →  AmpAdapter            →  spawns `amp` in execute mode
 HARNESS_PROVIDER=cursor          →  CursorAdapter         →  creates a local Cursor SDK agent
-HARNESS_PROVIDER=grok            →  GrokAdapter           →  starts `grok agent` through ACP
+HARNESS_PROVIDER=grok            →  GrokAdapter           →  creates a local Grok Build SDK agent
+                                                            (plan), or starts `grok agent`
+                                                            through ACP (API key)
+HARNESS_PROVIDER=vibe            →  VibeAdapter           →  starts `vibe-acp` through ACP
+HARNESS_PROVIDER=antigravity     →  AntigravityAdapter    →  spawns `agy` CLI process
 HARNESS_PROVIDER=fx              →  FxAdapter             →  starts `fx acp` through ACP
 ```
 
@@ -63,7 +69,7 @@ When the runner refreshes an already-cloned repo for a new task, dirty working t
 ## Claude Code (Default)
 
 Claude Code is the default harness.
-It supports two transports: CLI, the default, and the optional Claude Agent SDK.
+It supports two transports: the Claude Agent SDK, the default, and CLI.
 Both transports start the installed Claude Code executable as a child process.
 
 Select **Claude transport** beneath **Harness** on the agent details page.
@@ -71,7 +77,13 @@ Choose **CLI**, **SDK**, or **Inherit** to use the configured default.
 Saving affects future sessions. An active session retains its transport.
 Selecting another harness hides this control and preserves the saved Claude setting.
 
-`CLAUDE_TRANSPORT=cli|sdk` uses the existing configuration precedence: repository, agent, global, deployment environment, then `cli`.
+`CLAUDE_TRANSPORT=cli|sdk` uses the existing configuration precedence: repository, agent, global, deployment environment, then `sdk`.
+When nothing sets it, the worker stays on `cli` where the SDK cannot run:
+
+- Claude Bridge is effective, including direct and legacy bridge binaries.
+- `CLAUDE_BINARY` runs an executable that is not named `claude`. If your wrapper supports the SDK protocol, set `CLAUDE_TRANSPORT=sdk`.
+- The worker's extra Claude arguments include one the SDK sets itself, such as `--resume`, `--mcp-config` or `--append-system-prompt`.
+
 Repository settings apply when the task supplies a registered repository.
 Set the global default under **Settings > Configuration**.
 The SDK supports the same OAuth and API-key credential selection as CLI, including credential pools.
@@ -124,8 +136,8 @@ When the wizard asks for a preset, choose `full`. It deploys the agent roster of
 | `ANTHROPIC_API_KEY` | Alt* | — | Anthropic API key (alternative to OAuth). Also supports multi-credential pools |
 | `SWARM_USE_CLAUDE_BRIDGE` | No | `false` | Enables the bundled `@desplega.ai/claude-bridge` path for interactive Claude sessions. Requires `CLAUDE_CODE_OAUTH_TOKEN`; if only `ANTHROPIC_API_KEY` is available, the worker falls back to stock `claude` |
 | `CLAUDE_BINARY` | No | `claude` | Path to the Claude CLI binary (if not in `$PATH`) |
-| `CLAUDE_TRANSPORT` | No | `cli` | Claude execution transport: `cli` or `sdk`. Applies to future sessions |
-| `CLAUDE_QUEUE_STEERING` | No | automatic probe | Controls raw Claude queue steering. Unset requires stock Claude Code `>=2.1.205`; `0`/`false`/`off`/`no` keeps the legacy `-p` path; `1`/`true`/`on`/`yes` forces stream-json input. |
+| `CLAUDE_TRANSPORT` | No | `sdk` | Claude execution transport: `sdk` or `cli`. Unset stays on `cli` with Claude Bridge, a custom `CLAUDE_BINARY` or arguments the SDK controls. Applies to future sessions |
+| `CLAUDE_QUEUE_STEERING` | No | automatic probe | Controls raw Claude queue steering. `0`/`false`/`off`/`no` turns it off on either transport. With `CLAUDE_TRANSPORT=cli`, unset requires stock Claude Code `>=2.1.205`, false values keep the legacy `-p` path and `1`/`true`/`on`/`yes` forces stream-json input. |
 
 \* One of `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is required.
 
@@ -153,17 +165,17 @@ Set a per-agent reasoning/effort level with `PATCH /api/agents/{id}/runtime` (`r
 
 ### Prompt cache TTL and compaction
 
-The `claude` CLI reads three environment variables that control prompt-cache lifetime and auto-compaction. Set them in `swarm_config` (global or agent-scoped) or worker env; `ClaudeAdapter` passes them through to spawned `claude` sessions, and the TTL variables take precedence over `ENABLE_PROMPT_CACHING_1H=1`.
+The `claude` CLI reads three environment variables that control prompt-cache lifetime and auto-compaction. Set them in `swarm_config` (global or agent-scoped) or worker env; `ClaudeAdapter` passes them through to spawned `claude` sessions, and the TTL variables take precedence over `ENABLE_PROMPT_CACHING_1H=1`. `ClaudeAdapter` sets `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=5m` unless you set it yourself.
 
 | Variable | Example | Default | Scope and purpose |
 |----------|---------|---------|-------------------|
-| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` | `5m` | `1h` | Cache TTL (`5m` or `1h`) for sub-agent calls. Recommended `5m` globally. |
+| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` | `1h` | `5m` | Cache TTL (`5m` or `1h`) for sub-agent calls. Set `1h` to revert to the old default. |
 | `CLAUDE_CODE_PROMPT_CACHE_TTL` | `5m` | `1h` | Cache TTL (`5m` or `1h`) for the main session. Recommended per-agent `5m` on busy workers only. |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `283000` | Model default | Token count (minimum `100000`) at which the session auto-compacts. Compacts earlier so later turns re-read fewer tokens. Set per-agent and trial before wider rollout. |
 
 At Anthropic list prices, cache writes cost 1.25× base input on the `5m` TTL versus 2× on the `1h` TTL, while cache reads cost the same under either TTL and vary by model (see [Anthropic's prompt caching pricing table](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing)). Every cache read refreshes the TTL, so a busy worker making calls every few seconds keeps a `5m` cache warm and saves 37.5% on cache writes. Keep the `1h` default on idle agents whose gaps between calls exceed 5 minutes.
 
-Start by setting `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=5m` globally (sub-agents run short bursts), apply `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` per agent only on busy workers, and trial `CLAUDE_CODE_AUTO_COMPACT_WINDOW` per agent to verify compaction quality on your workload. See [Token classes, cache TTLs, and input semantics](/docs/guides/cost-and-context-computation#token-classes-cache-ttls-and-input-semantics) for how both TTL write classes are priced and tracked.
+Sub-agents run short bursts, so they write `5m` cache by default; set `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h` (global or per agent) to go back to `1h`. Apply `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` per agent only on busy workers, and trial `CLAUDE_CODE_AUTO_COMPACT_WINDOW` per agent to verify compaction quality on your workload. See [Token classes, cache TTLs, and input semantics](/docs/guides/cost-and-context-computation#token-classes-cache-ttls-and-input-semantics) for how both TTL write classes are priced and tracked.
 
 ---
 
@@ -484,7 +496,7 @@ Re-run with `--force` to recreate the agent + environment from scratch (rare —
 | `MANAGED_AGENT_ID` | Yes | — | Anthropic Agent ID; written by `claude-managed-setup` |
 | `MANAGED_ENVIRONMENT_ID` | Yes | — | Anthropic Environment ID; written by `claude-managed-setup` |
 | `MCP_BASE_URL` | Yes | — | Must be **HTTPS-public** so Anthropic's sandbox can reach `/mcp` |
-| `MANAGED_AGENT_MODEL` | No | `claude-sonnet-5-5` | Default model on `sessions.create`; per-task `task.model` overrides |
+| `MANAGED_AGENT_MODEL` | No | `claude-sonnet-5-6` | Default model on `sessions.create`; per-task `task.model` overrides |
 | `MANAGED_GITHUB_VAULT_ID` | No | — | Anthropic vault ID holding a GitHub PAT, for repo-bound tasks (recommended for prod) |
 | `MANAGED_GITHUB_TOKEN` | No | — | Literal GitHub PAT injected as `authorization_token` on `github_repository` resources (dev-only fallback) |
 
@@ -494,7 +506,7 @@ Re-run with `--force` to recreate the agent + environment from scratch (rare —
 
 ### Model Selection
 
-Default: `claude-sonnet-5-5`. Override per-worker via `MANAGED_AGENT_MODEL`, or per-task via the standard `task.model` field. Cost computation lives in [`src/providers/claude-managed-models.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/claude-managed-models.ts) — token rates per [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) plus Anthropic's $0.08/session-hour runtime fee.
+Default: `claude-sonnet-5-6`. Override per-worker via `MANAGED_AGENT_MODEL`, or per-task via the standard `task.model` field. Cost computation lives in [`src/providers/claude-managed-models.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/claude-managed-models.ts) — token rates per [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) plus Anthropic's $0.08/session-hour runtime fee.
 
 ### claude-managed Specifics
 
@@ -694,8 +706,8 @@ behavior, and cost tracking.
 ## Cursor
 
 Set `HARNESS_PROVIDER=cursor` and `CURSOR_API_KEY`. The defaults are
-`gpt-5.6-luna`, `claude-sonnet-5-5`, `claude-opus-5-5`, and
-`claude-fable-5-1` for `smol` through `ultra`; the SDK resolves them against
+`gpt-5.6-luna`, `claude-sonnet-5-6`, `claude-opus-5-6`, and
+`claude-fable-5-2` for `smol` through `ultra`; the SDK resolves them against
 the account's model list. Cursor passes supported reasoning effort through the
 model's own parameter, wires swarm MCP, and supports steer and queue. Sessions
 are not resumable. See [Provider Auth: Cursor](/docs/guides/provider-auth/cursor)
@@ -703,11 +715,13 @@ for plans and key creation.
 
 ## Grok
 
-Set `HARNESS_PROVIDER=grok` and `XAI_API_KEY`, or `OPENROUTER_API_KEY` for an
-`openrouter/<id>` model. Tier defaults are `grok-build-0.1`, `grok-4.3`,
-`grok-4.6`, and `grok-4.7`. Reasoning effort becomes the Grok CLI's effort
-setting when the model supports it. Each session has a fresh `GROK_HOME`,
-includes swarm MCP, and has no live steering or native resume. See
+Set `HARNESS_PROVIDER=grok` and connect a Grok Build plan
+(`GROK_BUILD_API_KEY`, from **Connect → AI providers**), or set `XAI_API_KEY`,
+or `OPENROUTER_API_KEY` for an `openrouter/<id>` model. Tier defaults are
+`grok-4.3` for `smol` and `regular`, `grok-4.6`, and `grok-4.7`; a plan runs
+`grok-4.7` in place of `grok-4.3`. Reasoning effort applies when the model
+supports it. Each session includes swarm MCP and has no native resume. Live
+steering works on a plan only. See
 [Provider Auth: Grok](/docs/guides/provider-auth/grok) for route and billing
 details.
 
@@ -716,9 +730,9 @@ details.
 Set `HARNESS_PROVIDER=fx` and one of `OPENROUTER_API_KEY` (for
 `openrouter/<vendor>/<id>`), `OPENAI_API_KEY` (for a bare id) or
 `AI_GATEWAY_API_KEY` (for `vercel/<vendor>/<id>`). Tier defaults are
-`openrouter/deepseek/deepseek-v4.1-flash-1017` for `smol` and `regular`,
+`openrouter/deepseek/deepseek-v4.1-flash-1214` for `smol` and `regular`,
 `openrouter/moonshotai/kimi-k3.1-pro` for `smart` and
-`openrouter/anthropic/claude-opus-5.5` for `ultra`. fx includes swarm MCP,
+`openrouter/anthropic/claude-opus-5.6` for `ultra`. fx includes swarm MCP,
 steers natively and resumes sessions. Cost is a pricing-table estimate. fx
 ships only in `worker-full`. See [Provider Auth: fx](/docs/guides/provider-auth/fx)
 for routing, limits and upgrades.
@@ -749,8 +763,8 @@ ACU usage.
 **DeepSeek Harness** suits direct DeepSeek or OpenRouter workloads when its
 model-prefix routing is configured deliberately. **Amp** is a managed-mode
 choice with queue-only steering. **Cursor** suits a Cursor account that needs
-native model effort controls and live steering. **Grok** suits xAI API models
-or OpenRouter models on the Grok CLI. **fx** suits OpenRouter, OpenAI or AI
+native model effort controls and live steering. **Grok** suits a Grok Build
+plan, or xAI API and OpenRouter models on the Grok CLI. **fx** suits OpenRouter, OpenAI or AI
 Gateway models with native steering. **Devin** runs work remotely in
 Cognition's cloud and bills in ACUs rather than worker-side tokens.
 

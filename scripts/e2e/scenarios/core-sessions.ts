@@ -6,8 +6,10 @@ import {
   cancelQuietly,
   createAssignedTask,
   createUser,
+  expectToolOk,
   registerWorker,
   UUID,
+  withMcp,
 } from "./core-helpers";
 
 const GHOST = "00000000-0000-4000-8000-00000000dead";
@@ -109,6 +111,48 @@ async function ownershipAndSharing(
   response = await ctx.api("GET", `/api/sessions/${rootId}`);
   expect(asRecord(response.json).access === "owner", "The operator key should read as owner");
   expectStatus(await ctx.api("GET", `/api/sessions/${GHOST}`), [404], "unknown session");
+
+  // view=core leaves the extras out, and one extras request brings exactly those.
+  await withMcp(ctx, workerId, (worker) =>
+    expectToolOk(worker, "store-progress", {
+      taskId: childId,
+      progress: "Report attached",
+      attachments: [{ kind: "url", name: "report", url: "https://example.com/report" }],
+    }),
+  );
+  const [full, core, extras] = await Promise.all(
+    ["", "?view=core", "/extras"].map(async (path) => {
+      const read = await ctx.api("GET", `/api/sessions/${rootId}${path}`, as(owner));
+      expectStatus(read, [200], `owner reads the session${path}`);
+      return asRecord(read.json);
+    }),
+  );
+  const { extrasOmitted, ...rest } = core!;
+  const coreRoot = asRecord(rest.root);
+  expect(
+    extrasOmitted === true && !("extrasOmitted" in full!) && !("attachments" in coreRoot),
+    "view=core did not leave the extras out",
+  );
+  const byTask = asRecord(extras!.tasks);
+  const fill = (task: Record<string, unknown>) => ({ ...task, ...asRecord(byTask[`${task.id}`]) });
+  expect(
+    Bun.deepEquals(
+      { ...rest, root: fill(coreRoot), chain: asRecords(rest, "chain").map(fill) },
+      full,
+    ),
+    "view=core plus the extras differ from the full session",
+  );
+  expect(
+    asRecords(byTask[childId], "attachments").some((file) => file.name === "report"),
+    "The extras omit the child's file",
+  );
+  for (const [path, actor, status] of [
+    [`${rootId}?view=all`, as(owner), 400],
+    [`${rootId}/extras`, as(stranger), 403],
+    [`${GHOST}/extras`, as(owner), 404],
+  ] as const) {
+    expectStatus(await ctx.api("GET", `/api/sessions/${path}`, actor), [status], path);
+  }
 
   // Sharing: private by default, then a read grant, a write grant, then everyone.
   response = await ctx.api("GET", `/api/sessions/${rootId}`, as(reader));

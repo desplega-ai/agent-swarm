@@ -248,6 +248,7 @@ Manage the agent-bound token a worker runs on in place of the shared swarm API k
 API_KEY=$(agent-swarm worker-token create --name worker-1)
 agent-swarm worker-token rotate --agent-id <id> --grace-sec 600
 agent-swarm worker-token revoke --agent-id <id>
+agent-swarm worker-token status
 ```
 
 | Option | Description |
@@ -259,7 +260,35 @@ agent-swarm worker-token revoke --agent-id <id>
 | `--api-url <url>` | Swarm API URL (default: `MCP_BASE_URL` or `http://localhost:3013`) |
 | `--api-key <key>` | Operator swarm API key (default: `AGENT_SWARM_API_KEY` or `API_KEY`, falling back to `123123`) |
 
-Pass exactly one of `--agent-id` or `--name`. Set the printed token as the worker's `API_KEY`, with `AGENT_ID` set to the bound agent. Revoking or rotating the token also expires the child task tokens it minted.
+Worker containers can get this token on their own: see [Move workers to their own token](/docs/ui/configuration#move-workers-to-their-own-token).
+
+Pass exactly one of `--agent-id` or `--name` (`status` takes neither). Set the printed token as the worker's `API_KEY`, with `AGENT_ID` set to the bound agent. Revoking or rotating the token also expires the child task tokens it minted.
+
+In the dashboard, open an agent page and select the key chip next to its name. The dialog creates, rotates and revokes the same token. The chip shows to the operator and to users with the `agent.token.manage` permission. With RBAC enabled, a user without a grant-all role also needs `agent.act.any` and `config.read.secrets` to create, rotate or revoke a token. Only the operator or a user with a grant-all role can manage the token of a Lead.
+
+#### Check which credential each worker uses
+
+Run `worker-token status` before you change the shared swarm API key. A worker that still uses the old key goes offline when the key changes. The command needs the operator key, or a user token with the `agent.token.manage` permission.
+
+You can change the key when the last line says `0 agents use the shared key.` and each `unknown` agent is one that you know is not running. An agent that never registers again, such as a retired one, stays `unknown`.
+
+```text
+NAME      ROLE    STATUS  CREDENTIAL    LAST REGISTRATION
+lead      lead    idle    shared key    2026-12-23T09:12:44.120Z
+worker-1  worker  busy    worker token  2026-12-23T09:15:02.871Z
+worker-2  worker  idle    unknown       -
+
+1 agent still uses the shared key. 1 agent is unknown. Restart an unknown worker to record its credential.
+```
+
+| Credential | Meaning |
+|------------|---------|
+| `shared key` | The worker registered with the shared swarm API key |
+| `worker token` | The worker registered with its own token, from `worker-token create` or `WORKER_TOKEN_EXCHANGE` |
+| `runtime token` | A runtime pool started the worker with a token of its own |
+| `unknown` | A process of this agent has not registered since the API was upgraded. Restart the worker |
+
+The API records the credential when a worker registers, so an older worker image reports correctly too. When several processes serve one agent, the row shows `shared key` if any of them uses it. A process that stopped without closing its session can count for a few more minutes.
 
 ### claude-managed-setup
 

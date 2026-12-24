@@ -224,6 +224,10 @@ poolDefaults:
   # `pools.<name>.harnessProvider`. One of: claude, codex, opencode, pi,
   # claude-managed, devin.
   harnessProvider: claude
+  # -- Each pool pod trades `auth.apiKey` for its own worker token when it
+  # starts, then drops the shared key. Set it per pool via
+  # `pools.<name>.workerTokenExchange`, for example to start with one pool.
+  workerTokenExchange: false
   terminationGracePeriodSeconds: 120
   # -- Pod replacement strategy during rolling updates. Pool pods are
   # interchangeable (any worker can pick up a paused task on resume) so
@@ -334,7 +338,7 @@ agentFs:
     registry: ghcr.io
     repository: desplega-ai/agent-fs
     pullPolicy: IfNotPresent
-    tag: 0.18.53
+    tag: 0.18.58
   port: 7433
   # -- Blob storage backend for agent-fs. `s3` (default) stores objects in
   # the bucket configured below. `local` stores objects on the agent-fs PVC

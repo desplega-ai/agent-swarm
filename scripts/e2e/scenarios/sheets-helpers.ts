@@ -101,7 +101,7 @@ export function startAgentFsStub(ctx: ScenarioContext, label: string): AgentFsSt
 export async function configureAgentFs(
   ctx: ScenarioContext,
   agentId: string,
-  fake: AgentFsStub,
+  fake: Pick<AgentFsStub, "ownKey" | "origin" | "org" | "drive">,
 ): Promise<string[]> {
   const ids: string[] = [];
   for (const [key, value] of [

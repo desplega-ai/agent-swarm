@@ -1,0 +1,14 @@
+{
+  "kind": "skill",
+  "name": "links",
+  "displayName": "Links",
+  "slug": "links",
+  "title": "Links between things",
+  "description": "Say what your work is about, and find what belongs together: a customer row and a PR, a page and an app query, a file and the tasks that changed it. Covers what the swarm links without your help, the `about` input of `store-progress`, the tools `link-add`, `link-list` and `link-remove`, how to name each kind of thing, and when an app `ref` column is the better choice.",
+  "version": "1.0.0",
+  "category": "skills",
+  "placeholders": [],
+  "runAllSeedersCandidate": true,
+  "systemDefault": true,
+  "tags": ["links", "ontology", "apps", "tasks"]
+}

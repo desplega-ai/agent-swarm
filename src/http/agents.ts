@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { isAlias } from "@desplega/model-catalog";
 import { z } from "zod";
 import {
+  completePrecreatedAgent,
   computeContentHash,
   createAgent,
   deleteSwarmConfigByKey,
@@ -57,6 +58,11 @@ import { getUserGrant } from "../be/rbac-roles";
 import { getPoolForAgent, resolvePoolDelivery } from "../be/runtime-pools/db";
 import { isAgentOnDemand, listOnDemandAgentIds } from "../be/runtime-pools/reachability";
 import { getStorage } from "../be/storage";
+import {
+  getWorkerCredential,
+  recordRegistrationCredential,
+  registrationCredential,
+} from "../be/worker-credentials";
 import { ACP_TARGET_IDS } from "../providers/acp-target-catalog";
 import { reasoningCapability } from "../providers/reasoning-effort";
 import { isRbacEnabled } from "../rbac";
@@ -66,6 +72,7 @@ import {
   type Agent,
   AgentAcpStatusSchema,
   AgentAvatarSchema,
+  type AgentCredStatus,
   AgentCredStatusSchema,
   AgentLatestModelSchema,
   AgentSchema,
@@ -80,13 +87,18 @@ import {
   ProviderNameSchema,
   ReasoningEffortSchema,
   RuntimeInstanceSchema,
+  type SwarmConfig,
   VersionableFieldSchema,
+  type WorkerCredential,
+  WorkerCredentialSchema,
 } from "../types";
 import { ensure } from "../utils/business-use";
 import {
   type ClaudeTransport,
+  canUseClaudeSdk,
   isClaudeBridgeEffective,
   resolveClaudeTransport,
+  withClaudeRouteEnv,
 } from "../utils/claude-transport";
 import { MAX_PROFILE_FILE_LENGTH } from "../utils/constants";
 import { HeartbeatExpiryError } from "../utils/heartbeat-expiry";
@@ -100,7 +112,7 @@ import { isMultiRuntimeEnabled } from "../utils/multi-runtime";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { authUserId } from "./request-principal";
+import { authUserId, requireWorkerTokenManager } from "./request-principal";
 import { route, runtimeInstanceHeader } from "./route-def";
 import { readableByFor, resolveSessionActor } from "./session-access";
 import { agentWithCapacity, json, jsonError, withCapacity } from "./utils";
@@ -241,6 +253,7 @@ const LocalHarnessProviderSchema = z.enum([
   "grok",
   "fx",
   "antigravity",
+  "vibe",
 ]);
 const AcpRuntimeConfigSchema = z
   .object({
@@ -330,6 +343,27 @@ const updateAgentRuntimeRoute = route({
 
 class ClaudeTransportConflictError extends Error {}
 
+/**
+ * The transport the agent's worker will use. `configured` is the
+ * `CLAUDE_TRANSPORT` row that applies, `rowEnv` the agent's config rows as env.
+ * Without a row the worker's own report decides, because the API cannot see the
+ * worker's container env. Rows that rule the SDK out win over an older report.
+ * A worker report that lacks the transport comes from a release whose default is
+ * `cli`. `satisfiedBy` tells it from the row the API fills with the latest model
+ * alone when the worker's credential check is off.
+ */
+function claudeTransportFor(
+  configured: string | undefined,
+  rowEnv: Record<string, string | undefined>,
+  credStatus: AgentCredStatus | null | undefined,
+): ClaudeTransport {
+  if (configured?.trim()) return resolveClaudeTransport({ CLAUDE_TRANSPORT: configured });
+  if (!canUseClaudeSdk(rowEnv, {})) return "cli";
+  if (credStatus?.claudeTransport) return credStatus.claudeTransport;
+  if (credStatus?.satisfiedBy) return "cli";
+  return resolveClaudeTransport({ ...rowEnv, CLAUDE_TRANSPORT: undefined });
+}
+
 async function getClaudeRuntimeMetadata(
   agentId: string,
   repoId?: string,
@@ -352,13 +386,15 @@ async function getClaudeRuntimeMetadata(
   const inheritedEnv = Object.fromEntries(
     inheritedConfigs.map((config) => [config.key, config.value]),
   );
+  const rowEnv = withClaudeRouteEnv(resolvedEnv);
+  const credStatus = (await getAgentById(agentId))?.credStatus;
   const rawTransport = agentTransportRows[0]?.value;
   const transport = rawTransport === "cli" || rawTransport === "sdk" ? rawTransport : null;
   return {
     transport,
-    effectiveTransport: resolveClaudeTransport(resolvedEnv),
-    inheritedTransport: resolveClaudeTransport(inheritedEnv),
-    bridgeEffective: isClaudeBridgeEffective(resolvedEnv),
+    effectiveTransport: claudeTransportFor(resolvedEnv.CLAUDE_TRANSPORT, rowEnv, credStatus),
+    inheritedTransport: claudeTransportFor(inheritedEnv.CLAUDE_TRANSPORT, rowEnv, credStatus),
+    bridgeEffective: isClaudeBridgeEffective(rowEnv),
   };
 }
 
@@ -366,26 +402,38 @@ async function getClaudeRuntimeMetadata(
  * Effective `CLAUDE_TRANSPORT` for a batch of agents, using the same
  * global → agent precedence as `getClaudeRuntimeMetadata` (minus repo scope,
  * which a list has no context for). Two queries total, not two per agent.
- * Non-Claude agents and invalid values yield `undefined` so the list never
- * fails on one bad config row.
+ * They read every row, since the bridge, binary and route keys decide an unset
+ * transport. Non-Claude agents and unreadable values yield `undefined` so the
+ * list never fails on one bad config row.
  */
 async function resolveListClaudeTransports(
-  agents: ReadonlyArray<{ id: string; harnessProvider?: ProviderName | null }>,
+  agents: ReadonlyArray<Pick<Agent, "id" | "harnessProvider" | "credStatus">>,
 ): Promise<Map<string, ClaudeTransport>> {
   const result = new Map<string, ClaudeTransport>();
   if (!agents.some((agent) => agent.harnessProvider === "claude")) return result;
-  const [globalRows, agentRows] = await Promise.all([
-    getSwarmConfigs({ scope: "global", key: "CLAUDE_TRANSPORT" }),
-    getSwarmConfigs({ scope: "agent", key: "CLAUDE_TRANSPORT" }),
-  ]);
-  const globalValue = globalRows[0]?.value;
-  const agentValues = new Map(agentRows.map((row) => [row.scopeId, row.value]));
+  let rows: SwarmConfig[];
+  try {
+    rows = (
+      await Promise.all([getSwarmConfigs({ scope: "global" }), getSwarmConfigs({ scope: "agent" })])
+    ).flat();
+  } catch (err) {
+    // A row that does not decrypt: the list still answers, without transports.
+    console.warn(scrubSecrets(`[agents] Could not read Claude transports: ${err}`));
+    return result;
+  }
+  const envByScope = new Map<string | null, Record<string, string>>();
+  for (const row of rows) {
+    const env = envByScope.get(row.scopeId) ?? {};
+    env[row.key] = row.value;
+    envByScope.set(row.scopeId, env);
+  }
   for (const agent of agents) {
     if (agent.harnessProvider !== "claude") continue;
     try {
+      const env = { ...envByScope.get(null), ...envByScope.get(agent.id) };
       result.set(
         agent.id,
-        resolveClaudeTransport({ CLAUDE_TRANSPORT: agentValues.get(agent.id) ?? globalValue }),
+        claudeTransportFor(env.CLAUDE_TRANSPORT, withClaudeRouteEnv(env), agent.credStatus),
       );
     } catch {
       // Invalid stored value: leave the field absent rather than 500 the list.
@@ -399,18 +447,39 @@ const AgentListItemSchema = AgentWithCapacityAndTasksSchema.extend({
   claudeTransport: ClaudeTransportSchema.optional(),
   /** Offline, but its runtime pool starts a runtime when a task is sent (`isAgentOnDemand`). */
   onDemand: z.boolean().optional(),
+  workerCredential: WorkerCredentialSchema.optional().describe(
+    "Credential the agent's worker registered with. Only with `include=credential`.",
+  ),
 });
 
-/** The list/detail extras: effective Claude transport and the on-demand flag, when set. */
+/** `include` of the list and detail routes. */
+const AgentIncludeSchema = z
+  .enum(["tasks", "credential"])
+  .optional()
+  .describe(
+    "`tasks` adds the agent's tasks. `credential` adds `workerCredential`; only the operator or a user with `agent.token.manage` may ask for it.",
+  );
+
+const CREDENTIAL_DENIED = {
+  description: "`include=credential` without the operator key or `agent.token.manage`",
+};
+
+/** The list/detail extras, when set: Claude transport, on-demand flag, worker credential. */
 function withListExtras<T extends Agent>(
   agent: T,
   claudeTransport: ClaudeTransport | undefined,
   onDemand: boolean,
-): T & { claudeTransport?: ClaudeTransport; onDemand?: true } {
+  workerCredential: WorkerCredential | undefined,
+): T & {
+  claudeTransport?: ClaudeTransport;
+  onDemand?: true;
+  workerCredential?: WorkerCredential;
+} {
   return {
     ...agent,
     ...(claudeTransport ? { claudeTransport } : {}),
     ...(onDemand ? { onDemand: true as const } : {}),
+    ...(workerCredential ? { workerCredential } : {}),
   };
 }
 
@@ -443,7 +512,7 @@ const listAgents = route({
     "Returns agents WITHOUT the six identity-markdown blobs (`claudeMd`/`soulMd`/`identityMd`/`toolsMd`/`heartbeatMd`/`setupScript`) by default — they bloat the list by ~16 KB/agent and the overview never renders them. Pass `fields=full` to restore them, or fetch a single agent via `GET /api/agents/{id}`. Extension identities (`ext:<name>`, role `extension`) are never listed; they are API principals, not workers.",
   tags: ["Agents"],
   query: z.object({
-    include: z.enum(["tasks"]).optional(),
+    include: AgentIncludeSchema,
     /** Matches the name, role or id anywhere, case-insensitive. */
     q: z.string().trim().min(1).max(200).optional(),
     limit: z.coerce.number().int().min(1).max(500).optional(),
@@ -455,6 +524,7 @@ const listAgents = route({
       description: "Agent list with capacity info",
       schema: z.object({ agents: z.array(AgentListItemSchema) }),
     },
+    403: CREDENTIAL_DENIED,
   },
 });
 
@@ -645,10 +715,11 @@ const getAgent = route({
   tags: ["Agents"],
   params: z.object({ id: z.string() }),
   query: z.object({
-    include: z.enum(["tasks"]).optional(),
+    include: AgentIncludeSchema,
   }),
   responses: {
     200: { description: "Agent with capacity info", schema: AgentListItemSchema },
+    403: CREDENTIAL_DENIED,
     404: { description: "Agent not found" },
   },
 });
@@ -771,6 +842,8 @@ export async function handleAgentRegister(
         return true;
       }
     }
+    // From the request's own auth, never the body, so an older worker reports correctly too.
+    const credential = await registrationCredential(auth);
     // Read once so one mode applies consistently even if a config reload
     // flips the flag mid-request.
     const multiRuntime = isMultiRuntimeEnabled();
@@ -797,6 +870,12 @@ export async function handleAgentRegister(
         if (existingAgent.status === "offline") {
           await updateAgentStatus(existingAgent.id, "idle");
         }
+        // Created with its worker token, and no worker connected yet.
+        const firstRegistration =
+          credential === "worker_token" &&
+          !existingAgent.provider &&
+          (await getWorkerCredential(existingAgent.id)).registeredAt === null;
+        if (firstRegistration) await completePrecreatedAgent(existingAgent, parsed.body);
         if (multiRuntime) {
           // body.maxTasks is this runtime's own capacity, recorded below; it
           // must not redefine the logical policy, or two runtimes serving one
@@ -841,12 +920,13 @@ export async function handleAgentRegister(
             id: parsed.body.runtimeInstanceId,
             agentId: existingAgent.id,
             reportedSlots: parsed.body.maxTasks ?? 1,
+            metadata: credential && { credential },
           });
           // A new live runtime can lift the agent out of waiting without
           // forcing idle over work another runtime is already doing.
           await reconcileAgentStatusFromRuntimes(existingAgent.id);
         }
-        return { agent: await getAgentById(agentId), created: false };
+        return { agent: await getAgentById(agentId), created: firstRegistration };
       }
 
       // A deleted id is not re-created by a restarted worker; restore brings it back.
@@ -878,6 +958,7 @@ export async function handleAgentRegister(
             id: parsed.body.runtimeInstanceId,
             agentId: agent.id,
             reportedSlots: parsed.body.maxTasks ?? 1,
+            metadata: credential && { credential },
           });
           await reconcileAgentStatusFromRuntimes(agent.id);
         }
@@ -890,6 +971,8 @@ export async function handleAgentRegister(
       jsonError(res, "agent_deleted", 410);
       return true;
     }
+
+    if (credential) await recordRegistrationCredential(agentId, credential);
 
     if (parsed.body.harnessCliVersion !== undefined) {
       await setAgentHarnessCliVersion(agentId, parsed.body.harnessCliVersion.trim() || null);
@@ -974,6 +1057,10 @@ export async function handleAgentsRest(
     const parsed = await listAgents.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const includeTasks = parsed.query.include === "tasks";
+    const includeCredential = parsed.query.include === "credential";
+    if (includeCredential && !(await requireWorkerTokenManager(req, res, { kind: "none" }))) {
+      return true;
+    }
     // List responses default to slim (no identity markdown); `?fields=full` restores it.
     const slim = parsed.query.fields !== "full";
     const allAgents = includeTasks
@@ -985,17 +1072,20 @@ export async function handleAgentsRest(
     // Filtered before the per-agent capacity lookups.
     const agents = searchAgents(allAgents, parsed.query.q, parsed.query.limit);
     // One read each for capacity, transports and on-demand flags, not one per agent.
-    const [activeCounts, transports, onDemand] = await Promise.all([
+    // Credentials are read per agent: only `worker-token status` asks for them.
+    const [activeCounts, transports, onDemand, credentials] = await Promise.all([
       getActiveTaskCounts(agents.map((agent) => agent.id)),
       resolveListClaudeTransports(agents),
       listOnDemandAgentIds(agents),
+      includeCredential ? Promise.all(agents.map((agent) => getWorkerCredential(agent.id))) : [],
     ]);
     listAgents.respond(res, 200, {
-      agents: agents.map((agent) =>
+      agents: agents.map((agent, i) =>
         withListExtras(
           withCapacity(agent, activeCounts.get(agent.id) ?? 0),
           transports.get(agent.id),
           onDemand.has(agent.id),
+          credentials[i],
         ),
       ),
     });
@@ -1371,7 +1461,7 @@ export async function handleAgentsRest(
               })
             )[0]?.value ?? "");
       const allowedLevels =
-        harness_provider === "acp"
+        harness_provider === "acp" || harness_provider === "vibe"
           ? []
           : reasoningCapability(harness_provider, modelForValidation ?? "").levels;
       if (!allowedLevels.includes(reasoning_effort)) {
@@ -1746,6 +1836,9 @@ export async function handleAgentsRest(
     const parsed = await getAgent.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     const includeTasks = parsed.query.include === "tasks";
+    const includeCredential = parsed.query.include === "credential";
+    const resource = { kind: "agent", agentId: parsed.params.id } as const;
+    if (includeCredential && !(await requireWorkerTokenManager(req, res, resource))) return true;
     const agent = includeTasks
       ? await getAgentWithTasks(
           parsed.params.id,
@@ -1758,12 +1851,17 @@ export async function handleAgentsRest(
       return true;
     }
 
-    const [agentWithCap, transports, onDemand] = await Promise.all([
+    const [agentWithCap, transports, onDemand, credential] = await Promise.all([
       agentWithCapacity(agent),
       resolveListClaudeTransports([agent]),
       isAgentOnDemand(agent),
+      includeCredential ? getWorkerCredential(agent.id) : undefined,
     ]);
-    getAgent.respond(res, 200, withListExtras(agentWithCap, transports.get(agent.id), onDemand));
+    getAgent.respond(
+      res,
+      200,
+      withListExtras(agentWithCap, transports.get(agent.id), onDemand, credential),
+    );
     return true;
   }
 

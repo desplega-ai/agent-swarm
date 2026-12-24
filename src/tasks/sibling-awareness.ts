@@ -19,6 +19,7 @@ import {
 } from "../be/db";
 import { applyPreTaskCreate } from "../extensions/apply-task-create";
 import type { TaskCreateEvent, TaskCreateOrigin } from "../extensions/contract";
+import type { RequestInfo } from "../tools/utils";
 import type { AgentTask } from "../types";
 import { TaskCreationBlockedError } from "./errors";
 import {
@@ -37,6 +38,8 @@ export type ApplySiblingAwarenessInput = {
   currentAgentId?: string | null;
   // Optional override for "now" — used by tests for deterministic output.
   now?: number;
+  // The siblings to consider, when not every task under the key (a task created as an extension).
+  keep?: (task: AgentTask) => boolean;
 };
 
 export type ApplySiblingAwarenessResult = {
@@ -95,7 +98,9 @@ export async function applySiblingAwareness(
     return { description, siblings: [] };
   }
 
-  const tasks = await getInProgressTasksByContextKey(contextKey);
+  const tasks = (await getInProgressTasksByContextKey(contextKey)).filter(
+    (task) => input.keep?.(task) ?? true,
+  );
   if (tasks.length === 0) {
     return { description, siblings: [] };
   }
@@ -127,6 +132,7 @@ export async function applySiblingAwareness(
 export async function withSiblingAwareness(
   description: string,
   options: CreateTaskOptions,
+  keep?: ApplySiblingAwarenessInput["keep"],
 ): Promise<{ description: string; options: CreateTaskOptions }> {
   const contextKey = options.contextKey;
   if (!contextKey) {
@@ -136,6 +142,7 @@ export async function withSiblingAwareness(
     description,
     contextKey,
     currentAgentId: options.agentId ?? null,
+    keep,
   });
   return {
     description: result.description,
@@ -152,7 +159,10 @@ export async function withSiblingAwareness(
  * sibling coordination is uniform without duplicating the wrapper boilerplate.
  */
 /** Final description and options after extension pre-hooks and sibling wiring. */
-export type PreparedTaskCreate = { description: string; options: CreateTaskOptions };
+export type PreparedTaskCreate = {
+  description: string;
+  options: CreateTaskOptions;
+};
 
 /**
  * Run the `pre.task.create` extension hooks and sibling-awareness wiring without
@@ -167,6 +177,10 @@ export async function prepareTaskWithSiblingAwareness(
     origin?: TaskCreateOrigin;
     allowCustomModel?: boolean;
     slack?: TaskCreateEvent["slack"];
+    /** The caller, when the server creates the task for a principal-mode extension. */
+    requestInfo?: RequestInfo;
+    /** The siblings to show and to resume: see `ApplySiblingAwarenessInput.keep`. */
+    siblings?: ApplySiblingAwarenessInput["keep"];
   } = {},
 ): Promise<PreparedTaskCreate> {
   const preCreate = await applyPreTaskCreate({
@@ -176,11 +190,12 @@ export async function prepareTaskWithSiblingAwareness(
     origin: args.origin ?? "rest",
     allowCustomModel: args.allowCustomModel,
     slack: args.slack,
+    requestInfo: args.requestInfo,
   });
   if (preCreate.kind === "blocked") {
     throw new TaskCreationBlockedError(preCreate.reason, preCreate.extension);
   }
-  return await withSiblingAwareness(preCreate.description, preCreate.options);
+  return await withSiblingAwareness(preCreate.description, preCreate.options, args.siblings);
 }
 
 export async function createTaskWithSiblingAwareness(
@@ -190,6 +205,8 @@ export async function createTaskWithSiblingAwareness(
     origin?: TaskCreateOrigin;
     allowCustomModel?: boolean;
     slack?: TaskCreateEvent["slack"];
+    /** Ontology origin chain, server-set (an action's task). */
+    originChain?: string[];
   } = {},
 ): Promise<AgentTask> {
   const { description: d, options: o } = await prepareTaskWithSiblingAwareness(
@@ -197,5 +214,5 @@ export async function createTaskWithSiblingAwareness(
     options,
     args,
   );
-  return await createTaskExtended(d, o);
+  return await createTaskExtended(d, o, { originChain: args.originChain });
 }

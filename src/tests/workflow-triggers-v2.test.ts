@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   closeDb,
   countWorkflowRuns,
+  createUser,
   createWorkflow,
   getDb,
   getDbClient,
@@ -13,11 +14,14 @@ import {
   updateWorkflow,
   upsertSwarmConfig,
 } from "../be/db";
-import type { Workflow } from "../types";
+import { getStorage } from "../be/storage";
+import type { TriggerConfig, Workflow } from "../types";
 import { TriggerConfigSchema } from "../types";
 import { startWorkflowExecution } from "../workflows/engine";
+import { eventTriggerMatches } from "../workflows/event-trigger-match";
 import { BaseExecutor, type ExecutorResult } from "../workflows/executors/base";
 import { ExecutorRegistry } from "../workflows/executors/registry";
+import { ontologyTriggerSaveError } from "../workflows/ontology-access";
 import {
   decodeStandardWebhookSecret,
   handleEventTrigger,
@@ -1343,5 +1347,131 @@ describe("handleEventTrigger", () => {
     expect(runs.map((run) => run?.triggerData)).toEqual([payload, payload]);
     expect(await countWorkflowRuns(disabled.id)).toBe(0);
     expect(await countWorkflowRuns(otherEvent.id)).toBe(0);
+  });
+});
+
+describe("row and task event triggers", () => {
+  const rowPayload = (overrides: Record<string, unknown> = {}) => ({
+    appId: "app-1",
+    model: "issue",
+    rowId: crypto.randomUUID(),
+    op: "updated",
+    before: { status: "open" },
+    after: { status: "needs-repro", title: "crash" },
+    changed: ["status"],
+    origin: { kind: "system", chain: [] },
+    delivery_id: crypto.randomUUID(),
+    ...overrides,
+  });
+
+  test("match fields: app.row.* needs appId, swarm:task.updated takes changed and where only", () => {
+    const parse = (trigger: unknown) => TriggerConfigSchema.safeParse(trigger).success;
+    expect(parse({ type: "event", eventName: "app.row.updated", match: { model: "issue" } })).toBe(
+      false,
+    );
+    expect(parse({ type: "event", eventName: "app.row.created" })).toBe(false);
+    expect(
+      parse({
+        type: "event",
+        eventName: "app.row.updated",
+        match: {
+          appId: "app-1",
+          model: "issue",
+          changed: ["status"],
+          where: { "after.status": "needs-repro" },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      parse({
+        type: "event",
+        eventName: "swarm:task.updated",
+        match: { changed: ["status"], where: "(p) => p.after.status === 'failed'" },
+      }),
+    ).toBe(true);
+    expect(
+      parse({ type: "event", eventName: "swarm:task.updated", match: { appId: "app-1" } }),
+    ).toBe(false);
+    expect(parse({ type: "event", eventName: "slack.message", match: { appId: "a" } })).toBe(false);
+  });
+
+  test("appId, model, changed and where all narrow the match", async () => {
+    const trigger = (match: Record<string, unknown>) =>
+      ({ type: "event", eventName: "app.row.updated", match }) as Extract<
+        TriggerConfig,
+        { type: "event" }
+      >;
+    const payload = rowPayload();
+    const matches = (match: Record<string, unknown>) =>
+      eventTriggerMatches(trigger(match), "app.row.updated", payload);
+    expect(await matches({ appId: "app-1" })).toBe(true);
+    expect(await matches({ appId: "app-2" })).toBe(false);
+    expect(await matches({ appId: "app-1", model: "bug" })).toBe(false);
+    expect(await matches({ appId: "app-1", changed: ["title", "status"] })).toBe(true);
+    expect(await matches({ appId: "app-1", changed: ["title"] })).toBe(false);
+    expect(await matches({ appId: "app-1", where: { "after.status": "needs-repro" } })).toBe(true);
+    expect(await matches({ appId: "app-1", where: { "after.status": "closed" } })).toBe(false);
+    expect(await matches({ appId: "app-1", where: "(p) => p.after.title === 'crash'" })).toBe(true);
+    expect(await matches({ appId: "app-1", where: "(p) => p.before.status === 'closed'" })).toBe(
+      false,
+    );
+  });
+
+  test("a row event starts the operator's workflow, not one whose creator lost app.use", async () => {
+    const trigger = {
+      type: "event",
+      eventName: "app.row.updated",
+      match: { appId: "app-1", where: { "after.status": "needs-repro" } },
+    } as const;
+    const operatorWf = await makeWorkflow({ triggers: [trigger] });
+    // A person with no role grant: RBAC is on, so app.use is denied at delivery.
+    const user = await createUser({ name: "no-grant" }, { skipDefaultRole: true });
+    // The first user may be bootstrapped as admin: drop every role.
+    const rbacRepo = getStorage().repos.rbac;
+    for (const role of await rbacRepo.listUserRoles(user.id))
+      await rbacRepo.detachUserRole(user.id, role.id);
+    const userWf = await makeWorkflow({ triggers: [trigger], createdBy: user.id });
+
+    const runIds = await handleEventTrigger("app.row.updated", rowPayload(), registry);
+    expect(runIds).toHaveLength(1);
+    expect((await getWorkflowRun(runIds[0]!))?.workflowId).toBe(operatorWf.id);
+    expect(await countWorkflowRuns(userWf.id)).toBe(0);
+    expect(await ontologyTriggerSaveError({ createdBy: user.id }, trigger as never)).toContain(
+      "app.use",
+    );
+    expect(await ontologyTriggerSaveError({}, trigger as never)).toBeNull();
+  });
+
+  test("swarm:task.updated save rule: agents and the operator; a person pins their own tasks", async () => {
+    const trigger = (where?: unknown) =>
+      ({
+        type: "event",
+        eventName: "swarm:task.updated",
+        ...(where === undefined ? {} : { match: { where } }),
+      }) as never;
+    expect(
+      await ontologyTriggerSaveError({ createdByAgentId: crypto.randomUUID() }, trigger()),
+    ).toBeNull();
+    expect(await ontologyTriggerSaveError({}, trigger())).toBeNull();
+    const userId = crypto.randomUUID();
+    expect(await ontologyTriggerSaveError({ createdBy: userId }, trigger())).toContain(
+      "after.requestedByUserId",
+    );
+    expect(
+      await ontologyTriggerSaveError(
+        { createdBy: userId },
+        trigger({ "after.requestedByUserId": crypto.randomUUID() }),
+      ),
+    ).toContain("after.requestedByUserId");
+    // Pinned, but this person holds no role grant with task.read.own.
+    expect(
+      await ontologyTriggerSaveError(
+        { createdBy: userId },
+        trigger({ "after.requestedByUserId": userId }),
+      ),
+    ).toContain("task.read.own");
+    expect(await ontologyTriggerSaveError({}, trigger("this is not js ("))).toContain(
+      "match.where",
+    );
   });
 });

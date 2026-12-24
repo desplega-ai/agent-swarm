@@ -70,9 +70,13 @@ function clampMs(candidateMs: number, nowMs: number, maxResetMs = MAX_RATE_LIMIT
   return Math.min(Math.max(candidateMs, minMs), maxMs);
 }
 
-/** OpenRouter's key spend limit (403 `openrouter_key_limit`) and its out-of-credits 402. */
+/**
+ * OpenRouter's key spend limit (403 `openrouter_key_limit`) and its
+ * out-of-credits 402, and Mistral's 402 as vibe-acp reports it: vibe maps the
+ * HTTP body to "You're out of Vibe allowance. It resets on <Month D, YYYY>."
+ */
 const SPEND_CAP_TEXT =
-  /key limit exceeded|"limit_source"\s*:\s*"openrouter_key_limit"|insufficient credits|requires more credits/i;
+  /key limit exceeded|"limit_source"\s*:\s*"openrouter_key_limit"|insufficient credits|requires more credits|out of Vibe allowance/i;
 
 function numberOf(text: string, pattern: RegExp): number | null {
   const value = Number(text.match(pattern)?.[1]);
@@ -86,9 +90,12 @@ function numberOf(text: string, pattern: RegExp): number | null {
  */
 export function parseSpendCapMessage(text: string): SpendCap | null {
   if (!SPEND_CAP_TEXT.test(text)) return null;
+  const vibeReset = text.match(/resets on ([A-Z][a-z]+ \d{1,2}, \d{4})/)?.[1];
   const resetText =
     text.match(/"resets_at"\s*:\s*"([^"]+)"/)?.[1] ??
-    text.match(/resets (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/)?.[1];
+    text.match(/resets (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/)?.[1] ??
+    // shortcut: vibe gives the reset day only, read as 00:00 UTC; a key retried early is held again.
+    (vibeReset ? `${vibeReset} UTC` : undefined);
   const resetMs = resetText ? Date.parse(resetText) : Number.NaN;
   return {
     limitUsd: numberOf(text, /"limit_usd"\s*:\s*([\d.]+)/) ?? numberOf(text, /of \$([\d.]+) used/),

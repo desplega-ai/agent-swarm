@@ -145,6 +145,44 @@ Agent Swarm sets resource attributes once per process:
 
 Sensitive exception messages, status messages, tool previews, and OTLP auth headers are scrubbed before they leave the process.
 
+## Traces across services
+
+[agent-fs](https://github.com/desplega-ai/agent-fs) stores the swarm's files. When both services export traces, a task's trace continues into agent-fs, down to its storage calls:
+
+```
+worker.session
+└── POST /mcp                          agent-swarm-api
+    └── mcp.tool data-query
+        └── POST /orgs/{orgId}/ops     agent-fs-api
+            └── op sql
+                └── storage getObject
+```
+
+Agent Swarm adds the W3C `traceparent` and `tracestate` headers to its agent-fs requests. It does this only while `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and only for the configured agent-fs origin (`AGENT_FS_API_URL`). When agent-fs redirects a request to another host, the trace headers do not follow.
+
+Each path names a different span for agent-fs to continue:
+
+| Path to agent-fs | Span that agent-fs continues |
+|---|---|
+| MCP tools and API routes that read or write files | The `mcp.tool <tool-name>` span, or the API request span when no tool runs |
+| Account, key, invite and webhook setup | The span that caused the setup, as above. Setup at boot or on a timer has no trace. agent-fs starts its own trace when an account registers or accepts an invite, because it continues only the trace of a caller with an accepted key |
+| The `/agentfs` proxy that the dashboard uses | The API request span. When the browser sends a `traceparent`, that span continues the browser's trace and keeps its `tracestate`. The proxy never forwards the browser's `traceparent` itself or its `baggage` |
+| Scripts: `ctx.fs`, `ctx.sh` and a `fetch` with the `[REDACTED:AGENT_FS_API_KEY]` placeholder | The span that started the run: `POST /api/scripts/run` for the `script-run` tool. A run that a timer starts has no trace. A `traceparent` that the script sets itself wins |
+| The `agent-fs` CLI in an agent's shell | The span that `TRACEPARENT` names in that shell. The [`SWARM_ENABLE_HARNESS_OTEL` gate](#the-swarm_enable_harness_otel-gate) sets it, and is off by default. The CLI also needs a version with trace support |
+
+### Setup
+
+Set the same collector on both services. agent-fs reads the standard OpenTelemetry variables, and needs a version with trace support:
+
+```bash title="agent-fs"
+OTEL_EXPORTER_OTLP_ENDPOINT=https://ingest.eu2.signoz.cloud
+OTEL_EXPORTER_OTLP_HEADERS=signoz-ingestion-key=your-ingestion-key
+OTEL_SERVICE_NAME=agent-fs
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment=production,service.namespace=agent-swarm
+```
+
+The agent-fs server reports as `<OTEL_SERVICE_NAME>-api` and its CLI as `<OTEL_SERVICE_NAME>`, like the swarm's API and workers. An agent-fs without trace support ignores the headers.
+
 ## Traces Emitted
 
 ### API HTTP Requests

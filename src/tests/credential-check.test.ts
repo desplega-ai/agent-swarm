@@ -746,7 +746,7 @@ describe("checkProviderCredentials dispatcher", () => {
   });
 
   test("throws on unknown provider", async () => {
-    expect(checkProviderCredentials("nope", {})).rejects.toThrow(/unknown provider/i);
+    await expect(checkProviderCredentials("nope", {})).rejects.toThrow(/unknown provider/i);
   });
 });
 

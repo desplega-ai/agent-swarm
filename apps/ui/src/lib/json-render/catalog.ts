@@ -254,6 +254,8 @@ const tabsProps = z.object({
   defaultTab: z.string().optional(),
   /** `line` (default) is the tab strip; `segmented` is a compact segmented control. */
   variant: z.enum(["line", "segmented"]).optional(),
+  /** Same `fill` contract as `Stack.fill`: the active panel grows to the remaining height. */
+  fill: z.boolean().optional(),
 });
 
 const accordionItemSchema = z.object({
@@ -387,6 +389,8 @@ const objectEmbedProps = z.object({
   objectId: z.string().uuid(),
   /** Height in CSS pixels (default 480). */
   height: z.number().int().min(160).max(1200).optional(),
+  /** Grow to the remaining height of a `fill`-aware parent (same contract as `Stack.fill`); `height` is then the minimum. */
+  fill: z.boolean().optional(),
   /** View only: no cell edits, the board opens in view mode. */
   readOnly: z.boolean().optional(),
   /** Sheet tab to open first. */
@@ -488,8 +492,10 @@ const sessionThreadProps = z.object({
 });
 
 const pageFrameProps = z.object({
-  /** Swarm Page id (32 hex characters), literal or bound. Empty renders a "No page selected" state. */
-  pageId: z.string(),
+  /** Swarm Page id (32 hex characters), literal or bound. Empty renders a "No page selected" state. Set `pageId` or `html`. */
+  pageId: z.string().optional(),
+  /** The page's HTML source, a literal (at most 512 KiB): it ships and updates with the app. Instead of `pageId`. */
+  html: z.string().optional(),
   /** `desktop` (default) fills the width; `mobile` is a 390 px wide frame, centered. */
   device: z.enum(["desktop", "mobile"]).optional(),
   /** CSS height of the frame, e.g. '640px' (default '640px'). */
@@ -503,6 +509,8 @@ const pageFrameProps = z.object({
   actions: z.array(z.string()).optional(),
   /** App state paths the page may read (`appContext.state`), e.g. `/app/window`. `/route` is always shared. */
   expose: z.array(z.string()).optional(),
+  /** agent-fs paths the page may get a URL for through `appContext.fileUrl(path)`, e.g. `[{ "$state": "/route/params/file" }]`. Read with the viewer's own agent-fs access: without it the frame shows how to connect, and the viewer allows each file once per app. */
+  files: z.array(z.string()).optional(),
 });
 
 const markdownProps = z.object({
@@ -1578,7 +1586,7 @@ export const swarmCatalogSpec = {
       props: tabsProps,
       slots: ["default"],
       description:
-        'Tabbed sections. POSITIONAL children: children[i] is the body of tabs[i], so declare exactly as many children as tabs, in the same order. Only the active tab is visible but every child stays mounted, so polled Tables in background tabs keep their data warm. The active key is mirrored into state at `/ui/<id>/tab`, so other components can bind `{ "$state": "/ui/<id>/tab" }`. `defaultTab` picks the initial key (defaults to the first tab). Tab entries take an optional `icon` and `count` (a small count pill; a literal or a bound number). `variant: "segmented"` renders a compact segmented control instead of the tab strip (same state and warm panels).',
+        'Tabbed sections. POSITIONAL children: children[i] is the body of tabs[i], so declare exactly as many children as tabs, in the same order. Only the active tab is visible but every child stays mounted, so polled Tables in background tabs keep their data warm. The active key is mirrored into state at `/ui/<id>/tab`, so other components can bind `{ "$state": "/ui/<id>/tab" }`. `defaultTab` picks the initial key (defaults to the first tab). Tab entries take an optional `icon` and `count` (a small count pill; a literal or a bound number). `variant: "segmented"` renders a compact segmented control instead of the tab strip (same state and warm panels). `fill: true` makes Tabs grow to the remaining height of a `fill`-aware parent and passes that height to the active panel, so a `fill` child (e.g. an ObjectEmbed) fills it.',
     },
     Container: {
       props: containerProps,
@@ -1776,7 +1784,7 @@ export const swarmCatalogSpec = {
     ObjectEmbed: {
       props: objectEmbedProps,
       description:
-        "One board (Excalidraw) or sheet (formula grid) by `objectId`, editable in place by the viewer. Create the object with `ctx.boards.create` / `ctx.sheets.create` (or the board-* / sheet-* tools) on the swarm's shared drive and put its id here. Sheet edits and TSV pastes go to the server, which recalculates formulas; a formula cell shows its result and edits as its formula. A board autosaves 1.5 s after the last edit, and when someone else saved first it offers Keep mine / Take theirs. Both views poll every 4 s, so agent writes show up. `height` 160-1200 px (default 480); `readOnly` disables edits; `tab` opens a sheet tab; `range` (e.g. `Tasks!B2:F20`) shows only that window. A missing object, or one off the shared drive, shows an error with a copy-id button.",
+        "One board (Excalidraw) or sheet (formula grid) by `objectId`, editable in place by the viewer. Create the object with `ctx.boards.create` / `ctx.sheets.create` (or the board-* / sheet-* tools) on the swarm's shared drive and put its id here. Sheet edits and TSV pastes go to the server, which recalculates formulas; a formula cell shows its result and edits as its formula. A board autosaves 1.5 s after the last edit, and when someone else saved first it offers Keep mine / Take theirs. Both views poll every 4 s, so agent writes show up. A board opens zoomed to fit its whole content (never above 100%). `height` 160-1200 px (default 480); `fill: true` grows the embed to the remaining height of a `fill`-aware parent, with `height` as the minimum; `readOnly` disables edits; `tab` opens a sheet tab; `range` (e.g. `Tasks!B2:F20`) shows only that window. A missing object, or one off the shared drive, shows an error with a copy-id button.",
     },
     DateRange: {
       props: dateRangeProps,
@@ -1806,7 +1814,7 @@ export const swarmCatalogSpec = {
     PageFrame: {
       props: pageFrameProps,
       description:
-        'A live swarm Page: the same body `/pages/<pageId>` shows, clickable. An HTML page runs in a sandboxed iframe (scripts, forms and popups, never top navigation); a JSON page renders inline. It checks the page every 3 s and reloads by itself when the page changes (a new version, a restore, a theme switch), with no viewer action; a reload resets scroll and any state inside the page. Bind `pageId` to a row or route param (`{ "$state": "/queries/<name>/data/0/pageId" }`). The viewer needs read access to the page: an authed page launches a page session for them, a password page asks for the password. `device: "mobile"` narrows the frame to 390 px, so the page\'s own media queries see a phone (a JSON page follows the dashboard viewport instead). 640 px tall by default; `height` sets it, `fill: true` grows inside a `fill`-aware parent. An empty `pageId` shows "No page selected". Inside an app, an HTML page gets `window.appContext` (see the apps skill, "Pages inside an app"): it reads the route, theme, `params` and the `expose`d state, runs the `actions` listed here as the viewer, navigates the app, and sends messages that run `on.message` with the message at `/ui/<id>/message`.',
+        'A live swarm Page: the same body `/pages/<pageId>` shows, clickable. An HTML page runs in a sandboxed iframe (scripts, forms and popups, never top navigation); a JSON page renders inline. It checks the page every 3 s and reloads by itself when the page changes (a new version, a restore, a theme switch), with no viewer action; a reload resets scroll and any state inside the page. Bind `pageId` to a row or route param (`{ "$state": "/queries/<name>/data/0/pageId" }`). The viewer needs read access to the page: an authed page launches a page session for them, a password page asks for the password. `device: "mobile"` narrows the frame to 390 px, so the page\'s own media queries see a phone (a JSON page follows the dashboard viewport instead). 640 px tall by default; `height` sets it, `fill: true` grows inside a `fill`-aware parent. An empty `pageId` shows "No page selected". Inside an app, an HTML page gets `window.appContext` (see the apps skill, "Pages inside an app"): it reads the route, theme, `params` and the `expose`d state, runs the `actions` listed here as the viewer, navigates the app, gets a short-lived URL for the `files` listed here with the viewer\'s own agent-fs access (the viewer allows each file once per app), and sends messages that run `on.message` with the message at `/ui/<id>/message`. `html` instead of `pageId` keeps the page source in the app definition: no page to create, share or keep in step, and an extension can ship it. It gets the same design system and `appContext`, in a frame with no storage, no `swarmSdk` and no `fetch`: everything goes through `appContext`.',
     },
     ElementRef: {
       props: elementRefProps,

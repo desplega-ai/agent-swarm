@@ -88,21 +88,20 @@ const MANUAL_PRICING_OVERRIDES: Array<{
  * fields the models.dev snapshot doesn't index directly; we map them here.
  */
 const ANTHROPIC_SHORTNAME_TO_MODELSDEV: Record<string, string> = {
-  fable: "claude-fable-5-1",
+  fable: "claude-fable-5-2",
   mythos: "claude-mythos-5-1",
-  opus: "claude-opus-5-5",
-  sonnet: "claude-sonnet-5-5",
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-4-5",
 };
 
 /** Official rates used until a newly released model reaches the vendored models.dev snapshot. */
 const ANTHROPIC_SHORTNAME_PRICING_FALLBACKS: Record<string, ModelsDevCostBlock> = {
-  // https://platform.claude.com/docs/en/about-claude/pricing (verified 2026-09-22)
-  "claude-opus-5-5": { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
-  // https://platform.claude.com/docs/en/about-claude/pricing (verified 2026-10-15):
-  // cache hits on Sonnet 5.5 cost 0.05x input, not the usual 0.1x.
-  "claude-sonnet-5-5": { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
-  "claude-fable-5-1": { input: 10, output: 50, cache_read: 0.25, cache_write: 12.5 },
+  // https://platform.claude.com/docs/en/about-claude/pricing (verified 2026-12-22)
+  "claude-opus-5-6": { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
+  // Cache hits on Sonnet 5.6 cost 0.05x input, not the usual 0.1x.
+  "claude-sonnet-5-6": { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
+  "claude-fable-5-2": { input: 8, output: 40, cache_read: 0.2, cache_write: 10 },
   "claude-mythos-5-1": { input: 10, output: 50, cache_read: 0.25, cache_write: 12.5 },
 };
 
@@ -122,6 +121,40 @@ const CURSOR_FIRST_PARTY_PRICING: Record<string, ModelsDevCostBlock> = {
   "composer-2.5": { input: 3, output: 15, cache_read: 0.5 },
   "composer-2": { input: 3, output: 15, cache_read: 0.5 },
 };
+
+/**
+ * Composer on a Grok Build plan (the grok harness), which sends `fast=false`:
+ * the standard rate, verified 2026-12-22 on
+ * https://docs.grok.com/build/agents-window/models-and-pricing. The Grok models
+ * it serves cost the xAI API rates seeded from models.dev.
+ */
+const GROK_BUILD_COMPOSER_PRICING: ModelsDevCostBlock = {
+  input: 0.5,
+  output: 2.5,
+  cache_read: 0.2,
+};
+
+/**
+ * The models vibe-acp 3.2.7 offers a Vibe CLI key, at Mistral's published
+ * Standard prices in USD per 1M tokens (https://docs.mistral.ai/inference/pricing,
+ * checked 2026-12-21; regional inference, +10%, is off, as Vibe calls the
+ * global endpoint). Keys are the ids Vibe reports. models.dev lists Large 4 as
+ * `mistral-large-4` at about twice this price, and has neither Mistral 5 model
+ * nor DeepSeek V4.1 Flash, so Mistral's own page is the source.
+ * `mistral-medium-latest` (Medium 3.5) is not on that page: it is priced from
+ * models.dev's Mistral section in `buildModelsDevSeedRows`.
+ */
+const VIBE_FIRST_PARTY_PRICING: Record<string, ModelsDevCostBlock> = {
+  "mistral-large-4-0": { input: 0.7, output: 2.1, cache_read: 0.07 },
+  "mistral-5-0-flash": { input: 0.21, output: 0.6, cache_read: 0.025 },
+  "mistral-5-0-nano": { input: 0.105, output: 0.3, cache_read: 0.0125 },
+  "zai-glm-5-3": { input: 1.4, output: 4.4, cache_read: 0.14 },
+  "zai-glm-5-3-flash": { input: 0.15, output: 0.5, cache_read: 0.03 },
+  "deepseek-v4-1-flash-1017": { input: 0.3, output: 1.2, cache_read: 0.007 },
+};
+
+/** Vibe models Mistral's pricing page does not list, priced from models.dev's Mistral section. */
+const VIBE_MODELSDEV_MODELS = ["mistral-medium-latest"] as const;
 
 export interface PricingSeedRow {
   provider: PricingProvider;
@@ -321,6 +354,13 @@ export function buildModelsDevSeedRows(cache: ModelsDevCache): PricingSeedRow[] 
     add(id, projectCostBlock("grok", id, model.cost, { anthropicBilled: false }));
   }
 
+  // ---- Mistral Vibe: models Mistral's pricing page does not list ---------
+  // The rest are {@link VIBE_FIRST_PARTY_PRICING}, added in `buildPricingSeedRows`.
+  for (const id of VIBE_MODELSDEV_MODELS) {
+    const cost = cache.mistral?.models?.[id]?.cost;
+    if (cost) add(id, projectCostBlock("vibe", id, cost, { anthropicBilled: false }));
+  }
+
   // ---- Antigravity CLI (Google Gemini + Antigravity-hosted Claude models) --
   for (const vendor of ["google", "anthropic"] as const) {
     for (const [id, model] of Object.entries(cache[vendor]?.models ?? {})) {
@@ -421,16 +461,24 @@ export function buildModelsDevSeedRows(cache: ModelsDevCache): PricingSeedRow[] 
 /** Build the exact provider rows inserted by the boot-time pricing seeder. */
 export function buildPricingSeedRows(cache: ModelsDevCache | null): PricingSeedRow[] {
   const modelsdevRows = cache ? buildModelsDevSeedRows(cache) : [];
-  const cursorRows = Object.entries(CURSOR_FIRST_PARTY_PRICING).flatMap(([model, cost]) =>
-    projectCostBlock("cursor", model, cost, { anthropicBilled: false }),
-  );
+  const cursorRows = [
+    ...Object.entries(CURSOR_FIRST_PARTY_PRICING).flatMap(([model, cost]) =>
+      projectCostBlock("cursor", model, cost, { anthropicBilled: false }),
+    ),
+    ...projectCostBlock("grok", "composer-2.5", GROK_BUILD_COMPOSER_PRICING, {
+      anthropicBilled: false,
+    }),
+  ];
   const manualRows = MANUAL_PRICING_OVERRIDES.map((override) => ({
     provider: override.provider,
     model: override.model,
     tokenClass: override.tokenClass,
     pricePerMillionUsd: override.pricePerMillionUsd,
   }));
-  return [...modelsdevRows, ...cursorRows, ...manualRows];
+  const vibeRows = Object.entries(VIBE_FIRST_PARTY_PRICING).flatMap(([model, cost]) =>
+    projectCostBlock("vibe", model, cost, { anthropicBilled: false }),
+  );
+  return [...modelsdevRows, ...cursorRows, ...vibeRows, ...manualRows];
 }
 
 /**
@@ -446,19 +494,16 @@ export async function seedPricingFromModelsDev(opts?: { quiet?: boolean }): Prom
 
   // One write transaction (BEGIN IMMEDIATE) around every insert, as before.
   const storage = getStorage();
-  const inserted = await storage.transaction(async () => {
-    let count = 0;
-    for (const row of allRows) {
-      const added = await storage.repos.sessions.insertPricingSeedRow(
-        row.provider,
-        row.model,
-        row.tokenClass,
-        row.pricePerMillionUsd,
-      );
-      if (added) count += 1;
-    }
-    return count;
-  });
+  const inserted = await storage.transaction(() =>
+    storage.repos.sessions.insertPricingSeedRows(
+      allRows.map((row) => ({
+        provider: row.provider,
+        model: row.model,
+        token_class: row.tokenClass,
+        price_per_million_usd: row.pricePerMillionUsd,
+      })),
+    ),
+  );
 
   if (!opts?.quiet) {
     console.log(

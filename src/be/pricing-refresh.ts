@@ -1,5 +1,5 @@
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { createLogEntry, getActivePricingRow } from "./db";
+import { createLogEntry, getAllPricingRows } from "./db";
 import {
   applyOverlayPricingRows,
   buildCatalogEntries,
@@ -50,11 +50,10 @@ function logPricingRefreshError(message: string, err: unknown): void {
   console.warn(scrubSecrets(`[pricing-refresh] ${message}: ${detail}`));
 }
 
-/**
- * The per-row reads go through the async client helpers; inside the transaction
- * callback they are routed into the same open BEGIN. The changed rows are
- * written in multi-row INSERTs, not one statement per row.
- */
+const pricingKey = (row: Pick<PricingSeedRow, "provider" | "model" | "tokenClass">) =>
+  JSON.stringify([row.provider, row.model, row.tokenClass]);
+
+/** One read of the price book and multi-row INSERTs of the changed rows, not a statement per row. */
 async function insertChangedPricingRows(
   rows: PricingSeedRow[],
   now: number,
@@ -63,11 +62,13 @@ async function insertChangedPricingRows(
   unchanged: number;
 }> {
   return await getStorage().transaction(async () => {
-    const changed: PricingSeedRow[] = [];
-    for (const row of rows) {
-      const existing = await getActivePricingRow(row.provider, row.model, row.tokenClass, now);
-      if (existing?.pricePerMillionUsd !== row.pricePerMillionUsd) changed.push(row);
+    // Newest first per triple, so the first row in effect at `now` is the active one.
+    const active = new Map<string, number>();
+    for (const row of await getAllPricingRows()) {
+      const key = pricingKey(row);
+      if (row.effectiveFrom <= now && !active.has(key)) active.set(key, row.pricePerMillionUsd);
     }
+    const changed = rows.filter((row) => active.get(pricingKey(row)) !== row.pricePerMillionUsd);
 
     const createdAt = Date.now();
     await getStorage().repos.sessions.insertPricingRows(

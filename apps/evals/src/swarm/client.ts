@@ -126,6 +126,7 @@ export class SwarmClient {
     /** Task UUIDs this task depends on — forwarded verbatim (native swarm-API deps, v6 §9). */
     dependsOn?: string[];
     outputSchema?: Record<string, unknown>;
+    requestedByUserId?: string;
   }): Promise<SwarmTask> {
     const res = await this.request<Record<string, unknown>>("POST", "/api/tasks", {
       task: opts.task,
@@ -133,6 +134,7 @@ export class SwarmClient {
       source: "api",
       ...(opts.dependsOn ? { dependsOn: opts.dependsOn } : {}),
       ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
+      ...(opts.requestedByUserId ? { requestedByUserId: opts.requestedByUserId } : {}),
     });
     const task = unwrapTask(res);
     if (!task.id)

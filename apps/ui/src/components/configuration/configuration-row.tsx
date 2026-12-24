@@ -210,7 +210,9 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
       step={entry.kind === "number" ? "any" : undefined}
       value={draft}
       placeholder={
-        entry.emptyDisablesIcon ? "Enter shortcode" : (entry.placeholder ?? entry.defaultValue)
+        entry.emptyDisablesIcon
+          ? (entry.placeholder ?? "Enter shortcode")
+          : (entry.placeholder ?? entry.defaultValue)
       }
       aria-describedby={entry.emptyDisablesIcon ? `${inputId}-help` : undefined}
       disabled={isPending}
@@ -275,10 +277,20 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
         <p className="text-xs text-muted-foreground">{entry.description}</p>
         {entry.emptyDisablesIcon && (
           <p id={`${inputId}-help`} className="text-xs text-muted-foreground">
-            Click “No icon” to remove this icon. Otherwise, enter an emoji shortcode such as :eyes:.{" "}
-            {entry.key === "SLACK_STATUS_ICON_COMPLETED"
-              ? "Text renders the value as :name:. Unknown emoji names appear literally, without a fallback."
-              : "If Slack rejects the emoji name, the reaction falls back to its default."}{" "}
+            {entry.key.startsWith("CHAT_SDK_TELEGRAM_REACTION_") ? (
+              <>
+                Click “No icon” to remove this reaction. Otherwise, enter one emoji Telegram allows
+                for bot reactions, such as 👀.
+              </>
+            ) : (
+              <>
+                Click “No icon” to remove this icon. Otherwise, enter an emoji shortcode such as
+                :eyes:.{" "}
+                {entry.key === "SLACK_STATUS_ICON_COMPLETED"
+                  ? "Text renders the value as :name:. Unknown emoji names appear literally, without a fallback."
+                  : "If Slack rejects the emoji name, the reaction falls back to its default."}
+              </>
+            )}{" "}
             Remove the saved value to restore the deployment setting or default.
           </p>
         )}

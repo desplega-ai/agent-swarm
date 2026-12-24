@@ -96,6 +96,11 @@ export function serverRefInputKeys(
   return Object.keys(input).filter((k) => isRef(input[k]) || isRef(rendered[k]));
 }
 
+/** The refusal of server-authority input in a run that acts as an extension. */
+export function extensionServerRefInputMessage(keys: string[]): string {
+  return `Input ${keys.map((k) => `"${k}"`).join(", ")} references an env var or swarm secret (\${VAR} / secret.NAME): a run that acts as an extension never resolves it, because an extension cannot hold config.read.secrets.`;
+}
+
 export function serverRefInputDeniedMessage(keys: string[]): string {
   return `Input ${keys.map((k) => `"${k}"`).join(", ")} references an env var or swarm secret (\${VAR} / secret.NAME); setting it requires config.read.secrets.`;
 }

@@ -10,8 +10,9 @@
  *
  * Two sources are combined:
  *   1. `process.env` values of known-sensitive keys (either exact names or
- *      suffix-matched like *_API_KEY, *_TOKEN, *_SECRET). These are the
- *      concrete strings the worker actually holds.
+ *      suffix-matched like *_API_KEY, *_TOKEN, *_SECRET), plus credential-shaped
+ *      values whose name holds a secret word elsewhere and passwords inside
+ *      URLs (`envSecrets`). These are the concrete strings the worker holds.
  *   2. Structural regex patterns for well-known token shapes (GitHub PATs,
  *      OpenAI keys, Slack tokens, JWTs, …). Covers cases where a secret
  *      arrived via a tool result without ever being in our env.
@@ -63,8 +64,12 @@ import { GITLEAKS_RULES } from "./secret-rules.generated";
  * v17 = pass 1 takes the longest known value at every start and merges
  * overlapping hits into one marker, so a value that overlaps another one no
  * longer leaves the other's tail behind.
+ * v18 = pass 2 redacts extension run credentials (`aseext_` and 64 hex).
+ * Forward-only, on purpose without a bump: `envSecrets` and the `_BEARER` and
+ * `_ENCRYPTION_KEY` suffixes apply to new writes. The next bump also re-scrubs
+ * stored rows with them.
  */
-export const SCRUBBER_RULES_VERSION = 17;
+export const SCRUBBER_RULES_VERSION = 18;
 
 /** Env-var names that are always considered secrets, even without suffix hints. */
 const SENSITIVE_KEY_EXACT = new Set<string>([
@@ -152,7 +157,22 @@ const SENSITIVE_KEY_SUFFIXES = [
   "_CREDENTIALS",
   "_DSN",
   "_DEPLOY_KEY",
+  "_BEARER",
+  "_ENCRYPTION_KEY",
 ];
+
+/**
+ * Env-var names that hold a secret word before their end (`FOO_API_KEY_OLD`) or
+ * end in a bare `_KEY`, `_PAT` or `_JWT`. Too broad for keys in log text
+ * (`token_count`, `SORT_KEY`), so it only selects env values, and only those
+ * that `ENV_SECRET_VALUE_RE` accepts. There is no `_HASH`: a hash is an
+ * identifier (`contentHash`, a commit), and redacting it breaks its readers.
+ */
+const ENV_SECRET_NAME_RE =
+  /(?:^|_)(?:API_?KEY|ACCESS_KEY|PRIVATE_KEY|SECRETS?|TOKEN|PASSWORD|PASS|BEARER|CREDENTIALS?)_(?!(?:\w+_)?(?:ID|NAME|REPO|AT)$)|^(?!.*PUBLIC).*_(?:KEY|PAT|JWT)$/;
+
+/** One word with a letter and a digit that is not a path or a URL. */
+const ENV_SECRET_VALUE_RE = /^(?=.*[a-z])(?=.*\d)(?!\/|[a-z][\w+.-]*:\/\/)\S+$/i;
 
 /** Keys that match the sensitive suffix heuristic but are actually safe URLs/configs. */
 const NON_SECRET_EXCEPTIONS = new Set<string>([
@@ -549,7 +569,7 @@ function scrubKeyContext(text: string): string {
  * match before the more general `sk-`).
  *
  * `lits` are literals of which every match of `re` contains one, in any
- * letter case. The boot sweep's `mayRedact` skips a rule whose literals do not
+ * letter case. The gate (`mayRedactWith`) skips a rule whose literals do not
  * occur, so a rule's literals must be a necessary part of its match (the corpus
  * test checks each rule against its own matches).
  */
@@ -578,6 +598,12 @@ const TOKEN_REGEXES: ReadonlyArray<{ name: string; lits: string[]; re: RegExp }>
     name: "acp_session_token",
     lits: ["aseph_"],
     re: new RegExp(String.raw`${TB}aseph_[A-Za-z0-9]{20,}\b`, "g"),
+  },
+  // Extension run credentials (`aseext_` and 32 random bytes in hex, src/extensions/principal.ts)
+  {
+    name: "extension_run_credential",
+    lits: ["aseext_"],
+    re: new RegExp(String.raw`${TB}aseext_[0-9a-f]{64}\b`, "g"),
   },
   // GitLab personal access tokens
   {
@@ -1114,11 +1140,13 @@ let volatileGeneration = 0;
 /** Key names marked secret at runtime (swarm_config rows with isSecret=1). */
 const registeredSensitiveKeys = new Set<string>();
 
-/** Fingerprint current env so we can invalidate cache cheaply when it changes. */
+/**
+ * Fingerprint current env so we can invalidate cache cheaply when it changes.
+ * It covers every key, because `envSecrets` can find a secret under any name.
+ */
 function snapshotEnv(): string {
   const parts: string[] = [];
   for (const key of Object.keys(process.env).sort()) {
-    if (!isSensitiveKey(key)) continue;
     const v = process.env[key];
     if (!v) continue;
     parts.push(`${key}=${v.length}`);
@@ -1173,15 +1201,30 @@ function credentialCandidates(value: string): string[] {
   return [...candidates];
 }
 
+/**
+ * The credentials one env var holds: its value when the name marks it secret,
+ * otherwise the password of a URL value (`FOO_DATABASE_URL`), so the host stays
+ * readable. A caller drops candidates shorter than MIN_VALUE_LENGTH.
+ */
+function envSecrets(key: string, value: string): string[] {
+  if (
+    isSensitiveKey(key) ||
+    (ENV_SECRET_NAME_RE.test(normalizeKey(key)) && ENV_SECRET_VALUE_RE.test(value.trim()))
+  ) {
+    return credentialCandidates(value);
+  }
+  const password = value.includes("://") && URL.canParse(value) ? new URL(value).password : "";
+  return password ? [password] : [];
+}
+
 function buildCache(): ScrubCache {
   const entries: EnvValueEntry[] = [];
   const seen = new Set<string>();
 
   for (const [key, rawValue] of Object.entries(process.env)) {
     if (!rawValue) continue;
-    if (!isSensitiveKey(key)) continue;
 
-    for (const candidate of credentialCandidates(rawValue)) {
+    for (const candidate of envSecrets(key, rawValue)) {
       if (candidate.length < MIN_VALUE_LENGTH) continue;
       for (const form of escapedForms(candidate)) {
         if (seen.has(form)) continue;
@@ -1264,7 +1307,12 @@ export type ScrubbedText = string & { readonly __scrubbed: true };
 export function scrubSecrets(text: string | null | undefined): ScrubbedText {
   if (text == null) return "" as ScrubbedText;
   if (text.length === 0) return text as ScrubbedText;
-  return scrubWithMatcher(text, getMatcher());
+  const matcher = getMatcher();
+  // Not a string (an unchecked cast): the gate would clear it, the full scrub throws.
+  if (typeof text !== "string" || mayRedactWith(text, matcher)) {
+    return scrubWithMatcher(text, matcher);
+  }
+  return text as ScrubbedText;
 }
 
 /**
@@ -1375,9 +1423,10 @@ function scrubWithMatcher(text: string, matcher: KnownValueMatcher): ScrubbedTex
 }
 
 /**
- * Boot-sweep gate. `mayRedact(text)` is false only when `scrubSecrets(text)`
- * would return `text` unchanged, so the sweep can skip those rows and run the
- * full scrub on the rest. Each clause is a necessary condition of one pass, and
+ * The gate in front of the full scrub, for `scrubSecrets` and the boot sweep.
+ * `mayRedactWith` is false only when `scrubWithMatcher` would return `text`
+ * unchanged, so a cleared text skips every pass. A false "clean" leaks a secret
+ * on every write path. Each clause is a necessary condition of one pass, and
  * the last of each is the pass itself, minus the rewrite:
  *   1. a known value occurs (the pass-1 matcher);
  *   2. a structural rule's literal occurs and its regex matches;
@@ -1386,7 +1435,7 @@ function scrubWithMatcher(text: string, matcher: KnownValueMatcher): ScrubbedTex
  *      and passes 3 and 4 then change the text;
  *   5. a gitleaks rule yields a span (same keyword gate and span walk).
  * With every clause false no pass edits `text`, so each pass sees the original.
- * A new pass or trigger in `scrubSecrets` needs a clause here.
+ * A new pass or trigger in `scrubWithMatcher` needs a clause here.
  */
 const DIRECT_KEY_TRIGGERS = ["private key", "authorization", "x-api-key", "--password"];
 /** Triggers that need a second check: a curl `-u`, and a URL (`://`) with userinfo (`@`). */
@@ -1517,7 +1566,8 @@ function mayRedactWith(text: string, matcher: KnownValueMatcher): boolean {
   if (!sweep.valuesGated || found.indexOf(1, valueBase) !== -1) {
     if (re) {
       re.lastIndex = 0;
-      if (re.test(text)) return true;
+      // `exec`, as in pass 1 itself: `test` makes the engine compile this large regex twice.
+      if (re.exec(text) !== null) return true;
     } else if (fallback.some((value) => text.includes(value))) return true;
   }
 
@@ -1602,9 +1652,14 @@ export function scrubberRulesFingerprint(): string {
 /** Test-only: the structural rules, to check each rule's `lits` against its own matches. */
 export const tokenRulesForTesting = TOKEN_REGEXES;
 
-/** Test-only: the sweep gate on its own. */
+/** Test-only: the gate on its own. */
 export function mayRedactForTesting(text: string): boolean {
   return mayRedactWith(text, getMatcher());
+}
+
+/** Test-only: the full scrub without the gate, the reference the gate is held to. */
+export function scrubUngatedForTesting(text: string): string {
+  return scrubWithMatcher(text, getMatcher());
 }
 
 /** What `findSecretsIn` found: names and rule ids only, never the values. */
@@ -1778,8 +1833,8 @@ export function registerVolatileSecret(value: string, name: string): void {
  */
 export function registerEnvSecrets(env: Record<string, string | undefined>): void {
   for (const [key, value] of Object.entries(env)) {
-    if (!value || !isSensitiveKey(key)) continue;
-    for (const candidate of credentialCandidates(value)) registerVolatileSecret(candidate, key);
+    if (!value) continue;
+    for (const candidate of envSecrets(key, value)) registerVolatileSecret(candidate, key);
   }
 }
 

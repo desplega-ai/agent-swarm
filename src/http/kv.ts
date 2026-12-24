@@ -370,11 +370,13 @@ async function buildAuthCtx(req: IncomingMessage): Promise<AuthCtx> {
  *     The proxy injects the page id and we re-derive the expected namespace
  *     from that header; anything else is 403.
  *   - `task:agent:<X>` where X ≠ caller → 403 unless caller is lead.
- *   - a lead-only family (`usecase:*`) → 403 unless the caller is a lead agent.
+ *   - a lead-only family (`usecase:*`) or key prefix (`weekly/` in `dreaming-v2`) → 403 unless
+ *     the caller is a lead agent.
  *   - everything else → allow (any authenticated caller).
  */
 function authorizeWrite(
   namespace: string,
+  key: string,
   ctx: AuthCtx,
 ): { status: number; message: string } | null {
   const reservedErr = reservedNamespaceError(namespace);
@@ -395,7 +397,7 @@ function authorizeWrite(
     // matches the page id. Belt-and-braces: if it doesn't, refuse.
     return null;
   }
-  if (requiresLeadToWrite(namespace)) {
+  if (requiresLeadToWrite(namespace, key)) {
     const allowed =
       ctx.callerAgentId != null &&
       can({
@@ -682,7 +684,7 @@ async function handleIncr(
     body = parsed.body;
   }
 
-  const authErr = authorizeWrite(namespace, await buildAuthCtx(req));
+  const authErr = authorizeWrite(namespace, key, await buildAuthCtx(req));
   if (authErr) {
     jsonError(res, authErr.message, authErr.status);
     return true;
@@ -749,7 +751,7 @@ async function sendPut(
   body: z.infer<typeof kvSetBodySchema>,
   respond: PutKvRespond,
 ): Promise<boolean> {
-  const authErr = authorizeWrite(namespace, await buildAuthCtx(req));
+  const authErr = authorizeWrite(namespace, key, await buildAuthCtx(req));
   if (authErr) {
     jsonError(res, authErr.message, authErr.status);
     return true;
@@ -791,7 +793,7 @@ async function sendDelete(
   namespace: string,
   key: string,
 ): Promise<boolean> {
-  const authErr = authorizeWrite(namespace, await buildAuthCtx(req));
+  const authErr = authorizeWrite(namespace, key, await buildAuthCtx(req));
   if (authErr) {
     jsonError(res, authErr.message, authErr.status);
     return true;

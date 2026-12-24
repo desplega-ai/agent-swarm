@@ -49,8 +49,8 @@ function runPageSdk(script: string, search: string, embedded: boolean) {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 /**
- * `window.appContext`: PageFrame's bridge props validate (actions, expose,
- * on.message), and the SDK served on `/p/<id>` exposes `appContext` only inside
+ * `window.appContext`: PageFrame's bridge props validate (actions, expose, html,
+ * files, on.message), and the SDK served on `/p/<id>` exposes `appContext` only inside
  * an app frame, completes the handshake only for its parent, and carries
  * actions and state over the handed-over port.
  */
@@ -204,6 +204,42 @@ export const knowledgeAppsAppContext: Scenario = {
           "pages.main.elements.f.props.actions.0",
           /unknown app action "constructor"/,
         ],
+        // `html`: the page source in the definition, instead of `pageId`.
+        [
+          "html and pageId together are rejected",
+          bridge({ html: "<h1>Hi</h1>" }),
+          "pages.main.elements.f.props",
+          /exactly one of pageId and html/,
+        ],
+        [
+          "neither html nor pageId is rejected",
+          bridge({ pageId: undefined }),
+          "pages.main.elements.f.props",
+          /exactly one of pageId and html/,
+        ],
+        [
+          "bound html is rejected: it would run route data as code",
+          bridge({ pageId: undefined, html: names }),
+          "pages.main.elements.f.props.html",
+          /literal/,
+        ],
+        [
+          "html over its size limit is rejected",
+          bridge({ pageId: undefined, html: "x".repeat(512 * 1024 + 1) }),
+          "pages.main.elements.f.props.html",
+          /512 KiB/,
+        ],
+        [
+          "a file path with .. is rejected",
+          bridge({ files: ["/videos/demo.mp4", "/../secret"] }),
+          "pages.main.elements.f.props.files.1",
+        ],
+        [
+          "a bound list of files is rejected",
+          bridge({ files: names }),
+          "pages.main.elements.f.props.files",
+          /literal array/,
+        ],
       ];
       for (const [label, definition, path, message] of bridgeCases) {
         response = await ctx.api("POST", "/api/apps", {
@@ -232,6 +268,14 @@ export const knowledgeAppsAppContext: Scenario = {
         [201],
         "a bound exported element's frame takes script actions and query reads",
       );
+      created.push(String(asRecord(asRecord(response.json).app).id));
+      response = await ctx.api("POST", "/api/apps", {
+        body: {
+          name: `E2E app context html ok ${ctx.nonce}`,
+          definition: bridge({ pageId: undefined, html: "<h1>Hi</h1>", files: [names, "/a.mp4"] }),
+        },
+      });
+      expectStatus(response, [201], "a page of its own with a bound file path validates");
       created.push(String(asRecord(asRecord(response.json).app).id));
 
       // ── The served SDK ──────────────────────────────────────────────────────
@@ -301,6 +345,13 @@ export const knowledgeAppsAppContext: Scenario = {
             result: { status: "ok", result: { spans: 3 } },
           });
         }
+        if (request.type === "swarm-app:file") {
+          channel.port1.postMessage({
+            type: "swarm-app:result",
+            id: request.id,
+            result: { status: "ok", url: `https://storage.example${request.path}` },
+          });
+        }
       };
       page.deliver({
         source: page.parent,
@@ -326,6 +377,12 @@ export const knowledgeAppsAppContext: Scenario = {
         `action round trip: ${JSON.stringify(result)}`,
       );
 
+      const file = await appContext.fileUrl("/a.mp4");
+      expect(
+        file.status === "ok" && file.url === "https://storage.example/a.mp4",
+        `file round trip: ${JSON.stringify(file)}`,
+      );
+
       const seen: unknown[] = [];
       appContext.on("state", (state: unknown) => seen.push(state));
       channel.port1.postMessage({
@@ -347,7 +404,12 @@ export const knowledgeAppsAppContext: Scenario = {
       const kinds = requests.map((request) => request.type);
       expect(
         JSON.stringify(kinds) ===
-          JSON.stringify(["swarm-app:action", "swarm-app:navigate", "swarm-app:emit"]),
+          JSON.stringify([
+            "swarm-app:action",
+            "swarm-app:file",
+            "swarm-app:navigate",
+            "swarm-app:emit",
+          ]),
         `navigate and emit travel on the port: ${JSON.stringify(kinds)}`,
       );
       channel.port1.close();

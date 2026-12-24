@@ -1,5 +1,5 @@
 import { ExternalLink } from "lucide-react";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { AgentTask } from "@/api/types";
 import { ChainOfThought } from "@/components/sessions/chain-of-thought";
@@ -11,6 +11,7 @@ import { TaskPromptAttachments } from "@/components/shared/task-attachments-sect
 import { TaskVerifiedChecks } from "@/components/shared/task-citation-sources";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
 import { formatRelative } from "@/lib/relative-time";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
 
@@ -61,7 +62,7 @@ export function MessageTime({ at, focusable = true }: { at: string; focusable?: 
  * tinted frame. `earlier` holds the tries a deploy or a crash cut before
  * `task` took the work over: they fold under the same "Worked for".
  */
-export function SwarmReply({
+export const SwarmReply = memo(function SwarmReply({
   task,
   earlier,
   waits,
@@ -70,6 +71,7 @@ export function SwarmReply({
   earlier?: AgentTask[];
   waits?: ReactNode;
 }) {
+  const format = useSlackReplyFormat();
   const files = (
     <TaskPromptAttachments
       taskId={task.id}
@@ -88,7 +90,7 @@ export function SwarmReply({
       </div>
     );
   }
-  const copyText = outcomeCopyText(task);
+  const copyText = outcomeCopyText(task, format);
   return (
     <div data-slot="swarm-reply" className="flex min-w-0 flex-col gap-1.5">
       <ChainOfThought
@@ -113,4 +115,4 @@ export function SwarmReply({
       </div>
     </div>
   );
-}
+});

@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSteeringDispatchState, pollAndDispatchSteering } from "../commands/runner";
+import {
+  createSteeringDispatchState,
+  pollAndDispatchSteering,
+  type RunnerState,
+  type RunningTask,
+  reconcileActiveTasks,
+} from "../commands/runner";
 import { ClaudeAdapter, getTaskFilePath } from "../providers/claude-adapter";
 import {
   LEGACY_CONTEXT_MODE_CLAUDE_PLUGIN,
@@ -26,6 +32,7 @@ function config(
   mode:
     | "queue"
     | "cancel"
+    | "finish"
     | "stderr-error"
     | "redirect"
     | "redirect-error"
@@ -570,6 +577,41 @@ describe("Claude SDK production adapter lifecycle", () => {
         session.deliverSteering?.({ mode: "queue", text: "queued-message-b" }),
       ]);
       expect((await session.waitForCompletion()).exitCode).toBe(0);
+    },
+    { timeout: CHILD_PROCESS_TEST_BUDGET_MS },
+  );
+
+  // An agent that reports `completed` mid-turn turns its task terminal server-side
+  // before Claude's `result`, which carries the final output and the cost.
+  test(
+    "a server-terminal task ends its turn and keeps its output and cost",
+    async () => {
+      const directory = await temporaryDirectory();
+      const stateFile = join(directory, "finish-state.json");
+      const session = await new ClaudeAdapter(async () => {}).createSession(
+        config(directory, "finish", stateFile),
+      );
+      await waitForFile(stateFile);
+
+      const taskId = crypto.randomUUID();
+      const task = { taskId, session, startTime: new Date(0), result: null } as RunningTask;
+      await reconcileActiveTasks(
+        { activeTasks: new Map([[taskId, task]]) } as RunnerState,
+        "worker",
+        {
+          cancelledSignaled: new Set(),
+          isCancelled: async () => false,
+          fetchStatus: async () => "completed",
+          intervalMs: 0,
+        },
+      );
+
+      expect(await session.waitForCompletion()).toMatchObject({
+        exitCode: 0,
+        isError: false,
+        output: "DONE",
+        cost: { totalCostUsd: 0.001, numTurns: 1 },
+      });
     },
     { timeout: CHILD_PROCESS_TEST_BUDGET_MS },
   );

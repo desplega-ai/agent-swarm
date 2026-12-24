@@ -18,7 +18,6 @@ const lookups: Record<string, unknown>[] = [];
 
 type ConversationProps = {
   rootTaskId: string;
-  timeline?: string;
   steerTarget?: string;
   steerSource?: string;
   requestText?: (task: AgentTask) => string | null;

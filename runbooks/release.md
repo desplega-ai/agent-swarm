@@ -103,6 +103,14 @@ gh workflow run deploy.yml -R desplega-ai/agent-swarm -f sha=<main sha>
 A requested SHA must be on main and have API and worker images. A rollback holds
 until the next window that finds a newer built commit.
 
+A rollback to a build without the `links` table (migration 473) runs on the same database.
+Tasks created during that time get no links, because the one-time backfill is already marked
+as done. After the next upgrade, delete its mark and restart the API. Existing links stay.
+
+```sql
+DELETE FROM seed_state WHERE kind = 'maintenance' AND key LIKE 'links-v%';
+```
+
 The deploy step is `scripts/dokploy-deploy.ts`. `compose.deploy` only queues the
 job; Dokploy creates the deployment record when its worker starts it, and that
 start can lag the trigger by minutes. The script waits up to 7 minutes for any

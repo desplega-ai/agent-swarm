@@ -36,6 +36,13 @@ import type { SessionInstructionFiles } from "./types";
 export type OpencodeToolLister = () => Promise<ReadonlyArray<{ readonly id: string }>>;
 
 export interface OpencodeSwarmPluginOptions {
+  /** Native OpenCode agent selected via `task.metadata.nativeAgent`. */
+  nativeAgent?: {
+    id: string;
+    rootSessionId: () => string | undefined;
+    systemPrompt: string;
+    onError?: (message: string) => void;
+  };
   /** Receives the tool lister once OpenCode sets the plugin up. */
   onToolRegistry?: (listTools: OpencodeToolLister) => void;
   /** Receives every OpenRouter model response, for the billed cost. */
@@ -53,6 +60,8 @@ export interface OpencodeSwarmPluginOptions {
   mcpServers?: readonly string[];
   /** Shared profile mirrors superseded by the runner's private copies. */
   ignoredInstructionPaths?: readonly string[];
+  /** Suppress SDK-generated instructions discovered as a side effect of read. */
+  omitReadInstructions?: boolean;
   /** Read paths for every session on this task's host, including native children. */
   instructionFiles?: SessionInstructionFiles;
 }
@@ -158,7 +167,20 @@ export function createOpencodeSwarmPlugin(
   options: OpencodeSwarmPluginOptions = {},
 ): Plugin.Plugin {
   const mcpServers = options.mcpServers ?? [];
+  const nativeAgent = options.nativeAgent;
   const ignoredInstructions = new Set(options.ignoredInstructionPaths);
+  const applyNativeSystemPrompt = (event: SessionRequest) => {
+    if (
+      !nativeAgent ||
+      !nativeAgent.systemPrompt ||
+      event.sessionID !== nativeAgent.rootSessionId()
+    ) {
+      return;
+    }
+    if (!event.system.some((part) => part.text === nativeAgent.systemPrompt)) {
+      event.system.push({ type: "text", text: nativeAgent.systemPrompt });
+    }
+  };
   const sessionInstructions = options.instructionFiles
     ? resolveTemplateFromCode("system.agent.session_instruction_files", {
         ...options.instructionFiles,
@@ -168,6 +190,14 @@ export function createOpencodeSwarmPlugin(
     // Native children do not inherit the primary swarm agent's prompt.
     // Give them the pinned read paths before removing discovered shared mirrors.
     if (sessionInstructions) event.system.push({ type: "text", text: sessionInstructions });
+    if (options.omitReadInstructions) {
+      // SDK 2.6.3 emits these synthetic user messages even with project
+      // discovery off. The metadata distinguishes them from explicit reads
+      // and ordinary prompts without looking at their text.
+      event.messages = event.messages.filter(
+        (message) => message.role !== "user" || !message.metadata?.instruction,
+      );
+    }
     if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
   };
   /** Built-in calls in flight, so the post report carries a real duration. */
@@ -184,6 +214,25 @@ export function createOpencodeSwarmPlugin(
     id: "agent-swarm",
     async setup(ctx) {
       options.onToolRegistry?.(() => ctx.tool.list());
+
+      if (nativeAgent) {
+        let verified = false;
+        await ctx.session.hook("prompt", async (event) => {
+          if (verified || event.sessionID !== nativeAgent.rootSessionId()) return;
+          const selected = await ctx.agent.get({ agentID: nativeAgent.id }).catch(() => undefined);
+          if (
+            !selected ||
+            selected.data.id !== nativeAgent.id ||
+            selected.data.mode === "subagent" ||
+            selected.data.hidden
+          ) {
+            const message = `Native OpenCode agent "${nativeAgent.id}" is unavailable for primary execution`;
+            nativeAgent.onError?.(message);
+            throw new Error(message);
+          }
+          verified = true;
+        });
+      }
 
       // OpenCode runs in-process, so its shell tool spawns with process.env,
       // which every concurrent session shares and which never sees this
@@ -247,6 +296,7 @@ export function createOpencodeSwarmPlugin(
       // Lead only: tell the model what other sessions are already handling.
       // Then hand the final request to the composition measurement.
       await ctx.session.hook("context", async (event) => {
+        applyNativeSystemPrompt(event);
         applyInstructionSnapshot(event);
         if (config.isLead) {
           const concurrent = await fetchConcurrentContext(config);
@@ -275,6 +325,7 @@ export function createOpencodeSwarmPlugin(
 
       // PreCompact parity: keep the task goal in the checkpoint summary.
       await ctx.session.hook("compaction", async (event) => {
+        applyNativeSystemPrompt(event);
         applyInstructionSnapshot(event);
         if (!config.taskId) return;
         const task = await fetchTaskDetails(config);

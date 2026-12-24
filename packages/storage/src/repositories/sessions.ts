@@ -123,6 +123,11 @@ export type SessionCostSummaryFilter = {
   user?: { kind: "user"; userId: string } | { kind: "unattributed" };
   /** Credential types billed as a flat subscription. Never empty. */
   subscriptionKeyTypes: readonly string[];
+  /**
+   * Single credentials billed as a subscription because of the plan set on
+   * them (a Mistral key with a Mistral plan), on top of `subscriptionKeyTypes`.
+   */
+  subscriptionCredentials?: readonly { keyType: string; keySuffix: string }[];
 };
 
 export type SessionCostTotalsRow = {
@@ -526,6 +531,13 @@ export interface SessionsRepository {
    * in insert order.
    */
   listChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]>;
+  /**
+   * Fast path of {@link listChainWithCosts} when the caller already verified
+   * `rootTaskId` is a top-level session root (`parentTaskId IS NULL`): reads
+   * the trigger-maintained `session_members` index instead of walking a
+   * recursive CTE.
+   */
+  listRootChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]>;
   /** A task's lines in insert order; with `limit`, only the newest `limit` lines (still oldest first). */
   listLogsByTask(taskId: string, limit?: number): Promise<SessionLogRow[]>;
   /** One iteration's lines in insert order. */
@@ -675,15 +687,15 @@ export interface SessionsRepository {
   /** Plain multi-row insert, `PRICING_BATCH_ROWS` rows per statement: a primary key collision throws. */
   insertPricingRows(rows: readonly PricingRowDb[]): Promise<void>;
   /**
-   * Inserts one boot-seed rate at `effective_from` 0 (createdAt and
-   * lastUpdatedAt 0); a row already there is kept. Returns true when inserted.
+   * Inserts boot-seed rates at `effective_from` 0 (createdAt and lastUpdatedAt 0),
+   * `PRICING_BATCH_ROWS` per statement; a row already there is kept. Returns the rows inserted.
    */
-  insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean>;
+  insertPricingSeedRows(
+    rows: readonly Pick<
+      PricingRowDb,
+      "provider" | "model" | "token_class" | "price_per_million_usd"
+    >[],
+  ): Promise<number>;
   /** Keeps the newest `keepLatest` rows of each triple; returns the rows deleted. */
   prunePricingHistory(keepLatest: number): Promise<number>;
   deletePricingRow(
@@ -866,6 +878,8 @@ export interface SessionsRepository {
   revokeRuntimeSessionTokens(runtimeId: string, now: string): Promise<void>;
   /** Live agent (worker) tokens of `agentId`: no binding, not a script run. Unordered. */
   listActiveAgentTokenIds(agentId: string, now: string): Promise<string[]>;
+  /** Delete the revoked and expired agent (worker) tokens of `agentId`; returns their ids. */
+  deleteDeadAgentTokens(agentId: string, now: string): Promise<string[]>;
   /** Cut the expiry of the tokens and their children to `expiresAt` where it is later. */
   expireSessionTokensWithChildren(ids: readonly string[], expiresAt: string): Promise<void>;
   /** Unrevoked tokens that authenticate as `agentId` (not controller tokens). Unordered. */
@@ -939,6 +953,7 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
 
   /** Insert order and the join-order hint are engine-specific. */
   abstract listChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]>;
+  abstract listRootChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]>;
 
   /** Insert order needs the engine's insert sequence. */
   abstract listLogsByTask(taskId: string, limit?: number): Promise<SessionLogRow[]>;
@@ -1178,12 +1193,6 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
 
   /** `INSERT OR IGNORE` also ignores CHECK and NOT NULL failures: kept per engine. */
   abstract insertBudgetRefusalNotification(row: NewBudgetRefusalNotification): Promise<number>;
-  abstract insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean>;
 
   findBudgetRefusalNotification(
     taskId: string,
@@ -1249,16 +1258,36 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
 
   async insertPricingRows(rows: readonly PricingRowDb[]): Promise<void> {
     for (let start = 0; start < rows.length; start += PRICING_BATCH_ROWS) {
+      const values = rows.slice(start, start + PRICING_BATCH_ROWS).map(
+        (row) =>
+          sql`(${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
+              ${row.price_per_million_usd}, ${row.createdAt}, ${row.lastUpdatedAt})`,
+      );
+      await this.db.run(sql`
+        INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}`);
+    }
+  }
+
+  async insertPricingSeedRows(
+    rows: readonly Pick<
+      PricingRowDb,
+      "provider" | "model" | "token_class" | "price_per_million_usd"
+    >[],
+  ): Promise<number> {
+    let inserted = 0;
+    for (let start = 0; start < rows.length; start += PRICING_BATCH_ROWS) {
       const values = rows
         .slice(start, start + PRICING_BATCH_ROWS)
         .map(
           (row) =>
-            sql`(${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
-              ${row.price_per_million_usd}, ${row.createdAt}, ${row.lastUpdatedAt})`,
+            sql`(${row.provider}, ${row.model}, ${row.token_class}, 0, ${row.price_per_million_usd}, 0, 0)`,
         );
-      await this.db.run(sql`
-        INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}`);
+      const result = await this.db.run(sql`
+        INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}
+        ON CONFLICT DO NOTHING`);
+      inserted += result.changes;
     }
+    return inserted;
   }
 
   async prunePricingHistory(keepLatest: number): Promise<number> {
@@ -1593,6 +1622,13 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
     const rows = await this.db.query<{ id: string }>(sql`
       SELECT id FROM session_tokens WHERE "agentId" = ${agentId} AND ${AGENT_TOKEN_BINDING}
       AND "revokedAt" IS NULL AND "expiresAt" > ${now}`);
+    return rows.map((row) => row.id);
+  }
+
+  async deleteDeadAgentTokens(agentId: string, now: string): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>(sql`
+      DELETE FROM session_tokens WHERE "agentId" = ${agentId} AND ${AGENT_TOKEN_BINDING}
+      AND ("revokedAt" IS NOT NULL OR "expiresAt" <= ${now}) RETURNING id`);
     return rows.map((row) => row.id);
   }
 

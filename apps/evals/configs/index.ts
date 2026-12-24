@@ -855,6 +855,32 @@ export const configs: HarnessConfig[] = [
     provider: "codex",
     model: "gpt-6.3-astra",
   },
+  // 2026-12-21 snapshot refresh: models.dev added Opus 5.6, Sonnet 5.6 and DeepSeek V4.1 Flash 1214.
+  {
+    id: "claude-opus-5.6",
+    label: "Claude Code / opus 5.6",
+    provider: "claude",
+    model: "claude-opus-5-6",
+  },
+  {
+    id: "claude-sonnet-5.6",
+    label: "Claude Code / sonnet 5.6",
+    provider: "claude",
+    model: "claude-sonnet-5-6",
+  },
+  {
+    id: "pi-deepseek-v4.1-flash-1214",
+    label: "pi-mono / DeepSeek V4.1 Flash 1214 (OpenRouter)",
+    provider: "pi",
+    model: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+  },
+  // 2026-12-22: the claude and cursor `ultra` tier defaults moved to Fable 5.2.
+  {
+    id: "claude-fable-5.2",
+    label: "Claude Code / fable 5.2",
+    provider: "claude",
+    model: "claude-fable-5-2",
+  },
 ];
 
 export const DEFAULT_CONFIG_IDS = ["claude-haiku", "pi-deepseek-flash", "opencode-gemini-flash"];

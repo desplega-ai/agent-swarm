@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { basename } from "node:path";
 import {
   createMigratedPostgresDatabase,
@@ -80,11 +81,19 @@ export function minimalEnv(): Record<string, string> {
 // can take it first. For the API port that is silent: /health then hits the other server,
 // and every request lands on it. Below the range (Linux starts at 32768, macOS at 49152)
 // only an explicit bind can.
-// shortcut: probes loopback only, so two runs sharing a host can still race; upgrade to a lock.
+// shortcut: probes loopback only, so two runs sharing a host can still race unless each takes
+// its own slice (usePortSlice); upgrade to a lock.
 const reserved = new Set<number>();
+let portSlice = { from: 20_000, size: 10_000 };
+
+/** Shards of one runner run side by side: each picks its ports from its own thousand. */
+export function usePortSlice(shard: number): void {
+  portSlice = { from: 20_000 + ((shard - 1) % 10) * 1_000, size: 1_000 };
+}
+
 export async function reservedPort(): Promise<number> {
   for (let attempt = 0; attempt < 50; attempt++) {
-    const port = 20_000 + Math.floor(Math.random() * 10_000);
+    const port = portSlice.from + Math.floor(Math.random() * portSlice.size);
     if (reserved.has(port)) continue;
     const free = await new Promise<boolean>((resolve) => {
       const server = createServer();
@@ -96,7 +105,7 @@ export async function reservedPort(): Promise<number> {
       return port;
     }
   }
-  throw new Error("Failed to find a free reserved TCP port in 20000-29999");
+  throw new Error(`Failed to find a free reserved TCP port from ${portSlice.from}`);
 }
 
 function drain(stream: ReadableStream<Uint8Array>, writer: Bun.FileSink) {
@@ -177,12 +186,13 @@ async function launch(
 async function waitForHealth(sut: Sut, keep: boolean): Promise<void> {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (sut.process.exitCode !== null) break;
+    // A process that a signal ended has no exit code.
+    if (sut.process.exitCode !== null || sut.process.signalCode !== null) break;
     try {
       const response = await fetch(`${sut.baseUrl}/health`);
       if (response.status === 200) return;
     } catch {}
-    await Bun.sleep(250);
+    await Bun.sleep(100);
   }
   sut.flushLog();
   const tail = await tailLog(sut.logPath, 40);
@@ -291,6 +301,9 @@ export async function startSut(
   const env = {
     ...minimalEnv(),
     HOME: homeDir,
+    // Bun keeps transpiled sources under HOME. This user's cache instead of a new, empty one
+    // saves over a second of CPU per API process.
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: `${homedir()}/.bun/install/cache/@t@`,
     SWARM_WORKSPACE_DIR: `${homeDir}/workspace`,
     PORT: String(port),
     API_KEY: apiKey,
@@ -302,6 +315,8 @@ export async function startSut(
     NODE_ENV: "test",
     // Contract fixtures use legacy agent registration without runtime identities.
     MULTI_RUNTIME_ENABLED: "false",
+    // Fixtures complete with bare "done" outputs; the citation scenarios turn verifications on.
+    CITATION_VERIFIES_ENABLED: "false",
     // Legacy Slack scenarios pin their renderer; v2 scenarios opt in via config.
     SLACK_RENDER_V2: "false",
     SLACK_THREAD_STEERING: "off",
@@ -313,8 +328,10 @@ export async function startSut(
     // Every tool group registers, so the MCP coverage denominator is the whole surface.
     CAPABILITIES: ALL_CAPABILITIES.join(","),
     CHAT_SDK_ENABLED: "true",
-    // Short buffer: a chat mention becomes a task in half a second, not ten.
+    // Short buffers: a chat mention becomes a task in half a second, not ten, and a buffered
+    // Slack thread message is flushed after 1.5 s, the value slack-session-auto-share uses.
     CHAT_SDK_BUFFER_MS: "500",
+    ADDITIVE_SLACK_BUFFER_MS: "1500",
     CHAT_SDK_ADAPTERS: "{}",
     CHAT_SDK_API_URL_OVERRIDES: JSON.stringify({
       telegram: `http://127.0.0.1:${chatSdkPort}`,
@@ -379,13 +396,15 @@ export async function startSut(
  * operator path of the runbook: an API of this build starts once on the SQLite file (it
  * applies the newer migrations) and stops, then `agent-swarm db-copy` (decision D11)
  * copies the file into the SUT's new database, and the SUT boots on the copy with the
- * same encryption key.
+ * same encryption key. With `coverageDir`, the fixture API writes lcov like the main one (the
+ * Postgres staging API does not: it only migrates the file).
  */
 export async function startFixtureSut(
   keep: boolean,
   source: string | DbFixture,
   extraEnv: Record<string, string>,
   engine: Engine,
+  coverageDir?: string,
 ): Promise<{ sut: Sut; fixture: DbFixture }> {
   const fixture = typeof source === "string" ? await loadDbFixture(source) : source;
   const restore = async (prepared: Sut) => {
@@ -399,7 +418,7 @@ export async function startFixtureSut(
       keep,
       { SLACK_DISABLE: "true" },
       extraEnv,
-      undefined,
+      coverageDir,
       engine,
       restore,
     );
@@ -419,7 +438,7 @@ export async function startFixtureSut(
       keep,
       { SLACK_DISABLE: "true" },
       extraEnv,
-      undefined,
+      coverageDir,
       engine,
       async (prepared) => {
         await copySutKey(staging, prepared);

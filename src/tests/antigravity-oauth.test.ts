@@ -35,7 +35,9 @@ import {
 import { resolveAntigravityOAuthBaseUrl } from "../providers/antigravity-oauth/flow";
 import {
   deriveAntigravityKeySuffix,
+  materializeAntigravityTokenFile,
   parseAntigravityCredentials,
+  readAntigravityTokenFile,
   redactAntigravityTokens,
 } from "../providers/antigravity-oauth/token-file";
 import type { AntigravityOAuthCredentials } from "../providers/antigravity-oauth/types";
@@ -226,6 +228,33 @@ describe("Antigravity OAuth helpers", () => {
     expect(redacted).not.toContain("1//ref456");
   });
 
+  test("unified credentials retain plan and settings through storage and CLI files", async () => {
+    const home = makeTempDir();
+    const profile = {
+      ...makeCreds("business@example.test", "business"),
+      auth_method: "gcp",
+      unified: true,
+      project_id: "test-project",
+      region: "us",
+      user_tier: "gcp-ge-standard-tier",
+    };
+    const parsed = parseAntigravityCredentials(JSON.stringify(profile));
+    expect(parsed).toEqual(profile);
+    const path = await materializeAntigravityTokenFile(home, parsed!);
+    expect(path).toEndWith("antigravity-oauth-token-unified");
+    await Bun.write(
+      join(home, ".gemini", "antigravity-cli", "settings.json"),
+      JSON.stringify({
+        gcp: { project: "test-project", location: "us" },
+      }),
+    );
+    const loaded = await readAntigravityTokenFile(home);
+    expect(parseAntigravityCredentials(JSON.stringify(loaded))).toEqual({
+      ...profile,
+      gcp: { project: "test-project", location: "us" },
+    });
+  });
+
   test("resolveAntigravityOAuthBaseUrl allows only loopback http origins", () => {
     expect(resolveAntigravityOAuthBaseUrl("http://127.0.0.1:4321/extra")).toBe(
       "http://127.0.0.1:4321",
@@ -340,14 +369,18 @@ describe("Antigravity OAuth end-to-end with Vercel emulate (google service)", ()
 });
 
 describe("Antigravity OAuth CLI-backed flow and accounts RBAC", () => {
-  test("drives fake `agy acp --login`, completes on pasted code, and cancels cleanly", async () => {
+  test("drives unified CLI sign-in with and without plan selection and cancels cleanly", async () => {
     const dir = makeTempDir("fake-agy-login-");
     const fakeAgy = join(dir, "agy");
+    const pidFile = join(dir, "agy.pid");
     const bunPath = process.execPath;
 
     const script = `#!${bunPath}
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+if (process.argv.slice(2).join(" ") !== "login --no-browser") process.exit(98);
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 
 // Verify API secrets never leak into the spawned agy login process env.
 if (process.env.SECRETS_ENCRYPTION_KEY || process.env.API_KEY) {
@@ -358,20 +391,22 @@ if (process.env.SECRETS_ENCRYPTION_KEY || process.env.API_KEY) {
 console.log("Open this URL to sign in:");
 console.log("https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=cli-st");
 
-const decoder = new TextDecoder();
-let input = "";
-for await (const chunk of Bun.stdin.stream()) {
-  input += decoder.decode(chunk, { stream: true });
-  if (input.includes("\\n")) break;
-}
-
-const code = input.trim();
+const input = createInterface({input: process.stdin})[Symbol.asyncIterator]();
+const code = (await input.next()).value?.trim();
 if (!code) process.exit(1);
+const business = code === "business-code";
+if (business) {
+  console.log("Select a plan for cli-user@example.test:");
+  console.log("  1. Personal");
+  console.log("  2. Gemini Enterprise");
+  process.stdout.write("Enter plan number (1-2, or q to cancel): ");
+  if ((await input.next()).value !== "2") process.exit(2);
+}
 
 const tokenDir = join(process.env.HOME || "", ".gemini", "antigravity-cli");
 mkdirSync(tokenDir, { recursive: true });
 writeFileSync(
-  join(tokenDir, "antigravity-oauth-token"),
+  join(tokenDir, business ? "antigravity-oauth-token-unified" : "antigravity-oauth-token"),
   JSON.stringify({
     token: {
       access_token: "ya29.cli-access-" + code,
@@ -379,10 +414,19 @@ writeFileSync(
       refresh_token: "1//cli-refresh-" + code,
       expiry: new Date(Date.now() + 3600_000).toISOString(),
     },
-    auth_method: "consumer",
+    ...(business ? {
+      auth_method: "gcp",
+      unified: true,
+      project_id: "test-project",
+      region: "us",
+      user_tier: "gcp-ge-standard-tier",
+    } : { auth_method: "consumer" }),
     id_token_email: "cli-user@example.test",
   }),
 );
+if (business) {
+  writeFileSync(join(tokenDir, "settings.json"), JSON.stringify({ gcp: { project: "test-project", location: "us" } }));
+}
 process.exit(0);
 `;
     await Bun.write(fakeAgy, script);
@@ -423,6 +467,62 @@ process.exit(0);
         email: "cli-user@example.test",
       });
 
+      const businessStart = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      expect(businessStart.status).toBe(200);
+      const business = (await businessStart.json()) as { flowId: string };
+      const completionPath = `/api/antigravity-oauth/auth/${business.flowId}/complete`;
+      const choose = await apiRequest(completionPath, {
+        method: "POST",
+        body: { code: "business-code", slot: 3 },
+      });
+      expect(choose.status).toBe(200);
+      expect(await choose.json()).toEqual({
+        status: "select_plan",
+        plans: ["Personal", "Gemini Enterprise"],
+      });
+      const invalid = await apiRequest(completionPath, { method: "POST", body: { plan: 3 } });
+      expect(invalid.status).toBe(400);
+      const chosen = await apiRequest(completionPath, { method: "POST", body: { plan: 2 } });
+      expect(chosen.status).toBe(200);
+      expect(await chosen.json()).toMatchObject({ status: "complete", slot: 3 });
+      const accountsRes = await apiRequest("/api/antigravity-oauth/accounts");
+      const accounts = (await accountsRes.json()) as AntigravityAccountsResponse;
+      expect(accounts.accounts.find((account) => account.slot === 3)).toMatchObject({
+        authMethod: "gcp",
+        tier: "gcp-ge-standard-tier",
+      });
+
+      // Cancel at the plan prompt: the CLI exits and no later choice is accepted.
+      const abandonedStart = await apiRequest("/api/antigravity-oauth/auth", {
+        method: "POST",
+        body: {},
+      });
+      const abandoned = (await abandonedStart.json()) as { flowId: string };
+      const abandonedPath = `/api/antigravity-oauth/auth/${abandoned.flowId}`;
+      const earlyPlan = await apiRequest(`${abandonedPath}/complete`, {
+        method: "POST",
+        body: { plan: 1 },
+      });
+      expect(earlyPlan.status).toBe(400);
+      const prompted = await apiRequest(`${abandonedPath}/complete`, {
+        method: "POST",
+        body: { code: "business-code", slot: 4 },
+      });
+      expect(await prompted.json()).toMatchObject({ status: "select_plan" });
+      const cliPid = Number(await Bun.file(pidFile).text());
+      expect(() => process.kill(cliPid, 0)).not.toThrow();
+      const abandonedCancel = await apiRequest(abandonedPath, { method: "DELETE" });
+      expect(await abandonedCancel.json()).toEqual({ cancelled: true });
+      expect(() => process.kill(cliPid, 0)).toThrow();
+      const latePlan = await apiRequest(`${abandonedPath}/complete`, {
+        method: "POST",
+        body: { plan: 2 },
+      });
+      expect(latePlan.status).toBe(404);
+
       // 2. Start another flow and cancel it via DELETE.
       const start2 = (await (
         await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} })
@@ -443,6 +543,125 @@ process.exit(0);
       delete process.env.SECRETS_ENCRYPTION_KEY;
     }
   });
+
+  test("keeps the account email out of every CLI sign-in error", async () => {
+    const dir = makeTempDir("fake-agy-login-error-");
+    const fakeAgy = join(dir, "agy");
+    const modeFile = join(dir, "mode");
+    await Bun.write(
+      fakeAgy,
+      `#!${process.execPath}
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const mode = readFileSync(${JSON.stringify(modeFile)}, "utf8");
+const fail = () => {
+  console.error("Account private-user@example.test (login_hint=private-user%40example.test) was refused");
+  process.exit(3);
+};
+if (mode === "start") fail();
+console.log("https://accounts.google.com/o/oauth2/auth?client_id=test&state=cli-st");
+const input = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+await input.next();
+if (mode === "code") fail();
+console.log("Select a plan for private-user@example.test:");
+console.log("  1. Personal");
+process.stdout.write("Enter plan number (1-1, or q to cancel): ");
+await input.next();
+fail();
+`,
+    );
+    chmodSync(fakeAgy, 0o755);
+    process.env.AGY_BINARY = fakeAgy;
+
+    for (const mode of ["start", "code", "plan"]) {
+      await Bun.write(modeFile, mode);
+      let failed = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+      if (mode !== "start") {
+        expect(failed.status).toBe(200);
+        const { flowId } = (await failed.json()) as { flowId: string };
+        const path = `/api/antigravity-oauth/auth/${flowId}/complete`;
+        failed = await apiRequest(path, { method: "POST", body: { code: "4/some-code" } });
+        if (mode === "plan") {
+          expect(await failed.json()).toEqual({ status: "select_plan", plans: ["Personal"] });
+          failed = await apiRequest(path, { method: "POST", body: { plan: 1 } });
+        }
+      }
+      expect(failed.status).toBe(502);
+      const text = await failed.text();
+      expect(text).toContain("was refused");
+      expect(text).not.toContain("private-user");
+      expect(text).not.toContain("example.test");
+    }
+  });
+
+  test("keeps an account email that the CLI output splits out of the error", async () => {
+    const dir = makeTempDir("fake-agy-login-split-");
+    const fakeAgy = join(dir, "agy");
+    const chunksFile = join(dir, "chunks.json");
+    await Bun.write(
+      fakeAgy,
+      `#!${process.execPath}
+import { readFileSync, writeSync } from "node:fs";
+for (const [fd, text] of JSON.parse(readFileSync(${JSON.stringify(chunksFile)}, "utf8"))) {
+  writeSync(fd, text);
+  await Bun.sleep(20);
+}
+process.exit(3);
+`,
+    );
+    chmodSync(fakeAgy, 0o755);
+    process.env.AGY_BINARY = fakeAgy;
+
+    // Only the address has the letters z and j, so any part of it that stays is visible.
+    const address = "zjz-jz@jzj.zj";
+    const splits = [3, 6, 7, 9]; // in the name, before the @, after the @, in the domain
+    const breaks = [
+      "\n",
+      "\r\n",
+      "  \r\n    ",
+      " │\n│ ",
+      "\x1b[0m\x1b[31m",
+      "\x1b[K\n\x1b[2G",
+      "\u200b",
+    ];
+    const refused = (email: string): [number, string][] => [
+      [2, `Account ${email} (login) was refused\n`],
+    ];
+    const cases: [number, string][][] = [
+      ...splits.flatMap((at) =>
+        breaks.map((br) => refused(address.slice(0, at) + br + address.slice(at))),
+      ),
+      ...["zjz-jz%40\njzj.zj", "zjz-jz\r\n%40jzj.zj", "zjz-jz%4\n0jzj.zj", "zjz-jz%2540jzj.zj"].map(
+        (email) => refused(`x (login_hint=${email})`),
+      ),
+      refused("zjz\n-jz\n@jz\nj.zj"),
+      refused("zjz-jz @ jzj.zj"),
+      refused("z'j&z=j@jzj.zj"),
+      // The plan prompt wraps, also in its own text.
+      [[2, "Select a plan for zjz-\njz@jzj\n.zj:\n  1. Personal\nThe plan was refused\n"]],
+      [[2, "Select a plan\r\nfor zjz-jz@\r\njzj.zj:\r\n  1. Personal\r\nThe plan was refused\r\n"]],
+      // The cut to 400 characters falls inside the address.
+      [[2, `Account zjz-jz@\njzj.zj was refused ${"a".repeat(383)}`]],
+      // The other stream writes in the middle of the address.
+      [
+        [1, "Account zjz-jz@"],
+        [2, "The login was refused\n"],
+        [1, "jzj.zj failed\n"],
+      ],
+      // The output buffer starts in the middle of the address.
+      [[2, `zjz-jz@jzj.zj ${"\x1b[0m".repeat(4091)} was refused`]],
+    ];
+
+    for (const chunks of cases) {
+      await Bun.write(chunksFile, JSON.stringify(chunks));
+      const failed = await apiRequest("/api/antigravity-oauth/auth", { method: "POST", body: {} });
+      const text = await failed.text();
+      const label = JSON.stringify(chunks).slice(0, 200);
+      expect(failed.status, label).toBe(502);
+      expect(text, label).toContain("was refused");
+      expect(text, label).not.toMatch(/[zj]/i);
+    }
+  }, 30_000);
 
   test("lists accounts in numeric slot order and rejects worker tokens", async () => {
     const secondCreds = makeCreds("second@example.test", "2");

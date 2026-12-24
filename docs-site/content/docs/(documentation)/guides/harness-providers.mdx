@@ -18,7 +18,7 @@ For workers with a local environment, repository context in the prompt lists onl
 
 For an operator-facing comparison of the install choices, see the [Provider Capability Matrix](/docs/guides/provider-capability-matrix).
 
-**Supported today:** `claude` (Anthropic Claude Code CLI), `pi` (pi-mono, in-process via `@earendil-works/pi-coding-agent`), `codex` (a fresh Codex app-server inside each isolated task subprocess), `devin` (Cognition Devin via `/sessions`), `claude-managed` (Anthropic Managed Agents. Sessions execute in Anthropic's cloud sandbox), `opencode` (OpenCode 2 embedded in-process via [`@opencode/sdk`](https://opencode.ai), mapping its session events), `acp` (a curated OpenCode, Gemini CLI, or GitHub Copilot CLI preset, or a custom [Agent Client Protocol](https://agentclientprotocol.com) command), `dsh` (DeepSeek's `@deepseek-ai/dsh` CLI, routed through OpenRouter or the DeepSeek API; see [Provider Auth: DeepSeek Harness](/docs/guides/provider-auth/dsh)), `amp` (the [Amp](#amp-amp) CLI in execute mode; see [Provider Auth: Amp](/docs/guides/provider-auth/amp)), `cursor` (Cursor's agent through `@cursor/sdk`; see [Provider Auth: Cursor](/docs/guides/provider-auth/cursor)), `grok` (the xAI Grok CLI on the swarm's ACP client; see [Provider Auth: Grok](/docs/guides/provider-auth/grok)), `fx` (Vercel Labs' fx agent on the swarm's ACP client; see [Provider Auth: fx](/docs/guides/provider-auth/fx)), `antigravity` (Google Antigravity's native `agy` CLI, authenticated with [`antigravity-login`](/docs/reference/cli#antigravity-login) or from the dashboard).
+**Supported today:** `claude` (Anthropic Claude Code CLI), `pi` (pi-mono, in-process via `@earendil-works/pi-coding-agent`), `codex` (a fresh Codex app-server inside each isolated task subprocess), `devin` (Cognition Devin via `/sessions`), `claude-managed` (Anthropic Managed Agents. Sessions execute in Anthropic's cloud sandbox), `opencode` (OpenCode 2 embedded in-process via [`@opencode/sdk`](https://opencode.ai), mapping its session events), `acp` (a curated OpenCode, Gemini CLI, or GitHub Copilot CLI preset, or a custom [Agent Client Protocol](https://agentclientprotocol.com) command), `dsh` (DeepSeek's `@deepseek-ai/dsh` CLI, routed through OpenRouter or the DeepSeek API; see [Provider Auth: DeepSeek Harness](/docs/guides/provider-auth/dsh)), `amp` (the [Amp](#amp-amp) CLI in execute mode; see [Provider Auth: Amp](/docs/guides/provider-auth/amp)), `cursor` (Cursor's agent through `@cursor/sdk`; see [Provider Auth: Cursor](/docs/guides/provider-auth/cursor)), `grok` (a Grok Build plan through `@cursor/sdk`, or the xAI Grok CLI on the swarm's ACP client; see [Provider Auth: Grok](/docs/guides/provider-auth/grok)), `vibe` (Mistral Vibe's `vibe-acp` on the swarm's ACP client; see [Provider Auth: Mistral Vibe](/docs/guides/provider-auth/vibe)), `fx` (Vercel Labs' fx agent on the swarm's ACP client; see [Provider Auth: fx](/docs/guides/provider-auth/fx)), `antigravity` (Google Antigravity's native `agy` CLI, authenticated with [`antigravity-login`](/docs/reference/cli#antigravity-login) or from the dashboard).
 
 ---
 
@@ -118,7 +118,8 @@ Internal AI calls also select one member for each resolved provider key, includi
 
 ### Claude execution transports
 
-`ClaudeAdapter` supports `CLAUDE_TRANSPORT=cli|sdk`, with CLI as the default.
+`ClaudeAdapter` supports `CLAUDE_TRANSPORT=cli|sdk`, with SDK as the default.
+Unset, it stays on CLI for an effective Claude Bridge, a `CLAUDE_BINARY` not named `claude`, and arguments the SDK controls.
 The SDK transport uses pinned `@anthropic-ai/claude-agent-sdk` and the existing installed Claude executable.
 It still starts a Claude Code child process.
 Both transports share credential selection, session configuration, event normalization, summaries, costs, and context tracking.
@@ -239,7 +240,8 @@ The runner consumes these events (not the provider's native ones) to post progre
 | [`src/providers/acp-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/acp-adapter.ts) | `Bun.spawn` of the selected OpenCode, Gemini CLI, Copilot, Qwen Code, Kiro CLI or Goose preset, or a custom target, driven over stdio with an ndjson ACP v1 client app from `@agentclientprotocol/sdk/unstable`. The OpenCode preset injects a configured `OPENROUTER_BASE_URL` into `OPENCODE_CONFIG_CONTENT` as `provider.openrouter.options.baseURL`, alongside the model fallback. | The ACP target owns its model auth and receives a session-scoped `aseph_` token as the swarm MCP bearer |
 | [`src/providers/dsh-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/dsh-adapter.ts) | Preinstalled DeepSeek Harness CLI, headless JSON over stdin/stdout | `OPENROUTER_API_KEY` for `openrouter/` models; `DEEPSEEK_API_KEY` for native IDs. See [DeepSeek Harness](/docs/guides/provider-auth/dsh) for model routing. Swarm MCP via an inserted `dsh-mcp-client`, cost/context from step usage, reasoning effort; no steering or native resume |
 | [`src/providers/amp-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/amp-adapter.ts) | Preinstalled Amp CLI (`amp -x --stream-json --stream-json-input`), Claude-compatible JSONL over stdin/stdout | `AMP_API_KEY` (an access token from ampcode.com). Swarm MCP via a per-task `--mcp-config`, system prompt via a per-task plugin mode, queued steering, tokens priced from the `amp` rows; every thread is stored on ampcode.com |
-| [`src/providers/grok-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/grok-adapter.ts) | Preinstalled xAI Grok CLI as an ACP server (`grok agent --no-leader stdio`), driven by the shared ACP client in `acp-adapter.ts` | `XAI_API_KEY`, or `OPENROUTER_API_KEY` for `openrouter/<id>` models (see [Grok](/docs/guides/provider-auth/grok)). Fresh `GROK_HOME` per session with Claude/Cursor compat off, swarm MCP via `session/new`, system prompt appended via `_meta.rules`, cost from xAI's billed `costUsdTicks`, effort via `--reasoning-effort`, no steering |
+| [`src/providers/grok-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/grok-adapter.ts) | With a Grok Build plan: in-process `@cursor/sdk`, the session code of `cursor-adapter.ts`. With an API key: preinstalled xAI Grok CLI as an ACP server (`grok agent --no-leader stdio`), driven by the shared ACP client in `acp-adapter.ts` | `GROK_BUILD_API_KEY`, `XAI_API_KEY`, or `OPENROUTER_API_KEY` for `openrouter/<id>` models (see [Grok](/docs/guides/provider-auth/grok)). A plan steers and queues like cursor. CLI route: fresh `GROK_HOME` per session with Claude/Cursor compat off, swarm MCP via `session/new`, system prompt appended via `_meta.rules`, cost from xAI's billed `costUsdTicks`, effort via `--reasoning-effort`, no steering |
+| [`src/providers/vibe-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/vibe-adapter.ts) | Preinstalled Mistral `vibe-acp` as an ACP server, driven by the shared ACP client in `acp-adapter.ts` | `MISTRAL_API_KEY`, pooled (see [Mistral Vibe](/docs/guides/provider-auth/vibe)). Fresh `VIBE_HOME` per session with update checks, connectors, telemetry, and crash reports off, swarm MCP via `session/new`, system prompt as `AGENTS.md`, `auto-approve` mode, no USD cost, no steering |
 | [`src/providers/fx-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/fx-adapter.ts) | Preinstalled fx binary as an ACP server (`fx acp --model <id>`), driven by the shared ACP client in `acp-adapter.ts` | `OPENROUTER_API_KEY` for `openrouter/<vendor>/<id>`, `OPENAI_API_KEY` for a bare id, `AI_GATEWAY_API_KEY` for `vercel/<vendor>/<id>` (see [fx](/docs/guides/provider-auth/fx)). Swarm connections merged into `~/.fx/settings.json`, `FX_PERMISSION_MODE=full-access`, swarm MCP via `session/new` (a `127.0.0.1` forwarder when the API URL is plain HTTP), system prompt via ACP `systemPrompt`, native steering, `session/resume`, tokens priced from the pricing table |
 | [`src/providers/cursor-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/cursor-adapter.ts) | In-process `@cursor/sdk` local runtime (`Agent.create` + `agent.send`); the agent loop and tools run in the worker, inference on Cursor's hosted models | `CURSOR_API_KEY` (user or service-account key; see [Cursor](/docs/guides/provider-auth/cursor) for plans and key creation). Swarm MCP over HTTP with the per-task headers, steer + queue steering, token cost priced from vendor rates, reasoning effort via the model's own params. The swarm prompt rides in the first message unless the account has `systemPrompt` access (`CURSOR_NATIVE_SYSTEM_PROMPT=true`) |
 
@@ -313,6 +315,8 @@ Both SDK modes honor `CLAUDE_QUEUE_STEERING=false`. Effective bridges remain
 incompatible with SDK transport. CLI behavior is unchanged.
 
 #### Claude queue-steering gate
+
+This gate applies to `CLAUDE_TRANSPORT=cli`. The SDK transport never uses `-p`.
 
 Claude queued input requires `--input-format stream-json`, which cannot be combined with `-p <prompt>`. With `CLAUDE_QUEUE_STEERING` unset, the adapter uses stream-json only when `claude --version` reports `>= 2.1.205` and the effective binary is not a claude-bridge/tmux wrapper. Otherwise it preserves the long-standing `-p` path and the session has no live delivery method.
 
@@ -485,6 +489,69 @@ In-flight task sessions hold their own `ProviderSession` reference and continue 
 
 Invalid `HARNESS_PROVIDER` values are rejected at write time (`validateConfigValue` in `src/be/swarm-config-guard.ts`), so a typo via `PUT /api/config` or the `set-config` MCP tool returns 400 instead of being silently stored.
 
+### Per-task native agent (`metadata.nativeAgent`)
+
+A task can carry caller-supplied `metadata` (the `send-task` and `create-task-plan` field). Before the session starts, the runner hands it to the adapter's optional `resolveTaskMetadata` hook. Today only `opencode` implements it: `metadata.nativeAgent` names a prepared OpenCode agent to run instead of the swarm persona. The ID must be well formed and cannot be the reserved `swarm`; when the worker sets `OPENCODE_ALLOWED_AGENTS` (comma-separated), the ID must be on that list. The task's model must be a `provider/model` id. Harnesses without the hook log the unsupported hint and run the default persona.
+
+#### Isolated native OpenCode configuration
+
+Set `OPENCODE_NATIVE_CONFIG_DIR` in the worker's startup environment to use one
+OpenCode configuration directory for a task's selected native agent and its
+subagents. The worker takes these settings from its environment when it creates
+the adapter. Task metadata and per-task configuration cannot select these
+paths or change the depth.
+
+| Worker environment variable | Behavior |
+|---|---|
+| `OPENCODE_NATIVE_CONFIG_DIR` | Absolute path to a trusted, read-only OpenCode config directory. Unset by default. |
+| `OPENCODE_NATIVE_SKILLS_DIR` | Optional additional trusted, read-only absolute skills directory, for example for Swarm-delivered skills. Skills under the config directory's `skills/` are discovered automatically. |
+| `OPENCODE_NATIVE_SUBAGENT_DEPTH` | Maximum nesting below the root, `1`–`8`, default `2`. A depth of `1` lets the root spawn children; those children cannot spawn their own. |
+
+Leading `/skill-name` prompts use the additional skills directory if set, or
+the config directory's `skills/` otherwise. Native skill discovery can use both.
+
+Use an operator-owned read-only mount outside `/workspace` and any task
+checkout. Keep the mount, its contents, and any symlink targets outside
+task-writable locations. Invalid or incomplete settings fail native task
+startup without falling back to checkout configuration.
+
+For example, mount this directory at `/opt/swarm/open-code`, set
+`OPENCODE_NATIVE_CONFIG_DIR=/opt/swarm/open-code` and
+`OPENCODE_ALLOWED_AGENTS=lead`, and send a task with
+`"metadata": {"nativeAgent": "lead"}`:
+
+```text
+/opt/swarm/open-code/
+  agents/
+    lead.md
+    reviewer.md
+  skills/
+    review-checklist/
+      SKILL.md
+```
+
+Define `lead` as `mode: primary` and `reviewer` as `mode: subagent` using
+OpenCode Markdown frontmatter. Before opt-in, moving the session to another
+checkout can change which agents, skills, MCP servers, plugins, and instructions
+OpenCode discovers. With opt-in, the session still works in the new checkout
+but skips its OpenCode/Claude discovery. Swarm also keeps adjacent `AGENTS.md`
+instructions that OpenCode discovers as a side effect of reading a different
+file out of model requests and leaves the checkout's `CLAUDE.md` out of the
+task prompt. Explicit file reads still follow native permissions.
+Swarm continues to supply the task model, credentials, MCP inventory,
+integration plugin, and profile snapshot.
+
+This configures discovery and is not a filesystem sandbox. OpenCode system
+policies and some global sources (such as `~/.agents`) may still apply. Use a
+clean worker environment and trusted plugins, and compare the effective MCP
+list with the Swarm inventory. Keep provider and MCP settings in Swarm rather
+than duplicating them in the native directory, and use absolute paths for any
+additional skill sources declared in OpenCode config.
+
+Tasks without `metadata.nativeAgent` keep the managed `swarm` persona and its
+existing discovery. To roll back, remove all three `OPENCODE_NATIVE_*` settings
+and recreate the worker so new tasks use the default OpenCode discovery.
+
 ### Per-task `outputSchema` support
 
 Tasks may carry an optional JSON Schema on `outputSchema` that the agent's final output must conform to. Enforcement depends on the harness:
@@ -543,7 +610,7 @@ ampcode.com Settings → Security; see [Provider Auth: Amp](/docs/guides/provide
 in the worker environment or agent-scoped config. The adapter runs
 Amp's CLI in execute mode, `amp -x --stream-json --stream-json-input`, with the
 prompt as the first stdin message. The full worker image pins the CLI
-(`@ampcode/cli@0.0.1797393636-g379582`, SHA-512 verified, auto-update off); the
+(`@ampcode/cli@0.0.1798041645-g10a51e`, SHA-512 verified, auto-update off); the
 slim image does not include it. `AMP_BINARY` selects another trusted executable.
 Amp's licence is proprietary ([terms](https://ampcode.com/terms)): confirm it
 before publishing an image that contains the binary.
@@ -629,6 +696,39 @@ private`, but there is no local-only mode.
 
 Not covered: installed MCP servers from the `mcp-servers` catalog are not
 forwarded, and there is no native resume (follow-ups use the context preamble).
+
+### Antigravity (`antigravity`)
+
+The adapter runs Google Antigravity's native CLI headless:
+`agy --input-format stream-json --output-format stream-json --dangerously-skip-permissions`.
+Sign in with [`antigravity-login`](/docs/reference/cli#antigravity-login) or from
+the dashboard.
+
+#### Workspace accounts: commands denied in headless runs
+
+- **Symptom.** The agent signs in with a Google Workspace (organization)
+  account. Every terminal command fails with `permission check failed for
+  unsandboxed ... user denied permission`. The run ends after one turn with no
+  output, and the task still closes `completed` with "Process completed
+  successfully (no output captured)".
+- **Cause.** Since agy 1.5.2, `--dangerously-skip-permissions` does not
+  override an organization admin policy. A headless run denies each terminal
+  command or outside-workspace file access that the admin wants reviewed
+  ([CLI changelog, 1.5.2](https://raw.githubusercontent.com/google-antigravity/antigravity-cli/refs/heads/main/CHANGELOG.md)).
+  The admin console sets the most permissive preset that developers can
+  select. Under **Request Review** and **Auto** (the default), unsandboxed
+  commands or outside-workspace file access need approval, and a headless run
+  has nobody to approve them.
+- **Fix.** A Google Workspace admin sets **Permission preset** to **Turbo** in
+  the Gemini Admin Console, under Developer tools > Antigravity
+  ([gemini.admin.google.com/antigravity](https://gemini.admin.google.com/antigravity)).
+  Only an admin can change it, and it applies to the whole organization. See
+  [Gemini Admin Console: Permission presets](https://antigravity.google/docs/business/gemini-admin-console/).
+- **Personal accounts.** Personal Google accounts (Google AI Pro or Ultra) have
+  no admin policy and are not affected ([Plans](https://antigravity.google/docs/plans/)).
+
+More: [Permissions](https://antigravity.google/docs/permissions/),
+[Google Workspace accounts](https://antigravity.google/docs/workspace/).
 
 ---
 
@@ -879,6 +979,7 @@ Composed by `getBasePrompt(args)` in [`src/prompts/base-prompt.ts`](https://gith
 | Template `system.agent.lead.channel_thread` | `## Use-case channel thread` | Lead only, not scripts-only, Slack prompt tools enabled (same gate as `## Slack`) or the `chat-sdk` capability |
 | Template `system.agent.steering` | `## Live task steering` | `STEERING_ENABLED`, adapter `steerModes`, `core` capability |
 | Template `system.agent.tools_skills` (skills + MCP server lines interpolated) | `## Tools and skills` | MCP. Count + discovery pointer for harnesses with native skill discovery (claude, pi), enumerated list otherwise |
+| Template `system.agent.lead.extensions` | One paragraph, no heading: when to load `extension-discovery` | Lead only, MCP, `AS_FF_MARKETPLACE` not `false`, `scripts` capability reported by the server, `extension-discovery` skill installed (or the skill list is unknown) |
 | `agentClaudeMd` | `## Your notes (CLAUDE.md)` (truncated at 20k) | Local environment, provider claude/codex/opencode/pi, content differs from the generated default. Claude excludes both `~/.claude/CLAUDE.md` and `/workspace/CLAUDE.md` from its memory load via `claudeMdExcludes`, so this is its only copy; the hook still writes `~/.claude/CLAUDE.md` as the file the agent edits |
 | `SYSTEM_PROMPT` env / `--system-prompt` | Appended | Operator config |
 
@@ -993,11 +1094,11 @@ Skills are the swarm's portable procedural knowledge — reusable markdown files
     See [`pi-mono-adapter.ts:541`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/pi-mono-adapter.ts). Skills live at `~/.pi/agent/skills/<name>/SKILL.md`.
   </Tab>
   <Tab value="Inline resolver">
-    **Codex and OpenCode.** These SDKs have no `SKILL.md` mechanism, so the adapter resolves the skill itself before calling the model:
+    **Codex and OpenCode.** Both adapters resolve a leading slash skill before calling the model:
 
     - [`src/providers/codex-skill-resolver.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/codex-skill-resolver.ts) intercepts a leading `/<name>` in the user prompt.
     - Codex reads `${CODEX_SKILLS_DIR ?? ~/.codex/skills}/<name>/SKILL.md`.
-    - OpenCode reads `${OPENCODE_SKILLS_DIR ?? ~/.opencode/skills}/<name>/SKILL.md`.
+    - OpenCode normally reads `${OPENCODE_SKILLS_DIR ?? ~/.opencode/skills}/<name>/SKILL.md`. [Isolated native tasks](#isolated-native-opencode-configuration) use their configured skills directory.
     - **Inlines** the SKILL.md content into the prompt before calling the provider SDK.
     - `formatCommand(name)` simply returns `/${name}` so the swarm can still emit the canonical form; the resolver does the work.
 
@@ -1189,7 +1290,7 @@ Skills are the swarm's portable procedural knowledge (`/review-pr`, `/implement-
 - **Claude**: native slash-commands, so `formatCommand(name) => "/" + name` (`claude-adapter.ts` L601). `createSession` still inlines a leading `/<name>` from `~/.claude/skills/<name>/SKILL.md` (frontmatter stripped) so the task body in the args is not sent twice; commands without a SKILL.md there expand natively.
 - **Pi**: prefixed, `formatCommand(name) => "/skill:" + name` (`pi-mono-adapter.ts` L541); resolved from `~/.pi/agent/skills/<name>/SKILL.md`.
 - **Codex**: no native skills support → [`src/providers/codex-skill-resolver.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/codex-skill-resolver.ts) intercepts a leading `/<name>` in the prompt, reads `${CODEX_SKILLS_DIR ?? ~/.codex/skills}/<name>/SKILL.md`, and inlines it before calling `thread.runStreamed`. The system prompt is sent in `thread/start.developerInstructions` over app-server stdin (see [`codex-adapter.ts`](https://github.com/desplega-ai/agent-swarm/blob/main/src/providers/codex-adapter.ts)).
-- **OpenCode**: no native `SKILL.md` support → uses the same inline resolver, reads `${OPENCODE_SKILLS_DIR ?? ~/.opencode/skills}/<name>/SKILL.md`, and inlines it before calling `client.session.prompt`.
+- **OpenCode**: uses the same inline resolver for leading slash skills before calling `client.session.prompt`. Native agents can also discover skills via OpenCode's `skill` tool.
 
 Pick the model that matches your runtime; if your provider has no native skill mechanism, follow the Codex inline-resolver pattern.
 

@@ -1,0 +1,116 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Deploy awareness",
+  "category": "Operations",
+  "tags": ["deploy", "dokploy", "operations", "checkpoint", "tasks"],
+  "highlights": [
+    "Tell agents that a deploy runs now",
+    "Watch one Dokploy compose",
+    "Add one line, change nothing else"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "pricing": { "kind": "free" },
+  "needs": [
+    {
+      "kind": "secret",
+      "label": "DOKPLOY_API_KEY",
+      "note": "A global secret. Optional DOKPLOY_BASE_URL overrides https://app.dokploy.com.",
+      "keys": ["DOKPLOY_API_KEY"]
+    }
+  ],
+  "settings": [
+    {
+      "key": "composeId",
+      "hint": "The Dokploy compose to watch",
+      "type": "text",
+      "required": true,
+      "placeholder": "compose id"
+    },
+    {
+      "key": "label",
+      "hint": "The environment word in the note",
+      "type": "text",
+      "default": "prod"
+    },
+    {
+      "key": "cacheTtlMs",
+      "hint": "How long to cache the deploy check in milliseconds",
+      "type": "number",
+      "default": 120000,
+      "advanced": true
+    },
+    {
+      "key": "timeoutMs",
+      "hint": "Dokploy HTTP request timeout in milliseconds (100 to 4000)",
+      "type": "number",
+      "default": 2000,
+      "advanced": true
+    },
+    {
+      "key": "staleAfterMs",
+      "hint": "Ignore running deployments older than this many milliseconds",
+      "type": "number",
+      "default": 1800000,
+      "advanced": true
+    }
+  ],
+  "related": ["notify-on-complete", "task-digest"],
+  "hooks": [
+    {
+      "event": "pre.task.create",
+      "summary": "Checks whether the configured Dokploy compose has an active deployment and appends a one-line checkpoint reminder to new task descriptions.",
+      "example": {
+        "input": {
+          "origin": "slack",
+          "description": "Check why the checkout page is slow",
+          "options": {
+            "source": "slack",
+            "slackChannelId": "C0123456789"
+          }
+        },
+        "decision": {
+          "action": "modify",
+          "data": {
+            "description": "Check why the checkout page is slow\n\nNote: a prod deploy started at 14:20 UTC is in progress; your worker may restart in the next few minutes. Checkpoint with store-progress before long steps."
+          }
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "event",
+        "type": "event",
+        "eventKind": "task",
+        "taskState": "new",
+        "header": "New task",
+        "body": "\"Check why the checkout is slow\"",
+        "detail": "Hook: pre.task.create"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Adds note",
+        "detail": "Checks configured Dokploy compose state"
+      },
+      {
+        "id": "result",
+        "type": "result",
+        "resultKind": "modified",
+        "tone": "allowed",
+        "badge": "Passed",
+        "preview": "\"Check why the checkout is slow\"",
+        "diff": "+ prod deploy in progress",
+        "body": "Task starts with deploy context",
+        "detail": "Original task prompt stays intact"
+      }
+    ],
+    "edges": [
+      { "id": "e-in", "source": "event", "target": "ext", "tone": "incoming" },
+      { "id": "e-out", "source": "ext", "target": "result", "tone": "allowed" }
+    ]
+  }
+}

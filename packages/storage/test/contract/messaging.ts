@@ -302,6 +302,61 @@ export function messagingContract(engine: ContractEngine): void {
       expect(await repo.countChannelMentions("c1", "x", null)).toBe(1);
     });
 
+    test("a late acknowledgement cannot hide a concurrent message or rewind another read", async () => {
+      await addAgent("a1");
+      await repo.insertChannel({
+        id: "c1",
+        name: "c",
+        description: null,
+        type: "public",
+        createdBy: null,
+        participants: "[]",
+        createdAt: T0,
+      });
+      const post = (id: string, createdAt: string) =>
+        repo.insertChannelMessage({
+          id,
+          channelId: "c1",
+          agentId: null,
+          content: id,
+          replyToId: null,
+          mentions: '["a1"]',
+          createdAt,
+        });
+      const unread = async () => {
+        const mark = await repo.findChannelReadState("a1", "c1");
+        return repo.listChannelMessagesSince("c1", mark?.lastReadAt ?? null);
+      };
+      await post("first", T0);
+      const [first] = await unread();
+      await post("second", T1);
+      await repo.advanceChannelLastRead("a1", first!);
+      const next = await unread();
+      expect(ids(next)).toEqual(["second"]);
+
+      // A timestamp alone cannot distinguish these two. Prefer redelivery.
+      await post("third", T1);
+      await repo.advanceChannelLastRead("a1", next[0]!);
+      const tied = await unread();
+      expect(ids(tied)).toEqual(["second", "third"]);
+      // The reader's own reply isn't on an unread page. It must neither
+      // hide the incoming third message nor keep the complete page unread.
+      await repo.insertChannelMessage({
+        id: "reply",
+        channelId: "c1",
+        agentId: "a1",
+        content: "reply",
+        replyToId: "second",
+        mentions: "[]",
+        createdAt: T1,
+      });
+      await repo.advanceChannelLastRead("a1", tied[0]!);
+      expect((await repo.findChannelReadState("a1", "c1"))?.lastReadAt).toBe(T0);
+      await repo.advanceChannelLastRead("a1", tied[1]!);
+      await repo.advanceChannelLastRead("a1", first!);
+      expect(await unread()).toEqual([]);
+    });
+
     test("channel read state: claims are exclusive until released", async () => {
       await addAgent("a1");
       await repo.insertChannel({

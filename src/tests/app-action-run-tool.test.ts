@@ -83,13 +83,28 @@ test("runs task actions with the verified caller and the REST response shape", a
   expect(task?.task).toContain(`"kind":"agent","id":"${agentId}","name":"Action invoker"`);
 });
 
-test("refuses script and extension origins and stays outside the SDK allowlist", async () => {
-  for (const origin of ["script-sdk", "extension"] as const) {
-    const output = await call("triage", {}, origin);
-    expect(output.isError).toBe(true);
-    expect(output.structuredContent.message).toContain("cannot run app actions");
+test("admits scripts as their owner under app.use, refuses extensions, and is in the SDK", async () => {
+  const fromScript = await call("triage", {}, "script-sdk");
+  expect(fromScript.isError).not.toBe(true);
+  expect(fromScript.structuredContent).toMatchObject({ ok: true, status: "pending" });
+  const policy = LEGACY_POLICY as unknown as Record<"app.use", LegacyRule>;
+  const original = policy["app.use"];
+  policy["app.use"] = {
+    name: "deny-owner",
+    denyReason: "owner lacks app.use",
+    evaluate: () => false,
+  };
+  try {
+    const denied = await call("triage", {}, "script-sdk");
+    expect(denied.isError).toBe(true);
+    expect(denied.structuredContent.message).toContain("owner lacks app.use");
+  } finally {
+    policy["app.use"] = original;
   }
-  expect(isMcpToolAllowedForScripts("app-action-run")).toBe(false);
+  const output = await call("triage", {}, "extension");
+  expect(output.isError).toBe(true);
+  expect(output.structuredContent.message).toContain("cannot run app actions");
+  expect(isMcpToolAllowedForScripts("app-action-run")).toBe(true);
 });
 
 test("rejects missing agents, apps, actions, and denied principals", async () => {

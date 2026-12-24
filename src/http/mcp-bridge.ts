@@ -1,4 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  createCallLimiter,
+  EXTENSION_CHAT_POST_OPERATIONS,
+  EXTENSION_CHAT_POSTS_PER_MINUTE,
+  EXTENSION_CREATE_OPERATIONS,
+  EXTENSION_MEMORY_WRITE_OPERATIONS,
+  EXTENSION_MEMORY_WRITES_PER_MINUTE,
+  EXTENSION_STATE_OPERATIONS,
+  isGrantableRuntimeOperation,
+} from "@desplega/extensions/runtime-operations";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   type AnySchema,
@@ -14,13 +24,28 @@ import {
   ToolCallInFlightError,
 } from "../be/scripts/tool-call-idempotency";
 import { resolveBridgeCallOrigin } from "../extensions/dispatcher";
+import {
+  extensionScriptRunStarts,
+  extensionTaskCreates,
+  TOO_MANY_EXTENSION_SCRIPT_RUNS,
+  TOO_MANY_EXTENSION_TASKS,
+} from "../extensions/extension-task";
+import { extensionRequestPrincipal, extensionRequestProvenance } from "../extensions/principal";
+import { can, decide, type ExtensionPrincipal, type RbacCheck } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
+import { getTasksExtensionInputSchema } from "../tools/get-tasks";
+import { memorySearchExtensionInputSchema } from "../tools/memory-search";
 import {
   markExtensionRequestOrigin,
   markScriptSdkRequestOrigin,
   type RequestInfo,
 } from "../tools/utils";
-import { runForBridgedScriptRun } from "../utils/request-auth-context";
+import {
+  runForBridgedScriptRun,
+  runWithExtensionRunProvenance,
+  runWithoutRequestAuth,
+  type ScriptRunProvenance,
+} from "../utils/request-auth-context";
 import {
   IDEMPOTENCY_KEY_PATTERN,
   IDEMPOTENT_REPLAYED_HEADER,
@@ -70,6 +95,22 @@ export async function isReadOnlyBridgeTool(toolName: string): Promise<boolean> {
   return (await registeredTools())[toolName]?.annotations?.readOnlyHint === true;
 }
 
+/**
+ * The input of a tool for an extension principal, where it differs from the input every other
+ * caller gets: the SDK sends each call of an extension credential to this bridge, also a
+ * method that stands for a REST route (src/scripts-runtime/swarm-sdk.ts).
+ */
+const EXTENSION_INPUT_SCHEMAS: Record<string, AnySchema> = {
+  "get-tasks": getTasksExtensionInputSchema,
+  "memory-search": memorySearchExtensionInputSchema,
+};
+
+const extensionMemoryWrites = createCallLimiter(EXTENSION_MEMORY_WRITES_PER_MINUTE);
+const TOO_MANY_EXTENSION_MEMORY_WRITES = `Too many requests: an extension may make at most ${EXTENSION_MEMORY_WRITES_PER_MINUTE} ${EXTENSION_MEMORY_WRITE_OPERATIONS.join(", ")} calls per minute.`;
+
+const extensionChatPosts = createCallLimiter(EXTENSION_CHAT_POSTS_PER_MINUTE);
+const TOO_MANY_EXTENSION_CHAT_POSTS = `Too many requests: an extension may make at most ${EXTENSION_CHAT_POSTS_PER_MINUTE} ${EXTENSION_CHAT_POST_OPERATIONS.join(", ")} calls per minute.`;
+
 export class InProcessToolInvocationError extends Error {
   constructor(
     message: string,
@@ -89,7 +130,60 @@ export async function invokeToolInProcess(args: {
   auditSourceTaskId?: string;
   runtimeInstanceId?: string;
   callOrigin: Extract<RequestInfo["callOrigin"], "script-sdk" | "extension">;
+  /** A principal-mode extension (src/extensions/principal.ts). Absent for a legacy `ext:` agent. */
+  extension?: ExtensionPrincipal;
+  /** The provenance of the extension's script run, from its credential. */
+  extensionProvenance?: ScriptRunProvenance;
 }): Promise<unknown> {
+  // An extension principal runs only the operations its grants allow (src/rbac/can.ts). Checked
+  // first, so a denied tool gets its own reason whether or not scripts may call it.
+  // The tool that runs this call rides on the principal: a grant covers only its own checks.
+  const extension = args.extension && { ...args.extension, tool: args.toolName };
+  if (extension) {
+    const check: RbacCheck = {
+      principal: extension,
+      verb: "extension.runtime",
+      resource: { kind: "extension-operation", operation: args.toolName },
+      source: "mcp",
+    };
+    // A KV state tool passes here and is decided again per namespace in the tool
+    // (src/tools/kv/kv-write-auth.ts). That check writes the one audit row of the call.
+    const decision = (EXTENSION_STATE_OPERATIONS as readonly string[]).includes(args.toolName)
+      ? decide(check)
+      : can(check);
+    if (!decision.allow) {
+      throw new InProcessToolInvocationError(
+        isGrantableRuntimeOperation(args.toolName)
+          ? `Forbidden: ${decision.reason}. An admin grants it with PUT /api/extensions/${extension.extensionId}/runtime-grants.`
+          : `Forbidden: ${decision.reason}.`,
+        403,
+      );
+    }
+    if (
+      (EXTENSION_CREATE_OPERATIONS as readonly string[]).includes(args.toolName) &&
+      !extensionTaskCreates.take(extension.extensionId)
+    ) {
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_TASKS, 429);
+    }
+    // Each run is a process: its own budget, so a hook cannot start runs without limit.
+    if (args.toolName === "script-run" && !extensionScriptRunStarts.take(extension.extensionId)) {
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_SCRIPT_RUNS, 429);
+    }
+    // Bound memory writes and the background embeddings they queue per installation.
+    if (
+      (EXTENSION_MEMORY_WRITE_OPERATIONS as readonly string[]).includes(args.toolName) &&
+      !extensionMemoryWrites.take(extension.extensionId)
+    ) {
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_MEMORY_WRITES, 429);
+    }
+    // Bound chat posts and human approval requests per installation in their own budget.
+    if (
+      (EXTENSION_CHAT_POST_OPERATIONS as readonly string[]).includes(args.toolName) &&
+      !extensionChatPosts.take(extension.extensionId)
+    ) {
+      throw new InProcessToolInvocationError(TOO_MANY_EXTENSION_CHAT_POSTS, 429);
+    }
+  }
   if (!isMcpToolAllowedForScripts(args.toolName)) {
     throw new InProcessToolInvocationError(
       `Tool '${args.toolName}' is not in the SDK allowlist`,
@@ -113,7 +207,8 @@ export async function invokeToolInProcess(args: {
     sessionId: args.callOrigin === "extension" ? "extension" : "mcp-bridge",
     requestInfo: {
       headers: {
-        "x-agent-id": args.agentId ?? "",
+        // An extension principal has no agent, whatever the caller sent.
+        "x-agent-id": extension ? "" : (args.agentId ?? ""),
         ...(args.sourceTaskId ? { "x-source-task-id": args.sourceTaskId } : {}),
         ...(args.auditSourceTaskId ? { "x-audit-source-task-id": args.auditSourceTaskId } : {}),
         ...(args.runtimeInstanceId ? { "x-runtime-instance-id": args.runtimeInstanceId } : {}),
@@ -122,13 +217,14 @@ export async function invokeToolInProcess(args: {
   };
   const extra =
     args.callOrigin === "extension"
-      ? markExtensionRequestOrigin(baseExtra)
+      ? markExtensionRequestOrigin(baseExtra, extension)
       : markScriptSdkRequestOrigin(baseExtra);
 
   let handlerArgs: unknown = args.args ?? {};
   if (tool.inputSchema) {
-    const inputObj = normalizeObjectSchema(tool.inputSchema);
-    const parseResult = await safeParseAsync(inputObj ?? tool.inputSchema, handlerArgs);
+    const inputSchema = (extension && EXTENSION_INPUT_SCHEMAS[args.toolName]) || tool.inputSchema;
+    const inputObj = normalizeObjectSchema(inputSchema);
+    const parseResult = await safeParseAsync(inputObj ?? inputSchema, handlerArgs);
     if (!parseResult.success) {
       const parseError = "error" in parseResult ? parseResult.error : "Unknown error";
       throw new InProcessToolInvocationError(
@@ -139,9 +235,18 @@ export async function invokeToolInProcess(args: {
     handlerArgs = parseResult.data;
   }
 
-  return tool.inputSchema
-    ? await Promise.resolve(tool.handler(handlerArgs, extra))
-    : await Promise.resolve(tool.handler(extra));
+  const invoke = () =>
+    tool.inputSchema
+      ? Promise.resolve(tool.handler(handlerArgs, extra))
+      : Promise.resolve(tool.handler(extra));
+  // The call of a hook can run inside the request that fired the event: that caller's user or
+  // operator identity must not reach the extension's call (audit columns, ambient checks).
+  // A scheduled or workflow script's call keeps its run's provenance instead.
+  return extension
+    ? await runWithoutRequestAuth(() =>
+        runWithExtensionRunProvenance(args.extensionProvenance, invoke),
+      )
+    : await invoke();
 }
 
 const mcpBridgeRoute = route({
@@ -205,11 +310,18 @@ export async function handleMcpBridge(
 
   const { tool: toolName, args, parentScriptRunId } = parsed.body;
 
-  const sourceTaskId = headerValue(req, "x-source-task-id");
+  // Set by handleCore for an extension credential, which reaches only this route.
+  const extension = extensionRequestPrincipal(req);
+  const sourceTaskId = extension ? undefined : headerValue(req, "x-source-task-id");
   // Runtime identity rides the bridge like the agent identity so the
   // work-acquisition gates in bridged tools see the invoking worker process.
-  const runtimeInstanceId = headerValue(req, "x-runtime-instance-id");
-  const idempotency = readIdempotencyKey(req, res, myAgentId);
+  const runtimeInstanceId = extension ? undefined : headerValue(req, "x-runtime-instance-id");
+  const idempotency = readIdempotencyKey(
+    req,
+    res,
+    myAgentId,
+    extension ? `extension:${extension.extensionId}` : undefined,
+  );
   if (idempotency === null) return true;
 
   try {
@@ -220,11 +332,15 @@ export async function handleMcpBridge(
           args,
           agentId: myAgentId,
           sourceTaskId,
-          auditSourceTaskId: headerValue(req, "x-audit-source-task-id"),
+          auditSourceTaskId: extension ? undefined : headerValue(req, "x-audit-source-task-id"),
           runtimeInstanceId,
-          // The agent header is caller-controlled; the extension origin also needs the
+          // The agent header is caller-controlled; the legacy extension origin also needs the
           // per-process token that only the in-process extension SDK holds.
-          callOrigin: resolveBridgeCallOrigin(myAgentId, headerValue(req, "x-extension-token")),
+          callOrigin: extension
+            ? "extension"
+            : resolveBridgeCallOrigin(myAgentId, headerValue(req, "x-extension-token")),
+          extension,
+          extensionProvenance: extension ? extensionRequestProvenance(req) : undefined,
         }),
       );
     let result: unknown;

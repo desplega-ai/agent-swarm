@@ -216,6 +216,18 @@ async function reading(
     mentions.length === 1 && String(mentions[0]?.content).startsWith("first post"),
     "mentionsOnly should return the one mention",
   );
+  const readMark = () =>
+    ctx.db.get<{ lastReadAt: string }>(
+      sql`SELECT "lastReadAt" FROM channel_read_state WHERE "agentId" = ${readerId} AND "channelId" = ${channelId}`,
+    )?.lastReadAt;
+  // If the non-mention reply shares this millisecond, a timestamp alone
+  // cannot acknowledge the mention without also consuming the reply.
+  const mark = readMark();
+  expect(
+    mark && mark <= String(mentions[0]?.createdAt),
+    "A mention read advanced past the returned message",
+  );
+  expect(Number(outcome.data.unreadCount) >= 1, "Reading the mention hid its later reply");
   outcome = await expectToolOk(reader, "read-messages", { channel: name, limit: 1 });
   expect(asRecords(outcome.data, "messages").length === 1, "limit:1 returned several messages");
   outcome = await expectToolOk(reader, "read-messages", {
@@ -234,7 +246,22 @@ async function reading(
   );
 
   // Without a channel: the unread digest across channels, with the channel in the author label.
-  await expectToolOk(poster, "post-message", { channel: name, content: `late news ${ctx.nonce}` });
+  const late = await expectToolOk(poster, "post-message", {
+    channel: name,
+    content: `late news ${ctx.nonce}`,
+    mentions: [readerId],
+  });
+  outcome = await expectToolOk(reader, "read-messages", {
+    channel: name,
+    mentionsOnly: true,
+    limit: 1,
+    markAsRead: false,
+  });
+  const latest = asRecords(outcome.data, "messages");
+  expect(
+    latest.length === 1 && latest[0]?.id === asRecord(late.data.posted).id,
+    `Expected the newest mention, got ${JSON.stringify(latest)}`,
+  );
   outcome = await expectToolOk(reader, "read-messages", { markAsRead: false });
   const digest = asRecords(outcome.data, "messages");
   expect(
@@ -248,6 +275,13 @@ async function reading(
   expect(Number(outcome.data.totalUnreadCount) >= 1, "totalUnreadCount");
   outcome = await expectToolOk(reader, "read-messages", {});
   expect(asRecords(outcome.data, "messages").length >= 1, "markAsRead:false consumed the digest");
+  const lastInChannel = asRecords(outcome.data, "messages").find(
+    (message) => message.channelId === channelId,
+  );
+  expect(
+    lastInChannel && readMark() === lastInChannel.createdAt,
+    "The digest advanced past its last message",
+  );
   outcome = await expectToolOk(reader, "read-messages", {});
   expect(
     !asRecords(outcome.data, "messages").some((message) =>
@@ -259,6 +293,81 @@ async function reading(
   expect(
     (await callTool(reader, "read-messages", { channel: name, since: "yesterday" })).isError,
     "A malformed since was accepted",
+  );
+}
+
+/** A limited unread page must leave the rest of the channel available to the next read. */
+async function unreadPages(
+  ctx: ScenarioContext,
+  reader: McpConnection,
+  poster: McpConnection,
+  readerId: string,
+) {
+  const channel = `core-dm-${ctx.nonce}`;
+  const ids: unknown[] = [];
+  for (const content of ["please review", "second", "third"]) {
+    // Give each page a distinct read timestamp.
+    if (ids.length) await Bun.sleep(2);
+    const post = await expectToolOk(poster, "post-message", {
+      channel,
+      content,
+      mentions: ids.length ? [] : [readerId],
+    });
+    ids.push(asRecord(post.data.posted).id);
+  }
+  const page = { channel, unreadOnly: true, limit: 1 };
+  const peek = await expectToolOk(reader, "read-messages", { ...page, markAsRead: false });
+  expect(peek.data.unreadCount === 3, "Peeking consumed unread messages");
+
+  const digest = await expectToolOk(reader, "read-messages", { unreadOnly: true, limit: 1 });
+  const dm = asRecords(digest.data, "messages").filter((m) => ids.includes(m.id));
+  expect(
+    dm.length === 1 && dm[0]?.id === ids[0],
+    `Digest skipped the oldest mention: ${dm[0]?.content}`,
+  );
+  const second = await expectToolOk(reader, "read-messages", page);
+  expect(second.message.includes("1 more unread"), "Missing unread count for the channel");
+  expect(
+    asRecords(second.data, "messages")[0]?.id === ids[1] && second.data.unreadCount === 1,
+    "A limited channel read skipped the second message or consumed the third",
+  );
+  const third = await expectToolOk(reader, "read-messages", page);
+  expect(
+    asRecords(third.data, "messages")[0]?.id === ids[2] && third.data.unreadCount === 0,
+    "The last page should drain the channel",
+  );
+
+  // A reply between pages must not acknowledge the mention that woke the reader.
+  for (let i = 1; i <= 20; i++) {
+    await expectToolOk(poster, "post-message", { channel, content: `chatter ${i}` });
+  }
+  await Bun.sleep(2);
+  const mention = await expectToolOk(poster, "post-message", {
+    channel,
+    content: "please follow up",
+    mentions: [readerId],
+  });
+  const backlog = await expectToolOk(reader, "read-messages", { unreadOnly: true });
+  const firstPage = asRecords(backlog.data, "messages").filter(
+    (m) => m.channelId === asRecord(mention.data.posted).channelId,
+  );
+  expect(
+    firstPage.length === 20 && firstPage[19]?.content === "chatter 20",
+    "Expected the first 20 posts",
+  );
+  await expectToolOk(reader, "post-message", { channel, content: "checking now" });
+  const followUp = await expectToolOk(reader, "read-messages", { channel, unreadOnly: true });
+  const remaining = asRecords(followUp.data, "messages");
+  expect(
+    remaining.length === 1 && remaining[0]?.id === asRecord(mention.data.posted).id,
+    `Reply skipped a pending mention or returned the reader's own post: ${JSON.stringify(remaining)}`,
+  );
+  expect(followUp.data.unreadCount === 0, "The second page should drain the channel");
+  const pending =
+    Number(backlog.data.totalUnreadCount) - asRecords(backlog.data, "messages").length;
+  expect(
+    pending >= 1 && backlog.message.includes(`${pending} more unread`),
+    "Missing unread count for the digest",
   );
 }
 
@@ -307,6 +416,7 @@ export const coreMessaging: Scenario = {
             await inboxSummary(ctx, readerId, posterId, name);
             await mentionTrigger(ctx, readerId, channelId);
             await reading(ctx, reader, poster, readerId, name, channelId);
+            await unreadPages(ctx, reader, poster, readerId);
             await deletion(ctx, reader, lead, name, channelId);
           });
         });

@@ -61,3 +61,49 @@ test("suite configuration survives between tests", () => {
   },
   CHILD_PROCESS_TEST_BUDGET_MS,
 );
+
+test(
+  "preload keeps a worker's identity, API and credentials from tests and their children",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "swarm-preload-worker-"));
+    const fixture = join(directory, "worker-shell.test.ts");
+    const inherited = {
+      AGENT_ID: "dummy-agent",
+      AGENT_SWARM_TASK_ID: "dummy-task",
+      API_KEY: "dummy-key",
+      MCP_BASE_URL: "http://127.0.0.1:9",
+      GROK_BUILD_API_KEY: "dummy-key",
+      FUTURE_WORKER_SETTING: "dummy",
+    };
+    try {
+      await Bun.write(
+        fixture,
+        `import { expect, test } from "bun:test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+const keys = ${JSON.stringify(Object.keys(inherited))};
+const probe = [process.execPath, "-e", \`console.log(JSON.stringify(\${JSON.stringify(keys)}.filter((key) => process.env[key] !== undefined)))\`];
+test("the test process and every kind of child start without them", async () => {
+  expect(keys.filter((key) => process.env[key] !== undefined)).toEqual([]);
+  expect(await new Response(Bun.spawn(probe).stdout).json()).toEqual([]);
+  expect(await new Response(Bun.spawn({ cmd: probe }).stdout).json()).toEqual([]);
+  expect(JSON.parse((await promisify(execFile)(probe[0], probe.slice(1))).stdout)).toEqual([]);
+  const home = (await new Response(Bun.spawn(["sh", "-c", 'echo "$HOME"']).stdout).text()).trim();
+  expect(home).toEndWith("agent-swarm-test-home");
+});
+`,
+      );
+      const result = expectChildOk(
+        await runChild([process.execPath, "test", fixture], {
+          cwd: join(import.meta.dir, "../.."),
+          env: { ...process.env, ...inherited, HOME: directory },
+        }),
+        "test runner in a worker shell",
+      );
+      expect(result.stderr).toContain("1 pass");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  CHILD_PROCESS_TEST_BUDGET_MS,
+);

@@ -7,6 +7,7 @@ import { useConfigs } from "@/api/hooks/use-config-api";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useModelProfiles } from "@/api/hooks/use-model-profiles";
 import { useModelsCatalog } from "@/api/hooks/use-models-catalog";
+import { useSharedKeyAgentIds } from "@/api/hooks/use-worker-tokens";
 import type { AgentWithTasks } from "@/api/types";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelCell } from "@/components/shared/agent-model-cell";
@@ -15,6 +16,7 @@ import { DataGridColumnsMenu } from "@/components/shared/columns-menu";
 import { DataGrid, HIDE_WHEN_COMPACT, useDataGridColumns } from "@/components/shared/data-grid";
 import { HarnessCell, harnessLabel } from "@/components/shared/harness-cell";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
+import { WorkerCredentialChip } from "@/components/shared/worker-credential-chip";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import {
@@ -38,6 +40,7 @@ export default function AgentsPage() {
   const { data: agentConfigs } = useConfigs({ scope: "agent" });
   const { data: modelsCatalog } = useModelsCatalog();
   const { data: modelProfiles } = useModelProfiles();
+  const sharedKeyAgentIds = useSharedKeyAgentIds();
   const search = readStringParam(searchParams, "search");
   const statusFilter = readStringParam(searchParams, "status", "all");
 
@@ -115,7 +118,10 @@ export default function AgentsPage() {
               size="sm"
               className="shrink-0"
             />
-            {params.value}
+            <span className="min-w-0 truncate">{params.value}</span>
+            {params.data && sharedKeyAgentIds.includes(params.data.id) ? (
+              <WorkerCredentialChip kind="shared_key" />
+            ) : null}
           </span>
         ),
       },
@@ -187,7 +193,13 @@ export default function AgentsPage() {
         valueFormatter: (params) => (params.value ? formatSmartTime(params.value) : ""),
       },
     ];
-  }, [modelDisplay, modelColumnGate.supported, modelSearchText, modelsCatalog?.providers]);
+  }, [
+    modelDisplay,
+    modelColumnGate.supported,
+    modelSearchText,
+    modelsCatalog?.providers,
+    sharedKeyAgentIds,
+  ]);
 
   // One search for both widths, so a phone finds the same agents as the grid.
   const searchedAgents = useMemo(() => {
@@ -267,6 +279,9 @@ export default function AgentsPage() {
                   agent.role,
                   agent.harnessProvider ? harnessLabel(agent.harnessProvider) : null,
                   model?.label,
+                  sharedKeyAgentIds.includes(agent.id) ? (
+                    <WorkerCredentialChip key="credential" kind="shared_key" />
+                  ) : null,
                 ]}
               />
             );

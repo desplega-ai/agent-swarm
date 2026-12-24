@@ -1,78 +1,34 @@
-import { isSafeBundlePath } from "../../extensions/bundle-path";
+import {
+  type BundleValidationResult,
+  validateBundleStructure,
+} from "@desplega/extensions/validate";
 import { EXTENSION_TYPE_DEFINITIONS } from "../../extensions/contract-types.generated";
-import { referencedBundlePaths, skillDirs } from "../../extensions/manifest-format";
 import { checkImportAllowlist } from "../../scripts-runtime/import-allowlist";
-import { type ExtensionManifest, ExtensionManifestSchema } from "../../types";
 import {
   SCRIPT_SDK_TYPES,
   SCRIPT_STDLIB_MODULE_TYPES,
   typecheckWithAmbient,
 } from "../scripts/typecheck";
+import {
+  defaultPolicy,
+  type ExtensionInstallPolicy,
+  manifestParseOptionsForPolicy,
+} from "./install-policy";
 
-export type BundleValidationResult =
-  | { ok: true; manifest: ExtensionManifest }
-  | { ok: false; diagnostics: string[] };
+export async function validateBundle(
+  input: {
+    manifest: unknown;
+    files: Record<string, string>;
+  },
+  policy: ExtensionInstallPolicy = defaultPolicy,
+): Promise<BundleValidationResult> {
+  const structure = validateBundleStructure(input, manifestParseOptionsForPolicy(policy));
+  if (!structure.ok) return structure;
+  const { manifest } = structure;
+  // A package without hooks ships only assets: preflightAssets checks its scripts.
+  if (manifest.assets.hooks === undefined) return structure;
 
-export async function validateBundle(input: {
-  manifest: unknown;
-  files: Record<string, string>;
-}): Promise<BundleValidationResult> {
-  const parsedManifest = ExtensionManifestSchema.safeParse(input.manifest);
-  const pathDiagnostics = Object.keys(input.files)
-    .filter((path) => !isSafeBundlePath(path))
-    .map((path) => `Unsafe bundle file path: ${JSON.stringify(path)}`);
-  if (!parsedManifest.success) {
-    return {
-      ok: false,
-      diagnostics: [
-        ...pathDiagnostics,
-        ...parsedManifest.error.issues.map(
-          (issue) => `${issue.path.join(".") || "manifest"}: ${issue.message}`,
-        ),
-      ],
-    };
-  }
-  if (pathDiagnostics.length > 0) return { ok: false, diagnostics: pathDiagnostics };
-
-  const manifest = parsedManifest.data;
-  if (manifest.runtime === "worker") {
-    return { ok: false, diagnostics: ['runtime "worker" is not supported in v1'] };
-  }
-
-  const hookPath = manifest.assets.hooks;
-  if (!(hookPath in input.files)) {
-    return {
-      ok: false,
-      diagnostics: [`assets.hooks "${hookPath}" does not name a file in files`],
-    };
-  }
-  const referenced = new Set(referencedBundlePaths(manifest));
-  const dirs = skillDirs(manifest);
-  const missing = [
-    ...[...referenced].filter((path) => !(path in input.files)),
-    ...dirs.map((dir) => `${dir}/SKILL.md`).filter((path) => !(path in input.files)),
-  ];
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      diagnostics: missing.map((path) => `Referenced file "${path}" is missing from files`),
-    };
-  }
-  const extraPaths = Object.keys(input.files).filter(
-    (path) =>
-      !referenced.has(path) &&
-      !dirs.some((dir) => path === `${dir}/SKILL.md` || path.startsWith(`${dir}/files/`)),
-  );
-  if (extraPaths.length > 0) {
-    return {
-      ok: false,
-      diagnostics: [
-        `Files not referenced by the manifest are not allowed: ${extraPaths.join(", ")}`,
-      ],
-    };
-  }
-
-  const source = input.files[hookPath]!;
+  const source = input.files[manifest.assets.hooks]!;
   const imports = checkImportAllowlist(source, {
     allowedBare: ["swarm-extension", "zod", "stdlib"],
     allowRelative: false,

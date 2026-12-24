@@ -19,7 +19,8 @@ async function setAgentConfig(
   return asString(asRecord(response.json).id, `config ${key} id`);
 }
 
-async function agentFsGlobalConfigIds(ctx: ScenarioContext): Promise<Map<string, string>> {
+/** Global agent-fs config rows. The boot seeder writes some when a scenario deploys a stub agent-fs. */
+export async function agentFsGlobalConfigIds(ctx: ScenarioContext): Promise<Map<string, string>> {
   const response = await ctx.api("GET", "/api/config?scope=global");
   expectStatus(response, [200], "list global config");
   return new Map(

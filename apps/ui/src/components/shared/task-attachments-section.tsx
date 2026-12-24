@@ -54,6 +54,8 @@ import { formatBytes } from "@/lib/format-bytes";
 import { scrubSecretText } from "@/lib/scrub-secrets";
 import { parseSwarmLink, withoutLinkedUrls } from "@/lib/swarm-links";
 import { cn } from "@/lib/utils";
+import { TERMINAL_STATUSES } from "../../lib/task-activity";
+import { useSessionPaneActive } from "../sessions/session-pane-active";
 
 /**
  * Per-row resolution mirrors `resolveAttachmentDisplay` in `src/slack/blocks.ts`.
@@ -266,7 +268,10 @@ function AttachmentRow({
     [linkOrigins, liveUrl],
   );
   const previewClick = useLinkPreviewClick(href, origins);
-  const previewKind = getPreviewKind(attachment);
+  // A worker-volume shared-fs path has no bytes behind the raw route: show
+  // the path only, with no preview or download that would 404.
+  const workerVolume = attachment.kind === "shared-fs" && attachment.providerId !== "local-fs";
+  const previewKind = workerVolume ? null : getPreviewKind(attachment);
   const [expanded, setExpanded] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [preview, setPreview] = useState<PreviewState>({ kind: "idle" });
@@ -276,6 +281,7 @@ function AttachmentRow({
   // Only drive files have bytes to download (the raw route 404s for `url`
   // and `page`), and a path to copy. For `page` and `url` the name is the link.
   const isFile = attachment.kind === "agent-fs" || attachment.kind === "shared-fs";
+  const canDownload = isFile && !workerVolume;
   const pathDisplay = isFile ? `${attachment.kind}:${attachment.path ?? ""}` : null;
 
   useEffect(() => {
@@ -360,7 +366,7 @@ function AttachmentRow({
   if (variant === "prompt") {
     const openPreview = () => {
       if (!previewKind) {
-        onDownload(attachment);
+        if (canDownload) onDownload(attachment);
         return;
       }
       setExpanded(true);
@@ -490,7 +496,7 @@ function AttachmentRow({
             </Button>
           )}
           {/* A page has no bytes: the raw route serves only drive files. */}
-          {isFile ? (
+          {canDownload ? (
             <Button
               type="button"
               variant="ghost"
@@ -504,6 +510,28 @@ function AttachmentRow({
             </Button>
           ) : null}
         </div>
+      );
+    }
+
+    if (workerVolume) {
+      // No bytes to preview or download: a plain chip that shows the path.
+      return (
+        <span
+          className="inline-flex max-w-[15rem] items-center gap-2 rounded-xl border border-border bg-background px-2.5 py-2 text-xs shadow-sm sm:max-w-[18rem]"
+          title={pathDisplay ?? attachment.name}
+        >
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <PreviewIcon kind={null} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <MiddleTruncation className="font-medium text-foreground">
+              {attachment.name}
+            </MiddleTruncation>
+            <MiddleTruncation className="font-mono text-[10px] text-muted-foreground">
+              {pathDisplay ?? ""}
+            </MiddleTruncation>
+          </span>
+        </span>
       );
     }
 
@@ -644,7 +672,7 @@ function AttachmentRow({
                 title="Copy path"
               />
             ) : null}
-            {isFile ? (
+            {canDownload ? (
               <Button
                 type="button"
                 size="icon-xs"
@@ -867,12 +895,15 @@ export function TaskPromptAttachments({
   linkedText?: string | null;
   className?: string;
 }) {
-  const listQuery = useTaskAttachments(taskId, attachments, { status });
+  const paneActive = useSessionPaneActive();
+  const batchedTerminal =
+    status !== undefined && TERMINAL_STATUSES.has(status) && attachments !== undefined;
+  const listQuery = useTaskAttachments(taskId, attachments, { status, enabled: paneActive });
   const rows = useMemo(() => {
-    const all = listQuery.data?.attachments ?? attachments ?? [];
+    const all = batchedTerminal ? attachments : (listQuery.data?.attachments ?? attachments ?? []);
     const mine = from ? all.filter((a) => isPersonUpload(a) === (from === "person")) : all;
     return withoutLinkedUrls(mine, linkedText);
-  }, [attachments, from, linkedText, listQuery.data?.attachments]);
+  }, [attachments, batchedTerminal, from, linkedText, listQuery.data?.attachments]);
 
   if (rows.length === 0) return null;
 
@@ -1000,7 +1031,8 @@ export function TaskAttachmentsSection({
   linkedText?: string | null;
   className?: string;
 }) {
-  const listQuery = useTaskAttachments(taskId, attachments);
+  const paneActive = useSessionPaneActive();
+  const listQuery = useTaskAttachments(taskId, attachments, { enabled: paneActive });
   const remove = useDeleteAttachment(taskId);
 
   const rows = useMemo(

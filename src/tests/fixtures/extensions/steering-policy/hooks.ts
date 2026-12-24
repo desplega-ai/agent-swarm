@@ -23,7 +23,7 @@ const extension: SwarmExtension<typeof manifest> = (api) => {
       case "continue":
         return { action: "continue" };
       case "modify":
-        return modify({ message: ctx.config.prefix + event.message });
+        return modify({ message: ctx.config.prefix + (event.message ?? "") });
       case "block":
         return block("Steering denied by policy");
       case "empty":

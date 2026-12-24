@@ -1044,7 +1044,8 @@ export const workflowApprovals: Scenario = {
         "the sweep leaves one request, still timeout",
       );
 
-      // A run-linked request: the cancel route cancels the run with it.
+      // A run-linked request has no source task: the agent its run acts as owns it, a
+      // stranger does not. Cancelling it cancels the run with it.
       const linkFlow = await createWorkflow(
         ctx,
         "appr-link",
@@ -1064,14 +1065,15 @@ export const workflowApprovals: Scenario = {
       );
       const linkRun = await triggerWorkflow(ctx, linkFlow, {}, { agentId: workerId });
       const linkCard = await waitForApproval(ctx, linkRun.runId);
-      const linkCancel = asRecord(
-        (
-          await ctx.api("POST", `/api/approval-requests/${String(linkCard.id)}/cancel`, {
-            body: { reason: "drop the run" },
-          })
-        ).json,
+      await callToolErr(otherConnection, "cancel-approval-request", { requestId: linkCard.id });
+      const linkCancel = await callToolOk(connection, "cancel-approval-request", {
+        requestId: linkCard.id,
+        reason: "drop the run",
+      });
+      expect(
+        linkCancel.structured.runCancelled === true,
+        "the run's agent cancels its approval, and the run with it",
       );
-      expect(linkCancel.runCancelled === true, "cancelling the request reports runCancelled");
       expect(
         (await getRunDetail(ctx, linkRun.runId)).run.status === "cancelled",
         "the workflow run was cancelled with its request",

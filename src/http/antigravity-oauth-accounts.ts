@@ -26,7 +26,7 @@ export const AntigravityAccountSchema = z.object({
   configKey: z.string(),
   suffix: z.string().nullable(),
   email: z.string().nullable(),
-  authMethod: z.enum(["consumer", "enterprise"]).nullable(),
+  authMethod: z.enum(["consumer", "enterprise", "gcp"]).nullable(),
   tier: z.string().nullable(),
   status: z.enum(["ok", "needs_login", "unchecked"]),
 });

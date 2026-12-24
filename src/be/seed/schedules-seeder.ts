@@ -59,6 +59,12 @@ import weeklyDoraMetricsConfig from "../../../templates/schedules/weekly-dora-me
 import weeklyDoraMetricsContent from "../../../templates/schedules/weekly-dora-metrics/content.md" with {
   type: "text",
 };
+import weeklyDreamingConfig from "../../../templates/schedules/weekly-dreaming/config.json" with {
+  type: "text",
+};
+import weeklyDreamingContent from "../../../templates/schedules/weekly-dreaming/content.md" with {
+  type: "text",
+};
 import weeklyHarnessUpgradeCheckConfig from "../../../templates/schedules/weekly-harness-upgrade-check/config.json" with {
   type: "text",
 };
@@ -162,6 +168,7 @@ const BUILT_IN_SCHEDULE_SOURCES: readonly ScheduleTemplateSource[] = [
     content: asText(weeklyDependabotTriageContent),
   },
   { config: asText(weeklyDoraMetricsConfig), content: asText(weeklyDoraMetricsContent) },
+  { config: asText(weeklyDreamingConfig), content: asText(weeklyDreamingContent) },
   {
     config: asText(weeklyHarnessUpgradeCheckConfig),
     content: asText(weeklyHarnessUpgradeCheckContent),
@@ -426,10 +433,11 @@ export function createSchedulesSeeder(
       return items;
     },
 
-    async upstreamHash(item): Promise<string | null> {
+    async upstreamHash(item, opts): Promise<string | null> {
       const existing = await getScheduledTaskByName(item.key);
       if (!existing) return null;
       const live = await scheduleFromRow(existing);
+      if (opts?.seededParams) live.params = item.schedule.params;
       const liveHash = scheduleSeedHash(live);
       if (liveHash === item.contentHash) return liveHash;
       // The runner calls a row pristine when this equals the recorded hash. A row

@@ -101,9 +101,16 @@ export function parseAzureDevOpsRepoUrl(
   const collectionOnly = parts[gitIndex - 1]?.toLowerCase() === "defaultcollection";
   const project = collectionOnly ? repository : (parts[gitIndex - 1] as string);
   const orgPath = parts.slice(0, collectionOnly ? gitIndex : gitIndex - 1).join("/");
-  return {
-    orgUrl: orgPath ? `${parsed.origin}/${orgPath}` : parsed.origin,
-    project: decodeURIComponent(project),
-    repository: decodeURIComponent(repository),
-  };
+  try {
+    return {
+      orgUrl: orgPath ? `${parsed.origin}/${orgPath}` : parsed.origin,
+      project: decodeURIComponent(project),
+      repository: decodeURIComponent(repository),
+    };
+  } catch (err) {
+    if (err instanceof URIError) {
+      return null;
+    }
+    throw err;
+  }
 }

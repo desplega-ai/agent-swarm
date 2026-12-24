@@ -105,7 +105,11 @@ try {
   }
 
   const payload = JSON.parse(stdin) as SwarmConfigPayload;
-  patchFetchWithEgressSubstitution(payload.egressSecrets ?? [], payload.failedBindings ?? []);
+  patchFetchWithEgressSubstitution(
+    payload.egressSecrets ?? [],
+    payload.failedBindings ?? [],
+    payload.agentFs,
+  );
   const swarmConfig = new SwarmConfig(payload);
   const rawArgs = JSON.parse(await Bun.file(requiredEnv("SWARM_SCRIPT_ARGS_FILE")).text());
   // Accept both shapes: callers may pass an already-serialized JSON string.
@@ -131,6 +135,11 @@ try {
   }
 
   if (startedFile) await Bun.write(startedFile, "1");
+  // Bun >= 1.5 exits 13 when the top-level await can never settle (a script that
+  // hangs on a bare promise), which read as eval_error. This ref'd timer keeps
+  // the child alive until user code settles, so the executor's watchdog or abort
+  // still ends the run as timeout or killed.
+  const userCodeKeepAlive = setInterval(() => {}, 60_000);
 
   // Import via file:// URL, not the raw path: on macOS the tmpdir lives behind
   // the /var -> /private/var symlink, and Bun >= 1.3.12 fails to resolve a
@@ -213,6 +222,7 @@ try {
     result = await mod.default(validatedArgs, ctx);
   }
   await Bun.write(requiredEnv("SWARM_SCRIPT_RESULT_FILE"), JSON.stringify(result ?? null));
+  clearInterval(userCodeKeepAlive);
   // The run settles once the entry function resolves. Bun would otherwise keep
   // the process alive while any call the script did not await is pending (a
   // nested script_run that lost a Promise.race, a fire-and-forget kv_set), so

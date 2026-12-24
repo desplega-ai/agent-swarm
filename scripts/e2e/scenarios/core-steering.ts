@@ -193,6 +193,39 @@ async function outcomes(ctx: ScenarioContext) {
   for (const id of [codexTask, claudeTask]) await cancelQuietly(ctx, id);
 }
 
+/** A grok task steers live on a Grok Build plan key only: the other keys run the ACP client. */
+async function grokPlanSteering(ctx: ScenarioContext) {
+  const grok = await registerWorker(ctx, "steer-grok", { harness_provider: "grok", maxTasks: 3 });
+  const taskOn = async (keyType: string) => {
+    const taskId = await runningTask(ctx, grok, `steer grok ${keyType} ${ctx.nonce}`);
+    const usage = await ctx.api("POST", "/api/keys/report-usage", {
+      body: { keyType, keySuffix: "e2egk", keyIndex: 0, taskId },
+    });
+    expectStatus(usage, [200], `report ${keyType} on the grok task`);
+    return taskId;
+  };
+
+  const planTask = await taskOn("GROK_BUILD_API_KEY");
+  expect(
+    JSON.stringify(asRecord(await readTask(ctx, planTask)).supportedSteerModes) ===
+      JSON.stringify(["steer", "queue"]),
+    "A grok task on a plan does not advertise both steer modes",
+  );
+  let result = await steer(ctx, planTask, { message: `grok plan ${ctx.nonce}`, mode: "steer" });
+  expect(
+    result.outcome === "steered" && result.effectiveMode === "steer",
+    `grok plan steer outcome ${JSON.stringify(result)}`,
+  );
+
+  const apiTask = await taskOn("XAI_API_KEY");
+  result = await steer(ctx, apiTask, { message: `grok xai ${ctx.nonce}`, mode: "steer" });
+  expect(
+    result.outcome === "promoted",
+    `grok steer on an xAI key should promote: ${JSON.stringify(result)}`,
+  );
+  for (const id of [String(result.promotedTaskId), planTask, apiTask]) await cancelQuietly(ctx, id);
+}
+
 /** The callbacks a worker makes while it drains its steering messages. */
 async function workerCallbacks(ctx: ScenarioContext) {
   const agentId = await registerWorker(ctx, "steer-drain");
@@ -629,6 +662,7 @@ export const coreSteering: Scenario = {
   order: 230,
   async run(ctx) {
     await outcomes(ctx);
+    await grokPlanSteering(ctx);
     await workerCallbacks(ctx);
     await mcpSteering(ctx);
     await withFiles(ctx);

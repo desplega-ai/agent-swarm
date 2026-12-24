@@ -60,6 +60,12 @@ async function resolveAgentPrincipal(
   return { kind: "agent", agentId, isLead: agent?.isLead === true };
 }
 
+/** The principal of an MCP tool call by `agentId`. Its lead flag is read live. */
+export async function agentPrincipal(agentId: string): Promise<RbacPrincipal> {
+  // A non-empty id with no registration requirement always resolves.
+  return (await resolveAgentPrincipal(agentId, null, false))!;
+}
+
 /**
  * Central resolver mapping `HttpRequestAuth` + `X-Agent-ID` to an `RbacPrincipal`
  * via an exhaustive `switch (auth.kind)`. Adding a new variant to `HttpRequestAuth`
@@ -166,8 +172,10 @@ export async function agentFirstPrincipal(
 }
 
 /**
- * The caller for a RESTRICT_WORKER_WRITES check. Call it only when the setting is on.
- * In-process MCP calls without an identity use an anonymous agent.
+ * The caller of a resource write (src/be/resources). Workflow writes resolve it on
+ * every request and pass it to the resource operation, which decides which checks
+ * apply (today only RESTRICT_WORKER_WRITES). In-process MCP calls without an
+ * identity use an anonymous agent.
  * A page session is the agent that owns the page, whoever views it: the page's code is
  * agent-authored, so a viewer's operator or user identity must not widen what it may write.
  */
@@ -193,7 +201,7 @@ export async function refuseRestrictedWrite(
   req: IncomingMessage,
   res: ServerResponse,
   agentId: string | undefined,
-  verb: "workflow.write.any" | "schedule.write.any",
+  verb: "workflow.write.any",
 ): Promise<boolean> {
   if (!workerWritesRestricted()) return false;
   const principal = await writePrincipal(getRequestAuth(req), agentId);
@@ -219,6 +227,35 @@ export function requireAuthKind<const K extends HttpRequestAuth["kind"]>(
     return auth as Extract<HttpRequestAuth, { kind: K }>;
   }
   jsonError(res, message, 403);
+  return null;
+}
+
+/**
+ * Require an operator key or a user with `agent.token.manage`, and return its auth. The
+ * principal is agent-first: an operator key sent with X-Agent-ID acts as that agent and is
+ * refused. Writes a 403 and returns null on refusal.
+ */
+export async function requireWorkerTokenManager(
+  req: IncomingMessage,
+  res: ServerResponse,
+  resource: RbacResource,
+): Promise<Extract<HttpRequestAuth, { kind: "operator" | "user" }> | null> {
+  const auth = requireAuthKind(
+    req,
+    res,
+    ["operator", "user"],
+    "Worker tokens require operator or user credentials",
+  );
+  if (!auth) return null;
+  const header = req.headers["x-agent-id"];
+  const decision = can({
+    principal: await agentFirstPrincipal(req, Array.isArray(header) ? header[0] : header),
+    verb: "agent.token.manage",
+    resource,
+    source: "http",
+  });
+  if (decision.allow) return auth;
+  jsonError(res, decision.reason, 403);
   return null;
 }
 

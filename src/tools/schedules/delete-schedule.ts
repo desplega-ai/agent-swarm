@@ -1,15 +1,18 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import {
-  deleteScheduledTask,
-  getAgentById,
-  getScheduledTaskById,
-  getScheduledTaskByName,
-} from "@/be/db";
+import { getAgentById, getScheduledTaskById, getScheduledTaskByName } from "@/be/db";
 import { createEvent } from "@/be/events";
-import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import { deleteSchedule } from "@/be/resources/schedules";
+import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import { writePrincipal } from "@/http/request-principal";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import type { RbacPrincipal } from "@/rbac";
+import {
+  createToolRegistrar,
+  resourceErrorToToolErr,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 export const registerDeleteScheduleTool = (server: McpServer) => {
@@ -55,30 +58,20 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      if (!restricted && requestInfo.agentId && !(await getAgentById(requestInfo.agentId))) {
+      const caller =
+        !restricted && requestInfo.agentId ? await getAgentById(requestInfo.agentId) : null;
+      if (!restricted && requestInfo.agentId && !caller) {
         return toolErr("Agent not found.");
       }
 
-      if (restricted) {
-        const principal = await writePrincipal(
-          getCurrentRequestAuth(),
-          requestInfo.agentId,
-          "anonymous-agent",
-        );
-        if (!canWriteSchedule(principal, schedule, "mcp")) {
-          return toolErr(
-            "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
-            { data: { reason: "worker_write_restricted" } },
-          );
-        }
-      }
+      // With the setting off, the caller is the registered agent, as before.
+      const principal: RbacPrincipal =
+        restricted || !caller
+          ? await writePrincipal(getCurrentRequestAuth(), requestInfo.agentId, "anonymous-agent")
+          : { kind: "agent", agentId: caller.id, isLead: caller.isLead };
 
       try {
-        const deleted = await deleteScheduledTask(schedule.id);
-
-        if (!deleted) {
-          return toolErr("Failed to delete schedule.");
-        }
+        await deleteSchedule(principal, schedule.id, { source: "mcp" });
 
         await createEvent({
           category: "system",
@@ -103,6 +96,8 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
           },
         });
       } catch (error) {
+        const refused = resourceErrorToToolErr(error);
+        if (refused) return refused;
         const message = error instanceof Error ? error.message : "Unknown error";
         return toolErr(`Failed to delete schedule: ${message}`, {
           data: { yourAgentId: requestInfo.agentId },

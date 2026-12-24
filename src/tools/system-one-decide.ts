@@ -5,6 +5,7 @@ import { recomputeSessionCost } from "@/http/session-cost-recompute";
 import {
   createToolRegistrar,
   type RequestInfo,
+  requestExtension,
   swarmToolOutputSchema,
   toolErr,
   toolOk,
@@ -155,7 +156,8 @@ export const registerSystemOneDecideTool = (server: McpServer) => {
       }),
     },
     async ({ provider, model, state, questions, timeoutMs, maxRetries, taskId }, requestInfo) => {
-      if (!requestInfo.agentId) {
+      // A principal-mode extension decides with its `system-one-decide` grant (checked at the bridge).
+      if (!requestInfo.agentId && !requestExtension(requestInfo)) {
         return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.');
       }
       const scope = await costTask(taskId, requestInfo);
@@ -197,11 +199,17 @@ export const registerSystemOneDecideTool = (server: McpServer) => {
 
       const { output } = decided;
       let cost: Awaited<ReturnType<typeof recordDecisionCost>> | undefined;
-      if (scope.task) {
+      // The cost row names the task's assignee first, for every caller (recordDecisionCost), so
+      // an extension's decision costs land on the task it handles, as for a legacy `ext:` agent.
+      // A principal-mode extension has no agent of its own to fall back to (agentId references
+      // agents): on a task without an assignee its decision records no cost. Its call carries an
+      // empty agent ID, so `||`, not `??`: an empty ID must fall through to the assignee.
+      const costAgentId = requestInfo.agentId || scope.task?.agentId || undefined;
+      if (scope.task && costAgentId) {
         try {
           cost = await recordDecisionCost(
             scope.task,
-            requestInfo.agentId,
+            costAgentId,
             decided.provider,
             output,
             Date.now() - startedAt,

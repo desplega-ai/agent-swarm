@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { EMPTY_MANIFEST, emptyCoverage } from "../../scripts/e2e/coverage";
 import { mergeShardResults, type ShardFile } from "../../scripts/e2e/merge";
 import { type E2eResult, markdownSummary } from "../../scripts/e2e/report";
-import type { Observations } from "../../scripts/e2e/shard";
+import { assignShards, type Observations } from "../../scripts/e2e/shard";
 
 const universe = {
   routes: ["GET /api/a", "GET /api/b"],
@@ -40,6 +40,17 @@ function shard(index: number, observed: Partial<Observations>, ok = true): Shard
 
 const call = (path: string) => ({ method: "GET", path, status: 200, durationMs: 1 });
 const strict = { strict: true, minRouteCoverage: 100, minToolCoverage: 100 };
+
+test("assignShards cuts any number of shards, contiguous by order and even by time", () => {
+  const scenarios = ["a", "b", "c", "d"].map((name, order) => ({ name, order }));
+  const timings = { a: 30, b: 10, c: 10, d: 10 };
+  const shards = (total: number) => {
+    const shardOf = assignShards(scenarios, timings, total);
+    return scenarios.map(({ name }) => shardOf.get(name));
+  };
+  expect(shards(2)).toEqual([1, 2, 2, 2]);
+  expect(shards(4)).toEqual([1, 2, 3, 4]);
+});
 
 describe("merge", () => {
   const shards = [

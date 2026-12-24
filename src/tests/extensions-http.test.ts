@@ -413,21 +413,36 @@ describe("/api/extensions HTTP", () => {
     expect(extension).toMatchObject({ version: 2, activeVersion: 2, enabled: true });
   });
 
-  test("lead reinstall never activates a new version", async () => {
+  test("lead reinstall activates a new catalog version only while lead activation is on", async () => {
     await install();
     const existing = await getExtensionByName("minimal");
     await setExtensionState(existing!.id, { enabled: true, status: "enabled" });
 
+    // Catalog content of this image: a Lead that may activate activates it.
     await useChangedMinimal("\n// lead update\n");
     const response = await install("minimal", leadId);
-
     expect(response.status).toBe(200);
-    const extension = (await response.json()).extension as {
-      version: number;
-      activeVersion: number;
-      enabled: boolean;
-    };
-    expect(extension).toMatchObject({ version: 2, activeVersion: 1, enabled: true });
+    expect((await response.json()).extension).toMatchObject({
+      version: 2,
+      activeVersion: 2,
+      enabled: true,
+    });
+
+    await useChangedMinimal("\n// lead update 2\n");
+    const original = process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
+    try {
+      const staged = await install("minimal", leadId);
+      expect(staged.status).toBe(200);
+      expect((await staged.json()).extension).toMatchObject({
+        version: 3,
+        activeVersion: 2,
+        enabled: true,
+      });
+    } finally {
+      if (original === undefined) delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+      else process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = original;
+    }
   });
 
   test("dashboard users can install and activate extensions", async () => {
@@ -598,7 +613,7 @@ export default extension;
     expect(await getExtensionByName("minimal")).toBeNull();
   });
 
-  test("with the flag on, a lead installs an inline bundle that lands disabled and stays staged on update", async () => {
+  test("with the flag on, a lead installs an inline bundle that lands disabled, and its update goes live only with activation rights", async () => {
     process.env.EXTENSION_ALLOW_INLINE_INSTALL = "true";
     const bundle = await loadBundleFixture("with-assets");
     const installed = await installInline(bundle, leadId);
@@ -628,13 +643,25 @@ export default extension;
     expect((await dispatch(`/api/extensions/${id}/enable`, { method: "POST" })).status).toBe(200);
     expect(await getExtensionByName("with-assets")).toMatchObject({ enabled: true });
 
-    // A lead's inline update of the enabled extension is stored but never goes live.
-    bundle.files["hooks.ts"] += "\n// updated inline by a lead\n";
+    // A lead that may not activate stores an update of the enabled extension: it stays staged.
+    const savedActivation = process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
+    try {
+      bundle.files["hooks.ts"] += "\n// updated inline by a lead\n";
+      const staged = await installInline(bundle, leadId);
+      expect(staged.status).toBe(200);
+      expect((await staged.json()).extension).toMatchObject({ version: 2, activeVersion: 1 });
+    } finally {
+      if (savedActivation === undefined) delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+      else process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = savedActivation;
+    }
+    // A lead that may activate: the update needs no new grant, so it is active at once.
+    bundle.files["hooks.ts"] += "\n// updated again\n";
     const updated = await installInline(bundle, leadId);
     expect(updated.status).toBe(200);
     expect((await updated.json()).extension).toMatchObject({
-      version: 2,
-      activeVersion: 1,
+      version: 3,
+      activeVersion: 3,
       enabled: true,
     });
 
@@ -675,7 +702,13 @@ export default extension;
   });
 
   test("template assets are created on install and removed on delete", async () => {
-    await useFixtureCatalog(["with-assets"]);
+    const bundle = await loadBundleFixture("with-assets");
+    bundle.manifest.setup = {
+      script: { name: "with-assets-echo", args: { days: 7 } },
+      task: "prompts/setup.md",
+    };
+    bundle.files["prompts/setup.md"] = "Ask a person for the list.";
+    await useFixtureCatalog({ "with-assets": bundle });
     const installed = await install("with-assets");
     expect(installed.status).toBe(200);
     const body = await installed.json();
@@ -689,8 +722,43 @@ export default extension;
     });
     const catalog = (await (await dispatch("/api/extensions/catalog")).json()).extensions;
     expect(catalog).toEqual([
-      expect.objectContaining({ name: "with-assets", assets: { scripts: 1, schedules: 1 } }),
+      expect.objectContaining({
+        name: "with-assets",
+        assets: { scripts: 1, schedules: 1 },
+        setup: { script: { name: "with-assets-echo" }, task: "Ask a person for the list." },
+        listing: expect.objectContaining({
+          name: "with-assets",
+          publisher: "Desplega",
+          verified: true,
+          source: "catalog",
+        }),
+      }),
     ]);
+
+    const detail = await dispatch("/api/extensions/catalog/with-assets");
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      name: "with-assets",
+      manifest: expect.objectContaining({ name: "with-assets" }),
+      files: expect.objectContaining({
+        "hooks.ts": expect.any(String),
+        "scripts/echo.ts": expect.any(String),
+      }),
+      installed: expect.objectContaining({ version: 1, enabled: false }),
+      listing: expect.objectContaining({
+        name: "with-assets",
+        source: "catalog",
+        assets: expect.arrayContaining([
+          expect.objectContaining({
+            kind: "script",
+            name: "with-assets-echo",
+            path: "scripts/echo.ts",
+          }),
+          expect.objectContaining({ kind: "schedule", name: "with-assets-hourly" }),
+        ]),
+      }),
+    });
+    expect((await dispatch("/api/extensions/catalog/missing-name")).status).toBe(404);
 
     const id = (body.extension as { id: string }).id;
     const deleted = await dispatch(`/api/extensions/${id}`, { method: "DELETE" });
@@ -735,7 +803,8 @@ export default extension;
     const path = `/api/extensions/${id}`;
     expect((await dispatch(`${path}/enable`, { method: "POST" })).status).toBe(200);
 
-    // Stage v2 (a lead install never activates it) with a schedule someone else holds.
+    // Stage v2 (a Lead without lead activation never activates it) with a schedule someone
+    // else holds.
     const next = await loadBundleFixture("with-assets");
     next.manifest = {
       ...next.manifest,
@@ -749,7 +818,15 @@ export default extension;
       },
     };
     await useFixtureCatalog({ "with-assets": next });
-    expect((await install("with-assets", leadId)).status).toBe(200);
+    const leadActivation = process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+    process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = "false";
+    try {
+      expect((await install("with-assets", leadId)).status).toBe(200);
+    } finally {
+      if (leadActivation === undefined) delete process.env.EXTENSION_ALLOW_LEAD_ACTIVATION;
+      else process.env.EXTENSION_ALLOW_LEAD_ACTIVATION = leadActivation;
+    }
+    expect(await getExtensionByName("with-assets")).toMatchObject({ version: 2, activeVersion: 1 });
     await createScheduledTask({
       name: "with-assets-daily",
       intervalMs: 60_000,

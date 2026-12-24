@@ -710,6 +710,23 @@ describe("script connections", () => {
       markMigrationApplied(database, "424_runs_schedule_id.sql");
       // 430 backfills agent_tasks from scheduled_tasks, which this fixture does not create.
       markMigrationApplied(database, "430_task_deferred_wait.sql");
+      // 456 alters workflow_runs and agent_tasks, which this fixture does not create.
+      markMigrationApplied(database, "456_workflow_run_origin_chain.sql");
+      // 457 alters runtime_pools, which this fixture does not create.
+      markMigrationApplied(database, "457_runtime_pool_identity.sql");
+      // 463 rebuilds permission_audit, which this fixture does not create.
+      markMigrationApplied(database, "463_extension_identity_mode.sql");
+      // 465 alters agents and rebuilds extension_assets, which this fixture does not create.
+      markMigrationApplied(database, "465_extension_agent_profiles.sql");
+      // 466 and 472 rebuild extension_assets, which this fixture does not create.
+      markMigrationApplied(database, "466_extension_apps.sql");
+      markMigrationApplied(database, "472_extension_pages.sql");
+      // 468 alters approval_requests, which this fixture does not create.
+      markMigrationApplied(database, "468_approval_request_actor.sql");
+      // 469 alters api_key_status, which this fixture does not create.
+      markMigrationApplied(database, "469_api_key_expiry.sql");
+      // 474 alters runtime_instances, which this fixture does not create.
+      markMigrationApplied(database, "474_runtime_instance_image.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

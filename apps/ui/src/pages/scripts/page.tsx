@@ -11,6 +11,7 @@ import { ScriptRunsGrid, ScriptRunsStatusFilter } from "@/components/scripts/scr
 import { DataGridColumnsMenu } from "@/components/shared/columns-menu";
 import { DataGrid, HIDE_WHEN_COMPACT, useDataGridColumns } from "@/components/shared/data-grid";
 import { EmptyState } from "@/components/shared/empty-state";
+import { ManagedByBadge } from "@/components/shared/managed-by-badge";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -27,6 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { readBooleanParam, readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { isManaged } from "@/lib/managed-assets";
 import { cn, formatSmartTime } from "@/lib/utils";
 import { formatUsd } from "@/pages/usage/usage-format";
 
@@ -91,7 +93,8 @@ export default function ScriptsPage() {
         minWidth: 200,
         cellRenderer: (params: { value: string; data?: ScriptListItem }) => (
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-semibold">{params.value}</span>
+            <span className="max-w-full shrink-0 truncate font-semibold">{params.value}</span>
+            <ManagedByBadge managedBy={params.data?.managedBy} />
             {params.data?.kind === "durable" && <DurableBadge />}
             {params.data?.isScratch && (
               <Badge variant="outline" size="tag">
@@ -130,10 +133,16 @@ export default function ScriptsPage() {
       },
       {
         colId: "runs",
-        headerName: "Runs",
+        headerName: "Runs (30d)",
         context: HIDE_WHEN_COMPACT,
-        width: 90,
-        valueGetter: (params) => (params.data ? (runCounts.get(params.data.name) ?? 0) : 0),
+        width: 110,
+        valueGetter: (params) => {
+          if (!params.data) return 0;
+          const serverRuns = savingsByName.get(params.data.name)?.runs;
+          return serverRuns ?? runCounts.get(params.data.name) ?? 0;
+        },
+        valueFormatter: (params) =>
+          params.value != null ? Number(params.value).toLocaleString("en-US") : "0",
       },
       {
         colId: "saved30d",
@@ -310,8 +319,11 @@ export default function ScriptsPage() {
                   }
                   meta={[
                     `v${script.version}`,
-                    `${runCounts.get(script.name) ?? 0} runs`,
+                    `${(savingsByName.get(script.name)?.runs ?? runCounts.get(script.name) ?? 0).toLocaleString("en-US")} runs (30d)`,
                     script.description || null,
+                    isManaged(script.managedBy) ? (
+                      <ManagedByBadge key="managed" managedBy={script.managedBy} asLink={false} />
+                    ) : null,
                   ]}
                 />
               ))}

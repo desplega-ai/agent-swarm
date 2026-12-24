@@ -881,12 +881,23 @@ export const platformUsersAccess: Scenario = {
     );
     expect(stored && stored.tokenHash !== plaintext, "only a hash of the token is stored");
 
+    const avatar = { type: "url", url: "https://example.com/avatar.png" };
+    expectStatus(
+      await ctx.api("PATCH", `/api/users/${user.id}`, { body: { avatar } }),
+      [200],
+      "save avatar on user",
+    );
+
     const whoami = await ctx.api("GET", "/api/whoami", { apiKey: plaintext });
     expectStatus(whoami, [200], "whoami with the user token");
     const principal = asRecord(whoami.json);
     expect(
       principal.kind === "user" && asRecord(principal.user).id === user.id,
       "the user token resolves to its user",
+    );
+    expect(
+      Bun.deepEquals(asRecord(principal.user).avatar, avatar),
+      "whoami returns the saved avatar for a personal aswt_ token",
     );
     expect(
       asRecord(principal.grants).grantsAll === true,

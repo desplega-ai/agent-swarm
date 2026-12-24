@@ -5,7 +5,9 @@ import type { RequestInfo } from "../tools/utils";
 import type {
   ActiveSession,
   AgentTask,
+  AutomationIntegrationId,
   CreateTaskOptions,
+  ModelTier,
   SteeringSource,
   SteerMode,
 } from "../types";
@@ -19,14 +21,31 @@ export interface ExtensionScriptAsset {
   intent?: string;
 }
 
+/** A schedule has exactly one target: `script`, `workflow` or `task`. */
 export interface ExtensionScheduleAsset {
   name: string;
   description?: string;
-  script: string;
+  /** Target: a script declared in `assets.scripts`. */
+  script?: string;
+  /** Target: the name of a workflow declared in `assets.workflows`. */
+  workflow?: string;
+  /** Target: the bundle path of the Markdown prompt of the agent task it creates. */
+  task?: string;
+  /** `task` targets only. */
+  taskType?: string;
+  /** `task` targets only. */
+  tags?: readonly string[];
+  /** `task` targets only: the model tier it starts with. The operator can change it. */
+  modelTier?: ModelTier;
   cronExpression?: string;
   intervalMs?: number;
   timezone?: string;
+  /** `script` targets only. */
   args?: Record<string, unknown>;
+  /** Parameters an operator must set (in `params`) before it runs. */
+  placeholders?: readonly string[];
+  /** Integrations that must be set up before it runs. */
+  requires?: readonly AutomationIntegrationId[];
 }
 
 export interface ExtensionWorkflowAsset {
@@ -37,6 +56,26 @@ export interface ExtensionSkillAsset {
   dir: string;
 }
 
+export interface ExtensionAgentProfileAsset {
+  name: string;
+  dir: string;
+}
+
+export interface ExtensionAppAsset {
+  file: string;
+}
+
+export interface ExtensionPageAsset {
+  /** The slug of the page. An app of the package shows it with `PageFrame.pageId: "page:<name>"`. */
+  name: string;
+  title: string;
+  /** An `.html` or `.svg` file. */
+  file: string;
+  description?: string;
+  /** Theme preset ID. Absent: the page follows the theme of the viewer. */
+  theme?: string;
+}
+
 export interface ExtensionManifest {
   $schema?: string;
   name: string;
@@ -44,12 +83,21 @@ export interface ExtensionManifest {
   version: string;
   runtime: Runtime;
   assets: {
-    hooks: string;
+    /** Absent when the package ships only assets. */
+    hooks?: string;
     scripts?: readonly ExtensionScriptAsset[];
     schedules?: readonly ExtensionScheduleAsset[];
     workflows?: readonly ExtensionWorkflowAsset[];
     skills?: readonly ExtensionSkillAsset[];
+    agentProfiles?: readonly ExtensionAgentProfileAsset[];
+    apps?: readonly ExtensionAppAsset[];
+    pages?: readonly ExtensionPageAsset[];
   };
+  /**
+   * One-time setup at the first enable. `script` runs first, as the extension: it names a script
+   * of `assets.scripts`. Then `task`, the Markdown prompt of the Lead's task. One is required.
+   */
+  setup?: { script?: { name: string; args?: Record<string, unknown> }; task?: string };
   homepage?: string;
   author?: string;
   /** Tool-call sources this extension's tool handlers receive. Default `["mcp"]`. */
@@ -135,15 +183,48 @@ export interface TaskCreateEvent {
   };
 }
 
+/**
+ * Task fields kept in hook payloads when a principal-mode extension lacks `task-content-read`.
+ */
+export type ReducedTaskKey =
+  | "id"
+  | "status"
+  | "createdAt"
+  | "lastUpdatedAt"
+  | "finishedAt"
+  | "notifiedAt"
+  | "offeredAt"
+  | "acceptedAt"
+  | "deferredAt"
+  | "deferredUntil"
+  | "poolWakeAt"
+  | "agentId"
+  | "parentTaskId"
+  | "taskType"
+  | "tags"
+  | "source"
+  | "creatorAgentId";
+
+/**
+ * A task row as hooks see it. An extension that reads task content gets the `task-content-read`
+ * grant at install, and then every field of `AgentTask` is present. Without the grant in principal
+ * mode, only `ReducedTaskKey` fields are present and every other field is `undefined`. The type
+ * keeps the fields as they are with the grant, so that the code of existing extensions still
+ * compiles when they install a new version.
+ */
+export type HookTask = AgentTask;
+
 /** A pre.task.create hook blocked a task before it was created. */
 export interface TaskBlockedEvent {
   /** The extension that blocked, or whose model/agent rewrite was rejected. */
   extension: { id: string; name: string };
-  /** The scrubbed block reason. */
+  /** The scrubbed block reason. `undefined` without `task-content-read` in principal mode. */
   reason: string;
   origin: TaskCreateOrigin;
   source?: AgentTask["source"];
+  /** Requester markers. Without `task-content-read`, `userId` and `slackUserId` are omitted. */
   requester: { userId?: string; agentId?: string; slackUserId?: string };
+  /** Without `task-content-read`, only `scheduleId`, `workflowRunId`, `workflowRunStepId` and `parentTaskId` are kept. */
   context?: {
     contextKey?: string;
     scheduleId?: string;
@@ -155,7 +236,7 @@ export interface TaskBlockedEvent {
     slackChannelId?: string;
     slackThreadTs?: string;
   };
-  /** The original task description, scrubbed and cut to 500 characters. */
+  /** The original task description, scrubbed and cut to 500 characters. `undefined` without `task-content-read`. */
   description: string;
 }
 
@@ -190,28 +271,35 @@ export type TaskCreateModify = Partial<
     | "effort"
     | "outputSchema"
     | "followUpConfig"
+    | "metadata"
     | "bypassTrackerContextDedup"
   >
 > & { description?: string };
 
 export interface TaskFollowUpEvent {
-  completedTask: AgentTask;
+  completedTask: HookTask;
   status: "completed" | "failed";
+  /** `undefined` without `task-content-read` in principal mode. */
   output?: string;
+  /** `undefined` without `task-content-read` in principal mode. */
   failureReason?: string;
   workerAgentId: string;
   leadAgentId: string;
+  /** The rendered follow-up summary. `undefined` without `task-content-read` in principal mode. */
   summary: string;
 }
 
 export interface TaskSteerEvent {
-  task: AgentTask;
+  task: HookTask;
+  /** The steering message. `undefined` without `task-content-read` in principal mode. */
   message: string;
   mode: SteerMode;
   source: SteeringSource;
+  /** Without `task-content-read` in principal mode, `userId` is omitted. */
   sender: { kind: "user" | "agent" | "system"; userId?: string; agentId?: string };
+  /** `undefined` without `task-content-read` in principal mode. */
   messageTimestamps?: string[];
-  /** Slack ingress metadata; not persisted or writable through modify. */
+  /** Slack ingress metadata; not persisted or writable through modify. `undefined` without `task-content-read`. */
   slack?: { channelId: string; threadTs: string; userId?: string };
 }
 
@@ -220,7 +308,7 @@ export interface TaskSteerModify {
 }
 
 export type TaskFollowUpModify = Partial<
-  Pick<CreateTaskOptions, "agentId" | "priority" | "followUpConfig">
+  Pick<CreateTaskOptions, "agentId" | "priority" | "followUpConfig" | "metadata">
 > & { description?: string };
 
 export interface SlackRouteEvent {
@@ -324,7 +412,7 @@ export type HeartbeatClassification = "no-session" | "stale-session" | "fresh-st
 export type HeartbeatAction = "supersede-resume" | "fail" | "record";
 
 export interface HeartbeatRemediateEvent {
-  task: AgentTask;
+  task: HookTask;
   session?: ActiveSession;
   classification: HeartbeatClassification;
   proposedAction: HeartbeatAction;
@@ -356,14 +444,16 @@ export interface ToolCallModify {
 }
 
 export interface TaskEvent {
-  task: AgentTask;
+  task: HookTask;
 }
 
 export interface TaskCompletedEvent extends TaskEvent {
+  /** `undefined` without `task-content-read` in principal mode. */
   output: string;
 }
 
 export interface TaskFailedEvent extends TaskEvent {
+  /** `undefined` without `task-content-read` in principal mode. */
   failureReason: string;
 }
 
@@ -372,11 +462,12 @@ export interface TaskSupersededEvent extends TaskEvent {
 }
 
 export interface TaskProgressEvent extends TaskEvent {
+  /** `undefined` without `task-content-read` in principal mode. */
   progress: string;
 }
 
 export interface TaskSkippedEvent extends TaskEvent {
-  /** Why the task was skipped. */
+  /** Why the task was skipped. `undefined` without `task-content-read` in principal mode. */
   reason: string;
 }
 
@@ -384,8 +475,9 @@ export interface TaskSkippedEvent extends TaskEvent {
 export interface TaskReopenedEvent extends TaskEvent {
   previousStatus: AgentTask["status"];
   previousAgentId?: string;
+  /** `undefined` without `task-content-read` in principal mode. */
   previousFailureReason?: string;
-  /** The reason given for the reopen. */
+  /** The reason given for the reopen. `undefined` without `task-content-read` in principal mode. */
   reason?: string;
 }
 

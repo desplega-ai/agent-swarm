@@ -92,6 +92,7 @@ export const PERMISSION_AREA_MAP = {
   "agent.lifecycle.manage": { area: "agents-runtime", level: "manage" },
   "runtime_pool.write": { area: "agents-runtime", level: "manage" },
   "runtime_pool.bind": { area: "agents-runtime", level: "manage" },
+  "agent_profile.read": { area: "agents-runtime", level: "view" },
   "runtime_controller.write": { area: "agents-runtime", level: "manage" },
 
   "skill.create.swarm": { area: "skills", level: "manage" },
@@ -139,6 +140,10 @@ export const PERMISSION_AREA_MAP = {
   "repo.exec-config.write": { excluded: "grant-all only" },
   "extension.write": { excluded: "grant-all only" },
   "extension.activate": { excluded: "grant-all only" },
+  // Takes an asset out of its extension's package, like an uninstall of that one asset.
+  "extension.asset.detach": { excluded: "grant-all only" },
+  // A runtime grant widens what extension code may do inside the API process.
+  "extension.grant": { excluded: "grant-all only" },
   // Swarm config holds security switches (RBAC_ENABLED, budget admission, SSRF guards) that the
   // server applies, so a config writer can lift every limit. Admin only.
   "config.write.any": { excluded: "grant-all only" },
@@ -167,6 +172,8 @@ export const PERMISSION_AREA_MAP = {
   "memory.index": { excluded: "no effect for a user" },
   // The inline install check uses can(), whose legacy rule admits every user.
   "extension.install.inline": { excluded: "no effect for a user" },
+  // Only an extension principal passes it, from its runtime grants.
+  "extension.runtime": { excluded: "no effect for a user" },
   "channel.delete": { excluded: "no effect for a user" },
   "integration.kapso.manage": { excluded: "no effect for a user" },
   "integration.chat.read": { excluded: "no effect for a user" },
@@ -183,6 +190,7 @@ export const PERMISSION_AREA_MAP = {
   "credential-binding.manage": { excluded: "no effect for a user" },
   "checklist.write.agent": { excluded: "no effect for a user" },
   "skill.promote.swarm": { excluded: "no effect for a user" },
+  "link.remove.any": { excluded: "no effect for a user" },
   "schedule.deferral.update.any": { excluded: "no effect for a user" },
   "schedule.target.update.any": { excluded: "no effect for a user" },
   "task.parent.attach": { excluded: "no effect for a user" },

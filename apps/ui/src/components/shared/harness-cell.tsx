@@ -52,7 +52,7 @@ function formatRelative(ms: number): string {
 export interface HarnessCellProps {
   harnessProvider: ProviderName | string | null | undefined;
   credStatus: AgentCredStatus | null | undefined;
-  /** Effective Claude transport from the agents API. Only `sdk` renders a chip; CLI is the default. */
+  /** Effective Claude transport from the agents API. Only `sdk` renders a chip. */
   claudeTransport?: ClaudeTransport | null;
   className?: string;
 }

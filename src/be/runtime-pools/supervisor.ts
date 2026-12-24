@@ -49,7 +49,14 @@ import {
 } from "./db";
 import { type AgentDemand, computeDesired, countPoolRuntimes, pendingWorkForAgent } from "./demand";
 import { resolveE2bImage, stopE2bImageBuilds } from "./e2b-images";
-import { isRuntimeWanted, rotatingRuntimes } from "./lifecycle";
+import {
+  hasOutdated,
+  isOutdated,
+  isRuntimeWanted,
+  needsReplacement,
+  replacedRuntime,
+  rotatingRuntimes,
+} from "./lifecycle";
 import {
   recoverPausedRuntime,
   recoverRuntime,
@@ -142,6 +149,10 @@ async function recordProvisionFailure(
     );
     if (pool?.circuit_open_until) await repo().resetPoolProvisionRetry(runtime.poolId ?? null);
     if (attempts < runtimeNumber("RUNTIME_PROVISION_MAX_ATTEMPTS", 3)) return null;
+    // The runtime on the old image still takes this work, so a new image that fails costs no task.
+    const current = runtime.poolId ? await getRuntimePool(runtime.poolId) : null;
+    if (current && hasOutdated(current, await listRuntimeInstancesForAgent(runtime.agentId)))
+      return null;
     const pending = await repo().listPendingTaskIds(runtime.agentId);
     for (const taskId of pending) {
       if (!(await checkDependencies(taskId)).ready) continue;
@@ -181,6 +192,17 @@ async function retireUnverifiedRuntime(runtimeId: string, reason: string): Promi
   });
 }
 
+/** A pool saved since the sweep read it that would run its pods from another image, as another identity or elsewhere. */
+function poolChangedSince(snapshot: RuntimePool, current: RuntimePool | null): boolean {
+  return (
+    !current ||
+    current.image !== snapshot.image ||
+    current.identity !== snapshot.identity ||
+    current.kind !== snapshot.kind ||
+    current.placements[0] !== snapshot.placements[0]
+  );
+}
+
 export async function provisionRuntime(
   pool: RuntimePool,
   agent: Agent,
@@ -211,6 +233,7 @@ export async function provisionRuntime(
         controllerId: pool.placements[0]!,
         reportedSlots: pool.slotsPerRuntime,
         workspaceSlot,
+        image: pool.image ?? null,
       });
       await repo().recordProvisionRequest(runtimeId, agent.id, now.toISOString());
       signal?.throwIfAborted();
@@ -218,9 +241,11 @@ export async function provisionRuntime(
     });
     signal?.throwIfAborted();
     registerVolatileSecret(token, `runtime:${runtimeId}`);
-    const templateId = (await getResolvedConfig(agent.id)).find(
-      (c) => c.key === "TEMPLATE_ID",
-    )?.value;
+    // A worker created from an agent profile already holds its copy: a template would fill
+    // the files it leaves empty on purpose (src/http/config.ts withholds it the same way).
+    const templateId = agent.sourceAgentProfileId
+      ? undefined
+      : (await getResolvedConfig(agent.id)).find((c) => c.key === "TEMPLATE_ID")?.value;
     signal?.throwIfAborted();
     const env: Record<string, string> = {
       ...pool.env,
@@ -257,6 +282,12 @@ export async function provisionRuntime(
             ...(pool.workspace.sizeGb ? { sizeGb: pool.workspace.sizeGb } : {}),
           }
         : undefined;
+    // pool is the sweep's copy. Read again before the provider call to skip a needless runtime,
+    // and after it, because an edit can land while the call is in flight.
+    if (poolChangedSince(pool, await getRuntimePool(pool.id))) {
+      await markRuntimeTerminated(runtimeId, "Pool changed during provision");
+      return false;
+    }
     signal?.throwIfAborted();
     const handle = await controller.provision({
       runtimeId,
@@ -269,6 +300,7 @@ export async function provisionRuntime(
       resources: pool.resources ?? undefined,
       ...(cache ? { cache } : {}),
       ...(workspace ? { workspace } : {}),
+      ...(pool.identity ? { identity: pool.identity } : {}),
       labels: {
         [RUNTIME_LABELS.runtimeId]: runtimeId,
         [RUNTIME_LABELS.poolId]: pool.id,
@@ -279,6 +311,18 @@ export async function provisionRuntime(
     if (signal?.aborted) {
       await controller.terminate(handle, "Supervisor stopped during provision");
       await markRuntimeTerminated(runtimeId, "Supervisor stopped during provision");
+      return false;
+    }
+    if (poolChangedSince(pool, await getRuntimePool(pool.id))) {
+      const reason = "Pool changed during provision";
+      // Before the delete: the worker may already have registered and claimed a task, which goes back.
+      await recoverRuntime(runtimeId, reason);
+      try {
+        await controller.terminate(handle, reason);
+      } catch (terminateError) {
+        // The row holds no handle, so the orphan sweep deletes the pod after its grace period.
+        reportSupervisorError(terminateError);
+      }
       return false;
     }
     // Fail closed: an old remote controller drops the field and would start an ephemeral runtime.
@@ -436,7 +480,12 @@ export async function reapPoolRuntimes(
             ] === "paused")))
     )
       remaining.set(runtime.agentId, (remaining.get(runtime.agentId) ?? 0) + 1);
-  for (const candidate of runtimes) {
+  // Until an image change settles, the idle timeout must not stop the runtime that still serves.
+  const outdated = runtimes.filter((r) => isOutdated(pool, r));
+  for (const runtime of outdated) remaining.set(runtime.agentId, 0);
+  let stoppedReplaced = false;
+  // Outdated runtimes go last: whether one can stop depends on what the sweep finds on the others.
+  for (const candidate of [...runtimes.filter((r) => !outdated.includes(r)), ...outdated]) {
     try {
       await serializeRuntimeAction(candidate.id, async () => {
         const runtime = await getRuntimeInstanceById(candidate.id);
@@ -509,7 +558,11 @@ export async function reapPoolRuntimes(
         );
         const task = runtime.taskId ? await getTaskById(runtime.taskId) : null;
         const taskRunning = task?.status === "in_progress" || task?.status === "reviewing";
-        const rotating = rotations.has(runtime.id);
+        const replaced =
+          isOutdated(pool, runtime) &&
+          replacedRuntime(pool, await listRuntimeInstancesForAgent(runtime.agentId))?.id ===
+            runtime.id;
+        const rotating = replaced || rotations.has(runtime.id);
         if (status === "paused" && isE2b) {
           await recoverPausedRuntime(
             runtime,
@@ -526,6 +579,12 @@ export async function reapPoolRuntimes(
           );
           if ((await getRuntimeInstanceById(runtime.id))?.status === "offline")
             remaining.set(runtime.agentId, (remaining.get(runtime.agentId) ?? 1) - 1);
+          return;
+        }
+        if (runtime.status === "provisioning" && isOutdated(pool, runtime)) {
+          await terminateRuntime(runtime, controller, "Pool image changed");
+          // The worker may have registered and claimed a task since the row was read.
+          await recoverRuntime(runtime.id, "Pool image changed");
           return;
         }
         if (runtime.status !== "active" && pool.enabled) return;
@@ -549,12 +608,21 @@ export async function reapPoolRuntimes(
           if (!runtime.draining) {
             await repo().setRuntimeDraining(runtime.id, true);
           } else {
+            // The agents of a limited pool share its one spare place. Two old runtimes that stop
+            // together would leave it a runtime short until the next replacement boots.
+            if (replaced && pool.maxRuntimes !== null && !rotations.has(runtime.id)) {
+              const live = await listRuntimeInstancesForPool(pool.id);
+              if (stoppedReplaced || live.some((r) => r.status === "provisioning")) return;
+              stoppedReplaced = true;
+            }
             await terminateRuntime(
               runtime,
               controller,
-              controller.traits.maxContinuousSec === undefined
-                ? "Runtime token expires soon"
-                : "Runtime rotation due",
+              replaced
+                ? "Pool image changed"
+                : controller.traits.maxContinuousSec === undefined
+                  ? "Runtime token expires soon"
+                  : "Runtime rotation due",
             );
             remaining.set(runtime.agentId, (remaining.get(runtime.agentId) ?? 1) - 1);
           }
@@ -571,8 +639,11 @@ export async function reapPoolRuntimes(
         }
         const idleSince = runtime.idleSince ?? now.toISOString();
         if (!runtime.idleSince) await repo().setRuntimeIdleSince(runtime.id, idleSince);
-        if (pool.lifecycle !== "idle" || pool.idleMinutes === null) return;
-        if ((remaining.get(runtime.agentId) ?? 0) <= pool.minRuntimes) {
+        if (pool.lifecycle !== "idle") return;
+        if (
+          pool.idleMinutes === null ||
+          (remaining.get(runtime.agentId) ?? 0) <= pool.minRuntimes
+        ) {
           if (runtime.draining) await repo().setRuntimeDraining(runtime.id, false);
           return;
         }
@@ -749,13 +820,20 @@ async function reconcilePools(
       const agents = await listAgentsForPool(pool.id);
       const demands: AgentDemand[] = [];
       const work = new Map<string, Awaited<ReturnType<typeof pendingWorkForAgent>>>();
+      const replacements = new Set<string>();
       for (const agent of agents) {
         if (signal.aborted) return;
         const pending = await pendingWorkForAgent(agent.id);
         work.set(agent.id, pending);
-        if (!pending.work && (agent.runtimeProvisionAttempts || agent.runtimeProvisionRetryAt))
-          await repo().resetProvisionRetry(agent.id);
         const runtimes = await listRuntimeInstancesForAgent(agent.id);
+        if (needsReplacement(pool, runtimes)) replacements.add(agent.id);
+        // A replacement starts without pending work, so its failures keep their backoff.
+        if (
+          !pending.work &&
+          !hasOutdated(pool, runtimes) &&
+          (agent.runtimeProvisionAttempts || agent.runtimeProvisionRetryAt)
+        )
+          await repo().resetProvisionRetry(agent.id);
         let freeSlots = 0;
         let provisioning = 0;
         for (const runtime of runtimes) {
@@ -775,7 +853,8 @@ async function reconcilePools(
           work: pending.work,
           current: runtimes.filter(
             (r) =>
-              r.status === "provisioning" || (r.isLive && !(r.draining && rotatingIds.has(r.id))),
+              r.status === "provisioning" ||
+              (r.isLive && !(r.draining && (rotatingIds.has(r.id) || isOutdated(pool, r)))),
           ).length,
           freeSlots,
           provisioning,
@@ -786,30 +865,42 @@ async function reconcilePools(
         (currentPool?.circuitOpenUntil && Date.parse(currentPool.circuitOpenUntil) > now.getTime())
       )
         continue;
-      const poolCount = countPoolRuntimes(
-        await listRuntimeInstancesForPool(pool.id),
-        now,
-        runtimeStaleThresholdMinutes(),
-      );
+      const live = await listRuntimeInstancesForPool(pool.id);
+      const poolCount = countPoolRuntimes(live, now, runtimeStaleThresholdMinutes());
       const counted = demands.reduce((n, d) => n + d.current, 0);
+      // An image change may take the pool one above its limit, so a runtime that finishes its last
+      // task on the old image does not hold back queued work.
+      const limit =
+        pool.maxRuntimes === null
+          ? null
+          : pool.maxRuntimes + (live.some((r) => r.draining && isOutdated(pool, r)) ? 1 : 0);
       const desired = computeDesired(
         {
           ...pool,
           maxRuntimes:
-            pool.maxRuntimes === null
-              ? null
-              : Math.max(0, pool.maxRuntimes - Math.max(0, poolCount - counted)),
+            limit === null ? null : Math.max(0, limit - Math.max(0, poolCount - counted)),
         },
         demands,
       );
+      const planned = demands.reduce(
+        (n, d) => n + Math.max(0, (desired.get(d.agentId) ?? 0) - d.current),
+        0,
+      );
+      // One replacement at a time per pool, so a broken image fails once and not once per agent.
+      let canReplace =
+        (pool.maxRuntimes === null || poolCount + planned <= pool.maxRuntimes) &&
+        !live.some((r) => r.status === "provisioning");
       const provisions = new Set<Promise<void>>();
       const failedAgents = new Set<string>();
       const concurrency = runtimeNumber("RUNTIME_PROVISION_CONCURRENCY", 8);
       try {
-        for (const agent of agents) {
+        poolAgents: for (const agent of agents) {
           const demand = demands.find((d) => d.agentId === agent.id)!;
           const pending = work.get(agent.id)!;
-          for (let count = demand.current; count < (desired.get(agent.id) ?? 0); count++) {
+          let target = desired.get(agent.id) ?? 0;
+          const replacing = canReplace && replacements.has(agent.id) && target <= demand.current;
+          if (replacing) target = demand.current + 1;
+          for (let count = demand.current; count < target; count++) {
             if (provisions.size >= concurrency) await Promise.race(provisions);
             if (signal.aborted) return;
             if (failedAgents.has(agent.id)) break;
@@ -826,6 +917,8 @@ async function reconcilePools(
             if (retrying && demand.provisioning > 0) break;
             const freshPool = await getRuntimePool(pool.id);
             if (!freshPool?.enabled) break;
+            // Saves a token and a runtime row per agent; provisionRuntime checks again later.
+            if (poolChangedSince(pool, freshPool)) break poolAgents;
             if (freshPool.circuitOpenUntil) {
               if (Date.parse(freshPool.circuitOpenUntil) > now.getTime()) break;
               if (
@@ -838,6 +931,7 @@ async function reconcilePools(
             }
             if (signal.aborted) return;
             if (failedAgents.has(agent.id)) break;
+            if (replacing) canReplace = false;
             const provision = provisionRuntime(pool, agent, controller, ownerId, now, {
               signal,
               countedFailures,

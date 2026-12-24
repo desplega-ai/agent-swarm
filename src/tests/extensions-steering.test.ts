@@ -28,7 +28,7 @@ import { requestSlackThreadSteering } from "../slack/steering";
 import { bufferThreadMessage, instantFlush } from "../slack/thread-buffer";
 import { steerTaskHandler } from "../tools/steer-task";
 import { ownerCtx } from "../tools/task-tool-ctx";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, markLegacyInstallation } from "./fixtures/extensions/load";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = `./test-extensions-steering-${process.pid}.sqlite`;
@@ -51,6 +51,7 @@ async function removeDbFiles() {
   }
 }
 
+/** A legacy installation (from before migration 463): it acts through its `ext:` agent. */
 async function installPolicy(config: Record<string, unknown>, name = "steering-policy") {
   const bundle = await loadBundleFixture("steering-policy");
   const installed = await installExtension({
@@ -58,6 +59,7 @@ async function installPolicy(config: Record<string, unknown>, name = "steering-p
     manifest: { ...bundle.manifest, name },
     config,
   });
+  await markLegacyInstallation(installed.extension.id);
   return await enableExtension(installed.extension.id);
 }
 

@@ -56,9 +56,46 @@ export function pagesContract(engine: ContractEngine): void {
       // Escaped wildcards match literally.
       expect((await repo.listApps({ pattern: "%50\\%\\_%" })).map((row) => row.id)).toEqual(["b"]);
       expect((await repo.listApps({ pattern: "%5_\\%%" })).map((row) => row.id)).toEqual(["b"]);
+      // The slug of an extension app is found by the words of its title.
+      await app("d", "ai-visibility-tracker", T0);
+      expect((await repo.listApps({ pattern: "%ai vis%" })).map((row) => row.id)).toEqual(["d"]);
+      expect((await repo.listApps({ pattern: "%ai-vis%" })).map((row) => row.id)).toEqual(["d"]);
+      await repo.deleteApp("d");
       expect(
         (await repo.listOtherAppDefinitions("b")).map((row) => `${row.id}:${row.name}`),
       ).toEqual(["c:Gamma", "a:alpha"]);
+    });
+
+    test("findOldestAppIdByName matches the exact name, oldest first", async () => {
+      await app("y", "dup", T1);
+      await app("x", "dup", T1);
+      await app("w", "Dup", T0);
+      await app("v", "dupe", T0);
+      // Same created_at: the lower id wins. Case and prefixes do not match.
+      expect(await repo.findOldestAppIdByName("dup")).toBe("x");
+      expect(await repo.findOldestAppIdByName("du")).toBeNull();
+    });
+
+    test("appHasUserState sees a user config or a favorite of the app", async () => {
+      await app("a", "alpha", T0);
+      await app("b", "beta", T0);
+      expect(await repo.appHasUserState("a")).toBe(false);
+      await storage.repos.users.upsertAppUserConfigValues({
+        id: "c1",
+        appId: "a",
+        scope: "operator",
+        values: "{}",
+        now: T0,
+      });
+      expect(await repo.appHasUserState("a")).toBe(true);
+      await storage.executor.run(sql`INSERT INTO users (id, name) VALUES (${"u1"}, ${"u1"})`);
+      await storage.executor.run(sql`
+        INSERT INTO user_favorites (id, "favoriteScope", "userId", "itemType", "itemId", "createdAt")
+        VALUES (${"f1"}, ${"user:u1"}, ${"u1"}, 'app', ${"b"}, ${T0})`);
+      expect(await repo.appHasUserState("b")).toBe(true);
+      expect(await repo.appHasUserState("missing")).toBe(false);
+      expect(await storage.transaction(() => repo.lockApp("a"))).toBe(true);
+      expect(await storage.transaction(() => repo.lockApp("missing"))).toBe(false);
     });
 
     test("apps: update, raw reads, favorites and delete", async () => {
@@ -313,6 +350,29 @@ export function pagesContract(engine: ContractEngine): void {
         sql`SELECT 1 AS one FROM kv_entries WHERE namespace = 'task:page:p1'`,
       );
       expect(kv).toBeNull();
+    });
+
+    test("pages: owner change, and a favorite of this page only", async () => {
+      await addAgent("ag");
+      await addAgent("other");
+      await repo.insertPage(pageRow("p1"));
+      await repo.insertPage(pageRow("p2"));
+      await repo.setPageOwner("p1", "other");
+      expect((await repo.findPage("p1"))?.agentId).toBe("other");
+      expect((await repo.findPage("p2"))?.agentId).toBe("ag");
+
+      expect(await repo.pageIsFavorite("p1")).toBe(false);
+      await storage.executor.run(sql`INSERT INTO users (id, name) VALUES (${"u1"}, ${"u1"})`);
+      // A favorite of another item type with the same ID is not a favorite of the page.
+      await storage.executor.run(sql`
+        INSERT INTO user_favorites (id, "favoriteScope", "userId", "itemType", "itemId", "createdAt")
+        VALUES (${"f1"}, ${"user:u1"}, ${"u1"}, 'app', ${"p1"}, ${T0})`);
+      expect(await repo.pageIsFavorite("p1")).toBe(false);
+      await storage.executor.run(sql`
+        INSERT INTO user_favorites (id, "favoriteScope", "userId", "itemType", "itemId", "createdAt")
+        VALUES (${"f2"}, ${"user:u1"}, ${"u1"}, 'page', ${"p1"}, ${T0})`);
+      expect(await repo.pageIsFavorite("p1")).toBe(true);
+      expect(await repo.pageIsFavorite("p2")).toBe(false);
     });
 
     test("metrics and metric and app versions", async () => {

@@ -1,0 +1,92 @@
+---
+title: Extension registry API
+description: Read-only OpenAPI 3.1 contract, fuzzy search, and published JSON Schemas for Agent Swarm extensions.
+---
+
+The extension registry is a read-only HTTP JSON API at `https://registry.agent-swarm.dev`.
+It serves remote extensions in the same folder format as `templates/extensions/` (see the [Extensions guide](/docs/guides/extensions)).
+
+In v1, every extension in the registry is visible to every swarm with a `free` or `paid` pricing label (a paid hosted service is an **add-on**).
+The `Authorization: Bearer <token>` header is optional and unused in v1, reserved for paid extensions in a future release.
+
+## Extension files and their schemas
+
+Each extension folder holds a manifest (`manifest.json` or `manifest.yaml`), the files it references (including optional hooks), an optional `README.md`, and a marketplace listing (`listing.json` or `listing.yaml`).
+Predefined extensions in `templates/extensions/` require a listing file, validated at catalog build time by `bun run build:extension-catalog`.
+The listing file is not part of `bundleContentHash`.
+Every extension file can point `$schema` at these versioned, stable URLs for editor completion and CI validation:
+
+| Artifact | Published URL | Generator |
+| --- | --- | --- |
+| Extension manifest JSON Schema | [extension-manifest.schema.json](/schemas/v1/extension-manifest.schema.json) (`https://docs.agent-swarm.dev/schemas/v1/extension-manifest.schema.json`) | `bun run build:extension-schema` |
+| Extension listing JSON Schema | [extension-listing.schema.json](/schemas/v1/extension-listing.schema.json) (`https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json`) | `bun run build:extension-listing-schema` |
+| Registry OpenAPI 3.1 spec | [registry.openapi.json](/schemas/v1/registry.openapi.json) (`https://docs.agent-swarm.dev/schemas/v1/registry.openapi.json`) | `bun run docs:registry-openapi` |
+
+The Zod schemas in `@desplega/extensions/schemas`, `@desplega/extensions/listing`, and `@desplega/extensions/registry` (including `isSafeBundlePath`) are the validation authority.
+The published JSON Schemas and OpenAPI patterns approximate those rules for editors, schema validators, and generated clients.
+
+Example `listing.json` (only `title` is required, and build-owned fields like `publisher`, `verified`, `events`, `operations`, full `assets`, `accent`, `contentHash`, `source`, and `score` are never author-written):
+
+```json
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "Slack Reply Gate",
+  "category": "Guardrails",
+  "tags": ["slack", "guardrail", "tokens"],
+  "highlights": [
+    "Skips Slack thread banter that needs no agent reply",
+    "Supports shadow and enforce modes",
+    "Saves tokens on noisy channels"
+  ],
+  "icon": "media/icon.png",
+  "pricing": { "kind": "free" },
+  "needs": [
+    {
+      "kind": "integration",
+      "label": "Slack",
+      "integration": "slack"
+    },
+    {
+      "kind": "secret",
+      "label": "Decision model API key",
+      "keys": ["TYPESAFE_API_KEY", "OPENROUTER_API_KEY"]
+    }
+  ],
+  "settings": [
+    {
+      "key": "mode",
+      "hint": "Start in shadow mode before enforcing.",
+      "type": "text",
+      "default": "shadow"
+    }
+  ],
+  "featured": true
+}
+```
+
+## Routes
+
+All routes use `GET` under `/v1`.
+Unknown extensions or versions return `404` with `{ "error": "..." }`.
+
+| Route | Returns |
+| --- | --- |
+| `GET /v1/extensions` | `{ "extensions": [...] }`: full extension list or ranked fuzzy search matches. Accepts optional `q`, `category`, and `limit` query parameters. |
+| `GET /v1/extensions/{name}` | Resolved extension listing fields plus `manifest`, `readme`, and `versions`. |
+| `GET /v1/extensions/{name}/versions/{version}` | `{ manifest, files, contentHash }` in the format the swarm installer expects. |
+
+The swarm's own catalog endpoints return the same resolved listing shape (`source: "catalog"`): `GET /api/extensions/catalog` adds a `listing` field to each catalog item alongside its existing fields, and `GET /api/extensions/catalog/{name}` returns one catalog item together with `manifest`, `files`, and `readme` (`404` when unknown).
+
+## Search
+
+At build time, the registry builds an Orama search index over `name`, `title`, `description`, `category`, `tags`, `highlights`, and asset names.
+When `q` is supplied, `GET /v1/extensions` returns typo-tolerant matches ranked by relevance, with a numeric `score` on each item.
+When `q` is omitted, `GET /v1/extensions` returns the full list and omits `score`.
+
+## Security and install rules
+
+- **Content hash verification:** Before installing a registry extension, the swarm parses `manifest` with `ExtensionManifestSchema`, computes `bundleContentHash(manifest, files)`, and verifies that it matches `contentHash` and the hash approved from the extension list. A mismatch refuses the install.
+- **Administrator-only installs:** Only an administrator can install a registry extension. Agents (including the Lead) get a refusal with the marketplace link for an admin. See [Remote registry](/docs/guides/extensions#remote-registry).
+- **Forward compatibility:** Resolved response objects are non-strict and open string fields (`events`, `operations`, `assets[].kind`, `needs[].kind`, `example.nodes[].resultKind`) let older swarm versions keep parsing responses from newer registry releases.
+- **Versioned examples and inline assets:** In `listing.json` and resolved responses, `example` validates the v1 node/edge graph (`event`, `extension`, and `result` nodes, preserving unknown fields) when `version` is `1` and passes through any object unchanged for integer `version >= 2`. In resolved listings, `assets[].path` is optional because inline manifest assets such as script-backed schedules have no file of their own.
+- **Enable warning:** Optional `enableWarning` (1 to 300 characters) states what an administrator must know before turning the extension on. When present, the marketplace install dialog shows the warning and leaves enable unchecked.

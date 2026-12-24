@@ -5,6 +5,7 @@ import {
   patchFetchWithCredentialBroker,
   type ResolvedCredentialBinding,
 } from "./credential-broker";
+import type { ScriptAgentFsDescriptor } from "./executors/types";
 
 export type EgressSecretEntry = ResolvedCredentialBinding;
 
@@ -20,6 +21,7 @@ export async function buildEgressSecrets(): Promise<EgressSecretEntry[]> {
 export function patchFetchWithEgressSubstitution(
   secrets: EgressSecretEntry[],
   failedBindings: FailedCredentialBinding[] = [],
+  agentFs?: ScriptAgentFsDescriptor,
 ): void {
-  patchFetchWithCredentialBroker(secrets, failedBindings);
+  patchFetchWithCredentialBroker(secrets, failedBindings, agentFs);
 }

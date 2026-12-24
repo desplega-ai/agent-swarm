@@ -1,4 +1,9 @@
-import { formatSlackMentions, parseSlackPrompt } from "./slack-text";
+import {
+  formatSlackMentions,
+  linkSlackPeople,
+  parseSlackPrompt,
+  type SlackPersonLookup,
+} from "./slack-text";
 
 /**
  * A raw task prompt as people read it. The backend wraps context in tag
@@ -281,9 +286,10 @@ function titleLine(ask: string, raw: string): string {
  * off; any other tag, and anything inside fenced code, stays in the ask. A
  * list preview cut inside a token or a block is repaired first. A prompt with
  * no generated shapes comes back as its trimmed text with no sections and no
- * meta.
+ * meta. With `personOf`, the ask is markdown whose Slack mentions of known
+ * people are links (`linkSlackPeople`).
  */
-export function parsePromptDisplay(input: string): PromptDisplay {
+export function parsePromptDisplay(input: string, personOf?: SlackPersonLookup): PromptDisplay {
   const fences = holdFences(input);
   const raw = isListPreview(input) ? repairPreview(fences.text) : fences.text;
   const others: PromptSection[] = [];
@@ -324,7 +330,9 @@ export function parsePromptDisplay(input: string): PromptDisplay {
   return {
     title: titleLine(ask, fences.restore(text.trim() ? text : raw)),
     speaker: slack.speaker ?? after.speaker ?? marked.speaker,
-    ask,
+    ask: personOf
+      ? fences.restore(formatSlackMentions(linkSlackPeople(after.ask, personOf)).trim())
+      : ask,
     sections,
     meta,
   };

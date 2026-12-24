@@ -12,7 +12,9 @@ export type { DevNote, DevNotePatch, NewDevNote } from "./types";
  */
 export function resolveNotesFile(): string {
   const fromEnv = process.env.DEV_NOTES_FILE?.trim();
-  return fromEnv ? path.resolve(fromEnv) : path.resolve(__dirname, "../.dev-notes/notes.json");
+  return fromEnv
+    ? path.resolve(fromEnv)
+    : path.resolve(import.meta.dirname, "../.dev-notes/notes.json");
 }
 
 export function readNotes(file: string): DevNote[] {

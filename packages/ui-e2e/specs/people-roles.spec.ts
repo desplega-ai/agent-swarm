@@ -117,7 +117,7 @@ test.describe("people roles @local", () => {
     api,
   }) => {
     await page.route("**/api/rbac/roles", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = await response.json();
       const roles = body.roles.filter((role: { name: string }) => role.name !== EXTRA);
       await route.fulfill({ response, json: { ...body, roles } });
@@ -400,14 +400,14 @@ test.describe("people roles @local", () => {
   }) => {
     // The suite's API runs in dev mode, which bypasses the version gate.
     await page.route("**/api/stats", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
     });
     await page.route("**/health", (route) =>
       route.fulfill({ json: { status: "ok", version: "2.16.3" } }),
     );
     await page.route(/\/api\/users(\?|$)/, async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const { users } = await response.json();
       await route.fulfill({
         response,
@@ -425,7 +425,7 @@ test.describe("people roles @local", () => {
       (url) => url.pathname === `/api/users/${person.id}`,
       async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
-        const response = await route.fetch();
+        const response = await route.fetch({ maxRetries: 2 });
         const body = await response.json();
         await route.fulfill({
           response,

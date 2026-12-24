@@ -25,6 +25,8 @@ export type ObjectEmbedProps = {
   objectId: string;
   /** CSS pixels, 160-1200 (the catalog clamps it). */
   height?: number;
+  /** Grow to the remaining height of a `fill`-aware parent; `height` is then the minimum. */
+  fill?: boolean;
   readOnly?: boolean;
   /** Sheet tab to open first. */
   tab?: string;
@@ -42,6 +44,7 @@ export type ObjectEmbedProps = {
 export function ObjectEmbed({
   objectId,
   height = DEFAULT_EMBED_HEIGHT,
+  fill,
   readOnly,
   tab,
   range,
@@ -49,10 +52,11 @@ export function ObjectEmbed({
   theme,
 }: ObjectEmbedProps) {
   const { snapshot, error, refetch, markVersion } = useObject(objectId, fetch);
-  const box = "w-full overflow-hidden rounded-md border bg-background";
+  const box = `w-full overflow-hidden rounded-md border bg-background${fill ? " flex-1" : ""}`;
+  const size = fill ? { minHeight: height } : { height };
 
   if (!snapshot) {
-    if (!error) return <Skeleton className={box} style={{ height }} />;
+    if (!error) return <Skeleton className={box} style={size} />;
     return (
       <AlertCallout
         tone="error"
@@ -68,34 +72,37 @@ export function ObjectEmbed({
   const kind = snapshot.object.kind;
   // Keyed by object: a view never carries one object's scene or save target into another.
   return (
-    <div className={`relative ${box}`} style={{ height }} data-object-kind={kind}>
-      <Suspense fallback={<Skeleton className="h-full w-full" />}>
-        {kind === "board" ? (
-          <BoardView
-            key={snapshot.object.id}
-            snapshot={snapshot}
-            fetchFn={fetch}
-            refetch={refetch}
-            markVersion={markVersion}
-            readOnly={readOnly}
-            theme={theme}
-          />
-        ) : kind === "sheet" ? (
-          <SheetView
-            key={snapshot.object.id}
-            snapshot={snapshot}
-            fetchFn={fetch}
-            refetch={refetch}
-            readOnly={readOnly}
-            tab={tab}
-            range={range}
-          />
-        ) : (
-          <p className="p-4 text-sm text-muted-foreground">
-            Objects of kind “{kind}” have no embed view.
-          </p>
-        )}
-      </Suspense>
+    <div className={`relative ${box}`} style={size} data-object-kind={kind}>
+      {/* Absolute, so the view gets a definite height even when the box only has a min-height. */}
+      <div className="absolute inset-0">
+        <Suspense fallback={<Skeleton className="h-full w-full" />}>
+          {kind === "board" ? (
+            <BoardView
+              key={snapshot.object.id}
+              snapshot={snapshot}
+              fetchFn={fetch}
+              refetch={refetch}
+              markVersion={markVersion}
+              readOnly={readOnly}
+              theme={theme}
+            />
+          ) : kind === "sheet" ? (
+            <SheetView
+              key={snapshot.object.id}
+              snapshot={snapshot}
+              fetchFn={fetch}
+              refetch={refetch}
+              readOnly={readOnly}
+              tab={tab}
+              range={range}
+            />
+          ) : (
+            <p className="p-4 text-sm text-muted-foreground">
+              Objects of kind “{kind}” have no embed view.
+            </p>
+          )}
+        </Suspense>
+      </div>
       {readOnly ? (
         <p
           className="pointer-events-none absolute top-1.5 right-1.5 z-10 flex items-center gap-1 rounded bg-background/90 px-1.5 py-0.5 text-xs text-muted-foreground shadow-sm"

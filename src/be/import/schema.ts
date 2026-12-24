@@ -8,8 +8,8 @@
  */
 
 import { isAbsolute } from "node:path";
+import { isSafeBundlePath } from "@desplega/extensions/bundle-path";
 import { z } from "zod";
-import { isSafeBundlePath } from "../../extensions/bundle-path";
 
 const SlugSchema = z
   .string()

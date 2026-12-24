@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import { buildSkillContent } from "../be/seed-skills/render";
-import { parseSkillContent } from "../be/skill-parser";
 
 // ─── Valid Parsing ──────────────────────────────────────────────────────────
 

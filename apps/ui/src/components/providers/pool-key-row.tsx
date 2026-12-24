@@ -44,6 +44,7 @@ import {
   type AiProvider,
   backAt,
   type KeyHealth,
+  keyExpiry,
   type ProviderKey,
   resetLabel,
 } from "@/lib/ai-providers";
@@ -61,6 +62,7 @@ import {
   quotaWarning,
 } from "@/lib/provider-quota";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import { MISTRAL_PLAN_WINDOW } from "../../../../../src/utils/subscription-plans";
 import { KeyQuotaDetails, QuotaBar } from "./key-quota-details";
 
 /**
@@ -211,8 +213,18 @@ function KeySubLine({ k }: { k: ProviderKey }) {
   if (k.health === "unchecked") {
     return <span className="text-xs text-muted-foreground">Not checked yet</span>;
   }
+  const expiry = k.expiresAt ? keyExpiry(k.expiresAt) : null;
+  if (expiry?.soon) {
+    return (
+      <span className="flex items-center gap-1 text-xs text-status-warning-strong">
+        <Timer aria-hidden className="size-3 shrink-0" />
+        {expiry.text}
+      </span>
+    );
+  }
   return (
     <span className="hidden text-xs text-muted-foreground md:inline">
+      {expiry ? `${expiry.text}. ` : null}
       {k.lastUsedAt ? `Used ${formatRelativeTime(k.lastUsedAt)}` : "Not used yet"}
     </span>
   );
@@ -248,7 +260,9 @@ export function PoolKeyRow({
   const isCodex = k.keyType === "CODEX_OAUTH";
   const isAntigravity = k.keyType === "ANTIGRAVITY_OAUTH";
   const isOAuthAccount = isCodex || isAntigravity;
-  const subscription = isSubscriptionKeyType(k.keyType);
+  const subscription =
+    isSubscriptionKeyType(k.keyType) ||
+    k.statuses.some((row) => MISTRAL_PLAN_WINDOW in row.rateLimitWindows);
   const status = k.status;
   const plan = planDisplay(k, plans?.plans);
   const windows = currentQuotaWindows(k.statuses, nowMs);

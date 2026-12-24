@@ -29,13 +29,13 @@ import {
   type SourceBackfillRootRow,
   SqlQuery,
   sql,
+  sqlJoin,
   sqlList,
   sqlWhere,
   type TaskAncestorRow,
   type TaskChainRow,
 } from "@desplega/storage";
 import { keyWindowUsageQuery } from "./key-window-usage";
-import { LIST_COLUMNS } from "./tasks";
 import {
   legacySessionSummarySql,
   SESSION_ROOTS,
@@ -48,6 +48,7 @@ import {
   threadPromptSql,
   threadRootsSql,
 } from "./session-tree";
+import { LIST_COLUMNS } from "./tasks";
 
 type SumRow = { total: number };
 
@@ -84,8 +85,23 @@ function costWhere(filter: SessionCostSummaryFilter): SqlQuery {
   ]);
 }
 
+/** A subscription run: its credential type is one, or its credential has a subscription plan set. */
+function subscriptionWhen(
+  filter: SessionCostSummaryFilter,
+  keyType: SqlQuery,
+  keySuffix: SqlQuery,
+): SqlQuery {
+  const byType = sql`${keyType} IN (${sqlList(filter.subscriptionKeyTypes)})`;
+  const credentials = filter.subscriptionCredentials ?? [];
+  if (credentials.length === 0) return byType;
+  const byCredential = credentials.map(
+    (c) => sql`(${keyType} = ${c.keyType} AND ${keySuffix} = ${c.keySuffix})`,
+  );
+  return sql`(${byType} OR ${sqlJoin(byCredential, sql` OR `)})`;
+}
+
 const subscription = (filter: SessionCostSummaryFilter) =>
-  sql`${CREDENTIAL_TYPE} IN (${sqlList(filter.subscriptionKeyTypes)})`;
+  subscriptionWhen(filter, CREDENTIAL_TYPE, CREDENTIAL_SUFFIX);
 
 const SLIM_ROOT_COLUMNS = new SqlQuery([LIST_COLUMNS.slim.replaceAll("agent_tasks.", "r.")], []);
 
@@ -154,6 +170,18 @@ export class SqliteSessionsRepository extends BaseSessionsRepository {
         (SELECT SUM("totalCostUsd") FROM session_costs WHERE session_costs."taskId" = t.id) AS "totalCostUsd"
       FROM chain
       CROSS JOIN agent_tasks t ON t.id = chain.id
+      ORDER BY t."createdAt", t.rowid`);
+  }
+
+  listRootChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]> {
+    // Top-level roots (`parentTaskId IS NULL`) have their whole chain indexed
+    // in `session_members` (migration 253); CROSS JOIN pins the loop order.
+    return this.db.query(sql`
+      SELECT t.*,
+        (SELECT SUM("totalCostUsd") FROM session_costs WHERE session_costs."taskId" = t.id) AS "totalCostUsd"
+      FROM session_members m
+      CROSS JOIN agent_tasks t ON t.id = m."taskId"
+      WHERE m."rootId" = ${rootTaskId}
       ORDER BY t."createdAt", t.rowid`);
   }
 
@@ -440,19 +468,6 @@ export class SqliteSessionsRepository extends BaseSessionsRepository {
   }
 
   // ---- budget_refusal_notifications ----
-
-  async insertPricingSeedRow(
-    provider: string,
-    model: string,
-    tokenClass: string,
-    pricePerMillionUsd: number,
-  ): Promise<boolean> {
-    const result = await this.db.run(sql`
-      INSERT OR IGNORE INTO pricing
-        (provider, model, token_class, effective_from, price_per_million_usd, "createdAt", "lastUpdatedAt")
-      VALUES (${provider}, ${model}, ${tokenClass}, 0, ${pricePerMillionUsd}, 0, 0)`);
-    return result.changes > 0;
-  }
 
   async insertBudgetRefusalNotification(row: NewBudgetRefusalNotification): Promise<number> {
     const result = await this.db.run(sql`

@@ -146,6 +146,13 @@ export default function TasksPage() {
   ]);
 
   const { data: tasksData, isLoading } = useTasks(filters);
+  // The board keeps a Backlog column whenever any backlog task exists, even
+  // when none falls on the current page. One-row probe on the same list API.
+  const { data: backlogProbe } = useTasks(
+    { status: "backlog", limit: 1, offset: 0 },
+    { enabled: view === "board" && statusFilter === "all" },
+  );
+  const hasBacklog = (backlogProbe?.tasks.length ?? 0) > 0;
   const createTask = useCreateTask();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogInitialValues, setDialogInitialValues] = useState<Partial<TaskFormData> | undefined>(
@@ -312,8 +319,14 @@ export default function TasksPage() {
               placeholder="Status"
               options={[
                 { value: "all", label: "All Statuses" },
+                { value: "draft", label: "Draft" },
+                { value: "backlog", label: "Backlog" },
+                { value: "unassigned", label: "Unassigned" },
+                { value: "offered", label: "Offered" },
+                { value: "reviewing", label: "Reviewing" },
                 { value: "pending", label: "Pending" },
                 { value: "in_progress", label: "In Progress" },
+                { value: "paused", label: "Paused" },
                 { value: "completed", label: "Completed" },
                 { value: "failed", label: "Failed" },
                 { value: "cancelled", label: "Cancelled" },
@@ -457,6 +470,7 @@ export default function TasksPage() {
           tasks={tasksData?.tasks ?? []}
           loading={isLoading || pageStale}
           agentNameById={agentMapRef.current}
+          alwaysShow={hasBacklog ? ["backlog"] : undefined}
         />
       ) : (
         <TasksTable

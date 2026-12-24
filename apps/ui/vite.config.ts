@@ -4,10 +4,10 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { devNotes } from "./dev-notes/vite-plugin";
+import { devNotes } from "./dev-notes/vite-plugin.ts";
 
 const packageJson = JSON.parse(
-  fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"),
+  fs.readFileSync(path.resolve(import.meta.dirname, "../../package.json"), "utf8"),
 ) as {
   version?: string;
 };
@@ -20,7 +20,7 @@ const packageJson = JSON.parse(
 function pinnedAgentFsVersion(): string | null {
   try {
     const source = fs.readFileSync(
-      path.resolve(__dirname, "../../src/commands/onboard/agent-fs-version.ts"),
+      path.resolve(import.meta.dirname, "../../src/commands/onboard/agent-fs-version.ts"),
       "utf8",
     );
     return /export const AGENT_FS_VERSION = "([^"]+)"/.exec(source)?.[1] ?? null;
@@ -93,7 +93,9 @@ function buildVersionManifest(): Plugin {
     },
     writeBundle(options) {
       if (!buildId || !options.dir) return;
-      fs.writeFileSync(path.join(options.dir, "version.json"), `${JSON.stringify({ buildId })}\n`);
+      // `version` lets the prompt name the jump (v<running> → v<deployed>).
+      const manifest = { buildId, version: packageJson.version ?? null };
+      fs.writeFileSync(path.join(options.dir, "version.json"), `${JSON.stringify(manifest)}\n`);
     },
   };
 }
@@ -109,7 +111,7 @@ export const sharedDefine = {
   __AGENT_FS_VERSION__: JSON.stringify(pinnedAgentFsVersion()),
 };
 
-export const sharedAlias = { "@": path.resolve(__dirname, "./src") };
+export const sharedAlias = { "@": path.resolve(import.meta.dirname, "./src") };
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), plausibleAnalytics(), buildVersionManifest(), devNotes()],
@@ -152,17 +154,19 @@ export default defineConfig({
     },
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes("node_modules")) return undefined;
-          if (id.includes("monaco-editor") || id.includes("@monaco-editor")) return "vendor-monaco";
-          if (id.includes("ag-grid-community") || id.includes("ag-grid-react")) {
-            return "vendor-ag-grid";
-          }
-          if (id.includes("recharts")) return "vendor-recharts";
-          if (id.includes("@xyflow/react")) return "vendor-xyflow";
-          return undefined;
+        codeSplitting: {
+          // A group also takes what its modules import, so the higher priorities keep code of
+          // the first load out of the chunks that only some pages load.
+          groups: [
+            { name: "vendor-recharts", test: /node_modules[\\/]recharts[\\/]/, priority: 2 },
+            { name: "vendor-xyflow", test: /node_modules[\\/]@xyflow[\\/]react[\\/]/, priority: 2 },
+            // Everything the entry imports, in one file instead of one per set of pages using it.
+            { name: "initial", tags: ["$initial"], priority: 1 },
+            { name: "vendor-monaco", test: /node_modules[\\/]@?monaco-editor[\\/]/ },
+            { name: "vendor-ag-grid", test: /node_modules[\\/]ag-grid-(community|react)[\\/]/ },
+          ],
         },
       },
     },

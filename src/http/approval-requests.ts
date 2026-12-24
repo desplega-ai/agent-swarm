@@ -33,6 +33,7 @@ import { approvalRoleWarnings, getUserGrant } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
 import { DefaultRoleConfigError } from "../be/swarm-config-guard";
 import { findUserById } from "../be/users";
+import { setupApprovalNotifications } from "../extensions/setup-task";
 import { can, isRbacEnabled, type RbacPrincipal } from "../rbac";
 import type { User } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
@@ -114,7 +115,7 @@ const ApproversSchema = z.object({
     .describe("RBAC role names. Users also need approval.respond."),
   policy: z.union([z.literal("any"), z.literal("all"), z.object({ min: z.number().int().min(1) })]),
 });
-type ApproversShape = z.infer<typeof ApproversSchema>;
+export type ApproversShape = z.infer<typeof ApproversSchema>;
 
 const NotificationChannelSchema = z.object({
   channel: z.enum(["slack", "email", "telegram"]),
@@ -184,6 +185,11 @@ const ApprovalRequestSchema = z.object({
   timeoutSeconds: z.number().nullable(),
   expiresAt: z.string().nullable(),
   notificationChannels: z.array(NotificationChannelSchema).nullable(),
+  createdByAgentId: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Actor ID of the extension that created this request, when created by an extension."),
   createdBy: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -1038,8 +1044,11 @@ export async function handleApprovalRequests(
 
     // Fire-and-forget: Slack must not delay or fail the 201. Workflow HITL
     // requests are created by the executor directly, so they never post here.
-    const notifications = parsed.body.notifications;
-    if (notifications?.length && request.status === "pending") {
+    const notifications = [
+      ...(parsed.body.notifications ?? []),
+      ...(await setupApprovalNotifications(parsed.body.sourceTaskId, callerAgentId)),
+    ];
+    if (notifications.length && request.status === "pending") {
       dispatchApprovalNotifications({
         requestId: request.id,
         title: request.title,
@@ -1131,7 +1140,7 @@ function userMatchesListed(user: Pick<User, "id" | "email">, listed: string): bo
 }
 
 /** Read the viewer's role names once for the requests that use a role list. */
-async function approverRoleNames(
+export async function approverRoleNames(
   viewer: ApprovalResponder | null,
   requests: { approvers: unknown }[],
 ): Promise<string[] | null> {
@@ -1150,7 +1159,7 @@ async function approverRoleNames(
   return rows.map(({ name }) => name);
 }
 
-function isListedApprover(
+export function isListedApprover(
   approvers: ApproversShape,
   responder: ApprovalResponder,
   roleNames: string[] | null,

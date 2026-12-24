@@ -20,6 +20,8 @@
       "!src/telemetry-contract/ranking-taxonomy.gen.ts",
       "!src/utils/secret-rules.generated.ts",
       "!templates/extensions/manifest.schema.json",
+      "!registry.openapi.json",
+      "!docs-site/public/schemas/v1",
       "!packages/ui-e2e/reporter/ui-e2e-ingest.v1.schema.json",
       "!mockups",
       "!claude-mod/vendor/logs-parser.js",

@@ -1,20 +1,27 @@
 /**
- * The boot sweep skips a text its gate clears (`mayRedact`). That is only
- * safe if the gate never clears a text `scrubSecrets` would change, so these
- * tests hold it to that over the scrubber's own corpus and a seeded fuzz built
- * from every trigger the passes know.
+ * `scrubSecrets` and the boot sweep return a text as is when the gate clears it
+ * (`mayRedactWith`). That is only safe if the gate never clears a text the full
+ * scrub would change, so these tests hold it to that over the scrubber's own
+ * corpus and a seeded fuzz built from every trigger the passes know.
+ *
+ * The reference is always `scrubUngatedForTesting`, never `scrubSecrets`: that
+ * one asks the gate itself, so a comparison against it passes with a broken gate.
  */
+
 import { beforeEach, describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { rng } from "../../scripts/bench-boot-scrub-corpus";
 import { GITLEAKS_RULES } from "../utils/secret-rules.generated";
 import {
   createSweepScrubber,
   mayRedactForTesting,
+  registerEnvSecrets,
   registerSensitiveKeyName,
   registerVolatileSecret,
   scrubObject,
   scrubObjectWithSweep,
   scrubSecrets,
+  scrubUngatedForTesting,
   tokenRulesForTesting,
 } from "../utils/secret-scrubber";
 import { buildNegatives, buildPositives } from "./fixtures/secret-corpus";
@@ -25,6 +32,7 @@ function extraStructuralTexts(): string[] {
   const tok = (n: number) => randomToken(n);
   return [
     `aseph_${tok(24)}`,
+    `aseext_${randomBytes(32).toString("hex")}`,
     `${tok(76)}AZDO${tok(4)}`,
     `sk-or-v1-${tok(40)}`,
     `sk-${tok(32)}`,
@@ -34,6 +42,16 @@ function extraStructuralTexts(): string[] {
     `aswt_${tok(30)}`,
     `prod:happy-animal-123%7CeyJ2${tok(40)}`,
   ].map((secret) => `the response included ${secret} in its body`);
+}
+
+/** `scrubSecrets` must equal the full scrub. Returns whether the full scrub changes `text`. */
+function expectSameAsUngated(text: string): boolean {
+  const full = scrubUngatedForTesting(text);
+  if (full !== text && !mayRedactForTesting(text)) {
+    expect.unreachable(`gate cleared a text the scrub changes: ${text}`);
+  }
+  if (scrubSecrets(text) !== full) expect.unreachable(`scrubSecrets differs on: ${text}`);
+  return full !== text;
 }
 
 let volatile: string;
@@ -84,12 +102,9 @@ describe("gate over the corpus", () => {
   test("a positive is never cleared, and a negative is cleared or left alone by the scrub", () => {
     for (const p of [...buildPositives(), ...extraStructuralTexts().map((text) => ({ text }))]) {
       expect(mayRedactForTesting(p.text), p.text.slice(0, 40)).toBe(true);
+      expect(expectSameAsUngated(p.text), p.text.slice(0, 40)).toBe(true);
     }
-    for (const text of buildNegatives()) {
-      expect(mayRedactForTesting(text) || scrubSecrets(text) === text, text.slice(0, 60)).toBe(
-        true,
-      );
-    }
+    for (const text of buildNegatives()) expectSameAsUngated(text);
   });
 
   test("a known value, or a sensitive key registered at runtime, is not cleared", () => {
@@ -104,7 +119,25 @@ describe("gate over the corpus", () => {
     const scrub = createSweepScrubber();
     const plain = "nothing to hide here";
     expect(scrub(plain)).toBe(plain);
-    for (const p of buildPositives()) expect(scrub(p.text)).toBe(scrubSecrets(p.text));
+    for (const p of buildPositives()) expect(scrub(p.text)).toBe(scrubUngatedForTesting(p.text));
+  });
+
+  test("a secret or key name registered after a text was cleared is redacted by the next scrub", () => {
+    // The second value has no ASCII prefix long enough for the gate's literal search.
+    for (const value of [`later_${randomToken(30)}`, `né_${randomToken(30)}`]) {
+      const text = `log line ${value} more`;
+      expect<string>(scrubSecrets(text)).toBe(text);
+      registerVolatileSecret(value, "LATER_SECRET");
+      expect<string>(scrubSecrets(text)).toBe("log line [REDACTED:LATER_SECRET] more");
+    }
+    const keyed = `{"laterKeyName":"x1y2z3"}`;
+    expect<string>(scrubSecrets(keyed)).toBe(keyed);
+    registerSensitiveKeyName("laterKeyName");
+    expect<string>(scrubSecrets(keyed)).toBe(`{"laterKeyName":"[REDACTED:laterKeyName]"}`);
+  });
+
+  test("a value that is not a string throws, as the full scrub does, and never passes through", () => {
+    expect(() => scrubSecrets({ note: volatile } as never)).toThrow(TypeError);
   });
 
   test("object sweeps preserve nested redaction and key collisions, and refresh between calls", async () => {
@@ -116,7 +149,7 @@ describe("gate over the corpus", () => {
       nested: [{ value: later }],
     };
     const first = scrubObjectWithSweep(data);
-    expect(first).toEqual(scrubObject(data));
+    expect(first).toEqual(scrubObject(data, undefined, undefined, scrubUngatedForTesting));
     expect(first[`${marker}#2`]).toBe("keep both keys");
     expect(first.nested[0]?.value).toBe(later);
     expect(JSON.stringify(first)).not.toContain(volatile);
@@ -124,7 +157,7 @@ describe("gate over the corpus", () => {
     await Promise.resolve();
     registerVolatileSecret(later, "LATER_SECRET");
     const second = scrubObjectWithSweep(data);
-    expect(second).toEqual(scrubObject(data));
+    expect(second).toEqual(scrubObject(data, undefined, undefined, scrubUngatedForTesting));
     expect(second.nested[0]?.value).toBe("[REDACTED:LATER_SECRET]");
   });
 });
@@ -155,6 +188,12 @@ describe("gate fuzz", () => {
     "OTEL_EXPORTER_OTLP_HEADERS",
     "gateCustomThing",
     "GATE_CUSTOM_THING",
+    "DEMO_INGEST_BEARER",
+    "ingestBearer",
+    "OTHER_SECRETS_ENCRYPTION_KEY",
+    // Sensitive as an env var name, not as a key in a text.
+    "DEMO_API_KEY_OLD",
+    "DEMO_GIT_PAT",
     // Look sensitive but are not.
     "input_tokens",
     "tokens",
@@ -197,7 +236,23 @@ describe("gate fuzz", () => {
   ];
   const noise = ["İ", "ſ", "K", "é", "ı", "\n", "\\n", "\t", '"', "\\", "'", " ", "-", "_", "."];
 
-  test("the gate never clears a text the scrub would change", () => {
+  test("scrubSecrets returns exactly what the full scrub returns", () => {
+    // Env values picked by an inner secret word, a bare `_KEY` / `_PAT`, `_BEARER` or a URL password.
+    const urlPassword = `é/${randomToken(16)}/9`;
+    const env = {
+      DEMO_INGEST_BEARER: `demo_${randomToken(20)}1`,
+      DEMO_APP_KEY: Array(4).fill("ab2d").join("-"),
+      DEMO_API_KEY_OLD: `${randomToken(20)}3c`,
+      DEMO_GIT_PAT: `a"b'c$${randomToken(20)}1`,
+      DEMO_DATABASE_URL: `postgres://app:${encodeURIComponent(urlPassword)}@db.example/app`,
+    };
+    registerEnvSecrets(env);
+    const known = [...Object.values(env), urlPassword, volatile].flatMap((value) => [
+      value,
+      encodeURIComponent(value),
+      JSON.stringify(value).slice(1, -1),
+    ]);
+    for (const value of known) expect(expectSameAsUngated(`echo ${value} end`), value).toBe(true);
     const rand = rng(20261106);
     const pick = <T>(list: readonly T[]): T => list[Math.floor(rand() * list.length)] as T;
     const keywords = [...new Set(GITLEAKS_RULES.rules.flatMap((r) => r.keywords))];
@@ -213,7 +268,8 @@ describe("gate fuzz", () => {
       if (roll < 0.5)
         return `${pick(keywords)}${pick(noise)}${randomToken(Math.floor(rand() * 40))}`;
       if (roll < 0.62) return pick(corpus);
-      if (roll < 0.68) return `${volatile.slice(0, Math.floor(10 + rand() * 25))}`;
+      if (roll < 0.65) return `${volatile.slice(0, Math.floor(10 + rand() * 25))}`;
+      if (roll < 0.68) return pick(known);
       if (roll < 0.8) return randomToken(Math.floor(rand() * 60));
       return pick(noise);
     };
@@ -227,11 +283,8 @@ describe("gate fuzz", () => {
       }
       if (rand() < 0.3) text = JSON.stringify(text);
       if (rand() < 0.1) text = JSON.stringify({ type: "user", content: text });
-      const gate = mayRedactForTesting(text);
-      const scrubbed = scrubSecrets(text) !== text;
-      if (!gate) cleared++;
-      if (scrubbed) changed++;
-      if (!gate && scrubbed) expect.unreachable(`gate cleared a text the scrub changes: ${text}`);
+      if (!mayRedactForTesting(text)) cleared++;
+      if (expectSameAsUngated(text)) changed++;
     }
     // Not vacuous: the fuzz reaches both outcomes in volume.
     expect(cleared).toBeGreaterThan(total * 0.05);
@@ -269,9 +322,7 @@ describe("gate key needles", () => {
       for (const key of keyed) {
         for (const text of wrap(key)) {
           checked++;
-          if (scrubSecrets(text) !== text && !mayRedactForTesting(text)) {
-            expect.unreachable(`gate cleared a text the scrub changes: ${text}`);
-          }
+          expectSameAsUngated(text);
         }
       }
       // The pool-slot keys are among the changed texts, so the check is not vacuous.

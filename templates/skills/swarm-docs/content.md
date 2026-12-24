@@ -148,7 +148,7 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [Scripts as external APIs](https://docs.agent-swarm.dev/docs/guides/scripts-external-apis). When: Someone wants a swarm script exposed as a public HTTP endpoint or webhook receiver.
 - [Scripts credential broker](https://docs.agent-swarm.dev/docs/guides/scripts-credential-broker). Reference.
 - [One-off Script Workflow Runs](https://docs.agent-swarm.dev/docs/guides/script-workflow-runs). Reference.
-- [Dreaming](https://docs.agent-swarm.dev/docs/guides/dreaming). When: Someone asks what the nightly dreaming run changed, how to configure or turn it off, or how to undo one of its changes.
+- [Dreaming](https://docs.agent-swarm.dev/docs/guides/dreaming). When: Someone asks what the nightly dreaming run changed, how to configure or turn it off, how to undo one of its changes, or how to set up the weekly dreaming report.
 - [Video Review](https://docs.agent-swarm.dev/docs/guides/video-review). When: Someone wants to give feedback on a video an agent made, or wants a person to review a cut at exact frames before the next version.
 - [Claude Bridge](https://docs.agent-swarm.dev/docs/guides/claude-bridge-experimental). Reference.
 - [Reading claude.ai Artifacts headless](https://docs.agent-swarm.dev/docs/guides/claude-artifacts-read). When: Someone wants an agent to read a claude.ai Artifact link, such as a design and its canvas.json, from a headless session.
@@ -158,6 +158,7 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [Cursor](https://docs.agent-swarm.dev/docs/guides/provider-auth/cursor). Reference.
 - [Amp](https://docs.agent-swarm.dev/docs/guides/provider-auth/amp). Reference.
 - [Grok](https://docs.agent-swarm.dev/docs/guides/provider-auth/grok). Reference.
+- [Mistral Vibe](https://docs.agent-swarm.dev/docs/guides/provider-auth/vibe). Reference.
 - [fx](https://docs.agent-swarm.dev/docs/guides/provider-auth/fx). Reference.
 - [DeepSeek Harness (dsh)](https://docs.agent-swarm.dev/docs/guides/provider-auth/dsh). Reference.
 - [x402 Payments](https://docs.agent-swarm.dev/docs/guides/x402-payments). Reference.
@@ -208,5 +209,6 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [CLI Reference](https://docs.agent-swarm.dev/docs/reference/cli)
 - [The `x` command](https://docs.agent-swarm.dev/docs/reference/x-command)
 - [Telemetry](https://docs.agent-swarm.dev/docs/reference/telemetry)
+- [Extension registry API](https://docs.agent-swarm.dev/docs/reference/extension-registry-api)
 - [Contributing](https://docs.agent-swarm.dev/docs/contributing)
 <!-- docs-index:end -->

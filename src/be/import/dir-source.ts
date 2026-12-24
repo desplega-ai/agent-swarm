@@ -10,6 +10,14 @@
 
 import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, sep } from "node:path";
+import { hashOf, scriptHash, skillHash } from "@desplega/extensions/hashes";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
+import {
+  type ScriptSpec,
+  type SkillFileSpec,
+  type SkillSpec,
+  skillSpecOf,
+} from "@desplega/extensions/specs";
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
 import { ExtensionWorkflowFileSchema } from "../../types";
@@ -17,19 +25,9 @@ import { IDENTITY_MD_MAX_CHARS } from "../../utils/identity-field-budget";
 import { getExecutorRegistry } from "../../workflows";
 import { validateDefinition } from "../../workflows/definition";
 import { computeContentHash, normalizeSkillFilePath, SKILL_FILE_LIMITS } from "../db";
-import {
-  hashOf,
-  type ScriptSpec,
-  type SkillFileSpec,
-  type SkillSpec,
-  scriptHash,
-  skillHash,
-  skillSpecOf,
-  type WorkflowSpec,
-} from "../extensions/assets";
+import type { WorkflowSpec } from "../extensions/assets";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
-import { parseSkillContent } from "../skill-parser";
 import {
   type DirImportSource,
   formatIssues,

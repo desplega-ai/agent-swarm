@@ -10,12 +10,14 @@ export function ImageWithFallback({
   src,
   alt,
   className,
+  loading,
   fallback,
   onError,
 }: {
   src: string | null | undefined;
   alt: string;
   className?: string;
+  loading?: "lazy";
   fallback: ReactNode;
   /** Called once when `src` fails, after the fallback takes its place. */
   onError?: () => void;
@@ -26,6 +28,7 @@ export function ImageWithFallback({
     <img
       src={src}
       alt={alt}
+      loading={loading}
       referrerPolicy="no-referrer"
       onError={() => {
         setFailedSrc(src);

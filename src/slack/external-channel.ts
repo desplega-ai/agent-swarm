@@ -98,8 +98,14 @@ export function recordExternalChannel(channelId: string): void {
  * is not cached: the newer state wins, and an invalidated lookup returns
  * "unknown".
  */
+export type SlackChannelInfoClient = {
+  conversations: {
+    info: (args: { channel: string }) => Promise<{ ok?: boolean; channel?: unknown }>;
+  };
+};
+
 export async function getChannelExternality(
-  client: WebClient,
+  client: SlackChannelInfoClient,
   channelId: string,
 ): Promise<ChannelExternality> {
   const cached = externalityCache.get(channelId);
@@ -140,7 +146,7 @@ export async function getChannelExternality(
  * a temporary refusal.
  */
 export async function getChannelBlockReason(
-  client: WebClient,
+  client: SlackChannelInfoClient,
   channelId: string,
   envelopeFlag?: boolean,
 ): Promise<ChannelBlockReason | null> {

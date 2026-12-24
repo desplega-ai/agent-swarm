@@ -77,7 +77,7 @@ agent-swarm set-config global github.cancelOnReviewRequestRemoved false
 | Event | What happens |
 |-------|-------------|
 | Bot assigned to PR/issue | Creates a task for the lead agent |
-| Review requested from bot | Creates a review task |
+| Review requested from bot | Creates a review task, unless a `pr-review` workflow run with `{repo, pr, sha, sideEffects: true}` is already reviewing the same head |
 | PR review submitted | Creates a review task for submitted human reviews, including inline comments bundled into the task description when present |
 | `@bot-name` or `@alias` in comment/issue/PR | Creates a task with the mention context |
 | `swarm-review` label added to PR/issue | Creates a task for review (configurable via `GITHUB_EVENT_LABELS`) |
@@ -153,7 +153,7 @@ GITHUB_APP_INSTALLATION_ID=12345678   # the installation on your org (Settings >
 
 The App needs **Contents: Read & Write** to push, **Pull requests: Read & Write** for `gh pr`, and **Workflows: Read & Write** if agents edit `.github/workflows/`. `GITHUB_WEBHOOK_SECRET` is not required for worker auth. `GITHUB_APP_INSTALLATION_ID` is deployment-env only: `PUT /api/config` rejects it, so a config writer cannot pick the installation.
 
-At boot each worker asks `POST /api/github/installation-token` (swarm API key plus `X-Agent-ID`). Only registered agents get a token; user tokens and ACP task tokens are refused. When the API answers with a token, the worker:
+At boot each worker asks `POST /api/github/installation-token` (swarm API key plus `X-Agent-ID`). Only registered agents get a token; user tokens, ACP task tokens and the tokens of script runs are refused. When the API answers with a token, the worker:
 
 - sets `swarm-github-token git-credential` as the git credential helper for the GitHub host, and
 - links a `gh` wrapper that passes the current token to `gh` on each call.

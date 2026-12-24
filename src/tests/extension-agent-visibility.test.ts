@@ -324,6 +324,24 @@ describe("the extension role is reserved", () => {
     expect(await getAgentById(newId)).toBeNull();
   });
 
+  test("join-swarm without a header refuses an ID that names an extension actor", async () => {
+    // Only stdio reaches this path: /mcp always carries a known X-Agent-ID.
+    const tools = (buildMcp() as unknown as { _registeredTools: Record<string, RegisteredTool> })
+      ._registeredTools;
+    const claimed = "extension:11111111-2222-3333-4444-555555555555@1";
+    const result = structured(
+      await tools["join-swarm"]!.handler(
+        { name: "claims-extension-actor", requestedId: claimed },
+        { sessionId: "test-session", requestInfo: { headers: {} } },
+      ),
+    );
+    expect(result.success).toBe(false);
+    expect(result.message).toBe(
+      `Failed to join swarm: Agent ID "${claimed}" cannot start with "extension:"`,
+    );
+    expect(await getAgentById(claimed)).toBeNull();
+  });
+
   test("HTTP register and profile update answer 400", async () => {
     const newId = crypto.randomUUID();
     const registered = await api(

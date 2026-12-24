@@ -1,7 +1,12 @@
+import { bundleContentHash, canonicalFiles } from "@desplega/extensions/hashes";
+import type { ResolvedExtensionListing } from "@desplega/extensions/listing";
+import { sql } from "@desplega/storage";
+import { getStorage } from "../../../be/storage";
 import {
   type ExtensionCatalogEntry,
   setExtensionCatalogForTests,
 } from "../../../extensions/catalog";
+import { resolveCatalogListing } from "../../../extensions/catalog-build";
 import type { ExtensionManifest } from "../../../types";
 
 export type BundleFixture = { manifest: ExtensionManifest; files: Record<string, string> };
@@ -13,7 +18,7 @@ export async function loadBundleFixture(name: string): Promise<BundleFixture> {
     new URL("manifest.json", directory),
   ).json()) as ExtensionManifest;
   const paths = [
-    manifest.assets.hooks,
+    ...(manifest.assets.hooks === undefined ? [] : [manifest.assets.hooks]),
     ...(Array.isArray(manifest.assets.scripts)
       ? manifest.assets.scripts.map((script) => script.file)
       : []),
@@ -23,12 +28,43 @@ export async function loadBundleFixture(name: string): Promise<BundleFixture> {
   return { manifest, files };
 }
 
-export function catalogEntry(bundle: BundleFixture): ExtensionCatalogEntry {
+export function catalogEntry(
+  bundle: BundleFixture,
+  rawListing: Record<string, unknown> = { title: bundle.manifest.name },
+): ExtensionCatalogEntry {
+  let listing: ResolvedExtensionListing;
+  try {
+    listing = resolveCatalogListing({
+      manifest: bundle.manifest,
+      files: bundle.files,
+      rawListing,
+      label: `fixture/${bundle.manifest.name}`,
+    });
+  } catch {
+    // Intentionally malformed test fixtures (such as `reserved-assets`) still mount in the
+    // mock catalog so HTTP install tests can assert `extension_validation_failed` diagnostics.
+    listing = {
+      title: String(rawListing.title ?? bundle.manifest.name),
+      name: bundle.manifest.name,
+      description: bundle.manifest.description ?? "",
+      version: bundle.manifest.version ?? "1.0.0",
+      publisher: "Desplega",
+      verified: true,
+      source: "catalog",
+      pricing: { kind: "free" },
+      needs: [],
+      events: [],
+      operations: [],
+      assets: [],
+      contentHash: bundleContentHash(bundle.manifest, canonicalFiles(bundle.files)),
+    };
+  }
   return {
     manifestFile: "manifest.json",
     manifest: bundle.manifest,
     files: bundle.files,
     readme: null,
+    listing,
   };
 }
 
@@ -55,4 +91,14 @@ export async function useFixtureCatalog(
 
 export function resetFixtureCatalog(): void {
   setExtensionCatalogForTests(null);
+}
+
+/**
+ * Make an installation a legacy one, as every installation from before migration 463 is: it
+ * acts through its `ext:<name>` agent with Lead equivalence. A new install is in principal mode.
+ */
+export async function markLegacyInstallation(id: string): Promise<void> {
+  await getStorage().executor.run(
+    sql`UPDATE extensions SET "identityMode" = 'legacy' WHERE id = ${id}`,
+  );
 }

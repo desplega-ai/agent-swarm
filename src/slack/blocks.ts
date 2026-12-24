@@ -10,6 +10,7 @@ import { getAppUrl } from "../utils/constants";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
 import { UI_SPEC_ACTION_PREFIX } from "../utils/task-ui-spec";
 import { APPROVAL_ACTION_PREFIX } from "./approval-buttons";
+import { SLACK_FEEDBACK_ACTION_ID } from "./feedback";
 import { completedStatusIcon, iconPrefix } from "./reaction-shortcode";
 
 // Slack limits section text to 3000 chars; we use 2900 for safety.
@@ -83,8 +84,9 @@ export function markdownToSlack(text: string): string {
       .replace(/\*\*(.+?)\*\*/g, "\uE000$1\uE001")
       // Bold __text__ -> placeholder
       .replace(/__(.+?)__/g, "\uE000$1\uE001")
-      // Italic *text* -> _text_ (single asterisks, now safe from bold placeholders)
-      .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "_$1_")
+      // Italic *text* -> _text_ (single asterisks, now safe from bold placeholders).
+      // Emphasis hugs its text, so `* item` bullets and `2 * 3 * 4` are not italic.
+      .replace(/(?<!\*)\*(?!\s)([^*]+)(?<!\s)\*(?!\*)/g, "_$1_")
       // Italic _text_ already matches Slack mrkdwn; leave it alone.
       // Restore bold from placeholder -> *text*
       .replace(/\uE000(.+?)\uE001/g, "*$1*")
@@ -135,7 +137,12 @@ export function splitSlackSectionText(text: string, maxLength = MAX_SECTION_LENG
 }
 
 /** Action ids the swarm's own Slack handlers act on (see `actions.ts`, `approval-actions.ts`). */
-const RESERVED_ACTION_IDS = new Set(["cancel_task", "follow_up_task", "view_task_logs"]);
+const RESERVED_ACTION_IDS = new Set([
+  "cancel_task",
+  "follow_up_task",
+  "view_task_logs",
+  SLACK_FEEDBACK_ACTION_ID,
+]);
 const RESERVED_ACTION_PREFIXES = [APPROVAL_ACTION_PREFIX, UI_SPEC_ACTION_PREFIX];
 
 /**

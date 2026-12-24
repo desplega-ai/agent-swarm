@@ -330,6 +330,27 @@ export function closePaneTab(panes: Panes, id: string): Panes {
   return settle(main.tabs, main.focused, side.tabs, side.focused);
 }
 
+/**
+ * The panes after closing every other tab in `id`'s pane. `id` stays and takes
+ * the focus there; the other pane is unchanged.
+ */
+export function closeOtherPaneTabs(panes: Panes, id: string): Panes {
+  const pane = paneOf(panes, id);
+  if (pane === 0) return settle([id], id, panes.split, panes.splitFocused);
+  if (pane === 1) return settle(panes.tabs, panes.focused, [id], id);
+  return panes;
+}
+
+/**
+ * The panes after closing every tab in `pane`. Closing the main pane moves any
+ * split tabs into it (or leaves a New session tab); closing the split pane
+ * leaves the main pane untouched.
+ */
+export function closeAllPaneTabs(panes: Panes, pane: PaneIndex): Panes {
+  if (pane === 0) return settle([], null, panes.split, panes.splitFocused);
+  return settle(panes.tabs, panes.focused, [], null);
+}
+
 /** The panes with `from` turned into `to`, in its pane (Send turns the New session tab into its session). */
 export function replacePaneTab(panes: Panes, from: string, to: string): Panes {
   const at = paneOf(panes, from);

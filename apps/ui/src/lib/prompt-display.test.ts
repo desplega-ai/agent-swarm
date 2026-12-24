@@ -58,6 +58,16 @@ describe("parsePromptDisplay", () => {
   });
 });
 
+test("with a person lookup, the ask links known people and the title stays plain", () => {
+  const display = parsePromptDisplay(
+    "<@U08NY4B5R2M|Eze>: ask <@U0ANA>, not <@U0NOPE>\n```\n<@U0ANA>\n```",
+    (id) => (id === "U0ANA" ? { id: "u2", name: "Ana" } : undefined),
+  );
+  expect(display.speaker).toBe("Eze");
+  expect(display.ask).toBe("ask [@Ana](/people/u2), not @someone\n```\n<@U0ANA>\n```");
+  expect(display.title).toBe("ask @someone, not @someone");
+});
+
 describe("prompt markers", () => {
   // `src/integrations/chat-sdk/inbound.ts`: header, thread block, follow-up marker, body.
   test("a Chat SDK envelope: header facts and the follow-up marker move to meta", () => {

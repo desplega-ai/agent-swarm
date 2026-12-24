@@ -4,30 +4,32 @@
  *
  * Each entry's runtime source is a real `.ts` file under `./catalog/`, imported
  * here as text so it ships embedded in the compiled binary. {@link scriptsSeeder}
- * mirrors the `/api/scripts/upsert` pipeline (import allowlist -> typecheck ->
+ * mirrors the `/api/scripts/upsert` pipeline (import allowlist -> typecheck, done in CI ->
  * signature + argsSchema extraction -> upsert at `global` scope). The framework
  * harness makes re-seeding version-aware: a pristine script updates when its
  * catalog source changes, a user-modified one is preserved.
  *
  * To add a script: drop a `<name>.ts` file in `./catalog/`, text-import it below,
- * and add a manifest entry to {@link SEED_SCRIPTS}. The `description` + `intent`
+ * add a manifest entry to {@link SEED_SCRIPTS}, and run
+ * `bun run build:seed-script-schemas`. The `description` + `intent`
  * power `script-search` ranking — write them with the keywords an agent would
  * actually search for.
  */
 
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
+import type { ScriptRecord } from "../../types";
 import { computeContentHash } from "../db";
-import { getScript, upsertScriptByName } from "../scripts/db";
+import { getScript, getScriptVersion, upsertScriptByName } from "../scripts/db";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
-import { typecheckScript } from "../scripts/typecheck";
 import type { Seeder, SeederRunOptions, SeedItem } from "../seed/types";
 import appSyncRunSrc from "./catalog/app-sync-run.ts" with { type: "text" };
 import bootTriageSrc from "./catalog/boot-triage.inline.ts" with { type: "text" };
-// @ts-expect-error Bun text imports synthesize a default string for this helper.
+// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
 import catalogReportSrc from "./catalog/catalog-report.inline.ts" with { type: "text" };
 import completeTaskSrc from "./catalog/complete-task.ts" with { type: "text" };
 import compoundInsightsSrc from "./catalog/compound-insights.inline.ts" with { type: "text" };
+import contextBudgetGateSrc from "./catalog/context-budget-gate.ts" with { type: "text" };
 import dateResolveSrc from "./catalog/date-resolve.ts" with { type: "text" };
 import delegateSrc from "./catalog/delegate.ts" with { type: "text" };
 import designSystemSeedSrc from "./catalog/design-system-seed.ts" with { type: "text" };
@@ -43,6 +45,7 @@ import dreamingReportsCheckSrc from "./catalog/dreaming-reports-check.ts" with {
 import dreamingRollbackSrc from "./catalog/dreaming-rollback.ts" with { type: "text" };
 import dreamingTrimSrc from "./catalog/dreaming-trim.ts" with { type: "text" };
 import dreamingVerifySrc from "./catalog/dreaming-verify.ts" with { type: "text" };
+import failureTaxonomySrc from "./catalog/failure-taxonomy.ts" with { type: "text" };
 import fetchReadableSrc from "./catalog/fetch-readable.ts" with { type: "text" };
 import getChildOutputsSrc from "./catalog/get-child-outputs.ts" with { type: "text" };
 import ghPrSnapshotSrc from "./catalog/gh-pr-snapshot.ts" with { type: "text" };
@@ -58,10 +61,13 @@ import prReviewPrepSrc from "./catalog/pr-review-prep.ts" with { type: "text" };
 import procmemMineSrc from "./catalog/procmem-mine.ts" with { type: "text" };
 import reportProgressSrc from "./catalog/report-progress.ts" with { type: "text" };
 import scheduleHealthSrc from "./catalog/schedule-health.ts" with { type: "text" };
+import scriptLatencyHeadroomSrc from "./catalog/script-latency-headroom.ts" with { type: "text" };
+import scriptStormScanSrc from "./catalog/script-storm-scan.ts" with { type: "text" };
 import slackThreadFlattenSrc from "./catalog/slack-thread-flatten.ts" with { type: "text" };
 import smartRecallSrc from "./catalog/smart-recall.ts" with { type: "text" };
+import stalledApprovalsScanSrc from "./catalog/stalled-approvals-scan.ts" with { type: "text" };
 import starHistoryRefreshSrc from "./catalog/star-history-refresh.ts" with { type: "text" };
-// @ts-expect-error Bun text imports synthesize a default string for this helper.
+// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
 import starHistoryRendererSrc from "./catalog/star-history-renderer.ts" with { type: "text" };
 import swarmOverviewSrc from "./catalog/swarm-overview.ts" with { type: "text" };
 import swarmUpdateCheckSrc from "./catalog/swarm-update-check.ts" with { type: "text" };
@@ -70,7 +76,35 @@ import taskFailureAuditSrc from "./catalog/task-failure-audit.ts" with { type: "
 import textDiffSrc from "./catalog/text-diff.ts" with { type: "text" };
 import toolUsageSrc from "./catalog/tool-usage.ts" with { type: "text" };
 import waitForTaskSrc from "./catalog/wait-for-task.ts" with { type: "text" };
+import weeklyDreamingApplySrc from "./catalog/weekly-dreaming-apply.ts" with { type: "text" };
+import weeklyDreamingAsksGatherSrc from "./catalog/weekly-dreaming-asks-gather.ts" with {
+  type: "text",
+};
+import weeklyDreamingDmSrc from "./catalog/weekly-dreaming-dm.ts" with { type: "text" };
+import weeklyDreamingFrictionSrc from "./catalog/weekly-dreaming-friction.ts" with { type: "text" };
+import weeklyDreamingMemoryGatherSrc from "./catalog/weekly-dreaming-memory-gather.ts" with {
+  type: "text",
+};
+import weeklyDreamingOpsHealthSrc from "./catalog/weekly-dreaming-ops-health.ts" with {
+  type: "text",
+};
+// @ts-ignore Bun text imports synthesize a default string for this helper (bun check on TS 7.1 no longer errors here; tsc and TS 7.0 still do).
+import weeklyDreamingPreludeSrc from "./catalog/weekly-dreaming-prelude.ts" with { type: "text" };
+import weeklyDreamingReportSrc from "./catalog/weekly-dreaming-report.ts" with { type: "text" };
+import weeklyDreamingRollbackSrc from "./catalog/weekly-dreaming-rollback.ts" with { type: "text" };
+import weeklyDreamingSkillsInstallSrc from "./catalog/weekly-dreaming-skills-install.ts" with {
+  type: "text",
+};
+import weeklyDreamingSkillsPrepSrc from "./catalog/weekly-dreaming-skills-prep.ts" with {
+  type: "text",
+};
+import weeklyDreamingSpendSrc from "./catalog/weekly-dreaming-spend.ts" with { type: "text" };
+import weeklyDreamingVerifySrc from "./catalog/weekly-dreaming-verify.ts" with { type: "text" };
+import workflowSilentGateScanSrc from "./catalog/workflow-silent-gate-scan.ts" with {
+  type: "text",
+};
 import workflowSuggestScanSrc from "./catalog/workflow-suggest-scan.ts" with { type: "text" };
+import { ciCheckedScript } from "./ci-checked";
 
 export type SeedScript = {
   name: string;
@@ -91,6 +125,12 @@ function bundleCatalogReport(source: string): string {
   const helper = asText(catalogReportSrc);
   if (!CATALOG_REPORT_IMPORT_RE.test(source)) return source;
   return `${helper}\n\n${source.replace(CATALOG_REPORT_IMPORT_RE, "")}`;
+}
+
+const WEEKLY_DREAMING_IMPORT_RE = /^import\s+\{[^}]*\}\s+from "\.\/weekly-dreaming-prelude";$/m;
+
+function bundleWeeklyDreaming(source: unknown): string {
+  return asText(source).replace(WEEKLY_DREAMING_IMPORT_RE, () => asText(weeklyDreamingPreludeSrc));
 }
 
 export const SEED_SCRIPTS: SeedScript[] = [
@@ -431,6 +471,91 @@ export const SEED_SCRIPTS: SeedScript[] = [
     source: asText(dreamingVerifySrc),
   },
   {
+    name: "weekly-dreaming-apply",
+    description:
+      "Weekly dreaming: backs up, then writes the high and medium risk memory findings the judge marked safe. At most 40 edits per run, guarded per row, with a KV ledger and a dry run.",
+    intent: "Apply the weekly memory findings with a backup of every row before its write.",
+    source: bundleWeeklyDreaming(weeklyDreamingApplySrc),
+  },
+  {
+    name: "weekly-dreaming-asks-gather",
+    description:
+      "Weekly dreaming: collects the asks people sent to the swarm in the window, the ask clusters of earlier runs and the live automation, for the asks judge. Read-only on swarm data.",
+    intent:
+      "Collect repeated asks from people so a judge can find work worth a skill, script or workflow.",
+    source: bundleWeeklyDreaming(weeklyDreamingAsksGatherSrc),
+  },
+  {
+    name: "weekly-dreaming-dm",
+    description:
+      "Weekly dreaming: sends the report summary and the decisions as one Slack message to the target set on the workflow. A dry run sends nothing.",
+    intent: "Post the weekly dreaming summary to the configured person or channel.",
+    source: bundleWeeklyDreaming(weeklyDreamingDmSrc),
+  },
+  {
+    name: "weekly-dreaming-friction",
+    description:
+      "Weekly dreaming step 1: checks the workflow settings, fixes the run window, and measures how often the tracked person had to correct an agent, by cause, against a baseline.",
+    intent: "Validate the weekly dreaming settings and measure user friction and corrections.",
+    source: bundleWeeklyDreaming(weeklyDreamingFrictionSrc),
+  },
+  {
+    name: "weekly-dreaming-memory-gather",
+    description:
+      "Weekly dreaming: picks the swarm memories to audit (changed this week, a rotating slice of the rest, open findings carried over) with checks a judge can use. Read-only on swarm data.",
+    intent: "Collect memory audit candidates for stale, contradictory or duplicate facts.",
+    source: bundleWeeklyDreaming(weeklyDreamingMemoryGatherSrc),
+  },
+  {
+    name: "weekly-dreaming-ops-health",
+    description:
+      "Weekly dreaming: health of tasks, workflows, schedules, scripts and skills in the window: repeated failures, erroring schedules, idle skills. Read-only on swarm data.",
+    intent: "Weekly automation and failure health report.",
+    source: bundleWeeklyDreaming(weeklyDreamingOpsHealthSrc),
+  },
+  {
+    name: "weekly-dreaming-report",
+    description:
+      "Weekly dreaming: merges all lanes into one Markdown report and a JSON record with a summary, decisions, a run-over-run scorecard, applied changes and lane status.",
+    intent: "Build the weekly dreaming report from the lane results.",
+    source: bundleWeeklyDreaming(weeklyDreamingReportSrc),
+  },
+  {
+    name: "weekly-dreaming-rollback",
+    description:
+      "Weekly dreaming manual rollback: restores the memories one run changed or deleted from its KV backup. Shows the plan by default; execute: true writes.",
+    intent: "Undo the memory changes of one weekly dreaming run by hand.",
+    source: bundleWeeklyDreaming(weeklyDreamingRollbackSrc),
+  },
+  {
+    name: "weekly-dreaming-skills-install",
+    description:
+      "Weekly dreaming: installs the skill drafts a person ticked in the approval, and records the outcome. Without an approved response it installs nothing.",
+    intent: "Install approved skill drafts from the weekly dreaming run.",
+    source: bundleWeeklyDreaming(weeklyDreamingSkillsInstallSrc),
+  },
+  {
+    name: "weekly-dreaming-skills-prep",
+    description:
+      "Weekly dreaming: checks this run's skill drafts and prepares the approval questions. Skips with a reason when no approver is set or no draft is left.",
+    intent: "Prepare the skill draft approval for the weekly dreaming run.",
+    source: bundleWeeklyDreaming(weeklyDreamingSkillsPrepSrc),
+  },
+  {
+    name: "weekly-dreaming-spend",
+    description:
+      "Weekly dreaming: model spend in the window against the week before, by origin, agent and task, with failed-task spend and the cache read share. Read-only on swarm data.",
+    intent: "Weekly spend and cost report by schedule, workflow, agent and task.",
+    source: bundleWeeklyDreaming(weeklyDreamingSpendSrc),
+  },
+  {
+    name: "weekly-dreaming-verify",
+    description:
+      "Weekly dreaming: re-reads every memory the apply step says it wrote and compares it with the ledger, then reports verified, partial, mismatch or skipped.",
+    intent: "Verify that the weekly memory writes landed as claimed.",
+    source: bundleWeeklyDreaming(weeklyDreamingVerifySrc),
+  },
+  {
     name: "procmem-mine",
     description:
       "Dreaming procedure miner: clusters the tool-call sequences of completed agent tasks over the last days and ranks repeats by tool calls, with scripted share and sample task ids. Read-only, Postgres only.",
@@ -449,7 +574,136 @@ export const SEED_SCRIPTS: SeedScript[] = [
       "Decide whether to offer a workflow inside the reply to a person who keeps asking for the same kind of work.",
     source: asText(workflowSuggestScanSrc),
   },
+  // The dreaming audits: the dreaming workflow runs each one before gather, which reads their output.
+  {
+    name: "failure-taxonomy",
+    description:
+      "Classify every failed task in a window into benign classes (infra, engine dedup, cascade, output contract, QA probes, plus classes configured in KV) and needsTriage classes, per agent, with a share-normalised trend against the prior window and read-evidence controls.",
+    intent:
+      "Tell real failures from correct stops and transient infra before triaging failed tasks; teach it your agents' stop phrasing through the failure-taxonomy KV classes.",
+    source: asText(failureTaxonomySrc),
+  },
+  {
+    name: "script-latency-headroom",
+    description:
+      "Script wall-clock headroom: per-script peak and mean duration against the script-run ceiling, split at each script's last source change, with regressed-after-change, recovered, fleet-load and mix-shift verdicts.",
+    intent:
+      "Find scripts drifting toward their timeout, or made slower by their own last edit, before they start failing.",
+    source: asText(scriptLatencyHeadroomSrc),
+  },
+  {
+    name: "script-storm-scan",
+    description:
+      "Find script failure storms: a caller looping a failing script (per-minute bursts), with the top error, the calling agents and each script's success rate.",
+    intent:
+      "Catch callers stuck retrying a failing script, which task-level audits miss because the calling task completes.",
+    source: asText(scriptStormScanSrc),
+  },
+  {
+    name: "stalled-approvals-scan",
+    description:
+      "List workflow runs parked on a human approval past a threshold, and running runs gone idle, with a dated ack registry in KV for lanes whose wait is known.",
+    intent:
+      "Surface workflow runs silently waiting on a person or stuck mid-run, which no failure audit sees.",
+    source: asText(stalledApprovalsScanSrc),
+  },
+  {
+    name: "workflow-silent-gate-scan",
+    description:
+      "Find workflow gate nodes whose negative port has ended every run for days: the lane behind them produces nothing while every run reads completed. Dated acks in KV, hour-bucket cache for high-volume workflows.",
+    intent: "Detect a dead workflow lane hidden behind a gate that rejects every run.",
+    source: asText(workflowSilentGateScanSrc),
+  },
+  {
+    name: "context-budget-gate",
+    description:
+      "Measure each agent's identity files (CLAUDE.md, SOUL.md, IDENTITY.md, TOOLS.md, HEARTBEAT.md) against per-session budgets, flag CLAUDE.md tail-cut risk and growth since a stored baseline.",
+    intent: "Keep agent profiles inside the prompt budget so their rules reach every session.",
+    source: asText(contextBudgetGateSrc),
+  },
 ];
+
+/**
+ * Explicit list of every seeded script whose source reads `agent_memory`.
+ * Granting `memory-store` or `memory-edit` to an extension is blocked while any
+ * listed script differs from this image's seeded version, because an edited or
+ * un-updated copy may lack the `extension:` owner exclusion filter.
+ */
+export const SEEDED_MEMORY_READER_SCRIPTS = [
+  "compound-insights",
+  "dreaming-apply",
+  "dreaming-gather",
+  "dreaming-heartbeat",
+  "dreaming-learn",
+  "dreaming-learnings",
+  "dreaming-memtax",
+  "dreaming-memtax-create",
+  "dreaming-rollback",
+  "dreaming-trim",
+  "dreaming-verify",
+  "memory-eval",
+  "weekly-dreaming-apply",
+  "weekly-dreaming-memory-gather",
+  "weekly-dreaming-ops-health",
+  "weekly-dreaming-rollback",
+  "weekly-dreaming-verify",
+] as const;
+
+const SEED_SCRIPT_CONTENT_HASHES = new Map<string, string>(
+  SEED_SCRIPTS.map((script) => [script.name, computeContentHash(script.source)]),
+);
+
+/**
+ * Return the sorted names of seeded `agent_memory` reader scripts whose live
+ * global copy differs from this image's seeded version.
+ *
+ * Mirrors the pristine check in `runSeeder` (`src/be/seed/runner.ts`):
+ * - absent upstream -> not installed, cannot run -> not flagged
+ * - live copy byte-identical to this image's catalog source -> in sync
+ *   (including after a manual restore before reboot) -> not flagged
+ * - any other live copy -> either user-modified (preserved by the seeder
+ *   because its live hash differs from `seed_state.seededHash` or has no
+ *   `seed_state`) or an un-updated older seed (for example when seeding is
+ *   disabled); fail closed on both.
+ */
+export async function modifiedSeededMemoryReaderScripts(): Promise<string[]> {
+  const modified: string[] = [];
+  for (const name of SEEDED_MEMORY_READER_SCRIPTS) {
+    const existing = await getScript({ name, scope: "global" });
+    if (!existing) continue;
+    const expectedHash = SEED_SCRIPT_CONTENT_HASHES.get(name);
+    if (
+      !expectedHash ||
+      existing.contentHash !== expectedHash ||
+      computeContentHash(existing.source) !== expectedHash
+    ) {
+      modified.push(name);
+    }
+  }
+  return modified.sort();
+}
+
+/** Marks each `script_versions` row that the seeder wrote. */
+const SEED_CHANGE_REASON = "Seeded from the built-in scripts catalog (src/be/seed-scripts)";
+
+/**
+ * The seed hash of a script covers its source only. This checks the rest of what
+ * `scriptsSeeder.apply` writes. The description and intent may be those of `seed`, or those of
+ * the version the seeder wrote with the live source: an edit of only these two adds no version,
+ * and the seeder keeps the old ones when only they change in the catalog.
+ */
+export async function scriptMetadataAsSeeded(
+  script: ScriptRecord,
+  seed: SeedScript,
+): Promise<boolean> {
+  if (script.fsMode !== "none" || script.isScratch || script.executor !== null) return false;
+  if (computeContentHash(script.source) !== script.contentHash) return false;
+  const written = await getScriptVersion({ scriptId: script.id, contentHash: script.contentHash });
+  const known = written?.changeReason === SEED_CHANGE_REASON ? [seed, written] : [seed];
+  return known.some(
+    ({ description, intent }) => script.description === description && script.intent === intent,
+  );
+}
 
 /** A catalog entry resolved into a generic {@link SeedItem}. */
 type ScriptSeedItem = SeedItem & { script: SeedScript };
@@ -483,17 +737,18 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
   async apply(item, _action, opts?: SeederRunOptions): Promise<void> {
     const { script } = item;
 
-    const imports = validateScriptImports(script.source);
-    if (!imports.ok) throw new Error(`import check: ${imports.diagnostic}`);
-
-    const typecheck = await typecheckScript(script.source);
-    if (!typecheck.ok) throw new Error(`typecheck: ${typecheck.diagnostics.join(" | ")}`);
+    // No typecheck: this image's sources against this image's types cannot fail here and pass
+    // in CI, where seed-scripts.test.ts checks every catalog script. It took 7 s per first boot.
+    const checked = ciCheckedScript(script.name, script.source);
+    if (!checked) {
+      const imports = validateScriptImports(script.source);
+      if (!imports.ok) throw new Error(`import check: ${imports.diagnostic}`);
+    }
 
     // upsertScriptByName handles both create and update (and bumps the
     // script_versions history), so a single path serves either action.
     // Seed writes carry no agent and no person on purpose: the audit columns
     // stay NULL so a seeded row is never attributed to whoever booted the API.
-    const argsJsonSchema = await extractArgsJsonSchema(script.source);
     await upsertScriptByName({
       name: script.name,
       scope: "global",
@@ -502,12 +757,12 @@ export const scriptsSeeder: Seeder<ScriptSeedItem> = {
       description: script.description,
       intent: script.intent,
       signatureJson: JSON.stringify(extractScriptSignature(script.source)),
-      argsJsonSchema,
+      argsJsonSchema: checked ? checked.argsJsonSchema : await extractArgsJsonSchema(script.source),
       fsMode: "none",
       agentId: null,
       isScratch: false,
       typeChecked: true,
-      changeReason: "Seeded from the built-in scripts catalog (src/be/seed-scripts)",
+      changeReason: SEED_CHANGE_REASON,
       embeddingMode: opts?.scriptEmbeddingMode ?? "sync",
     });
   },

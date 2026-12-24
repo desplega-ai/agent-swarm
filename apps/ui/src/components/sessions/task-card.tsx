@@ -12,7 +12,7 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Ban, ChevronDown, ChevronRight, Maximize2, Pause, Play, Split } from "lucide-react";
+import { Ban, Maximize2, Pause, Play } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAgentSummary } from "@/api/hooks/use-agents";
@@ -22,7 +22,6 @@ import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { PromptContext } from "@/components/shared/prompt-context";
 import { RelativeTime } from "@/components/shared/relative-time";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { ProgressRing } from "@/components/shared/task-status-icon";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,8 +52,6 @@ export interface TaskCardProps {
    * already rendered the prompt as a user-side bubble above this card.
    */
   hideTaskText?: boolean;
-  /** `true` when rendered nested inside a <ParallelGroup>. */
-  insideParallelGroup?: boolean;
   /** Parent task's agentId — used to render a "via {ParentAgent}" caption
    *  when work was delegated across agents. Set by the timeline. */
   parentAgentId?: string | null;
@@ -98,7 +95,6 @@ const SHOW_STATUS_PILL = new Set<string>([
 export function TaskCard({
   task,
   hideTaskText,
-  insideParallelGroup,
   parentAgentId,
   deferOutput,
   reviewAcks,
@@ -145,7 +141,7 @@ export function TaskCard({
     <>
       <article
         data-slot="session-task-card"
-        className={cn("group flex gap-3 min-w-0", insideParallelGroup ? "pb-4" : "pb-6", className)}
+        className={cn("group flex gap-3 min-w-0 pb-6", className)}
       >
         <AgentAvatar
           agentId={task.agentId}
@@ -342,71 +338,5 @@ function TaskBrief({ raw }: { raw: string }) {
         </button>
       ) : null}
     </blockquote>
-  );
-}
-
-export interface ParallelGroupProps {
-  count: number;
-  /** Children that completed; draws the progress ring in place of the split glyph. */
-  doneCount?: number;
-  /** Agent that spawned the parallel children — used to render
-   *  "{count} in parallel · via {Agent}" so the per-child "↳ via X"
-   *  delegation hint can be suppressed. */
-  parentAgentId?: string | null;
-  children: React.ReactNode;
-  className?: string;
-}
-
-/**
- * Quiet header above sibling turns that share a parent. Single muted line
- * — `⏵ 2 in parallel · via Lead` — clickable to collapse/expand. No chip,
- * no sub-spine; the children render at the same indent as everything else
- * and rely on the caption for the "these belong together" signal.
- *
- * Default expanded for ≤3 children; collapsed for 4+ so a large fan-out
- * doesn't bury the rest of the timeline.
- */
-export function ParallelGroup({
-  count,
-  doneCount,
-  parentAgentId,
-  children,
-  className,
-}: ParallelGroupProps) {
-  const [expanded, setExpanded] = useState<boolean>(count <= 3);
-  const parentAgent = useAgentSummary(parentAgentId ?? "");
-  const parentName = parentAgent?.name ?? null;
-  return (
-    <div data-slot="session-parallel-group" className={cn("ml-11", className)}>
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className={cn(
-          "inline-flex items-center gap-1.5 mb-2",
-          "text-[10px] font-mono uppercase tracking-wider",
-          "text-muted-foreground/80 hover:text-foreground transition-colors",
-        )}
-        aria-expanded={expanded}
-        aria-label={`${expanded ? "Collapse" : "Expand"} parallel group of ${count} tasks`}
-      >
-        {expanded ? (
-          <ChevronDown className="h-3 w-3 shrink-0" />
-        ) : (
-          <ChevronRight className="h-3 w-3 shrink-0" />
-        )}
-        {doneCount === undefined ? (
-          <Split className="h-3 w-3 shrink-0 text-primary/70" aria-hidden="true" />
-        ) : (
-          <ProgressRing done={doneCount} total={count} className="size-3.5" />
-        )}
-        <span>
-          {count} in parallel
-          {parentName ? (
-            <span className="text-muted-foreground/60"> · via {parentName}</span>
-          ) : null}
-        </span>
-      </button>
-      {expanded ? <div className="flex flex-col">{children}</div> : null}
-    </div>
   );
 }

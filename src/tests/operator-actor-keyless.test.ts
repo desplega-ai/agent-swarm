@@ -77,21 +77,21 @@ describe("getOperatorActor without a configured swarm key", () => {
     serverKey = "";
     setEnvKey(undefined);
     const status = await post(`/api/users/${targetUserId}/mcp-tokens`, agentBearer, {});
-    expect(status).toBe(401);
+    expect(status).toBe(403);
   });
 
   test("an agent session token cannot create a user", async () => {
     serverKey = "";
     setEnvKey(undefined);
     const status = await post("/api/users", agentBearer, { name: "New", email: "n@example.com" });
-    expect(status).toBe(401);
+    expect(status).toBe(403);
   });
 
   test("control: with a key configured, the same agent token is refused", async () => {
     serverKey = DUMMY_KEY;
     setEnvKey(DUMMY_KEY);
     const status = await post(`/api/users/${targetUserId}/mcp-tokens`, agentBearer, {});
-    expect(status).toBe(401);
+    expect(status).toBe(403);
   });
 
   test("control: with a key configured, the operator key mints a token", async () => {

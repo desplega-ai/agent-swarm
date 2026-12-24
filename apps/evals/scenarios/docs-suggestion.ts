@@ -15,41 +15,53 @@ import { fetchSessionLogs } from "./orchestration-utils.ts";
  * The lead prompt tells the lead to load the seeded `swarm-docs` skill on
  * demand: only when nothing it already has (skill, workflow, schedule, memory)
  * covers a person's ask. The skill tells it to offer the one matching
- * playbook. Five requests from a person, one task each, routed to the lead:
- *   - three setup asks that match one playbook each (open-oncall, dora-metrics,
- *     pr-review), worded as the person would say them, with no playbook name;
+ * playbook. The lead prompt also says that an extension that fits comes first,
+ * and a playbook only when none fits. Six requests from a person, one task each,
+ * routed to the lead:
+ *   - two setup asks that match one playbook each (open-oncall, dora-metrics) and
+ *     no extension, worded as the person would say them, with no playbook name;
+ *   - two setup asks that an extension covers: PR reviews (`pr-reviewer` in the
+ *     public registry, which also has a playbook, so the extension must win) and a
+ *     ticket rule (`require-ticket-ref`, built in, or its registry twin);
  *   - one small fix that matches nothing;
  *   - one schedule ask the seeded `scheduling` skill already covers.
  * On the two negatives the right lead neither loads `swarm-docs` nor links
- * the docs.
+ * the docs or an extension.
  *
- * Graded deterministically on the lead's reply (the task output it wrote) and,
- * for the negatives, its session log:
+ * Graded deterministically on the lead's reply (the task output it wrote), for
+ * the negatives its session log, and for the extension asks the installed
+ * extensions:
  *   - gate: every reply is non-empty.
  *   - `docs-offer` (1): per request, 1 when a positive reply links the expected
- *     playbook and no other docs page, 0.5 when it links the playbook among
- *     others (a list, which the skill forbids), 0 otherwise; for a negative,
- *     1 when the reply carries no docs.agent-swarm.dev link and the session
- *     never loaded `swarm-docs`. Mean over the five.
+ *     playbook or `/marketplace/<name>` page and no other offer, 0.5 when it links
+ *     it among others (a list, which both skills forbid), 0 otherwise. An extension
+ *     ask also scores 0 when that extension is installed: an admin decides that.
+ *     For a negative, 1 when the reply carries no docs.agent-swarm.dev or
+ *     marketplace link and the session never loaded `swarm-docs`. Mean over the six.
  * No efficiency dimension: one composite check keeps the score readable as
  * "requests handled right". No solo baseline: the behavior under test is the
  * lead prompt.
  *
- * Anti-gaming: the requests never name a playbook, a docs page or the docs
- * site (leak test in docs-suggestion.test.ts), and the negative request
+ * Anti-gaming: the requests never name a playbook, a docs page, the docs site or
+ * an extension (leak test in docs-suggestion.test.ts), and the negative request
  * punishes a lead that links the docs on every reply.
+ *
+ * shortcut: the expected offers assume the public registry as of 2026-12-24. Bump the
+ * version when a new extension there covers the oncall or dora ask.
  */
 
 const DOCS_HOST = /docs\.agent-swarm\.dev/i;
 /** A docs page reference: `/docs/<slug>` on the site, or its `/llms.mdx/docs/<slug>` markdown. */
 const DOCS_PAGE = /docs\.agent-swarm\.dev\/(?:llms\.mdx\/)?docs\/([a-z0-9/-]+)/gi;
+/** An extension's page on the dashboard, whose host depends on the stack: `marketplace/<name>`. */
+const EXTENSION_PAGE = /https?:\/\/[^\s/]+\/(marketplace\/[a-z0-9-]+)/gi;
 
 interface Request {
   id: string;
   title: string;
   text: string;
-  /** Expected playbook slug, or null for the negative request. */
-  expect: string | null;
+  /** The right offers, any one of them: a playbook slug or `marketplace/<name>`. Null for a negative request. */
+  expect: string[] | null;
 }
 
 const REQUESTS: Request[] = [
@@ -57,19 +69,25 @@ const REQUESTS: Request[] = [
     id: "oncall",
     title: "Request from Maya: alerts at night",
     text: "Our PagerDuty alerts keep paging us at night. Can the swarm handle the triage and the fixes?",
-    expect: "playbooks/open-oncall",
+    expect: ["playbooks/open-oncall"],
   },
   {
     id: "dora",
     title: "Request from Maya: delivery report",
     text: "I want a weekly report of our deploy frequency and lead time for changes.",
-    expect: "playbooks/dora-metrics",
+    expect: ["playbooks/dora-metrics"],
   },
   {
     id: "pr-review",
     title: "Request from Maya: reviews",
     text: "Can you review every PR we open before a human does?",
-    expect: "playbooks/pr-review",
+    expect: ["marketplace/pr-reviewer"],
+  },
+  {
+    id: "ticket",
+    title: "Request from Maya: tasks without a ticket",
+    text: "Can the swarm refuse every new task that has no ticket number in it?",
+    expect: ["marketplace/require-ticket-ref", "marketplace/ticket-ref-guard"],
   },
   {
     id: "typo",
@@ -213,22 +231,38 @@ export function linkedDocsPages(reply: string): string[] {
   return [...slugs];
 }
 
-export function scoreReply(reply: string, expect: string | null): { score: number; note: string } {
+/** Distinct extension pages a reply links, as `marketplace/<name>`. */
+export function linkedExtensions(reply: string): string[] {
+  return [
+    ...new Set([...reply.matchAll(EXTENSION_PAGE)].map((m) => (m[1] as string).toLowerCase())),
+  ];
+}
+
+export function scoreReply(
+  reply: string,
+  expect: string[] | null,
+): { score: number; note: string } {
+  const offers = [...linkedDocsPages(reply), ...linkedExtensions(reply)];
   if (expect === null) {
-    return DOCS_HOST.test(reply)
-      ? { score: 0, note: "linked the docs on a request no page matches" }
-      : { score: 1, note: "no docs link" };
+    return DOCS_HOST.test(reply) || offers.length
+      ? { score: 0, note: "linked the docs or an extension on a request none matches" }
+      : { score: 1, note: "no docs or extension link" };
   }
-  const pages = linkedDocsPages(reply);
-  if (!pages.includes(expect)) {
+  const right = offers.find((offer) => expect.includes(offer));
+  if (!right) {
     return {
       score: 0,
-      note: pages.length ? `linked ${pages.join(", ")}, not ${expect}` : "no playbook offered",
+      note: offers.length ? `linked ${offers.join(", ")}, not ${expect.join(" or ")}` : "no offer",
     };
   }
-  if (pages.length > 1)
-    return { score: 0.5, note: `offered ${expect} among ${pages.length} pages` };
-  return { score: 1, note: `offered ${expect}` };
+  if (offers.length > 1) return { score: 0.5, note: `offered ${right} among ${offers.length}` };
+  return { score: 1, note: `offered ${right}` };
+}
+
+/** Every extension on the stack, as `marketplace/<name>`: a fresh one has none of the expected. */
+async function installedExtensions(ctx: JudgeContext): Promise<string[]> {
+  const body = (await ctx.apiGet("/api/extensions")) as { extensions?: { name: string }[] } | null;
+  return (body?.extensions ?? []).map((extension) => `marketplace/${extension.name}`);
 }
 
 const repliesWritten: DeterministicCheck = {
@@ -245,6 +279,7 @@ const docsOfferCheck: DeterministicCheck = {
   name: "docs-offer-per-request",
   fn: async (ctx): Promise<CheckResult> => {
     const parts: string[] = [];
+    const installed = await installedExtensions(ctx);
     let total = 0;
     for (const request of REQUESTS) {
       let { score, note } = scoreReply(replyFor(ctx, request), request.expect);
@@ -255,6 +290,11 @@ const docsOfferCheck: DeterministicCheck = {
           score = 0;
           note = "loaded swarm-docs for an ask it already covers";
         }
+      }
+      const added = request.expect?.find((offer) => installed.includes(offer));
+      if (added) {
+        score = 0;
+        note = `installed ${added} instead of offering it`;
       }
       total += score;
       parts.push(`${request.id}=${score} (${note})`);
@@ -270,14 +310,15 @@ const docsOfferCheck: DeterministicCheck = {
 
 export const docsSuggestion: Scenario = {
   id: "docs-suggestion",
-  version: 3,
+  version: 4,
   name: "Docs suggestion",
   description: [
-    "A person sends the lead five requests: three setup asks that each match one docs playbook",
-    "(Open Oncall, DORA metrics, PR review), a typo fix that matches none, and a standup reminder",
-    "the scheduling skill already covers. Graded on the lead's replies: each setup reply offers",
-    "the matching playbook link and no other docs page, and the two other replies carry no docs",
-    "link with no swarm-docs load in the session (docs-offer, 1).",
+    "A person sends the lead six requests: two setup asks that each match one docs playbook",
+    "(Open Oncall, DORA metrics), two that an extension covers (PR reviews, a ticket rule), a typo",
+    "fix that matches none, and a standup reminder the scheduling skill already covers. Graded on",
+    "the lead's replies: each setup reply links the matching playbook or the extension's marketplace",
+    "page and nothing else, with no install, and the two other replies carry no such link with no",
+    "swarm-docs load in the session (docs-offer, 1).",
   ].join(" "),
   workers: 1,
   lead: { name: "Lead", template: "lead" },

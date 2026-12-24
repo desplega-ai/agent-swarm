@@ -1,102 +1,21 @@
 import { createHash } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
-import { deleteUser } from "../fixtures/delete-user";
-
-interface Role {
-  id: string;
-  name: string;
-}
+import {
+  EVERYDAY,
+  POLL_TIMEOUT,
+  PREFIX,
+  type Role,
+  SECTION_PATHS,
+  sectionsPerson,
+  whoamiOk,
+} from "./role-sections-shared";
 
 /** A role write: a level per area and the pages. */
 interface RoleAccess {
   areas: Record<string, string>;
   sections: string[];
 }
-
-interface RolesResponse {
-  roles: Role[];
-  areas: { id: string; pages: string[] }[];
-}
-
-const PREFIX = "e2e-sections-";
-/** whoami answers after the persisted copy, and a role write needs a refetch. */
-const POLL_TIMEOUT = 15_000;
-
-/** The page each section opens, for the walk over every visible page. */
-const SECTION_PATHS: Record<string, string> = {
-  home: "/",
-  sessions: "/sessions",
-  files: "/file",
-  pages: "/pages",
-  apps: "/apps",
-  schedules: "/schedules",
-  workflows: "/workflows",
-  approvals: "/approval-requests",
-  channels: "/integrations/channels",
-  tools: "/integrations/tools",
-  "ai-providers": "/integrations/ai",
-  agents: "/agents",
-  tasks: "/tasks",
-  skills: "/skills",
-  memory: "/memory",
-  scripts: "/scripts",
-  usage: "/usage",
-  configuration: "/settings/configuration",
-  extensions: "/settings/extensions",
-  "runtime-pools": "/settings/runtime-pools",
-  repos: "/settings/repos",
-  debug: "/settings/debug",
-  templates: "/templates",
-  playground: "/settings/connection-playground",
-  "fetch-credentials": "/settings/fetch-credentials",
-};
-
-const EVERYDAY = ["home", "sessions", "files", "pages", "apps", "approvals", "agents", "tasks"];
-const REQUESTER = {
-  "sessions-tasks": "manage",
-  files: "manage",
-  pages: "view",
-  apps: "view",
-  approvals: "view",
-  "agents-runtime": "view",
-};
-const BUILDER = {
-  ...REQUESTER,
-  apps: "manage",
-  automations: "manage",
-  skills: "manage",
-  scripts: "manage",
-  memory: "manage",
-};
-
-/** The presets of the role editor. `sections: "all"` lists every page of every area. */
-const PRESETS: { name: string; areas: Record<string, string>; sections: string[] | "all" }[] = [
-  { name: "sessions-only", areas: { "sessions-tasks": "manage" }, sections: ["sessions"] },
-  { name: "requester", areas: REQUESTER, sections: EVERYDAY },
-  {
-    name: "viewer",
-    areas: { ...REQUESTER, "sessions-tasks": "view", files: "view" },
-    sections: EVERYDAY,
-  },
-  {
-    name: "builder",
-    areas: BUILDER,
-    sections: [...EVERYDAY, "schedules", "workflows", "skills", "scripts", "memory"],
-  },
-  {
-    name: "operator",
-    areas: {
-      ...BUILDER,
-      integrations: "manage",
-      "agents-runtime": "manage",
-      configuration: "manage",
-      "usage-budgets": "manage",
-    },
-    sections: "all",
-  },
-  { name: "blank", areas: {}, sections: [] },
-];
 
 function sidebar(page: Page) {
   return page.locator('[data-slot="sidebar"]').first();
@@ -107,15 +26,8 @@ function productLinks(nav: Locator) {
   return nav.locator('[data-sidebar="content"], [data-sidebar="footer"]').getByRole("link");
 }
 
-/** The person's own pages: Sessions, then Settings in the footer. */
-const SESSIONS_ONLY_LINKS = [/^Sessions(\s*NEW)?$/, /^Settings$/];
-
-/** The next successful whoami answer. */
-function whoamiOk(page: Page) {
-  return page.waitForResponse(
-    (response) => response.url().endsWith("/api/whoami") && response.ok(),
-  );
-}
+/** The Giveaway, which every role sees, then the person's own pages: Sessions and Settings. */
+const SESSIONS_ONLY_LINKS = [/^Giveaway/, /^Sessions$/, /^Settings$/];
 
 /**
  * Waits for the new-session composer to focus itself. Its lazy editor takes
@@ -125,42 +37,6 @@ function whoamiOk(page: Page) {
 function composerFocused(page: Page) {
   return expect(page.locator('[contenteditable="true"]')).toBeFocused({ timeout: POLL_TIMEOUT });
 }
-
-/** A Home element, and the breadcrumb leaf of every other page: the page rendered. */
-function ready(page: Page, path: string) {
-  if (path === "/") return page.getByRole("region", { name: "Needs you" });
-  return page.locator("[data-crumb-leaf]").filter({ hasText: READY_CRUMBS[path] });
-}
-
-const READY_CRUMBS: Record<string, string> = {
-  "/sessions": "Sessions",
-  "/file": "Files",
-  "/pages": "Pages",
-  "/apps": "Apps",
-  "/schedules": "Schedules",
-  "/workflows": "Workflows",
-  "/approval-requests": "Approvals",
-  "/integrations/channels": "Channels",
-  "/integrations/tools": "Tools",
-  "/integrations/ai": "AI providers",
-  "/agents": "Agents",
-  "/tasks": "Tasks",
-  "/skills": "Skills",
-  "/memory": "Memory",
-  "/scripts": "Scripts",
-  "/usage": "Usage",
-  "/settings/configuration": "Configuration",
-  "/settings/extensions": "Extensions",
-  "/settings/runtime-pools": "Runtime pools",
-  "/settings/repos": "Repos",
-  "/settings/debug": "Debug",
-  "/templates": "Templates",
-  "/settings/connection-playground": "Playground",
-  "/settings/fetch-credentials": "Fetch credentials",
-  "/people": "People",
-  "/settings/roles": "Roles",
-  "/settings/secrets": "Secrets",
-};
 
 /** The pages that only a grants-all role sees: no area lists them. */
 const ADMIN_PATHS = ["/people", "/settings/roles", "/settings/secrets", "/settings/debug"];
@@ -234,7 +110,7 @@ async function openOnboarding(
 ) {
   await page.route("**/api/onboarding", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const data = await response.json();
     Object.assign(data.state, {
       completedAt: null,
@@ -250,7 +126,7 @@ async function openOnboarding(
 /** whoami as an older API sends it: no grants. */
 async function whoamiWithoutGrants(page: Page) {
   await page.route("**/api/whoami", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch({ maxRetries: 2 });
     const body = (await response.json()) as Record<string, unknown>;
     await route.fulfill({ response, json: { ...body, grants: undefined } });
   });
@@ -346,26 +222,8 @@ async function openImprovements(page: Page, phone: boolean) {
 
 test.describe("role sections @local", () => {
   let userId = "";
-
-  test.beforeEach(async ({ api, seed }) => {
-    test.skip(!seed, "needs the seeded lead to delete the test user");
-    const created = await api.post<{ user: { id: string } }>("/api/users", {
-      name: "Sections person",
-      email: `e2e-sections-${Date.now()}@example.com`,
-    });
-    userId = created.user.id;
-  });
-
-  test.afterEach(async ({ api, request, seed, swarm }) => {
-    if (!seed || !userId) return;
-    // A holder blocks the role delete.
-    await api.put(`/api/users/${userId}/roles`, { roles: ["viewer"] });
-    await deleteUser(request, swarm, seed.agents.lead, userId);
-    userId = "";
-    const { roles } = await api.get<RolesResponse>("/api/rbac/roles");
-    for (const role of roles) {
-      if (role.name.startsWith(PREFIX)) await api.delete(`/api/rbac/roles/${role.id}`);
-    }
+  sectionsPerson((id) => {
+    userId = id;
   });
 
   test("a Sessions only person sees Sessions, and a hidden page sends them there", async ({
@@ -494,70 +352,6 @@ test.describe("role sections @local", () => {
     await expect(page).toHaveURL(/\/sessions$/, { timeout: POLL_TIMEOUT });
   });
 
-  test("every page a preset lists loads with no 403", async ({ api, asUser }) => {
-    test.setTimeout(360_000);
-    // Open the runtime pools gate, so its page is part of the walk.
-    await api.put("/api/config", { scope: "global", key: "RUNTIME_POOLS_ENABLED", value: "true" });
-    try {
-      await expect
-        .poll(
-          async () =>
-            (await api.get<{ runtime_pools: { enabled: boolean } }>("/status")).runtime_pools
-              .enabled,
-        )
-        .toBe(true);
-      const { areas } = await api.get<RolesResponse>("/api/rbac/roles");
-      const everyPage = areas.flatMap((area) => area.pages);
-      const page = await (await asUser(userId)).open();
-      const refused: string[] = [];
-      page.on("response", (response) => {
-        if (response.status() === 403 && new URL(response.url()).pathname.startsWith("/api")) {
-          refused.push(`${response.request().method()} ${new URL(response.url()).pathname}`);
-        }
-      });
-
-      for (const preset of PRESETS) {
-        const name = `${PREFIX}${preset.name}`;
-        const sections = preset.sections === "all" ? everyPage : preset.sections;
-        await api.post<Role>("/api/rbac/roles", { name, areas: preset.areas, sections });
-        await api.put(`/api/users/${userId}/roles`, { roles: [name] });
-
-        if (sections.length === 0) {
-          // Nothing listed: Appearance, which never redirects.
-          refused.length = 0;
-          const whoami = whoamiOk(page);
-          await page.goto("/");
-          await whoami;
-          await expect(page).toHaveURL(/\/settings\/appearance$/, { timeout: POLL_TIMEOUT });
-          await page.waitForTimeout(1_500);
-          expect(new URL(page.url()).pathname).toBe("/settings/appearance");
-          expect(refused, `${preset.name} on /`).toEqual([]);
-        }
-        for (const section of sections) {
-          const path = SECTION_PATHS[section];
-          expect(path, `a path for ${section}`).toBeDefined();
-          refused.length = 0;
-          const whoami = whoamiOk(page);
-          await page.goto(path);
-          await whoami;
-          await expect(ready(page, path), `${preset.name} renders ${path}`).toBeVisible({
-            timeout: POLL_TIMEOUT,
-          });
-          // Long enough for the page's first reads to land.
-          await page.waitForTimeout(1_500);
-          expect(new URL(page.url()).pathname, `${preset.name} stays on ${path}`).toBe(path);
-          expect(refused, `${preset.name} on ${path}`).toEqual([]);
-        }
-      }
-    } finally {
-      const { configs } = await api.get<{ configs: { id: string; key: string }[] }>(
-        "/api/config?scope=global",
-      );
-      const flag = configs.find((config) => config.key === "RUNTIME_POOLS_ENABLED");
-      if (flag) await api.delete(`/api/config/${flag.id}`);
-    }
-  });
-
   test("an admission 403 refetches whoami, and a demoted tab follows without a reload", async ({
     api,
     asUser,
@@ -616,6 +410,9 @@ test.describe("role sections @local", () => {
       let whoami = whoamiOk(tab);
       await tab.goto("/sessions");
       await whoami;
+      // Wait for the lazy new-session composer to auto-focus before opening the
+      // desktop popover, otherwise its late focus dismisses the popover.
+      if (!phone) await composerFocused(tab);
       await openImprovements(tab, phone);
       await expect(tab.getByText("New improvement")).toHaveCount(0);
 
@@ -626,6 +423,7 @@ test.describe("role sections @local", () => {
       whoami = whoamiOk(tab);
       await tab.reload();
       await whoami;
+      if (!phone) await composerFocused(tab);
       await openImprovements(tab, phone);
       await expect(tab.getByText("New improvement")).toBeVisible();
     });
@@ -1025,7 +823,7 @@ test.describe("role sections @local", () => {
     });
     // What the API serves for a role stored with only Debug: Manage, no page.
     await page.route("**/api/rbac/roles", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as { roles: (Role & { sections: string[] })[] };
       for (const entry of body.roles) if (entry.id === role.id) entry.sections = [];
       await route.fulfill({ response, json: body });
@@ -1270,7 +1068,7 @@ test.describe("role sections @local", () => {
       await route.fulfill({ response, json: { ...body, agent_fs: { ...body.agent_fs, comb } } });
     });
     await page.route("**/api/whoami", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch({ maxRetries: 2 });
       const body = (await response.json()) as { grants?: Record<string, unknown> };
       const { sections: _sections, ...grants } = body.grants ?? {};
       await route.fulfill({ response, json: { ...body, grants } });
@@ -1281,10 +1079,11 @@ test.describe("role sections @local", () => {
     const nav = sidebar(page);
     await expect(nav.getByRole("link", { name: "Home", exact: true })).toBeVisible();
     await expandGroups(nav);
-    // Every page of LEGACY_OPEN_SECTIONS (src/rbac/sections.ts), then Settings.
+    // The Giveaway, every page of LEGACY_OPEN_SECTIONS (src/rbac/sections.ts), then Settings.
     await expect(productLinks(nav)).toHaveText([
+      /^Giveaway/,
       /^Home$/,
-      /^Sessions(\s*NEW)?$/,
+      /^Sessions$/,
       /^Files$/,
       /^Pages$/,
       /^Apps$/,

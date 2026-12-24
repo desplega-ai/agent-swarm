@@ -57,12 +57,18 @@ const ADAPTERS: Record<string, Adapter> = {
   // Amp's `--stream-json` is Claude Code-compatible: assistant, user, system and result events.
   amp: normalizeAnthropic,
   cursor: normalizeCursor,
-  // Grok runs on the ACP client, so its session logs are ACP updates.
-  grok: normalizeAcp,
+  // An API key runs the Grok CLI over ACP. A Grok Build plan runs on Cursor's SDK, whose
+  // messages carry a run id.
+  grok: (ordered) =>
+    ordered.some(({ event }) => isRecord(event) && (event.type === "model" || "run_id" in event))
+      ? normalizeCursor(ordered)
+      : normalizeAcp(ordered),
   // fx runs on the ACP client (`fx acp`), so its session logs are ACP updates.
   fx: normalizeAcp,
   // Antigravity runs native `agy --output-format stream-json`.
   antigravity: normalizeAntigravity,
+  // Vibe runs on the ACP client (`vibe-acp`), so its session logs are ACP updates.
+  vibe: normalizeAcp,
 };
 
 export function normalizeSessionLogs(logs: SessionLogRecord[]): TranscriptParseResult {

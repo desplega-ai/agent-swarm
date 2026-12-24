@@ -165,6 +165,7 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `routingReason` | string | With `agentId` | Why this agent was selected: `skill`, `continuity`, `overflow`, `human_pinned`, or `reroute_fault`. Omit for pool routing |
 | `routingNote` | string | With `agentId` | Why this worker fits the task: at least 10 characters after trimming whitespace, at most 200 characters |
 | `offerMode` | boolean | No | Offer instead of direct assign |
+| `status` | string | No | Initial status. `backlog` parks the task with no owner: no agent can claim it from the pool until `task-action` `from_backlog` moves it there. Omit `agentId` and `offerMode`; the task does not auto-route to the parent's worker. `POST /api/tasks` accepts the same field |
 | `priority` | number | No | Priority 0-100 (default: 50) |
 | `tags` | array | No | Tags for filtering |
 | `taskType` | string | No | Task type classification |
@@ -189,6 +190,7 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `requestedByUserId` | uuid | No | ID of the human user who originally requested this task chain. Auto-inherited from the caller's current task so attribution flows through multi-hop delegation (lead → worker → child tasks). Only lead agents can name a user other than the requester of their current task. |
 | `followUpConfig` | object | No | Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set. A clean completion creates one only in a conversation (Slack, email, chat, dashboard session), on a schedule, or when `onCompleted` is set, so set `onCompleted` whenever a next step depends on the result. `onFailed` adds failure instructions; `disabled: true` suppresses every follow-up. |
 | `outputSchema` | object | No | JSON Schema the assignee's final output must satisfy. `store-progress` rejects a completion that doesn't match. Supported keywords: `type`, `required`, `properties`, `enum`, `const`, `items`; every nested schema under `properties`/`items` must itself be a plain object, or `send-task` rejects it at ingress. |
+| `metadata` | object | No | Caller-supplied, harness-agnostic task metadata. `{ nativeAgent: "<id>" }` runs a prepared native agent on harnesses that support it (today `opencode`); other harnesses log the hint and run the default persona. Planned tasks keep their metadata, and resumes and deferred wake-ups inherit it. |
 
 Slack metadata and `requestedByUserId` are auto-inherited from the creator's current task via the `X-Source-Task-Id` header. Slack channel/thread fields inherit as one route: explicit values that conflict with the parent or Slack context key are rejected unless both fields are provided with `overrideSlackContext: true` for an intentional audited handoff.
 
@@ -240,8 +242,9 @@ Store task progress, or mark a task as completed, failed, or skipped. Use `skipp
 | `status` | string | No | `completed` or `failed` finish the task. `skipped` ends a task that is not yours to handle: it posts nothing to the thread, creates no follow-up, and needs a one-line reason in `failureReason`. `in_progress` and `pending` store progress only |
 | `output` | string | No | Output (for completion). Validated against `outputSchema` if the task defines one |
 | `failureReason` | string | No | Reason for failure, or the one-line reason for a skip (required with `skipped`) |
-| `attachments` | array | No | Pointer-based artifacts to attach to the task (max 20 per call). Each entry is one of: `{kind: "agent-fs", path, name, orgId?, driveId?, ...}`, `{kind: "url", url, name, ...}`, `{kind: "shared-fs", path, name, ...}`, `{kind: "page", pageId, name, ...}`. Agent-fs pointers are verified before task state changes using the explicit org/drive pair or the registering agent's configured defaults. May be sent on any call (progress or completion); accumulates across calls; deduped by `sha256` when present, else by `(kind, pointer, name)`. No inline file data — upload to agent-fs first and attach by path. |
-| `citations` | array | No | Claim sources, upserted by index across calls. Use only for factual claims the reader cannot already see in the thread or task tree, 1-2 sources; none on delegation, routing, acks, or status replies. Reference each in `output` with `[citation:N]`, or set `general: true` for a source that backs the whole answer. Kinds: `task`, `memory`, `github`, `slack`, `agent-fs`, `page`, `script-run`, `url`. The first completing call is refused (the task stays in progress) if a marker has no entry, a citation fails validation, or a non-general citation is unreferenced; after one refusal, completion proceeds and those markers are dropped. Set `verifies` on a citation to the claim a check proves (CI run on the head SHA, HTTP fetch, screenshot); a verification needs no `[citation:N]` marker. While `CITATION_VERIFIES_ENABLED` is on, a completion whose output claims done, fixed or live work with no such citation is refused once, in the same refusal as the citation check. At most 50 per call/task. |
+| `attachments` | array | No | Pointer-based artifacts to attach to the task (max 20 per call). Each entry is one of: `{kind: "agent-fs", path, name, orgId?, driveId?, ...}`, `{kind: "url", url, name, ...}`, `{kind: "shared-fs", path, name, ...}`, `{kind: "page", pageId, name, ...}`. Agent-fs pointers are verified before task state changes using the explicit org/drive pair or the registering agent's configured defaults. A `shared-fs` pointer is a worker-volume path people cannot open: it is stored with a warning and rendered as a plain `shared-fs:<path>` label, never a drive link. Upload the file with `agent-fs write <path> --file <local>` and attach it as kind `agent-fs` instead. May be sent on any call (progress or completion); accumulates across calls; deduped by `sha256` when present, else by `(kind, pointer, name)`. No inline file data — upload to agent-fs first and attach by path. |
+| `citations` | array | No | Claim sources, upserted by index across calls. Use only for factual claims the reader cannot already see in the thread or task tree, 1-2 sources; none on delegation, routing, acks, or status replies. Reference each in `output` with `[citation:N]`, or set `general: true` for a source that backs the whole answer. Kinds: `task`, `memory`, `github`, `slack`, `agent-fs`, `page`, `script-run`, `url`. An `agent-fs` citation ref must be a drive path that exists (never a worker-disk path); otherwise the call is refused with an upload hint. The first completing call is refused (the task stays in progress) if a marker has no entry, a citation fails validation, or a non-general citation is unreferenced; after one refusal, completion proceeds and those markers are dropped. Set `verifies` on a citation to the claim a check proves (CI run on the head SHA, HTTP fetch, screenshot); a verification needs no `[citation:N]` marker. While `CITATION_VERIFIES_ENABLED` is on, a completion whose output claims done, fixed or live work with no such citation is refused once, in the same refusal as the citation check. At most 50 per call/task. |
+| `about` | array | No | What the work is about, when the swarm cannot see it: `{url}` or `{kind, ref}`, at most 10. Each entry links the task to that thing. A wrong entry comes back in `aboutRejected` and never blocks the update. A completion returns the links of the task in `linked` |
 | `learning` | string \| object | No | A lesson worth keeping: a gotcha, a dead end, a pattern that worked. Stored as a swarm memory at `/learnings/<workstream>/<slug>`, tagged `learning` and tied to the task. Pass a string, or `{text, tags?, workstream?}` with at most 5 kebab-case tags; `workstream` defaults to the task's repo name, else `general`. Line 1 is the title and line 2 the rule ("When X, do Y"), evidence after: recall shows only the first 300 characters. The memory expires 30 days after it is written. Text under 80 characters, or text contained in the same call's `progress` or `output`, is not stored: the result has status `failed` with `noiseFloor` `too-short` or `repeats-progress`. Send it on or before the completing call. A learning that repeats an existing swarm memory under `/learnings/` or `/longterm/` (raw cosine 0.80 or higher) is not stored: the result has status `duplicate` with that memory's id, and the existing memory gets a positive rating. The check scores the newest 10,000 rows under each prefix, so it is exact while a prefix holds at most 10,000 rows; past that, an older twin is missed. A failed write is reported in the result and never blocks the progress update. |
 | `uiSpec` | object | No | Optional rich card for the result: `{spec, actions?}`, where `spec` is a json-render spec for the chat catalog with a `Card` root. Rendered in the Slack outcome card, the session view and Chat SDK channels; `output` stays the prose answer. Stored only with `status: "completed"` and only while `UI_SPEC_ENABLED` is on (the default; ignored when it is `false`); an invalid spec refuses the first completion. `actions` (follow-up prompts or `script` actions named by `Button` ids) need `UI_SPEC_ACTIONS_ENABLED` on (the default); a `script` action also needs its script pinned in `UI_SPEC_SCRIPT_ACTIONS`. |
 | `persistMemory` | boolean | No | Opt in to task-completion memory persistence for automatic or recurring tasks. Manual tasks persist by default; scheduled, system, heartbeat, monitor, and digest tasks are skipped unless this is `true`. |
@@ -261,6 +264,45 @@ Cancel a task that is pending or in progress. Only the lead or task creator can 
 |-----------|------|----------|-------------|
 | `taskId` | uuid | Yes | Task ID |
 | `reason` | string | No | Cancellation reason |
+
+### task-action-run
+
+Run a built-in action on a swarm task: `swarm:task.cancel` (input `{task, reason?}`) or `swarm:task.reopen` (input `{task, agentId?, unassign?}`). Only the lead or the task's creator may. Reopen records the caller's origin chain on the task, so a workflow that reopened it does not start again on its next failure. Input keys the action does not declare are refused. Scripts call it as `ctx.swarm.task_actionRun`; extensions cannot.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | `"swarm:task.cancel"` \| `"swarm:task.reopen"` | Yes | Built-in action |
+| `input` | object | Yes | The action's input |
+
+### link-add
+
+Say how two things in or outside the swarm belong together, for example a customer row `about` a pull request. The swarm itself links a task to what it makes, changes, attaches, cites and works on. Rows of one app link through a `ref` column instead. Adding a link that exists changes nothing. Scripts call it as `ctx.swarm.link_add`.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `from` | object | Yes | `{url}` for any web or dashboard address, or `{kind, ref}` |
+| `relation` | string | Yes | `about` or `uses` |
+| `to` | object | Yes | Same shape as `from` |
+
+The `ref` is the id of a record. It is `<appId>/<model>/<rowId>` for `app-row`, `<appId>/<query>` for `app-query`, a drive path for `file`, `owner/repo#N` for a GitHub `pull-request` or `issue`, and a path such as `/usage` for `ui-page`.
+
+### link-list
+
+List everything linked to one thing, in both directions, newest first. Links to private memories of another agent are left out.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `of` | object | Yes | `{url}` or `{kind, ref}` |
+| `relation` | string | No | Only this relation |
+| `limit` | number | No | 1 to 200, default 50 |
+
+### link-remove
+
+Remove a link that you added with `link-add`. A lead can remove any link added by hand. Links that the swarm writes itself stay.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | string | Yes | Link id from `link-list` or `link-add` |
 
 ### submit-improvement
 
@@ -1019,7 +1061,7 @@ Describe what an app page may contain, from the catalog the server validates aga
 
 ### app-action-run
 
-Run a declared app action as an agent. A script or task action returns `run` with `settled`; `waitSeconds` (up to 25) waits for every run the action's script launched or called. Scripts and extensions cannot invoke this tool.
+Run a declared app action as an agent. Input is checked against the action's `params` and `validate` first. A script or task action returns `run` with `settled`; `waitSeconds` (up to 25) waits for every run the action's script launched or called. Scripts call it as `ctx.swarm.app_actionRun` and run as their owner; an action already in the script run's origin chain is refused. Extensions cannot invoke this tool.
 
 ### app-action-status
 
@@ -1399,45 +1441,64 @@ List durable script workflow runs, optionally filtered by status or agent ID.
 
 ## Extension tools
 
-The `scripts` capability includes tools for trusted TypeScript hook bundles. Extensions run
+The `scripts` capability includes tools for trusted TypeScript hooks and assets. Extensions run
 inside the API server process. See the [extensions guide](/docs/guides/extensions) for the
-bundle format, event contracts, and lead/operator activation workflow.
+extension format, event contracts, and lead/operator activation workflow.
 
 ### extension-list
 
-List installed extensions with their version, activation state, priority, failure count,
+List installed extensions with what each one does, the link to its settings, version, activation state, priority, failure count,
 and owner (`createdByAgentId`). The owner differs from the extension runtime `agentId`.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `enabledOnly` | boolean | No | Return only enabled extensions |
 
+### extension-search
+
+Search the built-in extensions and the extension registry in one call. Every agent may call it, and
+it installs nothing. Each result has `name`, `title`, `description`, `source` (`built-in` or
+`registry`), `installed`, `enabled`, `updateAvailable`, `mayDo`, `needs` (labels only) and `link`,
+the marketplace page where an admin installs it. The `registry` field is `ok`, `unavailable` or
+`disabled`. When it is not `ok`, the results hold only built-in extensions. While `AS_FF_MARKETPLACE`
+is `false`, the results hold only built-in extensions and no `link`.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | No | What the extension should do, in 1 to 3 keywords. Omit it to browse |
+| `category` | string | No | Only this category, for example `Slack` |
+| `limit` | number | No | Maximum number of results, 1 to 20 (default 5) |
+
 ### extension-catalog
 
 List the predefined extensions that can be installed, with their declared assets and
-installed state. The catalog (also `GET /api/extensions/catalog`) is the only install source.
+installed state. The same list is at `GET /api/extensions/catalog`.
 
 *No parameters.*
 
 ### extension-install
 
-Install an extension from the catalog by `template` name, or from an inline bundle
-(`manifest` plus `files`). The two forms are mutually exclusive. Inline bundles need
+Install an extension from the catalog by `template` name, or inline
+(`manifest` plus `files`). The two forms are mutually exclusive. An admin installs from the
+[remote registry](/docs/guides/extensions#remote-registry) in the dashboard; this tool refuses `registry`. Inline installs need
 `EXTENSION_ALLOW_INLINE_INSTALL=true` and a lead, operator, or dashboard-user caller;
 with the flag off the call fails with `inline_install_disabled`, and workers get 403.
-Install creates the extension, its `ext:<name>` agent, and every asset it declares
-(scripts, and disabled schedules, workflows and skills). Any authenticated agent can
+Install creates the extension and every asset it declares (scripts, apps, agent profiles, and
+disabled schedules, workflows and skills). A new install runs as itself, with no agent. Any authenticated agent can
 install from the catalog; the installing agent becomes its owner (`createdByAgentId`),
 and workers may install subsequent versions only for their own extensions, without
 activating them. A trusted lead can enable the new extension with `extension-enable`;
 operators and dashboard users can also activate it. Installation itself never enables
-an extension.
+an extension. When a trusted lead installs a new version of an enabled extension, it
+becomes active at once and keeps the grants that the extension already has. A version
+that needs a new operation stays staged until an admin activates it.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `template` | string | No | Name of a predefined extension from `extension-catalog`. Exclusive with `manifest`/`files` |
-| `manifest` | object | No | Inline bundle manifest. Requires `files` |
-| `files` | object | No | Inline bundle files keyed by relative path. Requires `manifest` |
+| `registry` | object | No | `{ name, version, contentHash }` of a remote registry extension. Refused for every agent with the marketplace link for an admin |
+| `manifest` | object | No | Inline extension manifest. Requires `files` |
+| `files` | object | No | Inline extension files keyed by relative path. Requires `manifest` |
 | `priority` | integer | No | Handler priority; lower values run first |
 | `config` | object | No | Extension configuration |
 
@@ -1445,7 +1506,7 @@ an extension.
 
 Enable, disable, and version activation require a lead, operator, or dashboard user.
 Workers can delete their own disabled extensions, but cannot activate any extension
-or modify another owner's bundle.
+or modify another owner's extension.
 `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts enable, disable, and version activation
 to operators/dashboard users; leads can still install drafts and delete disabled extensions.
 Extensions execute inside the API process without host isolation.
@@ -1454,8 +1515,14 @@ Extensions execute inside the API process without host isolation.
 |------|---------------------|----------|
 | `extension-enable` | `id` (UUID) | Load and enable an installed extension |
 | `extension-disable` | `id` (UUID) | Disable an extension and remove its registered hooks |
-| `extension-activate-version` | `id` (UUID), `version` (positive integer) | Activate a stored version, reloading it if enabled |
+| `extension-activate-version` | `id` (UUID), `version` (positive integer), `force` (optional boolean) | Activate a stored version, reloading it if enabled. Refused while the version would run without a grant for operations its code uses, unless `force` is true |
 | `extension-delete` | `id` (UUID) | Delete a disabled extension and its stored history; disable it first |
+| `extension-asset-detach` | `kind` (`script` \| `schedule` \| `workflow` \| `skill` \| `app`), `id` | Detach one managed asset from its extension. Idempotent; deletes and copies nothing. An agent profile cannot be detached |
+
+The extension fields of an extension-managed asset are read-only: a write to one fails with
+reason `managed_by_extension`. `extension-asset-detach` makes the asset freely editable, and
+later extension upgrades skip it. It requires the agent that installed the extension, a
+lead, the operator, or a dashboard user.
 
 Get the installed `id` from `extension-list`. The script SDK exposes these tools with
 underscores, for example `ctx.swarm.extension_enable({ id })`.

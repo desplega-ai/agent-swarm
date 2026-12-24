@@ -20,6 +20,31 @@ import { startHangWatchdog } from "./hang-watchdog";
 
 startHangWatchdog();
 
+// A swarm worker's shell carries its agent and task ids, the live API URL and key, and
+// every provider credential. An adapter under test that inherits them starts a real agent
+// which can act on the worker's own task. So in a worker shell keep only what the suite
+// needs; a new worker variable is then dropped without an edit here. The separate HOME
+// hides the CLI logins on disk from the real CLIs that some suites start against fake endpoints.
+const KEEP_IN_WORKER_SHELL =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_ALL|TERM|TMPDIR|CI|NODE_ENV|BUN_\w+|SWARM_TESTS_LOCKED|SWARM_TEST_\w+|SWARM_SCRIPT_WARM_DEPTH|SWARM_SKIP_SANDBOX_SPAWN_TESTS|AGENT_SWARM_TEST_\w+|TEST_HANG_WATCHDOG_MS|STORAGE_TEST_POSTGRES_URL|STORAGE_TX_REPLAY|RBAC_LIFECYCLE_E2E|UPDATE_UI_SPEC_FIXTURES)$/;
+if (["AGENT_ID", "AGENT_SWARM_AGENT_ID", "AGENT_SWARM_TASK_ID"].some((key) => process.env[key])) {
+  for (const key of Object.keys(process.env)) {
+    if (!KEEP_IN_WORKER_SHELL.test(key)) delete process.env[key];
+  }
+  process.env.HOME = join(tmpdir(), "agent-swarm-test-home");
+  mkdirSync(process.env.HOME, { recursive: true });
+}
+
+// Without `env`, Bun.spawn hands the child the env this process started with, not
+// `process.env`, so a child would still see every key removed in this file.
+const bunSpawn = Bun.spawn as (...args: unknown[]) => unknown;
+Object.assign(Bun, {
+  spawn: (first: unknown, options?: { env?: unknown }) =>
+    Array.isArray(first)
+      ? bunSpawn(first, { ...options, env: options?.env ?? process.env })
+      : bunSpawn({ ...(first as object), env: (first as { env?: unknown }).env ?? process.env }),
+});
+
 // Worker deployments configure Slack rendering, links, organization, and provider defaults.
 // Start tests from the same unset defaults as CI; suites can still opt in by
 // setting their own values after the preload runs.
@@ -84,8 +109,15 @@ turnRetentionOffForSpawnedServers();
 // often sets them, for example a Claude Code session behind a proxy. Then
 // ~17 tests fail locally and the pre-push hook blocks the push. Remove them
 // here; spawned servers inherit the cleaned env, and suites that need a
-// value set their own.
-for (const key of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]) {
+// value set their own. The Grok Build plan goes too: with it the grok adapter
+// skips the tests' fake binary and starts a real agent through the Cursor SDK.
+for (const key of [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "GROK_BUILD_API_KEY",
+  "GROK_PLAN_CONNECTED",
+]) {
   delete process.env[key];
 }
 

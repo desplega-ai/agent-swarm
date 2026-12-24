@@ -5,6 +5,7 @@ import type { SqlExecutor } from "./executor";
 import type { MemorySearchIndexes } from "./memory-indexes";
 import type { QueryReader } from "./query-reader";
 import type { AgentFsWebhooksRepository } from "./repositories/agent-fs-webhooks";
+import type { AgentProfilesRepository } from "./repositories/agent-profiles";
 import type { AgentsRepository } from "./repositories/agents";
 import type { AssetsRepository } from "./repositories/assets";
 import type { ChatRepository } from "./repositories/chat";
@@ -13,12 +14,14 @@ import type { EventsRepository } from "./repositories/events";
 import type { ExtensionsRepository } from "./repositories/extensions";
 import type { ImprovementsRepository } from "./repositories/improvements";
 import type { KvRepository } from "./repositories/kv";
+import type { LinksRepository } from "./repositories/links";
 import type { MaintenanceRepository } from "./repositories/maintenance";
 import type { McpServersRepository } from "./repositories/mcp-servers";
 import type { MemoryRepository } from "./repositories/memory";
 import type { MessagingRepository } from "./repositories/messaging";
 import type { ModelsRepository } from "./repositories/models";
 import type { OAuthRepository } from "./repositories/oauth";
+import type { ObjectEventsRepository } from "./repositories/object-events";
 import type { PagesRepository } from "./repositories/pages";
 import type { PromptTemplatesRepository } from "./repositories/prompt-templates";
 import type { RbacRepository } from "./repositories/rbac";
@@ -67,6 +70,9 @@ export type Repositories = {
   retention: RetentionRepository;
   messaging: MessagingRepository;
   promptTemplates: PromptTemplatesRepository;
+  agentProfiles: AgentProfilesRepository;
+  links: LinksRepository;
+  objectEvents: ObjectEventsRepository;
 };
 
 /**
@@ -100,6 +106,8 @@ export interface Storage {
    */
   transaction<T>(fn: () => Promise<T>, opts?: TransactionOptions): Promise<T>;
   afterCommit(fn: () => void | Promise<void>): void;
+  /** `DbClient.onCommit`: synchronous, before `transaction()` resolves. In-process state only, never I/O. */
+  onCommit(fn: () => void): void;
   afterRollback(fn: () => void): void;
   onAttemptRollback(fn: () => void): void;
   inTransaction(): boolean;

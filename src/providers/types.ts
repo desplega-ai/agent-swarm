@@ -79,7 +79,8 @@ export interface CostData {
     | "amp"
     | "grok"
     | "fx"
-    | "antigravity";
+    | "antigravity"
+    | "vibe";
 }
 
 import type { ProviderName, SteerMode } from "../types";
@@ -241,6 +242,8 @@ export interface ProviderSessionConfig {
    * matching result; other adapters ignore it.
    */
   outputSchema?: Record<string, unknown>;
+  /** Caller-supplied, harness-agnostic task metadata (`task.metadata`). */
+  taskMetadata?: Record<string, unknown>;
 }
 
 export type SteerDelivery = { mode: SteerMode; text: string };
@@ -352,11 +355,30 @@ export interface ProviderTraits {
   steerModes?: SteerMode[];
 }
 
+/** Optional result returned by `ProviderAdapter.resolveTaskMetadata`. */
+export interface TaskMetadataResolution {
+  /** Metadata keys recognized by this adapter. */
+  handledKeys?: string[];
+  /** Non-fatal error or warning messages to log before starting the session. */
+  warnings?: string[];
+}
+
 /** Main contract for a harness provider adapter. */
 export interface ProviderAdapter {
   readonly name: string;
   readonly traits: ProviderTraits;
   createSession(config: ProviderSessionConfig): Promise<ProviderSession>;
+  /** Whether runner prompt preparation should skip checkout-supplied instructions for this task. */
+  skipsRepositoryInstructions?(metadata: ProviderSessionConfig["taskMetadata"]): boolean;
+  /**
+   * Optional. Validate or interpret `task.metadata` before `createSession`.
+   * Adapters that omit this method ignore task metadata; the runner logs an
+   * error and fails safe when unsupported harness hints are present.
+   */
+  resolveTaskMetadata?(
+    metadata: Record<string, unknown>,
+    config: ProviderSessionConfig,
+  ): Promise<TaskMetadataResolution | undefined> | TaskMetadataResolution | undefined;
   canResume(sessionId: string): Promise<boolean>;
   formatCommand(commandName: string): string;
 }
@@ -417,6 +439,8 @@ export interface CredStatus {
  */
 export interface CredCheckOptions {
   homeDir?: string;
+  /** Extra Claude CLI arguments of this worker; some of them rule out the SDK transport. */
+  claudeArgs?: string[];
   fs?: { existsSync(p: string): boolean };
   /**
    * Injectable for the Bedrock SDK enumeration. When provided, called instead

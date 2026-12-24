@@ -47,6 +47,7 @@ import { readEngineStats } from "../be/storage-root";
 import { readSwarmStateStats } from "../be/swarm-state-stats";
 import { startTaskAutoTitleListener } from "../be/task-auto-title-listener";
 import { initApiTelemetry } from "../be/telemetry-enable";
+import { startVcsLinkPoll, stopVcsLinkPoll } from "../be/vcs-link-poll";
 import { startWorkerNudgeListener } from "../be/worker-nudge-listener";
 import { withRequestWriteScope } from "../be/write-stats";
 import { initBitbucket } from "../bitbucket";
@@ -96,6 +97,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import { initWorkflows } from "../workflows";
 import { handleActiveSessions } from "./active-sessions";
 import { handleAgentLifecycle } from "./agent-lifecycle";
+import { handleAgentProfiles } from "./agent-profiles";
 import { handleAgentFsProxy } from "./agentfs-proxy";
 import { handleAgentRegister, handleAgentsRest } from "./agents";
 import { handleAntigravityOAuthAccounts } from "./antigravity-oauth-accounts";
@@ -122,8 +124,10 @@ import { handleFavorites } from "./favorites";
 import { handleFleetBenchmark } from "./fleet-benchmark";
 import { handleFs } from "./fs";
 import { handleGitHubToken } from "./github-token";
+import { handleGrokBuildAuth } from "./grok-build-auth";
 import { handleHeartbeat } from "./heartbeat";
 import { handleImprovements } from "./improvements";
+import { handleInbox } from "./inbox";
 import { handleInboxState } from "./inbox-state";
 import { handleIntegrations } from "./integrations";
 import { handleKv } from "./kv";
@@ -429,6 +433,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleCodexOAuthSlots(req, res, pathSegments, queryParams),
         () => handleAntigravityOAuthAuth(req, res, pathSegments, queryParams),
         () => handleAntigravityOAuthAccounts(req, res, pathSegments, queryParams),
+        () => handleGrokBuildAuth(req, res, pathSegments, queryParams),
         () => handleActiveSessions(req, res, pathSegments, queryParams, myAgentId),
         () => handlePricing(req, res, pathSegments, queryParams, myAgentId),
         () => handleSchedules(req, res, pathSegments, queryParams, myAgentId),
@@ -480,6 +485,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleHeartbeat(req, res, pathSegments),
         () => handleEvents(req, res, pathSegments, queryParams, myAgentId),
         () => handleRuntimePools(req, res, pathSegments, queryParams, myAgentId),
+        () => handleAgentProfiles(req, res, pathSegments, queryParams, myAgentId),
         () => handleExtensions(req, res, pathSegments, queryParams, myAgentId),
         () => handleToolHooks(req, res, pathSegments, queryParams, myAgentId),
         () => handleChecklist(req, res, pathSegments, queryParams, myAgentId),
@@ -487,6 +493,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleUserRoles(req, res, pathSegments, queryParams),
         () => handleUsers(req, res, pathSegments, queryParams),
         () => handleSessions(req, res, pathSegments, queryParams, myAgentId),
+        () => handleInbox(req, res, pathSegments, queryParams, myAgentId),
         () => handleInboxState(req, res, pathSegments, queryParams),
         () => handleTelemetryUi(req, res, pathSegments, queryParams, myAgentId),
         () => handleUsedBy(req, res, pathSegments, queryParams, myAgentId),
@@ -616,6 +623,9 @@ async function shutdown() {
 
   // Stop opt-in session, agent-log, and event retention before closing SQLite.
   await stopDbRetention();
+
+  // Stop the poll of linked PRs before closing the database.
+  await stopVcsLinkPoll();
 
   // Stop the automation-savings rollup before closing SQLite.
   await stopSavingsRollup();
@@ -827,15 +837,33 @@ try {
   if (isRbacEnabled()) throw err;
 }
 
+// Classify every extension asset once (managed or replaced) on package-content hashes,
+// before seeders, imports, extension loading and the first request. A failure is logged
+// and changes nothing; upgrades still read the old format and the next boot tries again.
+{
+  const { upgradeExtensionAssetHashes } = await import("../be/extensions/asset-hash-upgrade");
+  await upgradeExtensionAssetHashes();
+}
+
+// Grant `task-content-read` once to every principal-mode extension version that existed
+// before deploy, before seeders, imports and extension loading.
+{
+  const { upgradeExtensionTaskContentGrants } = await import(
+    "../be/extensions/task-content-grant-upgrade"
+  );
+  await upgradeExtensionTaskContentGrants();
+}
+
 // Seed the built-in entity catalog (scripts today; more kinds later) so
 // `script-search` & co. return useful hits from a fresh DB. Idempotent and
 // version-aware: a pristine entity updates when its source changes, a
 // user-modified one is preserved. Script embeddings are deferred to a
 // post-listen backfill so boot doesn't block on embedding provider calls.
-// See src/be/seed for the framework.
+// See src/be/seed for the framework. With BUILTIN_EXTENSIONS_INSTALL on (experimental), the
+// same content comes as built-in extensions, which adopt what the seeders wrote before.
 try {
-  const { runAllSeeders } = await import("../be/seed");
-  await runAllSeeders({ scriptEmbeddingMode: "skip" });
+  const { seedBuiltInContent } = await import("../be/extensions/builtin-install");
+  await seedBuiltInContent();
 } catch (err) {
   console.error("[startup] Failed to seed built-in entities:", err);
 }
@@ -1056,6 +1084,9 @@ httpServer
     // read on each tick, so config reloads take effect without a restart.
     await startDbRetention();
 
+    // Read linked PRs whose webhooks do not reach this swarm (first run within a minute).
+    startVcsLinkPoll();
+
     // Hourly automation-savings rollup (backfills 90 days in the background).
     startSavingsRollup(savingsRollupSql);
 
@@ -1112,6 +1143,13 @@ httpServer
       .then(({ runSessionSourceBackfill }) => runSessionSourceBackfill())
       .catch((err) => {
         console.error("[session-source-backfill] startup run failed (non-fatal):", err);
+      });
+
+    // Links of the tasks from before the links table. Idempotent, resumable, non-fatal.
+    import("../be/links-backfill")
+      .then(({ runLinksBackfill }) => runLinksBackfill())
+      .catch((err) => {
+        console.error("[links-backfill] startup run failed (non-fatal):", err);
       });
   })
   .on("error", (err) => {

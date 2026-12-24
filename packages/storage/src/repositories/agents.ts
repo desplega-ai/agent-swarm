@@ -58,7 +58,15 @@ export type AgentRow = {
   runtime_pool_id: string | null;
   runtime_provision_attempts: number;
   runtime_provision_retry_at: string | null;
+  /** The agent profile this worker was created from. Kept after the profile goes. */
+  sourceAgentProfileId: string | null;
+  sourceAgentProfileRevision: number | null;
 };
+
+export type CredentialWaitRow = Pick<
+  AgentRow,
+  "id" | "name" | "credentialMissing" | "cred_status" | "lastUpdatedAt"
+>;
 
 export type NewAgent = {
   id: string;
@@ -99,7 +107,11 @@ export type AgentSimpleColumn =
   | "provider"
   | "harness_provider"
   | "cred_status"
-  | "credentialMissing";
+  | "credentialMissing"
+  | "name"
+  | "description"
+  | "role"
+  | "capabilities";
 
 /** Values for `setAgentColumns`: `status` takes only the statuses the CHECK allows. */
 export type AgentColumnValues = Partial<
@@ -226,6 +238,8 @@ const notExtension = sql`COALESCE(role, '') != ${EXTENSION_ROLE}`;
 export interface AgentsRepository {
   // ---- agents ----
   findAgentById(id: string): Promise<AgentRow | null>;
+  /** Record the agent profile revision a new worker copied. Changes no other column. */
+  setWorkerSource(agentId: string, profileId: string, revision: number): Promise<void>;
   /** The identity columns only: no profile markdown, for per-request auth checks. */
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null>;
   /** The full row as a plain record (an agent_history snapshot). */
@@ -434,6 +448,8 @@ export interface AgentsRepository {
   firstAgentCreatedAt(): Promise<string | null>;
   /** `id` and `name` of the agents among `ids`. Ordered by id. */
   listAgentNamesByIds(ids: readonly string[]): Promise<{ id: string; name: string }[]>;
+  /** Up to `limit` non-extension agents in `waiting_for_credentials`. Ordered by name, then id. */
+  listCredentialWaits(limit: number): Promise<CredentialWaitRow[]>;
   /** `isLead`, `provider`, `harness_provider` of the agents among `ids`. Ordered by id. */
   listSteeringFieldsByIds(
     ids: readonly string[],
@@ -487,6 +503,13 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
 
   findAgentById(id: string): Promise<AgentRow | null> {
     return this.db.get<AgentRow>(sql`SELECT * FROM agents WHERE id = ${id}`);
+  }
+
+  async setWorkerSource(agentId: string, profileId: string, revision: number): Promise<void> {
+    await this.db.run(sql`
+      UPDATE agents SET "sourceAgentProfileId" = ${profileId},
+        "sourceAgentProfileRevision" = ${revision}
+      WHERE id = ${agentId}`);
   }
 
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null> {
@@ -601,7 +624,9 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     const sets: SqlQuery[] = [];
     for (const [column, value] of Object.entries(values)) {
       if (value === undefined) continue;
-      sets.push(sql`${sqlIdent(column)} = ${value}`);
+      // A JSON column: PostgreSQL stores a bare text parameter as one JSON string.
+      const stored = column === "capabilities" ? jsonText(value as string | null) : value;
+      sets.push(sql`${sqlIdent(column)} = ${stored}`);
     }
     sets.push(sql`"lastUpdatedAt" = ${nowIso}`);
     return this.db.get<AgentRow>(
@@ -1069,6 +1094,13 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     return this.db.query<{ id: string; name: string }>(
       sql`SELECT id, name FROM agents WHERE id IN (${sqlList(ids)}) ORDER BY id`,
     );
+  }
+
+  listCredentialWaits(limit: number): Promise<CredentialWaitRow[]> {
+    return this.db.query<CredentialWaitRow>(sql`
+      SELECT id, name, "credentialMissing", cred_status, "lastUpdatedAt" FROM agents
+       WHERE status = 'waiting_for_credentials' AND ${this.notExtensionAgent()}
+       ORDER BY name, id LIMIT ${limit}`);
   }
 
   async listSteeringFieldsByIds(

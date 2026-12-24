@@ -10,6 +10,7 @@ import {
   enableSlackRenderV2Only,
   findSlackTask,
   finish,
+  overlappingChecks,
   registerLead,
   slackAbsenceWindowMs,
   waitForEyes,
@@ -248,6 +249,7 @@ export const slackSessionMirror: Scenario = {
     try {
       // both: the prompt with the person's persona, then the reply card.
       await setMirrorMode(ctx, "both");
+      const { during, settled } = overlappingChecks();
       const messageEventsBefore = ctx.slack.deliveries("message").length;
       const slackTasksBefore = slackTaskCount(ctx);
       const promptText = `mirror both prompt <@${ctx.slack.bot.userId}> ${ctx.nonce}`;
@@ -280,36 +282,42 @@ export const slackSessionMirror: Scenario = {
         15_000,
       );
       expect(delivered, "Slack never delivered the mirrored prompt back to the app");
-      await new Promise((resolve) => setTimeout(resolve, slackAbsenceWindowMs(ctx)));
-      expect(
-        slackTaskCount(ctx) === slackTasksBefore,
-        `The mirrored prompt ${prompt.ts} created a Slack task`,
-      );
-      expect(
-        !ctx.slack.apiCalls("reactions.add").some((c) => c.args.timestamp === prompt.ts),
-        `The mirrored prompt ${prompt.ts} got an intake reaction`,
-      );
+      const promptIgnored = async () => {
+        await new Promise((resolve) => setTimeout(resolve, slackAbsenceWindowMs(ctx)));
+        expect(
+          slackTaskCount(ctx) === slackTasksBefore,
+          `The mirrored prompt ${prompt.ts} created a Slack task`,
+        );
+        expect(
+          !ctx.slack.apiCalls("reactions.add").some((c) => c.args.timestamp === prompt.ts),
+          `The mirrored prompt ${prompt.ts} got an intake reaction`,
+        );
+      };
+      during(promptIgnored());
 
       await claim(ctx, leadId, bothId);
       const bothOutput = `mirror both reply ${ctx.nonce}`;
       await finish(ctx, leadId, bothId, { status: "completed", output: bothOutput });
-      await expectPostedOnce(ctx, threadTs, bothOutput);
-      // The reply reads like a slack-reply: the output first, a context footer, no card header.
-      const reply = threadMessages(ctx, threadTs, bothOutput)[0];
-      const blocks = (reply?.blocks ?? []) as Array<{ type?: string; text?: { text?: string } }>;
-      expect(
-        blocks[0]?.type === "markdown" && JSON.stringify(blocks[0]).includes(bothOutput),
-        `Mirrored reply does not open with the output: ${JSON.stringify(blocks)}`,
-      );
-      expect(
-        blocks.at(-1)?.type === "context" &&
-          JSON.stringify(blocks.at(-1)).includes(bothId.slice(0, 8)),
-        `Mirrored reply has no agent · task footer: ${JSON.stringify(blocks)}`,
-      );
-      expect(
-        asRecord((await ctx.api("GET", `/api/tasks/${bothId}`)).json).slackReplySent === true,
-        "Mirrored reply did not mark slackReplySent",
-      );
+      const replyCardOnce = async () => {
+        await expectPostedOnce(ctx, threadTs, bothOutput);
+        // The reply reads like a slack-reply: the output first, a context footer, no card header.
+        const reply = threadMessages(ctx, threadTs, bothOutput)[0];
+        const blocks = (reply?.blocks ?? []) as Array<{ type?: string; text?: { text?: string } }>;
+        expect(
+          blocks[0]?.type === "markdown" && JSON.stringify(blocks[0]).includes(bothOutput),
+          `Mirrored reply does not open with the output: ${JSON.stringify(blocks)}`,
+        );
+        expect(
+          blocks.at(-1)?.type === "context" &&
+            JSON.stringify(blocks.at(-1)).includes(bothId.slice(0, 8)),
+          `Mirrored reply has no agent · task footer: ${JSON.stringify(blocks)}`,
+        );
+        expect(
+          asRecord((await ctx.api("GET", `/api/tasks/${bothId}`)).json).slackReplySent === true,
+          "Mirrored reply did not mark slackReplySent",
+        );
+      };
+      during(replyCardOnce());
 
       // A draft withdrawn before promotion (the composer cancels it when its
       // attachment upload fails) was never sent: no prompt, no cancellation card.
@@ -326,11 +334,14 @@ export const slackSessionMirror: Scenario = {
         withdrawnId,
         "Attachment upload failed; the message stays in the composer.",
       );
-      await waitForOutcomeAbsence(ctx, threadTs, withdrawnId);
-      expect(
-        threadMessages(ctx, threadTs, "mirror withdrawn draft").length === 0,
-        "The withdrawn draft's prompt reached Slack",
-      );
+      const withdrawnStaysSilent = async () => {
+        await waitForOutcomeAbsence(ctx, threadTs, withdrawnId);
+        expect(
+          threadMessages(ctx, threadTs, "mirror withdrawn draft").length === 0,
+          "The withdrawn draft's prompt reached Slack",
+        );
+      };
+      during(withdrawnStaysSilent());
 
       // A promoted draft was sent, so its cancellation still mirrors, once.
       const sentDraftId = await sessionFollowUp(
@@ -348,7 +359,7 @@ export const slackSessionMirror: Scenario = {
       );
       await waitForThreadMessage(ctx, threadTs, "mirror sent draft");
       await cancelTask(ctx, sentDraftId, "Cancelled from Sessions");
-      await expectPostedOnce(ctx, threadTs, sentDraftId);
+      during(expectPostedOnce(ctx, threadTs, sentDraftId));
 
       // No double post: the agent replied in the thread itself, so no card.
       const repliedId = await sessionFollowUp(
@@ -374,11 +385,14 @@ export const slackSessionMirror: Scenario = {
       }
       const repliedOutput = `mirror replied output ${ctx.nonce}`;
       await finish(ctx, leadId, repliedId, { status: "completed", output: repliedOutput });
-      await waitForOutcomeAbsence(ctx, threadTs, repliedOutput);
-      expect(
-        threadMessages(ctx, threadTs, "mirror agent reply").length === 1,
-        "The agent's slack-reply did not land exactly once",
-      );
+      const noCardAfterReply = async () => {
+        await waitForOutcomeAbsence(ctx, threadTs, repliedOutput);
+        expect(
+          threadMessages(ctx, threadTs, "mirror agent reply").length === 1,
+          "The agent's slack-reply did not land exactly once",
+        );
+      };
+      during(noCardAfterReply());
 
       // A deferral mirrors nothing: its wake-up time is a ceiling, not an estimate.
       const deferringId = await sessionFollowUp(
@@ -411,6 +425,7 @@ export const slackSessionMirror: Scenario = {
       );
 
       // reply: only the card.
+      await settled();
       await setMirrorMode(ctx, "reply");
       const replyId = await sessionFollowUp(
         ctx,
@@ -437,8 +452,21 @@ export const slackSessionMirror: Scenario = {
       await claim(ctx, leadId, offId);
       const offOutput = `mirror off output ${ctx.nonce}`;
       await finish(ctx, leadId, offId, { status: "completed", output: offOutput });
-      await waitForOutcomeAbsence(ctx, threadTs, "mirror off prompt");
-      await waitForOutcomeAbsence(ctx, threadTs, offOutput);
+      await Promise.all([
+        waitForOutcomeAbsence(ctx, threadTs, "mirror off prompt"),
+        waitForOutcomeAbsence(ctx, threadTs, offOutput),
+      ]);
+
+      // The next Slack ask reads the mirrored prompt as a person's and the reply as the agent's.
+      const { ts: askTs } = await ask(ctx, `mirror context ask ${ctx.nonce}`, threadTs);
+      const contextTask = await findSlackTask(ctx, askTs);
+      const contextText = String(contextTask.task);
+      expect(
+        contextText.includes("\n[Person via dashboard]: mirror both prompt") &&
+          contextText.includes(`\n[Agent]: ${bothOutput}`),
+        `The thread context mislabels the mirrored messages: ${contextText}`,
+      );
+      await cancelTask(ctx, String(contextTask.id), "Thread context checked");
     } finally {
       await setMirrorMode(ctx, "both");
     }

@@ -17,6 +17,7 @@ export function useAgents(includeTasks = false) {
     queryKey: ["agents", includeTasks],
     queryFn: () => api.fetchAgents(includeTasks),
     select: (data) => data.agents as AgentWithTasks[],
+    staleTime: LIVE_POLL_MS,
     refetchInterval: LIVE_POLL_MS,
   });
 }
@@ -170,7 +171,8 @@ export function useUpdateAgentRuntime() {
         | "amp"
         | "grok"
         | "fx"
-        | "antigravity";
+        | "antigravity"
+        | "vibe";
       model?: string | null;
       allowCustomModel?: boolean;
       reasoningEffort?: ReasoningEffortLevel | null;

@@ -85,6 +85,17 @@
         "first_workflow",
         "default"
       ]
+    },
+    "extension_source": {
+      "type": "string",
+      "description": "Where an installed or listed extension comes from.",
+      "enum": [
+        "builtin",
+        "catalog",
+        "registry",
+        "inline",
+        "legacy"
+      ]
     }
   },
   "common_properties": {
@@ -1988,6 +1999,125 @@
             "cursor",
             "grok"
           ]
+        }
+      }
+    },
+    {
+      "product": "agent-swarm",
+      "event": "extension.viewed",
+      "description": "The page of an extension was opened in the dashboard marketplace.",
+      "since": "2026-12-22",
+      "source": "ui",
+      "properties": {
+        "extension_name": {
+          "type": "string",
+          "description": "Name of an extension that Agent Swarm publishes. Left out for every other extension: that name is the user's."
+        },
+        "extension_source": {
+          "ref": "extension_source",
+          "required": true
+        }
+      }
+    },
+    {
+      "product": "agent-swarm",
+      "event": "extension.app_opened",
+      "description": "An app that an extension installed was opened in the dashboard.",
+      "since": "2026-12-22",
+      "source": "ui",
+      "properties": {
+        "extension_name": {
+          "type": "string",
+          "description": "Name of an extension that Agent Swarm publishes. Left out for every other extension: that name is the user's."
+        }
+      }
+    },
+    {
+      "product": "agent-swarm",
+      "event": "extension.installed",
+      "description": "A person or an agent installed or updated an extension. Installs that the server does at boot are left out.",
+      "since": "2026-12-22",
+      "source": "api-server",
+      "properties": {
+        "extension_name": {
+          "type": "string",
+          "description": "Name of an extension that Agent Swarm publishes. Left out for every other extension: that name is the user's."
+        },
+        "extension_version": {
+          "type": "string",
+          "description": "Semver of the extension. Left out together with the name."
+        },
+        "extension_source": {
+          "ref": "extension_source",
+          "required": true
+        },
+        "is_update": {
+          "type": "boolean",
+          "required": true,
+          "description": "The extension was installed before this call."
+        }
+      }
+    },
+    {
+      "product": "agent-swarm",
+      "event": "extension.uninstalled",
+      "description": "An extension was uninstalled.",
+      "since": "2026-12-22",
+      "source": "api-server",
+      "properties": {
+        "extension_name": {
+          "type": "string",
+          "description": "Name of an extension that Agent Swarm publishes. Left out for every other extension: that name is the user's."
+        },
+        "extension_version": {
+          "type": "string",
+          "description": "Semver of the extension. Left out together with the name."
+        },
+        "extension_source": {
+          "ref": "extension_source",
+          "required": true
+        }
+      }
+    },
+    {
+      "product": "agent-swarm",
+      "event": "extension.enabled",
+      "description": "An extension was turned on.",
+      "since": "2026-12-22",
+      "source": "api-server",
+      "properties": {
+        "extension_name": {
+          "type": "string",
+          "description": "Name of an extension that Agent Swarm publishes. Left out for every other extension: that name is the user's."
+        },
+        "extension_version": {
+          "type": "string",
+          "description": "Semver of the extension. Left out together with the name."
+        },
+        "extension_source": {
+          "ref": "extension_source",
+          "required": true
+        }
+      }
+    },
+    {
+      "product": "agent-swarm",
+      "event": "extension.disabled",
+      "description": "A person or an agent turned an extension off.",
+      "since": "2026-12-22",
+      "source": "api-server",
+      "properties": {
+        "extension_name": {
+          "type": "string",
+          "description": "Name of an extension that Agent Swarm publishes. Left out for every other extension: that name is the user's."
+        },
+        "extension_version": {
+          "type": "string",
+          "description": "Semver of the extension. Left out together with the name."
+        },
+        "extension_source": {
+          "ref": "extension_source",
+          "required": true
         }
       }
     }

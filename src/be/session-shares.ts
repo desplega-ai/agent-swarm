@@ -1,4 +1,5 @@
 import type { SessionShareRow, TaskAncestorRow } from "@desplega/storage";
+import type { TaskSlackParticipants } from "../types";
 import { userHoldsExplicitVerb } from "./rbac-roles";
 import { getStorage } from "./storage";
 
@@ -272,4 +273,87 @@ export async function setSessionShares(
     const rows = await sessionsRepo().listActiveShares(root.id);
     return toSessionSharesState(rows);
   });
+}
+
+/**
+ * Share a session that came from a Slack thread with the people who posted in
+ * that thread: internal, registered users only (never external, unknown or
+ * unlinked senders). Write access, so they can view and follow up, the same
+ * as a manual share. A user with any share row for the root is skipped: a
+ * revoked row means someone took the access away by hand, an active one
+ * already grants what the owner chose. Writes no read state and sends no
+ * notification. An ownerless root is already open to everyone.
+ *
+ * shortcut: covers the listed participants only (`SLACK_PARTICIPANT_CAP`), not
+ * the `more` count past the cap; resolve those ids too if big threads need it.
+ */
+export async function autoShareSlackSession(
+  taskId: string,
+  participants: TaskSlackParticipants,
+): Promise<void> {
+  const userIds = new Set(
+    participants.people.flatMap((person) =>
+      person.userId && person.trust === "internal" ? [person.userId] : [],
+    ),
+  );
+  if (userIds.size === 0) return;
+  const root = await getSessionRoot(taskId);
+  if (!root?.requestedByUserId) return;
+  userIds.delete(root.requestedByUserId);
+  if (userIds.size === 0) return;
+  await getStorage().transaction(async () => {
+    const known = new Set(
+      (await sessionsRepo().listShareHistory(root.id)).map((row) => row.userId),
+    );
+    const now = new Date().toISOString();
+    for (const userId of userIds) {
+      if (known.has(userId)) continue;
+      await sessionsRepo().insertShare({
+        id: crypto.randomUUID(),
+        rootTaskId: root.id,
+        userId,
+        access: "write",
+        createdAt: now,
+        actor: null,
+      });
+    }
+  });
+}
+
+/**
+ * Give `userIds` edit access to the session holding `taskId`: the people its
+ * owner names in a message. Additive: access only goes up, and a share that
+ * was revoked comes back, because naming the person is explicit. Call it in
+ * the transaction that writes the message, so neither exists without the
+ * other. Sends no notification.
+ *
+ * `actorUserId` is the sender, null for the operator key. A root they do not
+ * own stays as it is: `sessionShareDenial` refuses that send, except when task
+ * dedup answers a create with someone else's task.
+ */
+export async function shareSessionWithUsers(
+  taskId: string,
+  userIds: readonly string[],
+  actorUserId: string | null,
+): Promise<void> {
+  if (userIds.length === 0) return;
+  const root = await getSessionRoot(taskId);
+  // An ownerless root is already open to everyone.
+  if (!root?.requestedByUserId) return;
+  if (actorUserId && root.requestedByUserId !== actorUserId) return;
+  const now = new Date().toISOString();
+  const active = await sessionsRepo().listActiveShares(root.id);
+  for (const userId of new Set(userIds)) {
+    if (hasSessionAccess(await sessionAccessForRoot(userId, root), "write")) continue;
+    const readShare = active.find((row) => row.userId === userId);
+    if (readShare) await sessionsRepo().revokeShare(readShare.id, now, actorUserId);
+    await sessionsRepo().insertShare({
+      id: crypto.randomUUID(),
+      rootTaskId: root.id,
+      userId,
+      access: "write",
+      createdAt: now,
+      actor: actorUserId,
+    });
+  }
 }

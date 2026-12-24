@@ -178,8 +178,8 @@ function input(over: Partial<PublishInput> = {}): PublishInput {
 }
 
 describe("suite held-out set", () => {
-  test("holds out exactly 6 manifest scenarios, and publishes the rest", () => {
-    expect(HELD_OUT_SCENARIO_IDS.length).toBe(6);
+  test("holds out exactly 7 manifest scenarios, and publishes the rest", () => {
+    expect(HELD_OUT_SCENARIO_IDS.length).toBe(7);
     for (const id of HELD_OUT_SCENARIO_IDS) expect(SUITE_IDS).toContain(id);
     const published = publicSuiteScenarioIds();
     for (const id of HELD_OUT_SCENARIO_IDS) expect(published).not.toContain(id);
@@ -275,7 +275,7 @@ describe("snapshot and disclosure bundle", () => {
     expect(snapshot.scenarios.map((s) => s.id)).toEqual(publicSuiteScenarioIds());
     expect(snapshot.frontier.expectedScenarios).toEqual(publicSuiteScenarioIds());
     expect(snapshot.heatmap.scenarioIds).toEqual(publicSuiteScenarioIds());
-    expect(snapshot.heldOutCount).toBe(6);
+    expect(snapshot.heldOutCount).toBe(7);
     for (const [path, content] of Object.entries(bundleFiles(snapshot))) {
       expect({ path, leaks: heldOutLeaks(content) }).toEqual({ path, leaks: [] });
     }

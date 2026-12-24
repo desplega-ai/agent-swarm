@@ -1,3 +1,4 @@
+import { agentFsFetch } from "./agent-fs-fetch";
 import type { FileComment, FileVersion, SearchQuery, SearchResult } from "./capabilities";
 import {
   type FileBody,
@@ -503,7 +504,7 @@ export class AgentFsProvider implements FileStorageProvider {
       ? AbortSignal.any([init.signal, controller.signal])
       : controller.signal;
     try {
-      return await this.fetchImpl(url, { ...init, signal });
+      return await agentFsFetch(this.fetchImpl, url, { ...init, signal });
     } catch (error) {
       if (
         error instanceof Error &&

@@ -4,7 +4,7 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { sharedAlias, sharedDefine } from "./vite.config";
+import { sharedAlias, sharedDefine } from "./vite.config.ts";
 
 /**
  * The `<swarm-object>` bundle for pages (`src/embed/swarm-object.tsx`). It runs
@@ -75,7 +75,7 @@ export default defineConfig({
     emptyOutDir: false,
     cssCodeSplit: false,
     rollupOptions: {
-      input: { "swarm-object": path.resolve(__dirname, "src/embed/swarm-object.tsx") },
+      input: { "swarm-object": path.resolve(import.meta.dirname, "src/embed/swarm-object.tsx") },
       output: {
         entryFileNames: `${OUT}/[name].js`,
         chunkFileNames: `${OUT}/chunks/[name]-[hash].js`,

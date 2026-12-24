@@ -16,7 +16,7 @@
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { isSafeBundlePath } from "../../extensions/bundle-path";
+import { isSafeBundlePath } from "@desplega/extensions/bundle-path";
 import { swarmDataDir } from "../../utils/data-dir";
 import type { NpmImportSource } from "./schema";
 

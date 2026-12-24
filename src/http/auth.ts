@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import { getPage } from "../be/db";
 import {
   findUserById,
@@ -11,7 +12,7 @@ import { verifyPageSession } from "../utils/page-session";
 import type { HttpRequestAuth } from "../utils/request-auth-context";
 import { verifyTokenEquality } from "../workflows/triggers";
 
-function extractBearer(req: IncomingMessage): string | null {
+export function extractBearer(req: IncomingMessage): string | null {
   const raw = req.headers.authorization;
   const header = Array.isArray(raw) ? raw[0] : raw;
   return header?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? null;
@@ -40,7 +41,10 @@ export async function resolveHttpRequestAuth(
       if (!payload || payload.pageId !== pageId) return null;
       const storedPage = await getPage(payload.pageId);
       if (!storedPage) return null;
-      const page = { id: storedPage.id, executionAgentId: storedPage.agentId };
+      // A page that an extension installed has the extension as its owner, not an agent. Its session
+      // acts as no agent: the owner ID would open the private memory of the extension.
+      const executionAgentId = claimsExtensionActor(storedPage.agentId) ? "" : storedPage.agentId;
+      const page = { id: storedPage.id, executionAgentId };
       if (payload.uid) {
         const user = await findUserById(payload.uid);
         if (!isActiveUser(user)) return null;

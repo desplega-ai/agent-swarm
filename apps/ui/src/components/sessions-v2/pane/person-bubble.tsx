@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { memo, type ReactNode, useState } from "react";
 import { useUsers } from "@/api/hooks/use-users";
 import type { AgentTask, AgentTaskSource } from "@/api/types";
 import { stripContextFooter } from "@/components/session-panel/model";
@@ -8,6 +8,7 @@ import { TaskPromptAttachments } from "@/components/shared/task-attachments-sect
 import { MessageText } from "@/components/shared/transcript/message-text";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { useSlackPerson, useSlackReplyFormat } from "@/hooks/use-slack-reply-format";
 import { parsePromptDisplay } from "@/lib/prompt-display";
 import { userName } from "@/lib/sessions-v2";
 import { cn } from "@/lib/utils";
@@ -29,7 +30,7 @@ function viaNote(task: AgentTask, rootSource: AgentTaskSource): string | null {
  * the bubble holds the time, the via note, and "Show raw" and Copy, which
  * fade in on hover.
  */
-export function PersonBubble({
+export const PersonBubble = memo(function PersonBubble({
   task,
   rootSource,
   text: givenText,
@@ -53,15 +54,17 @@ export function PersonBubble({
   const mine = !!personId && personId === userId;
   const [raw, setRaw] = useState(false);
   const text = givenText ?? stripContextFooter(task.task);
+  const personOf = useSlackPerson();
+  const format = useSlackReplyFormat();
   // Slack and chat prompts carry their thread as a wrapper block before the ask.
-  const prompt = parsePromptDisplay(text);
+  const prompt = parsePromptDisplay(text, raw ? undefined : personOf);
   const name = personId ? userName(users, personId) : (prompt.speaker ?? "Someone");
   const via = viaNote(task, rootSource);
   const external = givenText === undefined && task.source !== "ui";
   const actions = (
     <>
       {prompt.ask.trim() ? <MessageRawToggle raw={raw} onRawChange={setRaw} hover /> : null}
-      <MessageCopyButton text={text} hover />
+      <MessageCopyButton text={raw ? text : format(text)} hover />
     </>
   );
   return (
@@ -125,4 +128,4 @@ export function PersonBubble({
       </div>
     </section>
   );
-}
+});

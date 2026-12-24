@@ -232,6 +232,12 @@ export const uiDevLocal: Scenario = {
     });
     expectStatus(user, [200], "create the source dashboard user");
     const userId = asString(asRecord(asRecord(user.json).user).id, "user id");
+    // Granted explicitly: only the first user of a DB is an admin by default.
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${userId}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "make the source dashboard user an admin",
+    );
     const cleanup: [string, string][] = [];
     const scriptName = `e2e-ui-dev-local-${ctx.nonce}`;
     try {
@@ -261,10 +267,9 @@ export const uiDevLocal: Scenario = {
         return result;
       };
 
-      // 0. Env-file and network isolation of the local API itself.
-      await isolation(ctx, stateRoot);
-      // 0b. Copied scripts cannot read the developer's files.
-      await sandbox(ctx, stateRoot);
+      // 0. Env-file and network isolation of the local API itself, and beside it on its own API:
+      // copied scripts cannot read the developer's files.
+      await Promise.all([isolation(ctx, stateRoot), sandbox(ctx, stateRoot)]);
 
       // 1. Committed fixtures.
       const appFixture = asRecord(await Bun.file(join(repoRoot, APP_FIXTURE)).json());

@@ -33,6 +33,7 @@ import {
   startTask,
   upsertSwarmConfig,
 } from "../be/db";
+import { getTaskCitations } from "../be/task-citations";
 import { registerStoreProgressTool } from "../tools/store-progress";
 import malformedOutput from "./fixtures/store-progress-malformed-output.json";
 
@@ -491,6 +492,8 @@ describe("store-progress handler — attachments insert path", () => {
       expect(result.structuredContent.success).toBe(false);
       expect(result.structuredContent.message).toContain("driveId=correct-drive");
       expect(result.structuredContent.message).toContain("File not found");
+      // The other-drive hint is for citations: an attachment has no url-link form to name.
+      expect(result.structuredContent.message).not.toContain('use kind "url"');
       const rows = await getTaskAttachments(task.id);
       expect(rows).toHaveLength(0);
       expect((await getTaskById(task.id))?.status).toBe("in_progress");
@@ -669,6 +672,87 @@ describe("store-progress handler — attachments insert path", () => {
         "https://agent-fs.test/orgs/correct-org/drives/wrong-drive/files/thoughts/second.md/raw",
       );
       expect(await getTaskAttachments(task.id)).toHaveLength(0);
+    });
+  });
+
+  describe("links people cannot open", () => {
+    const envKeys = ["AGENT_FS_DEFAULT_ORG_ID", "AGENT_FS_DEFAULT_DRIVE_ID"] as const;
+    const savedEnv = envKeys.map((key) => process.env[key]);
+
+    beforeAll(async () => {
+      // The citation link and the drive lookup both use the default drive.
+      process.env.AGENT_FS_DEFAULT_ORG_ID = "org";
+      process.env.AGENT_FS_DEFAULT_DRIVE_ID = "drive";
+      await upsertSwarmConfig({ scope: "global", key: "AGENT_FS_DEFAULT_ORG_ID", value: "org" });
+      await upsertSwarmConfig({
+        scope: "global",
+        key: "AGENT_FS_DEFAULT_DRIVE_ID",
+        value: "drive",
+      });
+    });
+
+    afterAll(() => {
+      envKeys.forEach((key, i) => {
+        if (savedEnv[i] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[i];
+      });
+    });
+
+    async function completeWithCitation(ref: string) {
+      const task = await createTaskExtended(`cite ${ref}`, { agentId });
+      await startTask(task.id);
+      const result = (await buildServer().handler(
+        {
+          taskId: task.id,
+          status: "completed",
+          output: "Results are in [citation:1].",
+          citations: [{ index: 1, kind: "agent-fs", ref }],
+        },
+        buildMeta(),
+      )) as StoreProgressResult;
+      return { task, result };
+    }
+
+    test("refuses an agent-fs citation whose path is not in the drive", async () => {
+      requestedAgentFsUrls = [];
+      const { task, result } = await completeWithCitation("/workspace/shared/genuinely-absent.md");
+      expect(requestedAgentFsUrls).toEqual([
+        "https://agent-fs.test/orgs/org/drives/drive/files/workspace/shared/genuinely-absent.md/raw",
+      ]);
+      expect(result.structuredContent.success).toBe(false);
+      expect(result.structuredContent.message).toContain("citation 1 does not resolve");
+      expect(result.structuredContent.message).toContain("agent-fs write <path> --file <local>");
+      expect((await getTaskById(task.id))?.status).toBe("in_progress");
+      expect(await getTaskCitations(task.id)).toHaveLength(0);
+    });
+
+    test("accepts an agent-fs citation whose path is in the drive", async () => {
+      const { task, result } = await completeWithCitation("/reports/results.json");
+      expect(result.structuredContent.success).toBe(true);
+      expect((await getTaskById(task.id))?.status).toBe("completed");
+      expect((await getTaskCitations(task.id)).map((c) => c.resolvedUrl)).toEqual([
+        expect.stringContaining("/file/~/org/drive/reports/results.json"),
+      ]);
+    });
+
+    test("keeps a shared-fs attachment and warns that people cannot open it", async () => {
+      const task = await createTaskExtended("worker-volume attachment", { agentId });
+      await startTask(task.id);
+      const result = (await buildServer().handler(
+        {
+          taskId: task.id,
+          attachments: [
+            { kind: "shared-fs", name: "Lib.antt", path: "/workspace/shared/eval/Lib.antt" },
+          ],
+        },
+        buildMeta(),
+      )) as StoreProgressResult;
+      expect(result.structuredContent.success).toBe(true);
+      expect(result.content.map((c) => c.text).join("\n")).toContain(
+        'Attachment "Lib.antt" is a shared-fs path on the worker volume',
+      );
+      const [row] = await getTaskAttachments(task.id);
+      expect(row?.providerId).toBe("shared-fs");
     });
   });
 

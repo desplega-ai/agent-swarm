@@ -6,7 +6,8 @@ import { sql } from "../db";
 // name list. An explicitly empty or blank list denies all env refs; unset keeps legacy behavior.
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
-import { createUser, expectToolError, registerLead, withMcp } from "./core-helpers";
+import { expectToolError, registerLead, withMcp } from "./core-helpers";
+import { adminToken as makeAdmin } from "./extension-helpers";
 import { expectRunStatus, triggerWorkflow, type WorkflowNodeDef } from "./workflow-helpers";
 
 const reverse = (s: string) => s.split("").reverse().join("");
@@ -24,6 +25,7 @@ export const authzWorkflowEnv: Scenario = {
     const workflowIds: string[] = [];
     const key = "WORKFLOW_INPUT_ENV_ALLOWLIST";
     let configOverride: { id: string; apiKey: string } | undefined;
+    let adminUserId: string | undefined;
 
     const scriptNode: WorkflowNodeDef = {
       id: "s",
@@ -165,12 +167,10 @@ export const authzWorkflowEnv: Scenario = {
           userRequirement,
         ),
       );
-      const admin = await createUser(ctx, "wfenv-admin");
-      const minted = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
-        body: { label: `e2e ${ctx.nonce}` },
-      });
-      expectStatus(minted, [200], "mint an admin user token");
-      const adminToken = String(asRecord(minted.json).plaintext);
+      // Only the first person is an admin by default; an earlier scenario may have made one.
+      const admin = await makeAdmin(ctx.api, `wfenv-admin-${ctx.nonce}`);
+      adminUserId = admin.userId;
+      const adminToken = admin.token;
       const invalid = await ctx.api("PUT", "/api/config", {
         apiKey: adminToken,
         body: { scope: "global", key: "WORKFLOW_INPUT_ENV_ALLOWLIST", value: "GOOD_NAME,bad-name" },
@@ -234,6 +234,10 @@ export const authzWorkflowEnv: Scenario = {
         });
       }
       for (const id of workflowIds) await ctx.api("DELETE", `/api/workflows/${id}`);
+      // People cannot be deleted: leave the extra admin without admin rights.
+      if (adminUserId) {
+        await ctx.api("PUT", `/api/users/${adminUserId}/roles`, { body: { roles: ["viewer"] } });
+      }
       // The next restart drops the variables above.
       await ctx.restartSut();
     }

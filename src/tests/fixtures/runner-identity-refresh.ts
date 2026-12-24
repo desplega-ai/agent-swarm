@@ -12,6 +12,14 @@ const harnessSwap = scenario === "empty-boot-codex";
 const emptyAtBoot = scenario === "empty-at-boot" || harnessSwap;
 const resumed = scenario.startsWith("resume-");
 const resumeFailure = scenario === "resume-start-failure" || scenario === "resume-wait-failure";
+const withRepo = scenario.includes("repo-");
+const repo = join(directory, "fixture-repo");
+const repoTask = withRepo
+  ? {
+      vcsRepo: "fixtures/prompt-test",
+      ...(scenario === "repo-managed" ? {} : { metadata: { nativeAgent: "reviewer" } }),
+    }
+  : {};
 const toolsPath = join(directory, "TOOLS.md");
 const claudePath = join(directory, "CLAUDE.md");
 const baselinesPath = join(directory, "identity-baselines.json");
@@ -40,6 +48,7 @@ let releaseFirst!: () => void;
 const finishFirst = new Promise<void>((resolve) => {
   releaseFirst = resolve;
 });
+const firstStarted = Promise.withResolvers<void>();
 const bootProfile = {
   name: "Fixture agent",
   description: "Runner integration fixture",
@@ -62,6 +71,17 @@ const profileWrites: unknown[] = [];
 if (emptyAtBoot || scenario === "boot-profile-outage") {
   writeFileSync(claudePath, bootProfile.claudeMd);
   writeFileSync(toolsPath, bootProfile.toolsMd);
+}
+if (withRepo) {
+  const origin = join(directory, "origin");
+  await Bun.$`git init --quiet --initial-branch=main ${origin}`;
+  writeFileSync(join(origin, "CLAUDE.md"), "REPOSITORY_PROMPT_CANARY\n");
+  await Bun.$`git -C ${origin} add CLAUDE.md`;
+  await Bun.$`git -C ${origin} -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m fixture`;
+  await Bun.$`git clone --quiet -- ${origin} ${repo}`;
+  if (scenario !== "repo-legacy") {
+    process.env.OPENCODE_NATIVE_CONFIG_DIR = join(directory, "native");
+  }
 }
 
 function readInstructions({ claudeMdPath, toolsMdPath }: (typeof readPaths)[number]) {
@@ -153,9 +173,11 @@ if (harnessSwap) {
   }));
 }
 
+const { createProviderAdapter } = await import("../../providers/index");
 mock.module("../../providers/index", () => ({
   async createProviderAdapter(name = "opencode") {
-    return {
+    const adapter = withRepo ? await createProviderAdapter(name) : undefined;
+    return Object.assign(adapter ?? {}, {
       name,
       traits: { hasMcp: true, hasLocalEnvironment: true, nativeSkillDiscovery: false },
       formatCommand(name: string, args: string) {
@@ -182,6 +204,7 @@ mock.module("../../providers/index", () => ({
         readPaths.push(paths);
         instructionFiles.push(readInstructions(paths));
         if (captures.length === 1) {
+          firstStarted.resolve();
           baselineAtFirstSpawn = readFileSync(baselinesPath, "utf8");
           workspaceClaudeMdAtFirstSpawn = readFileSync(claudePath, "utf8");
           if (taskCount === 1 && !harnessSwap) finishFixture();
@@ -212,7 +235,7 @@ mock.module("../../providers/index", () => ({
           },
         };
       },
-    };
+    });
   },
 }));
 
@@ -268,6 +291,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       firstCleanedUp = !existsSync(readPaths[0]!.claudeMdPath);
       finishFixture();
     }
+    // Parallel prep polls while task A is still in prep: task B arrives once A runs.
+    if (concurrent && claims === 1) await firstStarted.promise;
     claims++;
     if (harnessSwap) profile = changedProfile;
     return Response.json(
@@ -275,7 +300,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
         trigger: {
           type: "task_assigned",
           taskId: taskIds[claims - 1],
-          task: { id: taskIds[claims - 1], task: "Exercise identity refresh" },
+          task: { id: taskIds[claims - 1], task: "Exercise identity refresh", ...repoTask },
         },
       },
       harnessSwap ? { headers: { "X-Agent-Harness-Provider": "codex" } } : undefined,
@@ -309,10 +334,24 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     });
   }
   if (url.pathname === "/api/agents") return Response.json({ enabledCapabilities: [] });
+  if (url.pathname === "/api/repos" && withRepo) {
+    return Response.json({
+      repos: [
+        {
+          id: "fixture-repo",
+          name: "prompt-test",
+          url: "https://github.com/fixtures/prompt-test",
+          clonePath: repo,
+          defaultBranch: "main",
+          guidelines: { prChecks: ["Fixture check"], mergeChecks: [], review: [] },
+        },
+      ],
+    });
+  }
   if (url.pathname === "/api/paused-tasks") {
     if (resumed) profile = changedProfile;
     return Response.json({
-      tasks: resumed ? [{ id: taskIds[0], task: "Resume identity fixture" }] : [],
+      tasks: resumed ? [{ id: taskIds[0], task: "Resume identity fixture", ...repoTask }] : [],
     });
   }
   if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });

@@ -16,6 +16,12 @@ export interface ReopenTaskOptions {
   unassign?: boolean;
   /** Explicitly assign the reopened task to this agent (`pending`). Mutually exclusive with `unassign`. */
   agentId?: string;
+  /**
+   * The ontology origin chain the reopened row carries (`swarm:task.reopen`
+   * passes `[...callerChain, "action:swarm:task.reopen"]`). Omitted, a person's
+   * reopen: the row starts a fresh origin (null). Server-set, never from input.
+   */
+  originChain?: string[] | null;
 }
 
 export type ReopenTaskResult =
@@ -170,6 +176,7 @@ export async function reopenTask(
       status: nextStatus,
       agentId: nextAgentId,
       now,
+      originChain: opts.originChain?.length ? JSON.stringify(opts.originChain) : null,
     });
     if (!row) {
       const latest = await getTaskById(id);

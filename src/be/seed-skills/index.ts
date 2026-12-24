@@ -8,6 +8,7 @@
  */
 
 import { join } from "node:path";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import agentBrowserConfig from "../../../templates/skills/agent-browser/config.json" with {
   type: "text",
 };
@@ -116,6 +117,12 @@ import engineeringStandardsConfig from "../../../templates/skills/engineering-st
 import engineeringStandardsContent from "../../../templates/skills/engineering-standards/content.md" with {
   type: "text",
 };
+import extensionDiscoveryConfig from "../../../templates/skills/extension-discovery/config.json" with {
+  type: "text",
+};
+import extensionDiscoveryContent from "../../../templates/skills/extension-discovery/content.md" with {
+  type: "text",
+};
 import handoffConfig from "../../../templates/skills/handoff/config.json" with { type: "text" };
 import handoffContent from "../../../templates/skills/handoff/content.md" with { type: "text" };
 import heartbeatRunbookConfig from "../../../templates/skills/heartbeat-runbook/config.json" with {
@@ -138,6 +145,8 @@ import kvStorageContent from "../../../templates/skills/kv-storage/content.md" w
 };
 import learningConfig from "../../../templates/skills/learning/config.json" with { type: "text" };
 import learningContent from "../../../templates/skills/learning/content.md" with { type: "text" };
+import linksConfig from "../../../templates/skills/links/config.json" with { type: "text" };
+import linksContent from "../../../templates/skills/links/content.md" with { type: "text" };
 import memoryConfig from "../../../templates/skills/memory/config.json" with { type: "text" };
 import memoryContent from "../../../templates/skills/memory/content.md" with { type: "text" };
 import modernizePrConfig from "../../../templates/skills/modernize-pr/config.json" with {
@@ -269,7 +278,6 @@ import {
 } from "../db";
 import { deleteSeedState, getSeedState } from "../seed/state-db";
 import type { Seeder, SeedItem } from "../seed/types";
-import { parseSkillContent } from "../skill-parser";
 import { getStorage } from "../storage";
 import bundledFilesManifest from "./bundled-files.generated.json";
 import { buildSkillContent, renderDialectSections, type SkillTemplateConfig } from "./render";
@@ -331,11 +339,13 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: downloadTaskAttachmentConfig, body: downloadTaskAttachmentContent },
   { config: emailDomainHealthConfig, body: emailDomainHealthContent },
   { config: engineeringStandardsConfig, body: engineeringStandardsContent },
+  { config: extensionDiscoveryConfig, body: extensionDiscoveryContent },
   { config: handoffConfig, body: handoffContent },
   { config: heartbeatRunbookConfig, body: heartbeatRunbookContent },
   { config: implementingConfig, body: implementingContent },
   { config: kvStorageConfig, body: kvStorageContent },
   { config: learningConfig, body: learningContent },
+  { config: linksConfig, body: linksContent },
   { config: memoryConfig, body: memoryContent },
   { config: modernizePrConfig, body: modernizePrContent },
   { config: oneShotConfig, body: oneShotContent },
@@ -546,9 +556,10 @@ const RETIRED_SEED_SKILLS: readonly string[] = [
  * column (description, model, allowedTools, source fields, ...) is invisible
  * to it. The seeder writes the description from the same config as the
  * content's frontmatter, so a pristine row's description equals the
- * frontmatter one; every other column keeps its insert default.
+ * frontmatter one; every other column keeps its insert default. `isEnabled` is
+ * the operator's choice: the caller checks it when it matters.
  */
-function metadataAsSeeded(skill: Skill, fileCount: number): boolean {
+export function skillMetadataAsSeeded(skill: Skill, fileCount: number): boolean {
   let seededDescription: string;
   try {
     seededDescription = parseSkillContent(skill.content).description;
@@ -560,7 +571,6 @@ function metadataAsSeeded(skill: Skill, fileCount: number): boolean {
     skill.description === seededDescription &&
     skill.type === "personal" &&
     skill.isComplex === fileCount > 0 &&
-    skill.isEnabled &&
     !skill.disableModelInvocation &&
     skill.allowedTools === null &&
     skill.model === null &&
@@ -604,7 +614,11 @@ export async function retireSeedSkills(
       liveFiles,
       existing.userInvocable,
     );
-    if (liveHash !== state.seededHash || !metadataAsSeeded(existing, liveFiles.length)) {
+    if (
+      liveHash !== state.seededHash ||
+      !existing.isEnabled ||
+      !skillMetadataAsSeeded(existing, liveFiles.length)
+    ) {
       console.warn(`[seed:skill] kept retired skill "${name}": edited since it was seeded`);
       continue;
     }

@@ -638,6 +638,7 @@ export async function taskActionHandler(
                   slackChannelId: existingTask.slackChannelId,
                   slackThreadTs: existingTask.slackThreadTs,
                   slackUserId: existingTask.slackUserId,
+                  creatorAgentId: existingTask.creatorAgentId,
                 },
                 agentId,
                 date: utcDate,

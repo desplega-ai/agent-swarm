@@ -482,10 +482,38 @@ export interface DataNamespace {
   query(args: DataQueryArgs): Promise<DataQueryResult>;
 }
 
+/** One end of a link: any web or dashboard address, or a kind and its ref. */
+export type LinkEnd = { url: string } | { kind: LinkKind; ref: string };
+export type LinkKind =
+  | "agent"
+  | "app"
+  | "app-query"
+  | "app-row"
+  | "approval"
+  | "file"
+  | "issue"
+  | "memory"
+  | "metric"
+  | "page"
+  | "pull-request"
+  | "repo"
+  | "schedule"
+  | "script"
+  | "script-run"
+  | "skill"
+  | "task"
+  | "ui-page"
+  | "url"
+  | "user"
+  | "workflow"
+  | "workflow-run";
+export type LinkRelation = "works-on" | "made" | "changed" | "attached" | "about" | "uses" | "cites" | "mentions";
+
 export interface SwarmSdk {
   // --- memory ---
-  memory_search(args: { query: string; intent: string; scope?: "all" | "agent" | "swarm"; limit?: number; source?: string; keyPrefix?: string }): Promise<unknown>;
-  memory_get(args: { memoryId?: string; id?: string; intent: string }): Promise<unknown>;
+  /** Extensions omit \`scope\` to search their granted read scope (\`agent\`, \`swarm\`, or \`all\`). */
+  memory_search(args: { query: string; intent?: string; scope?: "all" | "agent" | "swarm"; limit?: number; source?: string; keyPrefix?: string }): Promise<unknown>;
+  memory_get(args: { memoryId?: string; id?: string; intent?: string }): Promise<unknown>;
   memory_rate(args: { id?: string; memoryId?: string; useful: boolean; note?: string; taskId?: string; referencesSource?: string }): Promise<unknown>;
   // --- tasks ---
   task_list(args?: Record<string, unknown>): Promise<unknown>;
@@ -593,7 +621,7 @@ export interface SwarmSdk {
 
   // --- write: memory ---
   memory_delete(args: { id: string }): Promise<unknown>;
-  memory_store(args: { content: string; name: string; scope?: "agent" | "swarm"; tags?: string[]; taskId?: string; intent?: string; key?: string }): Promise<unknown>;
+  memory_store(args: { content: string; name?: string; scope?: "agent" | "swarm"; tags?: string[]; taskId?: string; intent?: string; key?: string }): Promise<unknown>;
   memory_edit(args: {
     memoryId?: string;
     key?: string;
@@ -614,6 +642,18 @@ export interface SwarmSdk {
   task_cancel(args: { taskId: string }): Promise<unknown>;
   task_steer(args: { taskId: string; message: string; mode?: "steer" | "queue"; onUnsupported?: "degrade" | "fail" }): Promise<unknown>;
   task_action(args: Record<string, unknown>): Promise<unknown>;
+  /** Built-in task action, authorized by the task verbs. \`swarm:task.reopen\` records the caller's origin chain on the task. */
+  task_actionRun(
+    args:
+      | { action: "swarm:task.cancel"; input: { task: string; reason?: string } }
+      | { action: "swarm:task.reopen"; input: { task: string; agentId?: string; unassign?: boolean } },
+  ): Promise<unknown>;
+
+  // --- links: how things in and outside the swarm belong together ---
+  /** Name each end by \`url\`, or by \`kind\` and \`ref\` (\`<appId>/<model>/<rowId>\` for an app row). */
+  link_add(args: { from: LinkEnd; relation: "about" | "uses"; to: LinkEnd }): Promise<unknown>;
+  link_list(args: { of: LinkEnd; relation?: LinkRelation; limit?: number }): Promise<unknown>;
+  link_remove(args: { id: string }): Promise<unknown>;
 
   // --- write: config ---
   config_set(args: { key: string; value: unknown; scope?: "global" | "agent" | "repo"; scopeId?: string; isSecret?: boolean; exportToEnv?: boolean }): Promise<unknown>;
@@ -676,6 +716,7 @@ export interface SwarmSdk {
   workflow_trigger(args: {
     id: string;
     triggerData?: Record<string, unknown>;
+    /** Default true: return after the run's instant steps. An extension's call defaults to false. */
     wait?: boolean;
     idempotencyKey?: string;
   }): Promise<unknown>;
@@ -699,17 +740,19 @@ export interface SwarmSdk {
   extension_catalog(args?: Record<string, never>): Promise<unknown>;
   extension_install(args: { template: string; priority?: number; config?: Record<string, unknown> } | { manifest: Record<string, unknown>; files: Record<string, string>; priority?: number; config?: Record<string, unknown> }): Promise<unknown>;
   extension_list(args?: { enabledOnly?: boolean }): Promise<unknown>;
+  extension_search(args?: { query?: string; category?: string; limit?: number }): Promise<unknown>;
   extension_delete(args: { id: string }): Promise<unknown>;
   extension_enable(args: { id: string }): Promise<unknown>;
   extension_disable(args: { id: string }): Promise<unknown>;
   extension_activate_version(args: { id: string; version: number }): Promise<unknown>;
+  extension_asset_detach(args: { kind: "script" | "schedule" | "workflow" | "skill"; id: string }): Promise<unknown>;
 
   // --- runtime pools ---
   runtime_pool_list(args?: Record<string, never>): Promise<unknown>;
   runtime_pool_upsert(args: Record<string, unknown>): Promise<unknown>;
   runtime_pool_delete(args: { poolId: string; force?: boolean }): Promise<unknown>;
   runtime_pool_bind_agent(args: { agentId: string; poolId: string | null }): Promise<unknown>;
-  runtime_pool_create_agent(args: { poolId: string; name: string; isLead?: boolean; harnessProvider?: string; maxTasks?: number; templateId?: string }): Promise<unknown>;
+  runtime_pool_create_agent(args: { poolId: string; name: string; isLead?: boolean; harnessProvider?: string; maxTasks?: number; templateId?: string; agentProfile?: { id: string; revision: number; includeSetupScript?: boolean } }): Promise<unknown>;
   runtime_controller_list(args?: Record<string, never>): Promise<unknown>;
 
   // --- write: repos ---
@@ -799,6 +842,13 @@ export interface SwarmSdk {
     forceElementBreak?: string[];
   }): Promise<unknown>;
   app_sync(args: { appId: string; model?: string; source?: string }): Promise<unknown>;
+  /** Run a declared app action as this script's owner. Type \`input\` with \`App_<Name>.ActionInputs["<action>"]\`. */
+  app_actionRun(args: {
+    appId: string;
+    action: string;
+    input?: Record<string, unknown>;
+    waitSeconds?: number;
+  }): Promise<unknown>;
   app_upsert(args: {
     name: string;
     description?: string;
@@ -1118,7 +1168,7 @@ export interface ScriptContext {
   db: ScriptDb;
   stdlib: ScriptStdlib;
   logger: ScriptLogger;
-  // Each SDK_NAMESPACES entry (src/scripts-runtime/sdk-allowlist.ts) needs a typed \`<ns>\` key here.
+  // Each SDK_NAMESPACES entry (packages/extensions/src/script-sdk.ts) needs a typed \`<ns>\` key here.
   /** Primitive objects on your default agent-fs drive (object-* tools). */
   objects: ObjectsNamespace;
   /** Sheets on your default agent-fs drive (sheet-* tools). */

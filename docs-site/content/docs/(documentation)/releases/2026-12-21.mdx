@@ -1,0 +1,118 @@
+---
+title: "Release Notes — Week of December 14 to December 21, 2026"
+description: "Extensions become a platform with their own identity, admin-granted operations and installable agents and schedules, Telegram gets live progress, buttons, approval cards and charts, workflows fire on row and task events while apps gain typed actions and linked records, and tasks can wait in Backlog, across 129 commits from v2.19.3 to v2.21.1."
+---
+
+Extensions stop being scripts that borrow an operator's key and become a governed platform: each version runs as its own principal with runtime operations an admin grants, denials are visible instead of silent, and installs grant exactly what the code uses. Telegram reaches parity with Slack, and workflows and apps start reacting to data instead of waiting to be called.
+
+129 commits landed across v2.19.3 to v2.21.1. Work that merged after the v2.21.1 tag is marked **on main after v2.21.1** inline.
+
+## Breaking Changes
+
+No commit is marked breaking, but three changes alter behavior for existing deploys.
+
+- **Citation verifications are on by default.** `CITATION_VERIFIES_ENABLED` now defaults to `true`, so `store-progress` refuses a done, fixed or merged claim that has no citation ([#4244](https://github.com/desplega-ai/agent-swarm/pull/4244)). Negatives ("Nothing merged.") and list headers no longer trigger the check. Action: set `CITATION_VERIFIES_ENABLED=false` to keep the old behavior.
+- **Upgrading a legacy extension switches it to its own identity.** Existing installs are unchanged until upgraded. Upgrading to a principal version switches `identityMode`, copies `task:agent:<id>` KV state to `extension:<id>`, and the code only gets the operations an admin granted; anything ungranted stays staged ([#4311](https://github.com/desplega-ai/agent-swarm/pull/4311), [#4326](https://github.com/desplega-ai/agent-swarm/pull/4326), both on main after v2.21.1). Action: review the `runtimeOperations` granted and ungranted list in the install response or on the extension page before activating.
+- **Extension-managed assets are locked.** Package-owned fields on a schedule, workflow, script or skill an extension installed can no longer be edited or deleted in place: API writes return 409 `managed_by_extension`, while operator settings like cron, timezone and params still save ([#4310](https://github.com/desplega-ai/agent-swarm/pull/4310), [#4312](https://github.com/desplega-ai/agent-swarm/pull/4312) on main after v2.21.1). Action: use Detach to take ownership before editing.
+
+## Highlights
+
+### Extensions run as themselves, with grants an admin controls
+
+Every new install now calls the swarm through a scoped `aseext_` credential instead of the operator key ([#4311](https://github.com/desplega-ai/agent-swarm/pull/4311), on main after v2.21.1). An extension acts as itself, with the admin runtime grants of its active version, and its own KV state lives in `extension:<id>` with no grant needed. A `ctx.swarm` call without a grant fails the run and lands in the audit, and five denied runs auto-disable the extension. Admins grant runtime operations per version, bound to the version and content hash, and a caught 401 or 403 writes one visible error row naming the denied operations instead of passing silently ([#4288](https://github.com/desplega-ai/agent-swarm/pull/4288)). When an admin installs or activates a package, consent grants exactly the operations the code uses; a Lead upgrade with catalog content activates, while an inline or changed copy stages for review ([#4326](https://github.com/desplega-ai/agent-swarm/pull/4326), on main after v2.21.1).
+
+A granted extension can create tasks, read its workflows and runs, and run its own scripts as itself ([#4334](https://github.com/desplega-ai/agent-swarm/pull/4334), on main after v2.21.1). The extension page shows how it runs and lets an admin grant operations ([#4331](https://github.com/desplega-ai/agent-swarm/pull/4331), on main after v2.21.1). The contract types ship in the `@desplega/extensions` package ([#4269](https://github.com/desplega-ai/agent-swarm/pull/4269), [#4284](https://github.com/desplega-ai/agent-swarm/pull/4284)), with follow-ups from the principal and install-consent reviews ([#4330](https://github.com/desplega-ai/agent-swarm/pull/4330), on main after v2.21.1). Docs: [extensions](/docs/guides/extensions).
+
+### Ship agents, workers and schedules inside an extension
+
+Packages can now carry installable agent profiles and the workers created from them ([#4327](https://github.com/desplega-ai/agent-swarm/pull/4327), on main after v2.21.1), plus agent-task and workflow schedules, `requires` and placeholders ([#4328](https://github.com/desplega-ai/agent-swarm/pull/4328), on main after v2.21.1). A package may also ship without hooks at all ([#4332](https://github.com/desplega-ai/agent-swarm/pull/4332), on main after v2.21.1). Extension asset ownership tracks state and merges operator settings ([#4298](https://github.com/desplega-ai/agent-swarm/pull/4298)), and the lock plus Detach action shipped in API and UI ([#4310](https://github.com/desplega-ai/agent-swarm/pull/4310), [#4312](https://github.com/desplega-ai/agent-swarm/pull/4312), the latter on main after v2.21.1). Detach marks an asset `replaced`, after which edits save freely and upgrades skip it. Docs: [extensions](/docs/guides/extensions).
+
+### Telegram works like a first-class chat surface
+
+Telegram gets live progress drafts in private chats behind `TELEGRAM_NATIVE_STREAMING_ENABLED`, default off, so a running task streams its progress instead of only showing a typing indicator ([#4261](https://github.com/desplega-ai/agent-swarm/pull/4261)). Task card Button actions run across Telegram and other Chat SDK channels ([#4232](https://github.com/desplega-ai/agent-swarm/pull/4232)), `request-human-input` cards post in the thread, and follow-up answers relay back ([#4233](https://github.com/desplega-ai/agent-swarm/pull/4233), [#4289](https://github.com/desplega-ai/agent-swarm/pull/4289)). Card Charts and Tables arrive as PNG photos and tables page at 100 rows instead of ASCII text ([#4234](https://github.com/desplega-ai/agent-swarm/pull/4234)). The answer format and reactions are configurable ([#4262](https://github.com/desplega-ai/agent-swarm/pull/4262)), and citation markers render in answers ([#4308](https://github.com/desplega-ai/agent-swarm/pull/4308)). Docs: [chat SDK](/docs/integrations/chat-sdk) and [human-in-the-loop gates](/docs/playbooks/patterns/hitl-gates).
+
+### Workflows react to data, and apps get typed actions
+
+Workflows can start on `app.row.updated` and task events, with `where` filters over the row or task and an origin guard plus a per-workflow rate cap so a workflow cannot retrigger itself ([#4260](https://github.com/desplega-ai/agent-swarm/pull/4260)). Apps get typed action params that refuse bad input with per-field issues instead of running, `runAction` from scripts, and built-in `swarm:task.cancel` and `swarm:task.reopen` actions ([#4268](https://github.com/desplega-ai/agent-swarm/pull/4268)). Ref columns point a row at another row or a task, with `onDelete` behavior, expand and backlinks ([#4258](https://github.com/desplega-ai/agent-swarm/pull/4258)). Docs: [workflows](/docs/concepts/workflows).
+
+### Park work in Backlog
+
+`send-task` and `POST /api/tasks` accept a `backlog` status, so a task sits outside the pool with no owner until someone moves it; before, the status was ignored and the Lead default or parent auto-route applied ([#4267](https://github.com/desplega-ai/agent-swarm/pull/4267)). Backlog now appears in the tasks Status filter and keeps its board column ([#4294](https://github.com/desplega-ai/agent-swarm/pull/4294)). Docs: [task lifecycle](/docs/concepts/task-lifecycle).
+
+## Improvements
+
+**Extensions hooks**
+
+- **`pre.memory.write` can veto deliberate memory writes** ([#4211](https://github.com/desplega-ai/agent-swarm/pull/4211)).
+- **Memory purge and rating events reach extensions** ([#4210](https://github.com/desplega-ai/agent-swarm/pull/4210)).
+- **`pre.schedule.fire` can block a schedule before dispatch** ([#4209](https://github.com/desplega-ai/agent-swarm/pull/4209)).
+
+**Operations and cost**
+
+- **A Kubernetes ServiceAccount per runtime pool** through the pool's `identity` field, so pools on one controller can hold different cloud roles ([#4156](https://github.com/desplega-ai/agent-swarm/pull/4156)). Docs: [runtime pools](/docs/guides/runtime-pools).
+- **SigNoz integration:** agents investigate errors and latency directly ([#4196](https://github.com/desplega-ai/agent-swarm/pull/4196)). Docs: [SigNoz](/docs/integrations/signoz).
+- **Claude sub-agent prompt cache TTL defaults to 5m** for sub-agent, workflow and helper calls, cutting cache-write cost; an explicit env value still wins ([#4246](https://github.com/desplega-ai/agent-swarm/pull/4246)).
+- **Opt-in dynamic Claude prompt cache TTL per session** ([#4123](https://github.com/desplega-ai/agent-swarm/pull/4123)).
+- **Codex ultra tier default moves to `gpt-6.3-astra`** ([#4189](https://github.com/desplega-ai/agent-swarm/pull/4189)).
+- **OpenCode selects a native agent via task metadata** and isolates native worker config ([#4231](https://github.com/desplega-ai/agent-swarm/pull/4231), [#4296](https://github.com/desplega-ai/agent-swarm/pull/4296)). Docs: [harness providers](/docs/guides/harness-providers).
+- **Dreaming seeds six audit scripts and runs them before gather**, so a fresh swarm gets real audit results instead of `source: "missing"` ([#4282](https://github.com/desplega-ai/agent-swarm/pull/4282)).
+- **Smaller script connection descriptors and a reused redaction matcher** ([#4207](https://github.com/desplega-ai/agent-swarm/pull/4207)).
+- **Daily harness image bumps** kept claude-code, codex, opencode, amp, qwen, kiro, copilot, antigravity and dsh current through the week.
+
+**Dashboard**
+
+- **Faster session switching**, with no API waterfalls ([#4250](https://github.com/desplega-ai/agent-swarm/pull/4250)).
+- **Docs search runs in the browser** ([#4293](https://github.com/desplega-ai/agent-swarm/pull/4293)).
+- **Slack-thread sessions auto-share with their registered posters** ([#4263](https://github.com/desplega-ai/agent-swarm/pull/4263)).
+- **Task metadata on the task page** ([#4247](https://github.com/desplega-ai/agent-swarm/pull/4247)).
+- **Session tab close-others and close-all** ([#4248](https://github.com/desplega-ai/agent-swarm/pull/4248)).
+- **Boards open zoomed to fit**, and `ObjectEmbed` and Tabs can fill the page height ([#4264](https://github.com/desplega-ai/agent-swarm/pull/4264)).
+- **Pending dashboard update on the header health dot** ([#4252](https://github.com/desplega-ai/agent-swarm/pull/4252)).
+- **App shell sidebar collapses from a header toggle** ([#4287](https://github.com/desplega-ai/agent-swarm/pull/4287)).
+- **Onboarding asks which AI assistant and what was asked** ([#4257](https://github.com/desplega-ai/agent-swarm/pull/4257)).
+
+**Platform internals**
+
+- **Schedule, workflow, script, skill and app writes each route through one resource operation**, for consistent validation and audit across write paths ([#4270](https://github.com/desplega-ai/agent-swarm/pull/4270), [#4283](https://github.com/desplega-ai/agent-swarm/pull/4283), [#4285](https://github.com/desplega-ai/agent-swarm/pull/4285), [#4286](https://github.com/desplega-ai/agent-swarm/pull/4286), [#4333](https://github.com/desplega-ai/agent-swarm/pull/4333) on main after v2.21.1).
+
+**Workflows**
+
+- **Time waits cap at 50 ms in test mode** ([#4218](https://github.com/desplega-ai/agent-swarm/pull/4218)).
+
+## Bug Fixes
+
+**Messaging and tasks**
+
+- **`read-messages` keeps messages that arrive mid-read unread** and returns the newest mentions under a limit ([#4276](https://github.com/desplega-ai/agent-swarm/pull/4276), [#4274](https://github.com/desplega-ai/agent-swarm/pull/4274)).
+- **`claimEpoch` bumps when a paused task resumes** ([#4299](https://github.com/desplega-ai/agent-swarm/pull/4299)).
+
+**Schedules and workflows**
+
+- **An unchanged interval keeps the next run**, and a blank cron is rejected when no interval remains ([#4238](https://github.com/desplega-ai/agent-swarm/pull/4238), [#4240](https://github.com/desplega-ai/agent-swarm/pull/4240)).
+- **Parallel joins wait for intermediate steps**, expired timers defer until their steps wait, and sibling validation failures report after a leaf retry ([#4167](https://github.com/desplega-ai/agent-swarm/pull/4167), [#4205](https://github.com/desplega-ai/agent-swarm/pull/4205), [#4236](https://github.com/desplega-ai/agent-swarm/pull/4236)).
+- **A late process start no longer overwrites a script-run pause** ([#4200](https://github.com/desplega-ai/agent-swarm/pull/4200)).
+
+**Storage and runtime**
+
+- **Postgres start fails when a fence poll dies with its lock session** ([#4265](https://github.com/desplega-ai/agent-swarm/pull/4265)).
+- **`kv-get` stops non-advancing pagination on oversized entries** ([#4195](https://github.com/desplega-ai/agent-swarm/pull/4195)).
+- **Scripts: EPERM teardown hardened, warm harness stdin closed, QuickJS `ctx.fs` reaches a private agent-fs origin, and named default exports resolve in `extractScriptSignature`** ([#4230](https://github.com/desplega-ai/agent-swarm/pull/4230), [#4201](https://github.com/desplega-ai/agent-swarm/pull/4201), [#4182](https://github.com/desplega-ai/agent-swarm/pull/4182)).
+- **The glab config directory belongs to worker again** ([#4213](https://github.com/desplega-ai/agent-swarm/pull/4213)).
+
+**Citations and attachments**
+
+- **Worker-volume paths and unverified agent-fs citations are no longer linked**, and agents get kind `url` guidance ([#4300](https://github.com/desplega-ai/agent-swarm/pull/4300), [#4253](https://github.com/desplega-ai/agent-swarm/pull/4253), [#4318](https://github.com/desplega-ai/agent-swarm/pull/4318) on main after v2.21.1).
+
+**Integrations and harnesses**
+
+- **Rocket.Chat answers stay in their request threads** ([#4032](https://github.com/desplega-ai/agent-swarm/pull/4032)).
+- **The Telegram task tag is hidden on drafts** ([#4289](https://github.com/desplega-ai/agent-swarm/pull/4289)).
+- **Jira ADF keeps emoji, status and date nodes** ([#4194](https://github.com/desplega-ai/agent-swarm/pull/4194)).
+- **Azure DevOps parses legacy `vs-ssh.visualstudio.com` remotes** ([#4193](https://github.com/desplega-ai/agent-swarm/pull/4193)).
+- **OpenCode waits for native background descendants and snapshots profile instructions per task** ([#4127](https://github.com/desplega-ai/agent-swarm/pull/4127), [#3897](https://github.com/desplega-ai/agent-swarm/pull/3897)).
+
+**Dashboard**
+
+- **The Agents table paints without waiting on the models snapshot** ([#4224](https://github.com/desplega-ai/agent-swarm/pull/4224)).
+- **xlsx export links use the dashboard file link** ([#4254](https://github.com/desplega-ai/agent-swarm/pull/4254)).
+- **Focus stays on the main pane after closing a split, and the sidebar toggle has an accessible name** ([#4249](https://github.com/desplega-ai/agent-swarm/pull/4249), [#4301](https://github.com/desplega-ai/agent-swarm/pull/4301)).

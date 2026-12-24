@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scan new git commits for secrets with a pinned, checksum-verified gitleaks.
 #
-# Used by the merge-gate `secret-scan` job and the prek `gitleaks` pre-push
+# Used by the merge-gate `repository-checks` job and the prek `gitleaks` pre-push
 # hook. This file owns the version and the hashes, so CI and local runs can't
 # drift.
 #

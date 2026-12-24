@@ -16,8 +16,8 @@
  * and the "Open in split…" picker mount here too.
  */
 
-import { CircleHelp, LayoutList, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { type CSSProperties, useCallback, useId, useRef, useState } from "react";
+import { CircleHelp, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { useSession } from "@/api/hooks/use-sessions";
@@ -30,7 +30,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useCollapseNavWhile } from "@/hooks/use-collapse-nav-while";
 import { useLocalToggle } from "@/hooks/use-local-toggle";
-import type { SessionsViewMode } from "@/hooks/use-sessions-view";
 import { assetTabId, type LinkPreviewTarget } from "@/lib/link-preview";
 import { MAIN_BLEED } from "@/lib/main-gutter";
 import {
@@ -63,6 +62,15 @@ const WIDTH_MAX = 520;
 const WIDTH_STEP = 16;
 const WIDTH_STORAGE_KEY = "agent-swarm-sessions-v2-sidebar-width";
 
+/**
+ * Recently-visited open session tabs kept mounted with `content-visibility:
+ * hidden` (see `[data-session-pane-hidden]` in `globals.css`). Unlike
+ * `display: none` or inherited properties (`visibility`/`inert`), Blink keeps
+ * each pane's layout tree and scroll position warm while skipping paint,
+ * hit-testing, focus, and accessibility for hidden tabs.
+ */
+const MAX_MOUNTED_SESSION_PANES = 16;
+
 function clampWidth(width: number): number {
   return Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, width)));
 }
@@ -92,12 +100,7 @@ function useSidebarWidth() {
   return [width, setWidth] as const;
 }
 
-export interface SessionsV2ShellProps {
-  /** Switch views. The page owns the one `useSessionsView()` instance. */
-  onViewChange: (view: SessionsViewMode) => void;
-}
-
-export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
+export function SessionsV2Shell() {
   useCollapseNavWhile(true);
   const url = useSessionsUrlState();
   const { focused, tabs, split, splitFocused, view, q, setQuery } = url;
@@ -127,6 +130,39 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
   // The session whose header title is its rename field (Cmd+K "Rename
   // session", the pencil), in one pane. A switch to another session ends it.
   const [renaming, setRenaming] = useState<{ id: string; pane: PaneIndex } | null>(null);
+  const handleSessionRenaming = useCallback(
+    (id: string, pane: PaneIndex, on: boolean) => setRenaming(on ? { id, pane } : null),
+    [],
+  );
+  // Bounded LRU of recently-focused session tabs so switching between open tabs
+  // keeps their DOM, markdown parse, and composer alive without leaking memory.
+  // Recency order lives in a ref so warm switches to an already-mounted tab do
+  // not trigger a redundant shell re-render after commit.
+  const initialMounted = [focused, splitFocused].filter((id): id is string =>
+    Boolean(id && isSessionTab(id)),
+  );
+  const recentOrderRef = useRef<string[]>(initialMounted);
+  const [mountedSessionIds, setMountedSessionIds] = useState<ReadonlySet<string>>(
+    () => new Set(initialMounted),
+  );
+  useEffect(() => {
+    const openSet = new Set([...tabs, ...split]);
+    const next: string[] = [];
+    const push = (id: string | null | undefined) => {
+      if (!id || !isSessionTab(id) || !openSet.has(id) || next.includes(id)) return;
+      next.push(id);
+    };
+    // Most recently active session first so the LRU evicts oldest visited tabs.
+    push(activePane === 1 ? splitFocused : focused);
+    push(activePane === 1 ? focused : splitFocused);
+    for (const id of recentOrderRef.current) push(id);
+    const capped = next.slice(0, MAX_MOUNTED_SESSION_PANES);
+    recentOrderRef.current = capped;
+    setMountedSessionIds((prev) => {
+      if (capped.length === prev.size && capped.every((id) => prev.has(id))) return prev;
+      return new Set(capped);
+    });
+  }, [focused, splitFocused, activePane, tabs, split]);
   // The tree's move dialog and group reveal, for the pane header.
   const treeRef = useRef<SessionTreeHandle>(null);
   const moveSessions = useCallback(
@@ -135,15 +171,18 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
     [],
   );
   // The session header's group crumb: open the group in its tab, next to
-  // the session, and show it in the sidebar tree.
-  const { openView } = url;
+  // the session, and show it in the sidebar tree. Keep `url.openView` in a
+  // ref so `revealGroup` stays referentially stable across tab switches and
+  // does not invalidate `SessionPane` memoization for kept-alive tabs.
+  const openViewRef = useRef(url.openView);
+  openViewRef.current = url.openView;
   const revealGroup = useCallback(
     (groupKey: string | null) => {
       setSidebarCollapsed(false);
       treeRef.current?.revealGroup(groupKey);
-      openView(groupKey ?? "nogroup");
+      openViewRef.current(groupKey ?? "nogroup");
     },
-    [openView, setSidebarCollapsed],
+    [setSidebarCollapsed],
   );
 
   /**
@@ -183,6 +222,10 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
     setActivePane(0);
     url.closeSplit(keep);
   };
+  const closeAllTabs = (pane: PaneIndex) => {
+    if (pane === 1 || split.length > 0) setActivePane(0);
+    url.closeAllTabs(pane);
+  };
   /**
    * A link in a pane opens its file, page, or task as a tab in the other
    * pane (the split starts if there is none), so the session stays in view
@@ -220,15 +263,50 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
   });
 
   const renderPane = (tab: string, pane: PaneIndex) => {
+    const paneTabs = pane === 0 ? tabs : split;
     // The New session tab stays mounted while it is open in the pane, so a
     // click on a sidebar row or another tab never loses its draft.
-    const draft = (pane === 0 ? tabs : split).includes(NEW_SESSION_TAB) ? (
+    const draft = paneTabs.includes(NEW_SESSION_TAB) ? (
       <div className={tab === NEW_SESSION_TAB ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
         <NewSessionTab startIn={startIn} onStarted={url.replaceNewTab} />
       </div>
     ) : null;
+    // Keep recently-visited open session tabs mounted in stable `paneTabs`
+    // order with `content-visibility: hidden` so switching tabs preserves
+    // layout, scroll, and DOM with minimal style/layout work. Closed or moved
+    // tabs unmount.
+    const mountedSessions = paneTabs.filter(
+      (id) => isSessionTab(id) && (id === tab || mountedSessionIds.has(id)),
+    );
+    const sessions =
+      mountedSessions.length > 0 ? (
+        <div className={cn("relative min-h-0 flex-1", !isSessionTab(tab) && "hidden")}>
+          {mountedSessions.map((id) => {
+            const isActive = tab === id;
+            return (
+              <div
+                key={id}
+                aria-hidden={!isActive || undefined}
+                data-session-pane-hidden={!isActive ? "" : undefined}
+                className="absolute inset-0 z-10 flex min-h-0 flex-col"
+              >
+                <SessionPane
+                  rootTaskId={id}
+                  pane={pane}
+                  active={isActive}
+                  renaming={isActive && renaming?.id === id && renaming.pane === pane}
+                  onRenamingChange={handleSessionRenaming}
+                  onMove={moveSessions}
+                  onRevealGroup={revealGroup}
+                  keysActive={isActive && activePane === pane}
+                />
+              </div>
+            );
+          })}
+        </div>
+      ) : null;
     const body =
-      tab === NEW_SESSION_TAB ? null : isAssetTab(tab) ? (
+      tab === NEW_SESSION_TAB || isSessionTab(tab) ? null : isAssetTab(tab) ? (
         // A new key per asset: the viewer's scroll and state never carry over.
         <AssetTab key={tab} tab={tab} />
       ) : tab === GROUP_TAB && view ? (
@@ -255,29 +333,15 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
             )}
           </div>
         )
-      ) : (
-        renderSession(tab, pane)
-      );
+      ) : null;
     return (
       <LinkPreviewOpener open={(target) => openAsset(target, pane, tab)}>
         {draft}
+        {sessions}
         {body}
       </LinkPreviewOpener>
     );
   };
-  const renderSession = (tab: string, pane: PaneIndex) => (
-    // A new key per session: the composer draft and the scroll state
-    // never carry over to the next session.
-    <SessionPane
-      key={tab}
-      rootTaskId={tab}
-      renaming={renaming?.id === tab && renaming.pane === pane}
-      onRenamingChange={(on) => setRenaming(on ? { id: tab, pane } : null)}
-      onMove={moveSessions}
-      onRevealGroup={revealGroup}
-      keysActive={activePane === pane}
-    />
-  );
 
   return (
     // The tab and pane tooltips open after 300 ms, as in the sidebar and the header.
@@ -310,41 +374,25 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
                 Sessions
               </h2>
               {!sidebarCollapsed && (
-                <>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label="Guide and keys"
-                        aria-haspopup="dialog"
-                        aria-keyshortcuts="Shift+?"
-                        onClick={() => guide.open(GUIDE_KEYS_STEP)}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <CircleHelp />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent className="flex items-center gap-1.5">
-                      Guide and keys
-                      <TipKey>?</TipKey>
-                    </TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label="Legacy sessions"
-                        onClick={() => onViewChange("legacy")}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <LayoutList />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Switch to the legacy sessions view</TooltipContent>
-                  </Tooltip>
-                </>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Guide and keys"
+                      aria-haspopup="dialog"
+                      aria-keyshortcuts="Shift+?"
+                      onClick={() => guide.open(GUIDE_KEYS_STEP)}
+                      className="text-muted-foreground hover:text-foreground"
+                    >
+                      <CircleHelp />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent className="flex items-center gap-1.5">
+                    Guide and keys
+                    <TipKey>?</TipKey>
+                  </TooltipContent>
+                </Tooltip>
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -376,7 +424,6 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
                 setView={url.openView}
                 query={q}
                 setQuery={setQuery}
-                onViewChange={onViewChange}
                 onRename={() => setRenaming({ id: current, pane: activePane })}
                 paneCommands={{
                   openInSplit,
@@ -413,6 +460,8 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
             onActivatePane={setActivePane}
             onFocusTab={focusStripTab}
             onCloseTab={url.closeTab}
+            onCloseOtherTabs={url.closeOtherTabs}
+            onCloseAllTabs={closeAllTabs}
             onNewSession={(pane) => newSession(null, pane)}
             onPickSplit={() => setPickingSplit(true)}
             onCloseSplit={closeSplit}

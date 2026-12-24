@@ -211,7 +211,7 @@ export default extension;
       ),
     );
     expect(
-      await getKv(`task:agent:${enabled.agentId}`, "ext:route-channel-to-agent:slack:C5"),
+      await getKv(`extension:${enabled.id}`, "ext:route-channel-to-agent:slack:C5"),
     ).toMatchObject({ value: "U_EXTENSION_ROUTE_USER" });
   });
 });

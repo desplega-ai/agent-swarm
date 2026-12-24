@@ -54,6 +54,7 @@ const TASK_JSON_COLUMNS = new Set([
   "fallbackHops",
   "followUpConfig",
   "harnessVariantMeta",
+  "metadata",
   "outputSchema",
   "providerMeta",
   "slackParticipants",
@@ -114,6 +115,7 @@ function newTaskRow(id: string, task: string): NewTaskRow {
     workflowRunStepId: none,
     outputSchema: none,
     followUpConfig: none,
+    metadata: none,
     requestedByUserId: none,
     requestedByUserIdInherited: false,
     contextKey: none,
@@ -707,9 +709,14 @@ export function tasksContract(engine: ContractEngine): void {
       });
       expect(await repo.updateTaskProgress("a", "late")).toMatchObject({ status: "superseded" });
       expect(await repo.startTask("a")).toBeNull();
-      expect(await repo.pauseTask("b")).toMatchObject({ status: "paused", was_paused: 1 });
+      const paused = await repo.pauseTask("b");
+      expect(paused).toMatchObject({ status: "paused", was_paused: 1 });
       expect(await repo.pauseTask("b")).toBeNull();
-      expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
+      // Resume is a new claim: a session from before the pause must not write.
+      expect(await repo.resumePausedTask("b")).toMatchObject({
+        status: "in_progress",
+        claimEpoch: (paused!.claimEpoch ?? 0) + 1,
+      });
     });
 
     test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {
@@ -750,6 +757,7 @@ export function tasksContract(engine: ContractEngine): void {
         status: "pending",
         agentId: "worker-1",
         now: T1,
+        originChain: '["workflow:w1"]',
       });
       expect(reopened).toMatchObject({
         id: "failed-task",
@@ -762,6 +770,7 @@ export function tasksContract(engine: ContractEngine): void {
         notifiedAt: null,
         was_paused: 0,
         lastUpdatedAt: T1,
+        originChain: '["workflow:w1"]',
       });
 
       // Non-failed task cannot be reopened
@@ -770,6 +779,7 @@ export function tasksContract(engine: ContractEngine): void {
           status: "unassigned",
           agentId: null,
           now: T1,
+          originChain: null,
         }),
       ).toBeNull();
 
@@ -779,6 +789,7 @@ export function tasksContract(engine: ContractEngine): void {
           status: "unassigned",
           agentId: null,
           now: T1,
+          originChain: null,
         }),
       ).toBeNull();
 
@@ -788,6 +799,7 @@ export function tasksContract(engine: ContractEngine): void {
           status: "unassigned",
           agentId: null,
           now: T1,
+          originChain: null,
         }),
       ).toBeNull();
 
@@ -811,6 +823,7 @@ export function tasksContract(engine: ContractEngine): void {
           status: "unassigned",
           agentId: null,
           now: T1,
+          originChain: null,
         }),
       ).toBeNull();
     });

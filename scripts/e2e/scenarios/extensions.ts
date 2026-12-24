@@ -1,6 +1,7 @@
 import { asRecord, expect, expectStatus } from "../http";
 import type { McpConnection } from "../mcp";
 import type { Scenario, ScenarioContext } from "../run";
+import { legacyExtensionsFixture } from "./extension-helpers";
 import { ask, registerLead, registerWorker } from "./slack-helpers";
 
 /**
@@ -61,6 +62,70 @@ function extensionId(extension: Record<string, unknown>, label: string): string 
   return id;
 }
 
+/**
+ * On a second API whose database holds a legacy installation (from before migration 463) of
+ * `github-sender-allowlist`, disabled, so its `ext:` agent was never created. A worker renames
+ * itself to that agent name. Installing the template over the legacy installation needs the
+ * `ext:` agent, finds the worker instead, and answers 409. The worker keeps its role.
+ */
+async function legacyClaimRefused(ctx: ScenarioContext): Promise<void> {
+  const name = "github-sender-allowlist";
+  const sut = await ctx.startFixtureSut(
+    await legacyExtensionsFixture(`extensions-legacy-claim-${ctx.nonce}`, [
+      {
+        id: `legacy-claim-${ctx.nonce}`,
+        name,
+        manifest: {
+          name,
+          description: "Legacy install",
+          version: "0.9.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: {
+          "hooks.ts":
+            'import type { SwarmExtension } from "swarm-extension";\nconst extension: SwarmExtension = () => {};\nexport default extension;\n',
+        },
+        enabled: false,
+      },
+    ]),
+  );
+  try {
+    const registered = await sut.api("POST", "/api/agents", {
+      body: { name: `e2e-legacy-claim-${ctx.nonce}`, role: "worker", status: "online" },
+    });
+    expectStatus(registered, [201], "register the claiming worker");
+    const workerId = String(asRecord(registered.json).id);
+    expectStatus(
+      await sut.api("PUT", `/api/agents/${workerId}/name`, {
+        agentId: workerId,
+        body: { name: `ext:${name}` },
+      }),
+      [200],
+      "worker renames itself to the legacy extension identity name",
+    );
+    const legacyBefore = await sut.api("GET", `/api/extensions/legacy-claim-${ctx.nonce}`);
+    expectStatus(legacyBefore, [200], "read pre-467 legacy extension");
+    expect(
+      asRecord(asRecord(legacyBefore.json).extension).source === "legacy",
+      `pre-467 extension did not keep source legacy: ${JSON.stringify(legacyBefore.json)}`,
+    );
+    expectStatus(
+      await sut.api("POST", "/api/extensions/install", { body: { template: name } }),
+      [409],
+      "refuse install over a worker-held ext name",
+    );
+    const worker = await sut.api("GET", `/api/agents/${workerId}`);
+    expectStatus(worker, [200], "read the renamed worker");
+    expect(
+      asRecord(worker.json).role !== "extension" && asRecord(worker.json).maxTasks !== 0,
+      "Install adopted a worker row as the extension identity",
+    );
+  } finally {
+    await sut.stop();
+  }
+}
+
 export const extensions: Scenario = {
   name: "extensions",
   order: 170,
@@ -118,9 +183,33 @@ export const extensions: Scenario = {
         }),
       );
       expect(drafted.isError !== true, "extension-install returned isError");
+      expect(
+        asRecord(drafted.structuredContent).source === "catalog",
+        `extension-install did not return source catalog: ${JSON.stringify(drafted.structuredContent)}`,
+      );
       const catalog = await ctx.api("GET", "/api/extensions/catalog");
       expectStatus(catalog, [200], "read extension catalog after MCP install");
-      const verificationEntry = catalogItems(catalog.json).find(
+      const catalogEntries = catalogItems(catalog.json);
+      expect(
+        catalogEntries.length === 10,
+        `expected 10 catalog entries, got ${catalogEntries.length}`,
+      );
+      for (const item of catalogEntries) {
+        const listing = asRecord(item.listing);
+        expect(
+          listing.name === item.name &&
+            listing.source === "catalog" &&
+            listing.publisher === "Desplega" &&
+            listing.verified === true &&
+            typeof listing.contentHash === "string" &&
+            /^[0-9a-f]{64}$/.test(listing.contentHash) &&
+            Array.isArray(listing.events) &&
+            Array.isArray(listing.operations) &&
+            Array.isArray(listing.assets),
+          `Catalog entry ${String(item.name)} has invalid resolved listing`,
+        );
+      }
+      const verificationEntry = catalogEntries.find(
         (item) => item.name === "require-verification-note",
       );
       expect(verificationEntry, "Catalog does not list require-verification-note");
@@ -129,8 +218,69 @@ export const extensions: Scenario = {
         verificationInstalled.version === 1 && verificationInstalled.enabled === false,
         "Catalog does not show the MCP install as a disabled version 1",
       );
+
+      // Catalog detail route returns manifest, files, readme, and resolved listing;
+      // unknown names return 404; both catalog routes require auth and allow workers.
+      const unauthList = await ctx.api("GET", "/api/extensions/catalog", { apiKey: null });
+      expectStatus(unauthList, [401], "unauthenticated catalog list");
+      const unauthDetail = await ctx.api("GET", "/api/extensions/catalog/task-digest", {
+        apiKey: null,
+      });
+      expectStatus(unauthDetail, [401], "unauthenticated catalog detail");
+      const missingDetail = await ctx.api(
+        "GET",
+        `/api/extensions/catalog/e2e-missing-${ctx.nonce}`,
+      );
+      expectStatus(missingDetail, [404], "unknown catalog extension detail");
+      const digestDetail = await ctx.api("GET", "/api/extensions/catalog/task-digest");
+      expectStatus(digestDetail, [200], "read task-digest catalog detail");
+      const digestBody = asRecord(digestDetail.json);
+      const digestManifest = asRecord(digestBody.manifest);
+      const digestFiles = asRecord(digestBody.files);
+      const digestListing = asRecord(digestBody.listing);
+      expect(
+        digestBody.name === "task-digest" &&
+          digestManifest.name === "task-digest" &&
+          typeof digestBody.readme === "string" &&
+          digestBody.readme.length > 0 &&
+          typeof digestFiles["hooks.ts"] === "string" &&
+          typeof digestFiles["scripts/collect.ts"] === "string" &&
+          typeof digestFiles["workflows/report.yaml"] === "string" &&
+          typeof digestFiles["skills/task-digest-guide/SKILL.md"] === "string" &&
+          digestListing.source === "catalog" &&
+          digestListing.publisher === "Desplega" &&
+          digestListing.verified === true &&
+          Array.isArray(digestListing.operations) &&
+          digestListing.operations.includes("get-tasks") &&
+          Array.isArray(digestListing.events) &&
+          digestListing.events.includes("post.task.completed") &&
+          digestListing.events.includes("post.task.failed"),
+        `Catalog detail for task-digest is incomplete: ${JSON.stringify(Object.keys(digestBody))}`,
+      );
+      const digestAssets = (digestListing.assets as unknown[]).map(asRecord);
+      const scheduleAsset = digestAssets.find((asset) => asset.name === "task-digest-daily");
+      const scriptAsset = digestAssets.find((asset) => asset.name === "task-digest-collect");
+      expect(
+        scheduleAsset !== undefined &&
+          scheduleAsset.kind === "schedule" &&
+          scheduleAsset.path === undefined &&
+          scriptAsset !== undefined &&
+          scriptAsset.path === "scripts/collect.ts",
+        `task-digest listing assets mismatch: ${JSON.stringify(digestAssets)}`,
+      );
       const verificationId = extensionId(verificationInstalled, "require-verification-note");
       installedIds.add(verificationId);
+      const mcpListAfterInstall = asRecord(await leadConnection.callTool("extension-list", {}));
+      expect(mcpListAfterInstall.isError !== true, "extension-list after install returned isError");
+      const mcpVerificationRow = catalogItems(mcpListAfterInstall.structuredContent).find(
+        (item) => item.id === verificationId,
+      );
+      expect(
+        mcpVerificationRow?.source === "catalog" &&
+          mcpVerificationRow.description === verificationEntry.description &&
+          String(mcpVerificationRow.link).endsWith(`/settings/extensions/${verificationId}`),
+        `extension-list did not return the source, description and link: ${JSON.stringify(mcpVerificationRow)}`,
+      );
       const extensionList = await ctx.api("GET", "/api/extensions");
       expectStatus(extensionList, [200], "list extensions after MCP install");
       const extensionRows = asRecord(extensionList.json).extensions;
@@ -144,10 +294,20 @@ export const extensions: Scenario = {
         "MCP install did not store a disabled draft",
       );
 
-      // The ext:<name> identity is never bound by name alone: a worker that renamed
-      // itself to it keeps its own role, and the install is refused.
+      // A new install creates no ext:<name> identity, so a worker that renamed itself to
+      // that name keeps its own role, and the install goes through without it.
       const claimTemplate = "github-sender-allowlist";
       const claimWorkerId = await registerWorker(ctx, `e2e-extension-claim-${ctx.nonce}`);
+      expectStatus(
+        await ctx.api("GET", "/api/extensions/catalog", { agentId: claimWorkerId }),
+        [200],
+        "worker reads catalog list",
+      );
+      expectStatus(
+        await ctx.api("GET", "/api/extensions/catalog/task-digest", { agentId: claimWorkerId }),
+        [200],
+        "worker reads catalog detail",
+      );
       expectStatus(
         await ctx.api("PUT", `/api/agents/${claimWorkerId}/name`, {
           agentId: claimWorkerId,
@@ -163,7 +323,12 @@ export const extensions: Scenario = {
       if (claimed.status === 200) {
         installedIds.add(extensionId(asRecord(asRecord(claimed.json).extension), claimTemplate));
       }
-      expectStatus(claimed, [409], "refuse install over a worker-held ext name");
+      expectStatus(claimed, [200], "install next to a worker-held ext name");
+      expect(
+        asRecord(asRecord(claimed.json).extension).identityMode === "principal" &&
+          asRecord(asRecord(claimed.json).extension).agentId === null,
+        `the install took an agent identity: ${JSON.stringify(claimed.json)}`,
+      );
       const claimWorker = await ctx.api("GET", `/api/agents/${claimWorkerId}`);
       expectStatus(claimWorker, [200], "read the renamed worker");
       expect(
@@ -179,12 +344,19 @@ export const extensions: Scenario = {
         [200],
         "restore the renamed worker's name",
       );
+      // A legacy installation still binds its ext:<name> identity, never by name alone: a
+      // worker that holds that name keeps its own role, and the install is refused.
+      await legacyClaimRefused(ctx);
 
       const ticketInstall = await install(ctx, "require-ticket-ref", { origins: ["rest"] });
       const ticket = asRecord(ticketInstall.extension);
       const ticketId = extensionId(ticket, "require-ticket-ref");
       installedIds.add(ticketId);
       expect(ticket.version === 1, "First require-ticket-ref install is not version 1");
+      expect(
+        ticket.source === "catalog",
+        `Catalog install did not record source catalog: ${JSON.stringify(ticket)}`,
+      );
       await enable(ctx, ticketId);
       const blockedTask = await ctx.api("POST", "/api/tasks", {
         body: { task: `blocked extension task ${ctx.nonce}` },
@@ -199,12 +371,13 @@ export const extensions: Scenario = {
       leftoverTaskIds.push(String(asRecord(ticketedTask.json).id));
 
       // A blocked Slack-origin task must surface the extension's reason in the thread.
-      expectStatus(
-        await ctx.api("PATCH", `/api/extensions/${ticketId}`, {
-          body: { config: { origins: ["slack"] } },
-        }),
-        [200],
-        "point require-ticket-ref at the slack origin",
+      const patchedTicket = await ctx.api("PATCH", `/api/extensions/${ticketId}`, {
+        body: { config: { origins: ["slack"] } },
+      });
+      expectStatus(patchedTicket, [200], "point require-ticket-ref at the slack origin");
+      expect(
+        asRecord(asRecord(patchedTicket.json).extension).source === "catalog",
+        `PATCH changed source of catalog extension: ${JSON.stringify(patchedTicket.json)}`,
       );
       const blockedSlackMessage = await ask(ctx, `blocked slack task ${ctx.nonce}`);
       await ctx.slack.waitForMessage(
@@ -256,6 +429,13 @@ export const extensions: Scenario = {
       });
       const notifyId = extensionId(asRecord(notifyInstall.extension), "notify-on-complete");
       installedIds.add(notifyId);
+      // It runs as the extension itself. Its content is the catalog entry of this image, so the
+      // install grants its Slack post and task content read (install is consent), with no admin step.
+      expect(
+        JSON.stringify(notifyInstall.autoGranted) ===
+          JSON.stringify(["slack-post", "task-content-read"]),
+        `the catalog install was not granted its expected operations: ${JSON.stringify(notifyInstall)}`,
+      );
       await enable(ctx, notifyId);
       await enable(ctx, verificationId);
 

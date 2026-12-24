@@ -71,6 +71,8 @@ async function main() {
     ["ActiveSession", "src/types.ts"],
     ["SteerMode", "src/types.ts"],
     ["SteeringSource", "src/types.ts"],
+    ["ModelTier", "src/types.ts"],
+    ["AutomationIntegrationId", "src/types.ts"],
     ["RequestInfo", "src/tools/utils.ts"],
   ]
     .map(

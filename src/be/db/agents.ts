@@ -1,3 +1,4 @@
+import { claimsExtensionActor } from "@desplega/extensions/runtime-operations";
 import type { AgentRow as StorageAgentRow } from "@desplega/storage";
 import type {
   Agent,
@@ -86,6 +87,8 @@ export function rowToAgent(row: AgentRow, slim = false): Agent {
     runtimePoolId: row.runtime_pool_id ?? null,
     runtimeProvisionAttempts: row.runtime_provision_attempts ?? 0,
     runtimeProvisionRetryAt: row.runtime_provision_retry_at ?? null,
+    sourceAgentProfileId: row.sourceAgentProfileId ?? null,
+    sourceAgentProfileRevision: row.sourceAgentProfileRevision ?? null,
     description: row.description ?? undefined,
     role: row.role ?? undefined,
     capabilities: row.capabilities ? JSON.parse(row.capabilities) : [],
@@ -176,6 +179,8 @@ export async function createAgent(
   agent: Omit<Agent, "id" | "createdAt" | "lastUpdatedAt"> & { id?: string },
 ): Promise<Agent> {
   const id = agent.id ?? crypto.randomUUID();
+  // `extension:` is an extension's actor ID, which its scope rules trust: no agent may hold it.
+  if (claimsExtensionActor(id)) throw new Error(`Agent ID "${id}" cannot start with "extension:"`);
   const maxTasks = agent.maxTasks ?? 1;
   // Check and insert share one write transaction (a savepoint inside the caller's), so an
   // operator delete cannot commit between them. Every agents insert but restore comes here.
@@ -227,6 +232,29 @@ export async function createAgent(
 export async function getAgentNamesByIds(ids: readonly string[]): Promise<Map<string, string>> {
   const rows = await agentsRepo().listAgentNamesByIds([...new Set(ids)]);
   return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+/** An agent that waits for credentials, with the names of the keys it misses. */
+export type CredentialWait = {
+  id: string;
+  name: string;
+  missing: string[];
+  lastUpdatedAt: string;
+};
+
+/** Up to `limit` agents that wait for credentials, by name, without their profile fields. */
+export async function listCredentialWaits(limit: number): Promise<CredentialWait[]> {
+  const rows = await agentsRepo().listCredentialWaits(limit);
+  return rows.map((row) => {
+    const reported = row.cred_status ? (JSON.parse(row.cred_status) as AgentCredStatus) : null;
+    const parked = row.credentialMissing ? (JSON.parse(row.credentialMissing) as string[]) : [];
+    return {
+      id: row.id,
+      name: row.name,
+      missing: reported?.missing?.length ? reported.missing : parked,
+      lastUpdatedAt: row.lastUpdatedAt,
+    };
+  });
 }
 
 /** Narrow inline agent fields for hot auth, poll, ping, and capacity reads (no profile markdown). */
@@ -414,6 +442,45 @@ export async function updateAgentStatus(
 export async function updateAgentMaxTasks(id: string, maxTasks: number): Promise<Agent | null> {
   const row = await agentsRepo().setAgentColumns(id, { maxTasks });
   return row ? rowToAgent(row) : null;
+}
+
+/** The name a worker takes when it has no AGENT_NAME or template (src/commands/runner.ts). */
+function isPlaceholderAgentName(name: string, agentId: string): boolean {
+  const suffix = agentId.slice(0, 8);
+  return name === `lead-${suffix}` || name === `worker-${suffix}`;
+}
+
+/**
+ * First registration of an agent that got its worker token before it ever
+ * connected: store what `createAgent` would have stored. Values that an
+ * operator set in the meantime stay.
+ */
+export async function completePrecreatedAgent(
+  agent: Agent,
+  registration: Pick<Agent, "name" | "description" | "role" | "maxTasks"> & {
+    capabilities?: string[];
+  },
+): Promise<void> {
+  const renamed = isPlaceholderAgentName(agent.name, agent.id) && registration.name !== agent.name;
+  await agentsRepo().setAgentColumns(agent.id, {
+    name: renamed ? registration.name : undefined,
+    description: agent.description ? undefined : registration.description,
+    role: agent.role ? undefined : registration.role,
+    capabilities: agent.capabilities?.length
+      ? undefined
+      : JSON.stringify(registration.capabilities ?? []),
+    maxTasks: registration.maxTasks,
+  });
+  if (!renamed) return;
+  try {
+    // File imports can wait for an agent by name; creation only knew the placeholder.
+    await dependencies.resolvePendingImportAssignments({ id: agent.id, name: registration.name });
+  } catch (err) {
+    console.warn(
+      "[db] Failed to apply pending import assignments for new agent:",
+      (err as Error).message,
+    );
+  }
 }
 
 export async function updateAgentProvider(

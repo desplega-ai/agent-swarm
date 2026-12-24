@@ -3,14 +3,20 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 // No `act()` here on purpose: the bug only shows when React runs as in a
 // browser, with sync key updates and router updates in a transition.
+// The data router builds a `Request` with an `AbortSignal`. Keep the runtime's own pair: a
+// happy-dom `Request` can refuse the signal when other test files share the process.
+const { AbortController, AbortSignal, Request } = globalThis;
 GlobalRegistrator.register();
+Object.assign(globalThis, { AbortController, AbortSignal, Request });
 afterAll(async () => {
   // Let React's scheduler finish its last tasks while the DOM still exists.
   await new Promise((resolve) => setTimeout(resolve, 50));
   await GlobalRegistrator.unregister();
 });
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useLocation } = await import("react-router-dom");
+const { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } = await import(
+  "react-router-dom"
+);
 const { useUrlSearchInput, useUrlSearchState } = await import("./use-url-search-state");
 
 const DELAY = 10;
@@ -76,5 +82,45 @@ describe("useUrlSearchInput", () => {
     await waitFor(() => expect(view.url()).toBe("?search=telegram"));
     expect(view.input.value).toBe("telegram");
     view.root.unmount();
+  });
+});
+
+function TwoWrites() {
+  const { setParam } = useUrlSearchState();
+  return (
+    <div>
+      <button type="button" onClick={() => setParam("view", "grid")}>
+        Grid
+      </button>
+      <button type="button" onClick={() => setParam("tab", null)}>
+        All
+      </button>
+    </div>
+  );
+}
+
+describe("useUrlSearchState", () => {
+  test("a write before the last one has rendered keeps both", async () => {
+    // The data router, as in the app: it holds the new URL before React renders it.
+    const router = createMemoryRouter([{ path: "/", element: <TwoWrites /> }], {
+      initialEntries: ["/?tab=installed"],
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    root.render(<RouterProvider router={router} />);
+    await waitFor(() => expect(container.querySelectorAll("button")).toHaveLength(2));
+    const [grid, all] = container.querySelectorAll("button");
+
+    grid?.click();
+    // Microtasks only: React renders the new URL in a later task.
+    for (let i = 0; i < 1000 && !router.state.location.search.includes("view=grid"); i++) {
+      await null;
+    }
+    expect(router.state.location.search).toBe("?tab=installed&view=grid");
+    all?.click();
+
+    await waitFor(() => expect(router.state.location.search).toBe("?view=grid"));
+    root.unmount();
   });
 });

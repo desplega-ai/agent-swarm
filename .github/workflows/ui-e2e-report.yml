@@ -96,7 +96,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bash scripts/ci-bun-install.sh
 
       - name: Download blob reports
         continue-on-error: true
@@ -197,10 +197,11 @@ jobs:
           RUN_SHA: ${{ steps.context.outputs.sha }}
         run: |
           set -euo pipefail
-          npm i -g @desplega.ai/agent-fs@0.18.53
+          npm i -g @desplega.ai/agent-fs@0.18.58
           node --experimental-strip-types reporter/publish-artifacts.ts \
             --results all-results \
             --prefix "e2e/desplega-ai__agent-swarm/$RUN_TARGET/$RUN_SHA" \
+            --concurrency 12 \
             --artifacts-out artifacts.json \
             --images-out images.json
         working-directory: packages/ui-e2e

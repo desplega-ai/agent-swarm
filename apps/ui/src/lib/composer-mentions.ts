@@ -61,6 +61,17 @@ export function parseMentions(line: string): Array<string | MentionAttrs> {
   return parts;
 }
 
+/** The people a message names (`[@Name](/people/<id>)`), each once. */
+export function mentionedPeople(text: string): { id: string; name: string }[] {
+  const people = new Map<string, string>();
+  for (const part of parseMentions(text)) {
+    if (typeof part === "string" || part.char !== "@") continue;
+    const id = part.href.match(/^\/people\/([^/?#]+)$/)?.[1];
+    if (id && !people.has(id)) people.set(id, part.label);
+  }
+  return [...people].map(([id, name]) => ({ id, name }));
+}
+
 /** The composer's string as an editor doc: one paragraph per line, links as chips. */
 export function composerTextToDoc(text: string): ComposerDocJson {
   return {

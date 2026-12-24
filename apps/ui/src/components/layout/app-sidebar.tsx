@@ -1,6 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { ForwardRefExoticComponent, MouseEvent, ReactNode, RefAttributes } from "react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useAntigravityAccounts } from "@/api/hooks/use-antigravity-accounts";
 import { useApiKeyStatuses } from "@/api/hooks/use-api-keys";
@@ -18,8 +18,10 @@ import { ClockIcon } from "@/components/icons/clock";
 import { CpuIcon } from "@/components/icons/cpu";
 import { FileClockIcon } from "@/components/icons/file-clock";
 import { FolderOpenIcon } from "@/components/icons/folder-open";
+import { GiftIcon } from "@/components/icons/gift";
 import { GlobeIcon } from "@/components/icons/globe";
 import { HomeIcon } from "@/components/icons/home";
+import { InboxIcon } from "@/components/icons/inbox";
 import { LayoutGridIcon } from "@/components/icons/layout-grid";
 import { ListTodoIcon } from "@/components/icons/list-todo";
 import { MessageCircleIcon } from "@/components/icons/message-circle";
@@ -29,7 +31,7 @@ import { UsersIcon } from "@/components/icons/users";
 import { WorkflowIcon } from "@/components/icons/workflow";
 import { WrenchIcon } from "@/components/icons/wrench";
 import { UserSwitcher } from "@/components/identity/user-switcher";
-import { BetaTag, NewTag } from "@/components/shared/beta-tag";
+import { AlphaTag, BetaTag, NewTag } from "@/components/shared/beta-tag";
 import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -55,7 +57,9 @@ import { unhealthyCredentialCount } from "@/lib/ai-providers";
 import { modKeyLabel } from "@/lib/approval-shortcuts";
 import { formatCost } from "@/lib/cost-format";
 import { isDemoMode } from "@/lib/deployment-config";
+import { useFeatureFlag } from "@/lib/feature-flags";
 import { navActivePath } from "@/lib/integrations-catalog";
+import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
 import { needsYouBadgePoll } from "@/lib/needs-you";
 import { RBAC_ROLES_MIN_VERSION, ROLES_PATH } from "@/lib/rbac-roles";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
@@ -87,6 +91,8 @@ interface NavItem {
    * keeps its plain icon + tooltip.
    */
   beta?: { tooltip: string };
+  /** A surface behind a feature flag: an "ALPHA" tag chip. Expanded sidebar only, like `beta`. */
+  alpha?: { tooltip: string };
   /**
    * New or rebuilt surface: renders a "NEW" tag chip next to the label once
    * the API reaches `minVersion`. Expanded sidebar only, like `beta`.
@@ -95,8 +101,10 @@ interface NavItem {
   /**
    * Runtime switch: the item renders only when the named feature is on.
    * `comb` reads `/status` `agent_fs.comb.enabled` (AGENT_FS_API_URL set, COMB_ENABLED not false).
+   * `marketplace` reads the `AS_FF_MARKETPLACE` feature flag of the global configuration.
+   * `new-inbox` reads `AS_FF_NEW_INBOX`.
    */
-  requires?: "comb";
+  requires?: "comb" | "marketplace" | "new-inbox";
   /**
    * The page id. Hidden when the caller's role does not list it
    * (`canSeeWithGrants`). The server still gates the routes. Unknown grants
@@ -135,6 +143,32 @@ interface FooterItem extends NavItem {
   flyout?: FlyoutEntry[];
 }
 
+/**
+ * Rows above the first group, with no section title: a new surface that must stand out. Not a
+ * landing page: `useFirstVisiblePath` reads only the groups and the footer.
+ */
+const topNav: NavItem[] = [
+  {
+    title: "Inbox",
+    path: "/inbox",
+    icon: InboxIcon,
+    // No section: every person has an inbox. The API leaves out what the role cannot see.
+    requires: "new-inbox",
+    alpha: { tooltip: "What waits for you, one thing at a time. This page is still changing." },
+  },
+  {
+    title: MARKETPLACE_NAME,
+    path: "/marketplace",
+    icon: GiftIcon,
+    // No section: every role may browse. Installs and switches check their own permission.
+    requires: "marketplace",
+    newTag: {
+      tooltip: "Find and install extensions: hooks, scripts, workflows, skills, agents and apps",
+      minVersion: "1.82.0",
+    },
+  },
+];
+
 const navGroups: NavGroup[] = [
   {
     id: "work",
@@ -146,11 +180,7 @@ const navGroups: NavGroup[] = [
         path: "/sessions",
         icon: MessageSquareIcon,
         section: "sessions",
-        gate: { minVersion: "1.76.0" },
-        newTag: {
-          tooltip: "The new sessions view: groups, triage, tabs, and a split",
-          minVersion: SESSIONS_V2_MIN_VERSION,
-        },
+        gate: { minVersion: SESSIONS_V2_MIN_VERSION },
       },
       {
         title: "Files",
@@ -294,15 +324,17 @@ function useNavGates() {
   // Feature-gate lookups for nav items whose backing routes need a min API
   // version. Add a new entry here when introducing another gated surface.
   const gates: Record<string, ReturnType<typeof useFeatureGate>> = {
-    "1.76.0": useFeatureGate("1.76.0"), // Sessions
+    "1.76.0": useFeatureGate("1.76.0"), // Version load for nav pending
     "1.79.0": useFeatureGate("1.79.0"), // Pages
     "1.80.0": useFeatureGate("1.80.0"), // People (users count)
     "1.82.0": useFeatureGate("1.82.0"), // Live nav-item counts
-    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions "NEW" tag
+    [SESSIONS_V2_MIN_VERSION]: useFeatureGate(SESSIONS_V2_MIN_VERSION), // Sessions
     [RBAC_ROLES_MIN_VERSION]: useFeatureGate(RBAC_ROLES_MIN_VERSION), // Roles
   };
   const grants = useGrantsState();
   const runtimePools = useRuntimePoolsGate();
+  const marketplace = useFeatureFlag("MARKETPLACE");
+  const newInbox = useFeatureFlag("NEW_INBOX");
   const canSee = (section: PageId | undefined) => canSeeWithGrants(grants.grants, section, grants);
   const isGated = (item: Pick<NavItem, "gate" | "section">) =>
     (!!item.gate && gates[item.gate.minVersion]?.supported === false) || !canSee(item.section);
@@ -314,7 +346,10 @@ function useNavGates() {
     canSee,
     isGated,
     isHidden: (item: NavItem) =>
-      isGated(item) || !navRequirementMet(item.requires, status.data?.agent_fs?.comb),
+      isGated(item) ||
+      (item.requires === "comb" && !navRequirementMet("comb", status.data?.agent_fs?.comb)) ||
+      (item.requires === "marketplace" && !marketplace.open) ||
+      (item.requires === "new-inbox" && !newInbox.open),
     isFlyoutHidden: (entry: FlyoutEntry) =>
       isGated(entry) ||
       (entry.requires === "runtime-pools" && !runtimePools.open) ||
@@ -380,6 +415,7 @@ function NavIconLink({
         <item.icon ref={iconRef} size={16} className="shrink-0" />
         <span>{item.title}</span>
         {showBeta && item.beta && <BetaTag tooltip={item.beta.tooltip} className="ml-auto" />}
+        {showBeta && item.alpha && <AlphaTag tooltip={item.alpha.tooltip} className="ml-auto" />}
         {showNew && item.newTag && <NewTag tooltip={item.newTag.tooltip} className="ml-auto" />}
       </NavLink>
     </SidebarMenuButton>
@@ -748,7 +784,21 @@ function isNavPathActive(activePath: string, itemPath: string): boolean {
 export function AppSidebar() {
   const location = useLocation();
   // An integration page highlights the Connect page that lists it.
-  const activePath = navActivePath(location.pathname);
+  const rawActivePath = navActivePath(location.pathname);
+  // All session detail URLs highlight the same `/sessions` nav item; collapsing
+  // them lets `AppSidebarBody` bail out on session switches.
+  const activePath = rawActivePath.startsWith("/sessions/") ? "/sessions" : rawActivePath;
+  const badgePoll = needsYouBadgePoll(location.pathname);
+  return <AppSidebarBody activePath={activePath} badgePoll={badgePoll} />;
+}
+
+const AppSidebarBody = memo(function AppSidebarBody({
+  activePath,
+  badgePoll,
+}: {
+  activePath: string;
+  badgePoll: number | undefined;
+}) {
   const { status, gates, grants, canSee, isGated, isHidden, isFlyoutHidden } = useNavGates();
   const homePath = useFirstVisiblePath() ?? "/";
 
@@ -770,7 +820,7 @@ export function AppSidebar() {
   // Off Home it polls slower, since only the badge reads it there.
   const needsYou = useNeedsYou({
     enabled: countsEnabled,
-    refetchInterval: needsYouBadgePoll(location.pathname),
+    refetchInterval: badgePoll,
   });
 
   // Map of `nav path -> resolved badge string`. An entry is present only when
@@ -836,6 +886,31 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent>
+        {topNav.some((item) => !isHidden(item)) ? (
+          <SidebarGroup className="pr-0 pb-0 group-data-[collapsible=icon]:pr-2">
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {topNav
+                  .filter((item) => !isHidden(item))
+                  .map((item) => {
+                    const isActive = isNavPathActive(activePath, item.path);
+                    const showNew =
+                      !!item.newTag && gates[item.newTag.minVersion]?.supported === true;
+                    return (
+                      <SidebarMenuItem key={item.path}>
+                        <div className="group-data-[collapsible=icon]:hidden">
+                          <NavIconLink item={item} isActive={isActive} showBeta showNew={showNew} />
+                        </div>
+                        <div className="hidden group-data-[collapsible=icon]:block">
+                          <NavIconLink item={item} isActive={isActive} tooltip={item.title} />
+                        </div>
+                      </SidebarMenuItem>
+                    );
+                  })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ) : null}
         {navGroups.map((group) => {
           // A Viewer has no RESOURCES items: drop the empty section header too.
           const items = group.items.filter((item) => !isHidden(item));
@@ -932,4 +1007,4 @@ export function AppSidebar() {
       <SidebarRail />
     </Sidebar>
   );
-}
+});

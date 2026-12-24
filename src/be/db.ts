@@ -48,8 +48,6 @@ import type {
   SwarmConfigRow,
   SwarmRepoColumnUpdate,
   SwarmRepoRow,
-  TaskAttachmentRow,
-  TaskSteeringMessageRow,
   TaskTemplateRow,
 } from "@desplega/storage";
 import { type AttributionWindow, SKILL_SLIM_COLUMNS } from "@desplega/storage";
@@ -203,6 +201,7 @@ import {
 } from "../utils/config-env-export";
 import { MASKED_SECRET_VALUE } from "../utils/config-secrets";
 import { deriveProviderFromKeyType } from "../utils/credentials";
+import { isMarketplaceEnabled } from "../utils/env-flag";
 import type { RateLimitWindowTelemetry, SpendCap } from "../utils/error-tracker";
 import { getGitHubHostForSql } from "../utils/github-host";
 import { extractGitHubPullRequestUrls } from "../utils/github-pull-request";
@@ -233,6 +232,7 @@ import {
 } from "../utils/secret-scrubber";
 import {
   codexPlanFromClaim,
+  MISTRAL_PLAN_WINDOW,
   planAllowsModelFamily,
   SUBSCRIPTION_KEY_TYPES,
 } from "../utils/subscription-plans";
@@ -266,6 +266,7 @@ import {
   getLatestContextVersion,
 } from "./db/context-versions";
 import { decodeKvRow, encodeKvValue, type KvRow } from "./db/kv";
+import { linkTaskAttachment, linkTaskRequest, linkTaskVcs } from "./db/links";
 import { clearAgentModelProfileOnOverrideChange } from "./db/model-profiles";
 import { pageFilter } from "./db/page-search";
 import { parsePageThemeTokens } from "./db/page-theme-tokens";
@@ -297,6 +298,7 @@ import { taskAttachmentWrite } from "./db/tasks/attachment-write";
 import { validateTaskDependencies } from "./db/tasks/dependencies";
 import { getEligibilityScanCap } from "./db/tasks/eligibility-scan";
 import { classifyTaskHumanFree, reclassifyTaskHumanFree } from "./db/tasks/human-free";
+import { resolveNewTaskOriginChain } from "./db/tasks/origin-chain";
 import {
   type AgentTaskRow,
   configureTaskReadDependencies,
@@ -308,7 +310,15 @@ import {
   rowToAgentTask,
   rowToAgentTaskSummary,
 } from "./db/tasks/read";
-import { parseSteeringAttachments } from "./db/tasks/steering-attachments";
+import {
+  getSteeringMessagesForTasks,
+  getTaskAttachmentsForTasks,
+  rowToSteeringMessage,
+  rowToTaskAttachment,
+} from "./db/tasks/steering-attachments";
+
+export { getSteeringMessagesForTasks, getTaskAttachmentsForTasks };
+
 import { configureTaskWriteDependencies, failTask } from "./db/tasks/write";
 import { parseUserAvatar } from "./db/users/avatar";
 import { tombstoneWorkflowIdempotencyKeys } from "./db/workflow-idempotency";
@@ -325,12 +335,13 @@ import {
   WorkflowStepNotExecutableError,
   wakeParentsOfDeletedRuns,
 } from "./db/workflow-runs";
-import { rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
+import { clearEventSubscribersCache, rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
 import { applyDefaultRole, assertNotLastAdmin, findEligibleDefaultRole } from "./rbac-roles";
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
 import { configSecretName, registerStoredSecret } from "./secret-registry";
+import { autoShareSlackSession } from "./session-shares";
 import { promotePendingSteeringForTask } from "./steering";
 import { getStorage } from "./storage";
 import {
@@ -361,6 +372,7 @@ export {
 export {
   AgentDeletedError,
   buildRoutingAffinityFromAgent,
+  completePrecreatedAgent,
   createAgent,
   deleteAgent,
   EXTENSION_AGENT_ROLE,
@@ -384,6 +396,7 @@ export {
   isExtensionAgent,
   isPoolAffinityEnforcementEnabled,
   listAgentsWithCredStatusByProvider,
+  listCredentialWaits,
   MAX_EMPTY_POLLS,
   NOT_EXTENSION_AGENT_SQL,
   ReservedAgentRoleError,
@@ -424,6 +437,7 @@ export {
 
 import type { ScriptRunFilter } from "./db/script-runs";
 
+export { setScheduledTaskCreator, setWorkflowCreator } from "./db/asset-creators";
 export {
   AssetKeyMovesBlockedError,
   assertAssetKeyMovesAllowed,
@@ -437,7 +451,11 @@ export {
   pinWorkflowDefinition,
   toPinnedDefinition,
 } from "./db/workflow-run-definitions";
-export { getWorkflowsByEventName } from "./db/workflows/read";
+export {
+  clearEventSubscribersCache,
+  getCachedWorkflowsByEventName,
+  getWorkflowsByEventName,
+} from "./db/workflows/read";
 
 configureAgentDependencies({
   createLogEntry: (entry) => createLogEntry(entry),
@@ -460,11 +478,12 @@ export {
   resolveSqliteVecExtensionPath,
   startPostgres,
 } from "./db/runtime";
-
+export { getTaskOriginChain } from "./db/tasks/origin-chain";
 export {
   countAgentDispatchesInThread,
   type ExistingTrackerContextWork,
   type ExistingTrackerContextWorkReason,
+  enqueueChatRelay,
   findActiveTasksByVcs,
   findCompletedTasksInThread,
   findExistingLinearTrackerContextWork,
@@ -717,6 +736,7 @@ export interface SlackMessageRecord {
   deliveryLastError?: string;
   /** Tree rows only: set once the thread has no render work left. */
   closedAt?: string;
+  createdBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1029,6 +1049,7 @@ export async function updateTaskVcs(
       new Date().toISOString(),
     );
     if (updated) {
+      await linkTaskVcs(taskId, vcs.vcsUrl, updated.parentTaskId);
       await reconcileTaskPullRequestAttachments(taskId, updated.agentId, [
         updated.output,
         vcs.vcsProvider === "github" ? vcs.vcsUrl : null,
@@ -1049,45 +1070,6 @@ export async function updateTaskVcs(
 // idempotent re-calls don't fan out duplicate rows. The `kind` enum here
 // MUST stay in sync with the SQL CHECK constraint (migration 072) and the
 // `TaskAttachmentKindSchema` zod enum.
-
-function rowToTaskAttachment(row: TaskAttachmentRow): TaskAttachment {
-  return {
-    id: row.id,
-    taskId: row.task_id,
-    agentId: row.agent_id,
-    name: row.name,
-    kind: row.kind as TaskAttachment["kind"],
-    url: row.url ?? undefined,
-    path: row.path ?? undefined,
-    pageId: row.page_id ?? undefined,
-    providerId: row.provider_id ?? undefined,
-    providerKey: row.provider_key ?? undefined,
-    capabilities: parseAttachmentCapabilities(row.capabilities),
-    orgId: row.agent_fs_org_id ?? undefined,
-    driveId: row.agent_fs_drive_id ?? undefined,
-    mimeType: row.mime_type ?? undefined,
-    sizeBytes: row.size_bytes ?? undefined,
-    sha256: row.sha256 ?? undefined,
-    intent: row.intent ?? undefined,
-    description: row.description ?? undefined,
-    isPrimary: !!row.is_primary,
-    createdAt: row.created_at,
-    createdBy: row.created_by ?? undefined,
-    updatedBy: row.updated_by ?? undefined,
-  };
-}
-
-function parseAttachmentCapabilities(value: string | null): Record<string, unknown> | undefined {
-  if (!value) return undefined;
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 export interface InsertTaskAttachmentInput {
   taskId: string;
@@ -1127,6 +1109,7 @@ export async function insertTaskAttachment(
 ): Promise<TaskAttachment> {
   return await getStorage().transaction(async () => {
     const attachment = await insertTaskAttachmentRow(input);
+    await linkTaskAttachment(input.taskId, attachment);
     if (attachment.kind === "agent-fs" && attachment.providerId && attachment.providerKey) {
       const task = await getTaskById(input.taskId);
       if (!task) throw new Error(`Task not found while mapping attachment: ${input.taskId}`);
@@ -1529,34 +1512,6 @@ export async function getTaskAttachments(taskId: string): Promise<TaskAttachment
 // Task Steering Messages
 // ============================================================================
 
-function rowToSteeringMessage(row: TaskSteeringMessageRow): SteeringMessage {
-  const senderId =
-    row.created_by_kind === "user" ? row.created_by_user_id : row.created_by_agent_id;
-  const senderLabel =
-    row.created_by_kind === "system"
-      ? "system"
-      : `${row.sender_name?.trim() || senderId || "Unknown"} (${row.created_by_kind})`;
-  return {
-    id: row.id,
-    taskId: row.task_id,
-    body: row.body,
-    mode: row.mode as SteerMode,
-    status: row.status as SteeringStatus,
-    deliveredMode: (row.delivered_mode as SteerMode | null) ?? undefined,
-    source: row.source as SteeringSource,
-    senderLabel,
-    createdByKind: row.created_by_kind as SteeringMessage["createdByKind"],
-    createdByUserId: row.created_by_user_id ?? undefined,
-    createdByAgentId: row.created_by_agent_id ?? undefined,
-    promotedTaskId: row.promoted_task_id ?? undefined,
-    createdAt: row.created_at,
-    deliveredAt: row.delivered_at ?? undefined,
-    handledAt: row.handled_at ?? undefined,
-    handledNote: row.handled_note ?? undefined,
-    attachments: parseSteeringAttachments(row.attachments),
-  };
-}
-
 export interface CreateSteeringMessageArgs {
   taskId: string;
   body: string;
@@ -1947,8 +1902,10 @@ export async function createTaskExtended(
    * `readCommitted`: run the INSERT transaction at READ COMMITTED on Postgres
    * when it is the outermost transaction (decision D7 opt-down). Only the
    * unkeyed REST create sets it; see the comment at the transaction.
+   * `originChain`: the ontology origin chain (migration 456), server-set only;
+   * when absent the task inherits it from its run, run token or source task.
    */
-  txMode?: { readCommitted?: boolean },
+  txMode?: { readCommitted?: boolean; originChain?: string[] },
 ): Promise<AgentTask> {
   if (typeof task !== "string" || task.trim().length === 0) {
     throw new Error("createTaskExtended: 'task' must be a non-empty string");
@@ -2169,6 +2126,9 @@ export async function createTaskExtended(
         options.inheritParentFollowUpConfig === true
       ) {
         options.followUpConfig = parent.followUpConfig;
+      }
+      if (parent.metadata && !options.metadata && options.inheritParentMetadata === true) {
+        options.metadata = parent.metadata;
       }
       if (parent.routingAffinityInvalid && options.inheritParentRoutingAffinity !== false) {
         // Never let a corrupt parent affinity create an apparently untagged
@@ -2434,8 +2394,14 @@ export async function createTaskExtended(
       });
 
       const provenance = getCurrentRunProvenance();
+      const originChain = await resolveNewTaskOriginChain(
+        txMode?.originChain,
+        options,
+        provenance?.objectChain,
+      );
       const inserted = await tasks.insertTask({
         id,
+        originChain,
         key: insertKey,
         agentId: options?.agentId ?? null,
         creatorAgentId: options?.creatorAgentId ?? null,
@@ -2488,6 +2454,7 @@ export async function createTaskExtended(
         workflowRunStepId: options?.workflowRunStepId ?? null,
         outputSchema: options?.outputSchema ? JSON.stringify(options.outputSchema) : null,
         followUpConfig: options?.followUpConfig ? JSON.stringify(options.followUpConfig) : null,
+        metadata: options?.metadata ? scrubJsonValue(jsonbStorable(options.metadata)) : null,
         requestedByUserId: options?.requestedByUserId ?? null,
         requestedByUserIdInherited,
         contextKey: options?.contextKey ?? null,
@@ -2504,6 +2471,8 @@ export async function createTaskExtended(
         sourceScriptRunId: options?.workflowRunId ? null : (provenance?.sourceScriptRunId ?? null),
       });
       if (!inserted) throw new Error("Failed to create task");
+      await linkTaskVcs(id, inserted.vcsUrl, inserted.parentTaskId);
+      await linkTaskRequest(id, inserted.source, inserted.task);
 
       if (routingDecisionSnapshot) {
         try {
@@ -2553,6 +2522,13 @@ export async function createTaskExtended(
       },
     });
   } catch {}
+
+  if (row.source === "slack" && options.slackParticipants) {
+    // Best effort: a failed share never fails the Slack task.
+    await autoShareSlackSession(row.id, options.slackParticipants).catch((err) =>
+      console.error("[db] Slack session auto-share failed:", err),
+    );
+  }
 
   emitTaskLifecycleTelemetryAfterCommit(
     "created",
@@ -3623,10 +3599,24 @@ export async function getChannelMessages(
   return rows.map((row) => rowToChannelMessage(row, row.agentName ?? undefined)).reverse(); // Return in chronological order
 }
 
-export async function updateReadState(agentId: string, channelId: string): Promise<void> {
-  const now = new Date().toISOString();
-  await getStorage().repos.messaging.setChannelLastRead(agentId, channelId, now);
+export async function updateReadState(
+  agentId: string,
+  channelId: string,
+  through?: Pick<ChannelMessage, "id" | "createdAt">,
+): Promise<void> {
+  const messaging = getStorage().repos.messaging;
+  if (through) {
+    await messaging.advanceChannelLastRead(agentId, {
+      channelId,
+      id: through.id,
+      createdAt: through.createdAt,
+    });
+    return;
+  }
+  await messaging.setChannelLastRead(agentId, channelId, new Date().toISOString());
 }
+
+export { acknowledgeOwnPost } from "./db/messaging";
 
 export async function getLastReadAt(agentId: string, channelId: string): Promise<string | null> {
   const result = await getStorage().repos.messaging.findChannelReadState(agentId, channelId);
@@ -3640,7 +3630,10 @@ export async function getUnreadMessages(
   const lastReadAt = await getLastReadAt(agentId, channelId);
 
   const rows = await getStorage().repos.messaging.listChannelMessagesSince(channelId, lastReadAt);
-  return rows.map((row) => rowToChannelMessage(row, row.agentName ?? undefined));
+  // Replies can be newer than the read mark while another agent's messages are pending.
+  return rows
+    .filter((row) => row.agentId !== agentId)
+    .map((row) => rowToChannelMessage(row, row.agentName ?? undefined));
 }
 
 export async function getMentionsForAgent(
@@ -4318,6 +4311,11 @@ export async function getSessionCostSummary(opts: {
   // `session_costs` deliberately carries no `userId` column — a task can be
   // re-attributed after the fact, so the human requester is resolved by joining
   // through the task (same shape as `getDailySpendForUser`).
+  const mistralPlanKeys = new Set(
+    (await getKeyStatuses("MISTRAL_API_KEY"))
+      .filter((key) => MISTRAL_PLAN_WINDOW in key.rateLimitWindows)
+      .map((key) => key.keySuffix),
+  );
   const filter: SessionCostSummaryFilter = {
     startDate: opts.startDate,
     endDate: opts.endDate,
@@ -4329,6 +4327,12 @@ export async function getSessionCostSummary(opts: {
           ? { kind: "user", userId: opts.userId }
           : undefined,
     subscriptionKeyTypes: SUBSCRIPTION_KEY_TYPES,
+    // A Mistral key counts as subscription only when it is on a Vibe plan, so a
+    // pool that mixes plan and pay-as-you-go keys splits by key, as the per-key rows do.
+    subscriptionCredentials: [...mistralPlanKeys].map((keySuffix) => ({
+      keyType: "MISTRAL_API_KEY",
+      keySuffix,
+    })),
   };
   const totalsRow = await getStorage().repos.sessions.costSummaryTotals(filter);
 
@@ -4388,7 +4392,10 @@ export async function getSessionCostSummary(opts: {
       return {
         ...row,
         name: label?.name ?? null,
-        subscription: row.keyType !== null && SUBSCRIPTION_KEY_TYPES.includes(row.keyType),
+        subscription:
+          row.keyType === "MISTRAL_API_KEY"
+            ? mistralPlanKeys.has(row.keySuffix ?? "")
+            : row.keyType !== null && SUBSCRIPTION_KEY_TYPES.includes(row.keyType),
         plan: label?.plan ?? null,
         planSource: label?.planSource ?? null,
       };
@@ -5010,7 +5017,7 @@ export interface UpdateScheduledTaskData {
   cronExpression?: string | null;
   intervalMs?: number | null;
   taskTemplate?: string | null;
-  taskType?: string;
+  taskType?: string | null;
   tags?: string[];
   priority?: number;
   targetAgentId?: string | null;
@@ -5272,7 +5279,7 @@ export async function getSwarmConfigs(filters?: {
 
 /**
  * Global configs that are allowed to flow into process.env.
- * Reserved env-only keys are filtered in SQL before decryption so a corrupted
+ * Reserved env-only keys are filtered before decryption so a corrupted
  * legacy reserved row cannot block startup or reload. Process-control keys
  * (`isApiProcessControlEnvKey`) and keys that cannot be env names stay out too.
  */
@@ -5290,6 +5297,7 @@ export async function getInjectableGlobalConfigs(): Promise<SwarmConfig[]> {
   return rows
     .filter(
       (row) =>
+        !isReservedConfigKey(row.key) &&
         !isInternalConfigKey(row.key) &&
         !isApiProcessControlEnvKey(row.key) &&
         !invalidConfigKeyError(row.key) &&
@@ -5523,9 +5531,10 @@ export async function getResolvedConfig(
     }
   }
 
-  // The worker entrypoint exports resolved config before the runner starts.
+  // The worker entrypoint exports resolved config before the runner starts, so a
+  // legacy reserved row must not replace the deployment value.
   return Array.from(configMap.values())
-    .filter((config) => config.key.toUpperCase() !== TEST_MODE_ENV_KEY)
+    .filter((config) => !isReservedConfigKey(config.key))
     .sort((a, b) => a.key.localeCompare(b.key));
 }
 
@@ -6005,6 +6014,7 @@ export async function createWorkflow(
   source?: "api" | "mcp",
 ): Promise<Workflow> {
   const id = crypto.randomUUID();
+  getStorage().afterCommit(clearEventSubscribersCache);
   const row = await getStorage().repos.workflows.insertWorkflow({
     id,
     key: normalizeAssetKey(data.key ?? defaultAssetKey("workflow", id)),
@@ -6165,6 +6175,7 @@ export async function updateWorkflow(
   if (data.updatedBy !== undefined) update.updatedBy = data.updatedBy;
   if (data.updatedByAgentId !== undefined) update.updatedByAgentId = data.updatedByAgentId;
   if (Object.keys(update).length === 0) return await getWorkflow(id);
+  getStorage().afterCommit(clearEventSubscribersCache);
   const row = await getStorage().repos.workflows.updateWorkflowColumns(
     id,
     update,
@@ -6200,6 +6211,7 @@ async function deleteWorkflowRows(id: string, source?: "api" | "mcp"): Promise<b
   await tombstoneWorkflowIdempotencyKeys(id);
   // 6. Delete workflow
   const deleted = (await workflows.deleteWorkflow(id)) > 0;
+  getStorage().afterCommit(clearEventSubscribersCache);
   if (deleted) {
     // afterCommit: a caller's transaction that rolls back must not report the delete.
     const requestUserId = getCurrentRequestUserId();
@@ -6244,6 +6256,8 @@ export async function createWorkflowRun(data: {
   principal?: string;
   /** The schedule that triggered this run (migration 424). */
   scheduleId?: string;
+  /** Row and task event runs: the ontology origin chain (migration 456). Server-set only. */
+  originChain?: string[];
 }): Promise<WorkflowRun> {
   const now = new Date().toISOString();
   const scheduleId =
@@ -6271,6 +6285,7 @@ export async function createWorkflowRun(data: {
         : (getCurrentRunProvenance()?.sourceStepId ?? null),
     principal: data.principal ?? null,
     scheduleId,
+    originChain: data.originChain?.length ? JSON.stringify(data.originChain) : null,
   });
   if (!row) throw new Error("Failed to create workflow run");
   return rowToWorkflowRun(row);
@@ -7507,6 +7522,7 @@ export interface ApprovalRequest {
   timeoutSeconds: number | null;
   expiresAt: string | null;
   notificationChannels: unknown[] | null;
+  createdByAgentId?: string | null;
   createdBy?: string;
   createdAt: string;
   updatedAt: string;
@@ -7533,6 +7549,7 @@ function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
     timeoutSeconds: row.timeoutSeconds,
     expiresAt: normalizeDate(row.expiresAt),
     notificationChannels: row.notificationChannels ? JSON.parse(row.notificationChannels) : null,
+    createdByAgentId: row.createdByAgentId ?? null,
     createdBy: row.created_by ?? undefined,
     createdAt: normalizeDateRequired(row.createdAt),
     updatedAt: normalizeDateRequired(row.updatedAt),
@@ -7549,6 +7566,7 @@ export async function createApprovalRequest(data: {
   sourceTaskId?: string;
   timeoutSeconds?: number;
   notificationChannels?: unknown[];
+  createdByAgentId?: string;
   createdBy?: string;
   requireActionableWorkflow?: boolean;
 }): Promise<ApprovalRequest> {
@@ -7602,6 +7620,7 @@ export async function createApprovalRequest(data: {
       notificationChannels: data.notificationChannels
         ? JSON.stringify(data.notificationChannels)
         : null,
+      createdByAgentId: data.createdByAgentId ?? null,
       createdBy: data.createdBy ?? null,
       now,
     });
@@ -8520,8 +8539,11 @@ export async function getAgentSkills(
 
   // Deduplicate by name — personal skills take precedence (already sorted first)
   const seen = new Set<string>();
+  // The seeded skill tells agents to give marketplace links, which are dead while the page is off.
+  const hideDiscovery = !isMarketplaceEnabled();
   return rows
     .filter((r) => {
+      if (hideDiscovery && r.systemDefault === 1 && r.name === "extension-discovery") return false;
       if (seen.has(r.name)) return false;
       seen.add(r.name);
       return true;
@@ -8920,6 +8942,8 @@ export interface ApiKeyStatus {
   lastAuthFailureAt: string | null;
   lastValidationError: string | null;
   lastValidationFailedAt: string | null;
+  /** When the provider stops accepting the key; null when no expiry is known. */
+  expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -8950,6 +8974,8 @@ function rowToApiKeyStatus(row: ApiKeyStatusRow): ApiKeyStatus {
 export interface AvailableKeyIndicesResult {
   availableIndices: number[];
   rejectedIndices: number[];
+  /** Rejected indices whose key is past its expiry: no draw may take one. */
+  expiredIndices: number[];
   /** Indices excluded only by an active model-scoped window block (not key-wide). */
   modelBlockedIndices: number[];
   /** ISO of the earliest resetsAt among modelBlockedIndices, or null when none. */
@@ -9036,8 +9062,16 @@ export async function getAvailableKeyIndices(
   const spendCappedIndices = [
     ...new Set(rows.filter((r) => r.status === "rate_limited" && r.spendCap).flatMap(positionsOf)),
   ];
+  const expiredIndices = [
+    ...new Set(
+      rows.filter((row) => row.expiresAt !== null && row.expiresAt <= now).flatMap(positionsOf),
+    ),
+  ];
   const rejectedIndices = [
-    ...new Set(rows.filter((row) => row.lastValidationFailedAt !== null).flatMap(positionsOf)),
+    ...new Set([
+      ...rows.filter((row) => row.lastValidationFailedAt !== null).flatMap(positionsOf),
+      ...expiredIndices,
+    ]),
   ];
   for (const index of rejectedIndices) blockedIndices.add(index);
 
@@ -9124,6 +9158,7 @@ export async function getAvailableKeyIndices(
   return {
     availableIndices,
     rejectedIndices,
+    expiredIndices,
     modelBlockedIndices,
     seatBlockedIndices,
     spendCappedIndices,
@@ -9899,8 +9934,14 @@ export async function listTaskTemplates(opts?: {
  * a plain JOIN, SQLite scanned all of agent_tasks to skip the sort. Each task carries its
  * `totalCostUsd`, so the session header can total the whole chain, not only the root.
  */
-export async function getRootTaskChain(rootTaskId: string): Promise<AgentTask[]> {
-  const rows = await getStorage().repos.sessions.listChainWithCosts(rootTaskId);
+export async function getRootTaskChain(
+  rootTaskId: string,
+  opts?: { isRoot?: boolean },
+): Promise<AgentTask[]> {
+  const sessions = getStorage().repos.sessions;
+  const rows = opts?.isRoot
+    ? await sessions.listRootChainWithCosts(rootTaskId)
+    : await sessions.listChainWithCosts(rootTaskId);
   return rows.map(rowToAgentTask);
 }
 

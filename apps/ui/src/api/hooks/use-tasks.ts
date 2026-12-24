@@ -82,12 +82,15 @@ export function useTasks(filters?: TaskFilters, opts?: UseTasksOptions) {
 
 export function useTask(
   id: string,
-  opts?: { refetchInterval?: number | false | ((query: Query<TaskWithLogs>) => number | false) },
+  opts?: {
+    enabled?: boolean;
+    refetchInterval?: number | false | ((query: Query<TaskWithLogs>) => number | false);
+  },
 ) {
   return useQuery({
     queryKey: ["task", id],
     queryFn: () => api.fetchTask(id),
-    enabled: !!id,
+    enabled: !!id && (opts?.enabled ?? true),
     // A 403 (not shared) or 404 does not change on a retry. Other errors keep
     // the dashboard's two retries.
     retry: (failureCount, error) =>
@@ -573,6 +576,8 @@ export interface SteerTaskInput {
   source?: SteeringSource;
   /** Attachments already uploaded to the task; the worker gets a fetch command for each. */
   attachmentIds?: string[];
+  /** People who get edit access to the session with this message (≥2.24.1). */
+  shareWithUserIds?: string[];
 }
 
 /**
@@ -584,13 +589,22 @@ export interface SteerTaskInput {
 export function useSteerTask() {
   const queryClient = useQueryClient();
   return useMutation<SteerResult, Error, SteerTaskInput, TaskMutationContext>({
-    mutationFn: ({ id, message, mode, requestedByUserId, source, attachmentIds }) =>
+    mutationFn: ({
+      id,
+      message,
+      mode,
+      requestedByUserId,
+      source,
+      attachmentIds,
+      shareWithUserIds,
+    }) =>
       api.steerTask(id, {
         message,
         mode,
         requestedByUserId,
         source,
         ...(attachmentIds?.length ? { attachmentIds } : {}),
+        ...(shareWithUserIds?.length ? { shareWithUserIds } : {}),
       }),
     onMutate: async ({ id }) => {
       await queryClient.cancelQueries({ queryKey: ["task", id, "steering-messages"] });
@@ -600,7 +614,9 @@ export function useSteerTask() {
       rollbackTaskQueries(queryClient, context);
       toast.error(err.message || "Failed to steer task");
     },
-    onSuccess: (result, { id }) => {
+    onSuccess: (result, { id, shareWithUserIds }) => {
+      // The session detail carries its shares.
+      if (shareWithUserIds?.length) queryClient.invalidateQueries({ queryKey: ["session"] });
       if (result.outcome === "promoted") {
         // The message became a follow-up task, the chain/list views changed.
         queryClient.invalidateQueries({ queryKey: ["tasks"] });

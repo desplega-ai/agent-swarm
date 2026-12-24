@@ -686,6 +686,127 @@ export function memoryContract(engine: ContractEngine): void {
       expect(await repo.deleteVecRows([])).toBeUndefined();
     });
 
+    test("extension-owned rows are hidden from lead/curation/key-browser and deleted by deleteByOwner", async () => {
+      const extOwner = "extension:ext-contract-1";
+      const otherExt = "extension:ext-contract-2";
+      await repo.insertMemory(
+        memory({
+          id: "ext-m1",
+          agentId: extOwner,
+          scope: "agent",
+          key: "/ext/k1",
+          name: "Ext memory 1",
+          content: "extension secret fact",
+        }),
+      );
+      await repo.insertMemoryVersion({
+        id: "ext-v1",
+        memoryId: "ext-m1",
+        version: 1,
+        content: "extension secret fact",
+        contentHash: "h-ext-1",
+        intent: "init",
+        operation: "create",
+        changedByAgentId: `${extOwner}@1`,
+        now: T0,
+      });
+      await repo.insertMemory(
+        memory({
+          id: "ext-m2",
+          agentId: otherExt,
+          scope: "agent",
+          key: "/ext/k2",
+          name: "Other ext memory",
+        }),
+      );
+      await repo.insertMemory(
+        memory({
+          id: "ag-m1",
+          agentId: AGENT,
+          scope: "agent",
+          key: "/ext/ag1",
+          name: "Agent memory",
+        }),
+      );
+      await repo.insertMemory(
+        memory({
+          id: "sw-m1",
+          agentId: AGENT,
+          scope: "swarm",
+          key: "/ext/sw1",
+          name: "Swarm memory",
+        }),
+      );
+      await repo.insertLinkIfAbsent({
+        id: "ext-lnk-out",
+        fromMemoryId: "ext-m1",
+        linkType: "wikilink",
+        targetKind: "memory",
+        targetId: "sw-m1",
+        strength: 1,
+        resolver: "exact",
+        sourceText: "[[Swarm memory]]",
+        metadata: null,
+        now: T0,
+      });
+      await repo.insertLinkIfAbsent({
+        id: "ext-lnk-in",
+        fromMemoryId: "sw-m1",
+        linkType: "wikilink",
+        targetKind: "memory",
+        targetId: "ext-m1",
+        strength: 1,
+        resolver: "exact",
+        sourceText: "[[Ext memory 1]]",
+        metadata: null,
+        now: T0,
+      });
+
+      // Lead list/count excludes extension rows while keeping agent and swarm rows.
+      const leadIds = (
+        await repo.list({ agentId: "lead-1", scope: "all", isLead: true }, 20, 0)
+      ).map((r) => r.id);
+      expect(leadIds).toContain("ag-m1");
+      expect(leadIds).toContain("sw-m1");
+      expect(leadIds).not.toContain("ext-m1");
+      expect(leadIds).not.toContain("ext-m2");
+
+      // Extension still lists its own rows when viewer === owner.
+      const extIds = (
+        await repo.list({ agentId: extOwner, scope: "agent", isLead: false }, 20, 0)
+      ).map((r) => r.id);
+      expect(extIds).toEqual(["ext-m1"]);
+
+      // Lead backlinks, curation, key summaries, and usefulness stats exclude extension rows.
+      const backlinks = await repo.listBacklinks("sw-m1", {
+        isLead: true,
+        viewerAgentId: "lead-1",
+      });
+      expect(backlinks.map((b) => b.fromId)).not.toContain("ext-m1");
+      const curated = await repo.listForCuration(undefined, [], "/longterm");
+      expect(curated.map((c) => c.id)).not.toContain("ext-m1");
+      const summaries = await repo.listKeySummaries("/ext/", undefined, 20);
+      expect(summaries.map((s) => s.memoryId)).not.toContain("ext-m1");
+      expect(summaries.map((s) => s.memoryId)).toContain("ag-m1");
+      const usefulness = await repo.getUsefulnessRows("2020-01-01T00:00:00.000Z", 0.6);
+      expect(usefulness.posterior.totalMemories).toBe(2);
+
+      // deleteByOwner removes only extOwner's memory, versions, and incoming/outgoing links.
+      const deleted = await repo.deleteByOwner(extOwner);
+      expect(deleted).toBe(1);
+      expect(await repo.findMemoryById("ext-m1")).toBeNull();
+      expect(await repo.findMemoryById("ext-m2")).not.toBeNull();
+      expect(await repo.findMemoryById("ag-m1")).not.toBeNull();
+      const remainingVersions = await storage.executor.query<{ id: string }>(
+        sql`SELECT id FROM agent_memory_version WHERE memory_id = 'ext-m1'`,
+      );
+      expect(remainingVersions).toEqual([]);
+      const remainingLinks = await storage.executor.query<{ id: string }>(
+        sql`SELECT id FROM memory_link WHERE from_memory_id = 'ext-m1' OR "targetId" = 'ext-m1'`,
+      );
+      expect(remainingLinks).toEqual([]);
+    });
+
     if (engine.name === "sqlite") {
       test("full-text index: backfill batches, sync writes, bm25 search with the filter", async () => {
         await storage.executor.run(sql`

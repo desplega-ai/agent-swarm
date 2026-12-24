@@ -41,12 +41,7 @@ import { handleWorkflows } from "../http/workflows";
 import { dispatchScheduleTarget } from "../scheduler/scheduler";
 import { registerTriggerWorkflowTool } from "../tools/workflows/trigger-workflow";
 import type { Workflow } from "../types";
-import {
-  getExecutorRegistry,
-  initWorkflows,
-  stopRetryPoller,
-  workflowEventBus,
-} from "../workflows";
+import { getExecutorRegistry, setupWorkflowResumeListener, workflowEventBus } from "../workflows";
 import { handleEventTrigger } from "../workflows/triggers";
 import { snapshotAndUpdateWorkflow } from "../workflows/version";
 import { listenOnFreePort } from "./test-net";
@@ -70,9 +65,10 @@ let workerId: string;
 let dreaming: Workflow;
 let server: Server;
 let port = 0;
+let teardownResume: () => void;
 let callTrigger: (args: Record<string, unknown>, agentId: string) => Promise<unknown>;
 
-/** The agents the `gather` node (the entry node, `dreaming-gather`) ran as. */
+/** The agents the `gather` node (`dreaming-gather`, after the audit nodes) ran as. */
 const gatherPrincipals = () =>
   calls.filter((c) => c.args.minTasks !== undefined).map((c) => c.agentId);
 
@@ -89,7 +85,9 @@ async function removeDbFiles(): Promise<void> {
 beforeAll(async () => {
   await removeDbFiles();
   initDb(TEST_DB_PATH);
-  await initWorkflows();
+  // Not initWorkflows(): its bus listeners outlive closeDb, so later files in
+  // the same `bun test` process would resume their runs twice.
+  teardownResume = setupWorkflowResumeListener(workflowEventBus, getExecutorRegistry());
   leadId = (await createAgent({ name: "principal-lead", isLead: true, status: "idle" })).id;
   workerId = (await createAgent({ name: "principal-worker", isLead: false, status: "idle" })).id;
 
@@ -107,10 +105,16 @@ beforeAll(async () => {
   });
   // swarm-update-check: the seeded daily-swarm-update-check schedule targets it.
   for (const name of [
+    "context-budget-gate",
     "dreaming-gather",
     "dreaming-reports-check",
+    "failure-taxonomy",
     "procmem-mine",
+    "script-latency-headroom",
+    "script-storm-scan",
+    "stalled-approvals-scan",
     "swarm-update-check",
+    "workflow-silent-gate-scan",
   ]) {
     await upsertScriptByName({
       name,
@@ -176,7 +180,7 @@ beforeAll(async () => {
 afterAll(async () => {
   runnerSpy.mockRestore();
   setScriptEmbeddingProviderForTests(null);
-  stopRetryPoller();
+  teardownResume();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   closeDb();
   await removeDbFiles();
@@ -351,7 +355,7 @@ describe("swarm-script principal for a creator-less workflow", () => {
     try {
       await dispatchScheduleTarget(schedule);
       expect(gatherPrincipals()).toEqual([leadId]);
-      expect(calls[0]?.args.leadAgentId).toBe(leadId);
+      expect(calls.find((c) => c.args.minTasks !== undefined)?.args.leadAgentId).toBe(leadId);
     } finally {
       await restoreDreaming();
     }
@@ -462,7 +466,7 @@ describe("swarm-script principal for a creator-less workflow", () => {
 
       await dispatchScheduleTarget(schedule);
       expect(gatherPrincipals()).toEqual([leadId]);
-      expect(calls[0]?.args.leadAgentId).toBe(leadId);
+      expect(calls.find((c) => c.args.minTasks !== undefined)?.args.leadAgentId).toBe(leadId);
     } finally {
       await restoreDreaming();
       await recordSeedState("workflow", "dreaming", state!.seededHash);

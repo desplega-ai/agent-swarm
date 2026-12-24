@@ -163,6 +163,35 @@ export const AI_PROVIDERS: AiProvider[] = [
     fields: [],
   },
   {
+    id: "grok-build",
+    name: "Grok subscription",
+    group: "subscription",
+    type: "Subscription",
+    logo: { harness: "grok" },
+    harnesses: ["Grok"],
+    noun: "key",
+    vendor: "Grok Build",
+    poolVar: "GROK_BUILD_API_KEY",
+    liveCheck: true,
+    summary:
+      "Grok agents use your paid Grok Build plan instead of paying per token. Agents rotate across the accounts.",
+    steps: [
+      { text: "Click Sign in with Grok, then open the sign-in page." },
+      { text: "Approve access with the account that has the paid plan." },
+      { text: "Do it again for each account. Each sign-in adds one key to the pool." },
+    ],
+    note: "Grok documents this for paid Grok Build plans. It does not document SuperGrok plans: the check after sign-in tells you if yours works. Use one plan for one person.",
+    docs: { label: "Grok guide", href: `${DOCS}/provider-auth/grok` },
+    fields: [
+      {
+        key: "GROK_BUILD_API_KEY",
+        label: "API key",
+        kind: "pool",
+        help: "No browser sign-in? Create a key in the Grok dashboard under API Keys and paste it here.",
+      },
+    ],
+  },
+  {
     id: "antigravity",
     name: "Google Antigravity",
     group: "subscription",
@@ -214,6 +243,32 @@ export const AI_PROVIDERS: AiProvider[] = [
         help: SECRETS_NOTE,
       },
     ],
+  },
+  {
+    id: "mistral-vibe",
+    name: "Mistral Vibe",
+    group: "subscription",
+    type: "Subscription",
+    logo: { src: "/provider-logos/mistral.svg" },
+    harnesses: ["vibe"],
+    noun: "key",
+    vendor: "Mistral",
+    poolVar: "MISTRAL_API_KEY",
+    liveCheck: true,
+    summary:
+      "Mistral Vibe on your Mistral plan. Agents rotate across the keys and hold a key that runs out of Vibe allowance until it resets.",
+    steps: [
+      {
+        text: "Create a Vibe CLI key in [Code › Extensions › Vibe CLI](https://chat.mistral.ai/code/extensions). It bills your plan's Vibe allowance (Free, paid or pay-as-you-go).",
+      },
+      { text: "Paste it below. Add one key for each Mistral account." },
+    ],
+    note: "A Mistral Studio API key from console.mistral.ai works too, but it bills per token instead of your Vibe plan.",
+    docs: {
+      label: "Vibe API keys",
+      href: "https://docs.mistral.ai/vibe/code/cli/api-keys-profiles",
+    },
+    fields: [{ key: "MISTRAL_API_KEY", label: "Vibe CLI key", kind: "pool" }],
   },
   {
     id: "anthropic",
@@ -286,19 +341,27 @@ export const AI_PROVIDERS: AiProvider[] = [
     group: "api-key",
     type: "API key",
     logo: { src: "/provider-logos/xai.svg" },
-    harnesses: ["grok"],
+    harnesses: ["Grok"],
     noun: "key",
     vendor: "xAI",
     poolVar: "XAI_API_KEY",
     liveCheck: true,
     summary:
-      "The xAI Grok CLI. grok workers can also run OpenRouter models with the OpenRouter key.",
+      "The xAI Grok CLI. Grok workers can also run OpenRouter models with the OpenRouter key.",
     steps: [
       { text: "Create a key at [console.x.ai](https://console.x.ai)." },
       { text: "Paste it below. It starts with `xai-`." },
     ],
     docs: { label: "Grok guide", href: `${DOCS}/provider-auth/grok` },
-    fields: [{ key: "XAI_API_KEY", label: "API key", kind: "pool", placeholder: "xai-..." }],
+    fields: [
+      {
+        key: "XAI_API_KEY",
+        label: "API key",
+        kind: "pool",
+        placeholder: "xai-...",
+        help: "A Grok subscription wins over this key when both are set.",
+      },
+    ],
   },
   {
     id: "gemini",
@@ -496,7 +559,7 @@ export const AI_PROVIDERS: AiProvider[] = [
     group: "gateway",
     type: "Gateway",
     logo: { provider: "openrouter" },
-    harnesses: ["pi", "opencode", "dsh", "grok", "fx"],
+    harnesses: ["pi", "opencode", "dsh", "Grok", "fx"],
     noun: "key",
     vendor: "OpenRouter",
     poolVar: "OPENROUTER_API_KEY",
@@ -890,6 +953,8 @@ export interface ProviderKey {
   rateLimitedUntil: string | null;
   /** Set when the limit is a provider spend cap. */
   spendCap: SpendCap | null;
+  /** When the provider stops accepting the key, or null when no expiry is known. */
+  expiresAt: string | null;
   lastUsedAt: string | null;
   plan: string | null;
   planSource: ApiKeyStatus["planSource"];
@@ -975,6 +1040,15 @@ export function backAt(iso: string): string {
       });
 }
 
+const EXPIRES_SOON_MS = 14 * 24 * 60 * 60 * 1_000;
+
+/** "Expires Mar 22, 2027", and whether to warn: the key has two weeks or less left. */
+export function keyExpiry(expiresAt: string): { text: string; soon: boolean } {
+  const date = new Date(expiresAt);
+  const day = date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  return { text: `Expires ${day}`, soon: date.getTime() - Date.now() <= EXPIRES_SOON_MS };
+}
+
 const usd = (value: number) => formatUsdFixed(value);
 
 /** "Spend cap hit ($1.07 of $1.00), resets Nov 16, 01:00". */
@@ -1035,6 +1109,7 @@ export function buildProviderRows(input: ProviderRowsInput): ProviderRow[] {
       reason?: string | null;
       rateLimitedUntil?: string | null;
       spendCap?: SpendCap | null;
+      expiresAt?: string | null;
       accountPlan?: string | null;
     },
   ): ProviderKey {
@@ -1051,6 +1126,7 @@ export function buildProviderRows(input: ProviderRowsInput): ProviderRow[] {
       reason: details.reason ?? null,
       rateLimitedUntil: details.rateLimitedUntil ?? status?.rateLimitedUntil ?? null,
       spendCap: details.spendCap ?? null,
+      expiresAt: details.expiresAt ?? null,
       lastUsedAt: status?.lastUsedAt ?? null,
       plan: status?.plan ?? null,
       planSource: status?.planSource ?? null,
@@ -1120,6 +1196,7 @@ export function buildProviderRows(input: ProviderRowsInput): ProviderRow[] {
           reason: key.spendCap ? spendCapText(key.spendCap) : key.error,
           rateLimitedUntil: key.rateLimitedUntil,
           spendCap: key.spendCap,
+          expiresAt: key.expiresAt,
         }),
       );
     }

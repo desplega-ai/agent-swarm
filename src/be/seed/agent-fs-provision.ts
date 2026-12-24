@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { agentFsFetch } from "../../fs/agent-fs-fetch";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import {
   deleteSwarmConfigByKey,
@@ -678,7 +679,7 @@ export async function agentFsRequest<T = unknown>(
   const headers = new Headers(options.headers);
   if (options.body !== undefined) headers.set("content-type", "application/json");
 
-  const response = await fetchImpl(`${apiUrl}${path}`, {
+  const response = await agentFsFetch(fetchImpl, `${apiUrl}${path}`, {
     method: options.method ?? "GET",
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -789,6 +790,13 @@ async function resolveAgentEmail(agentId: string): Promise<string> {
   if (configured?.trim()) return configured.trim();
   const domain = process.env.AGENT_FS_EMAIL_DOMAIN || "swarm.local";
   return `${agentId}@${domain}`;
+}
+
+/** Whether `email` is the agent-fs user that the swarm registers for this agent. */
+export async function isAgentFsUserOf(agentId: string, email: string): Promise<boolean> {
+  // recoveryAgentEmail adds the suffix when the plain address is taken.
+  const plain = email.toLowerCase().replace(/\+recovery-[0-9a-f-]+(?=@[^@]*$)/, "");
+  return plain === (await resolveAgentEmail(agentId)).toLowerCase();
 }
 
 function recoveryAgentEmail(email: string): string {

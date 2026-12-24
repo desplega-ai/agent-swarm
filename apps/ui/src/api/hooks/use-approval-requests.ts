@@ -88,6 +88,8 @@ export function useRespondToApprovalRequest() {
       queryClient.invalidateQueries({ queryKey: ["approval-requests"] });
       queryClient.invalidateQueries({ queryKey: ["approval-request"] });
     },
+    // Also after a refusal: a teammate answered first, and the inbox must let the item go.
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ["inbox"] }),
   });
 }
 

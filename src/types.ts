@@ -2,8 +2,17 @@
 // OpenAPI components (`.openapi("AgentTask")`) so route response schemas that
 // reference them emit `$ref`s and SDK generators produce named types.
 
+import { RegistryContentHashSchema } from "@desplega/extensions/listing";
+import {
+  AgentProfilePayloadSchema,
+  type ExtensionIntegrationIdSchema,
+  ExtensionManifestSchema,
+  type ExtensionModelTierSchema,
+  ExtensionNameSchema,
+  ExtensionPlaceholderNameSchema,
+  SemverSchema,
+} from "@desplega/extensions/schemas";
 import { normalizeAssetKey } from "./assets/key";
-import { isSafeBundlePath } from "./extensions/bundle-path";
 import { THEME_IMPORT_FORMATS } from "./themes/import";
 import { MAX_PROFILE_FILE_LENGTH } from "./utils/constants";
 import { z } from "./utils/zod-openapi";
@@ -127,8 +136,8 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
   },
   "claude-managed": {
     smol: "claude-haiku-5-5",
-    regular: "claude-sonnet-5-5",
-    smart: "claude-opus-5-5",
+    regular: "claude-sonnet-5-6",
+    smart: "claude-opus-5-6",
     ultra: "claude-fable-5-2",
   },
   // The newest model of each GPT family (luna, terra, sol, astra) in the
@@ -140,30 +149,30 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     ultra: "gpt-6.3-astra",
   },
   pi: {
-    smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
-    regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    smol: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+    regular: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
-    ultra: "openrouter/anthropic/claude-opus-5.5",
+    ultra: "openrouter/anthropic/claude-opus-5.6",
   },
   opencode: {
-    smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
-    regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    smol: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+    regular: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
-    ultra: "openrouter/anthropic/claude-opus-5.5",
+    ultra: "openrouter/anthropic/claude-opus-5.6",
   },
   dsh: {
-    smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
-    regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    smol: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+    regular: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
-    ultra: "openrouter/anthropic/claude-opus-5.5",
+    ultra: "openrouter/anthropic/claude-opus-5.6",
   },
   // Bare Cursor model ids (`Cursor.models.list()`); reasoning effort rides in
   // the model's own params (see src/providers/cursor-adapter.ts).
   cursor: {
     smol: "gpt-5.6-luna",
-    regular: "claude-sonnet-5-5",
-    smart: "claude-opus-5-5",
-    ultra: "claude-fable-5-1",
+    regular: "claude-sonnet-5-6",
+    smart: "claude-opus-5-6",
+    ultra: "claude-fable-5-2",
   },
   devin: {
     smol: "devin",
@@ -179,23 +188,24 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smart: "high",
     ultra: "ultra",
   },
-  // xAI's text models as `grok models` lists them for an API key, cheapest
-  // first: grok-build-0.1 ($1/$2 per 1M), grok-4.3 ($1.25/$2.50), then the
-  // grok-4.6/4.7 frontier pair ($2/$6).
+  // xAI's text models as `grok models` lists them for an API key: grok-4.3
+  // ($1.25/$2.50 per 1M) is the cheapest since grok-build-0.1 went away on
+  // 2026-11-19, then the grok-4.6/4.7 frontier pair ($2/$6). A Grok Build plan
+  // has no grok-4.3; `grokRoute` runs grok-4.7 there.
   grok: {
-    smol: "grok-build-0.1",
+    smol: "grok-4.3",
     regular: "grok-4.3",
     smart: "grok-4.6",
     ultra: "grok-4.7",
   },
   // fx runs these on its `openrouter` custom connection (OPENROUTER_API_KEY),
   // pi's OpenRouter set. The 2026-10-29 fx 0.0.15 probe ran the earlier
-  // deepseek-v4.1-flash / v4-pro pair, not kimi-k3.1-pro or the -1017 flash.
+  // deepseek-v4.1-flash / v4-pro pair, not kimi-k3.1-pro or a dated flash.
   fx: {
-    smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
-    regular: "openrouter/deepseek/deepseek-v4.1-flash-1017",
+    smol: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+    regular: "openrouter/deepseek/deepseek-v4.1-flash-1214",
     smart: "openrouter/moonshotai/kimi-k3.1-pro",
-    ultra: "openrouter/anthropic/claude-opus-5.5",
+    ultra: "openrouter/anthropic/claude-opus-5.6",
   },
   // Google Antigravity CLI (`agy models`). Effort rides on `--effort`.
   antigravity: {
@@ -208,6 +218,14 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
   // MODEL_OVERRIDE, which the adapter applies through an advertised `model`
   // config option with a target-specific startup fallback.
   acp: {
+    smol: "",
+    regular: "",
+    smart: "",
+    ultra: "",
+  },
+  // Vibe picks its default model (Mistral Large 4 on 3.2.7); MODEL_OVERRIDE
+  // goes through its `model` config option, like an ACP target's.
+  vibe: {
     smol: "",
     regular: "",
     smart: "",
@@ -539,6 +557,7 @@ export const ProviderNameSchema = z.enum([
   "grok",
   "fx",
   "antigravity",
+  "vibe",
 ]);
 export type ProviderName = z.infer<typeof ProviderNameSchema>;
 
@@ -751,6 +770,14 @@ export const SessionSharesUpdateSchema = z.object({
     .max(500),
 });
 
+/** `shareWithUserIds` on `POST /api/tasks` and `POST /api/tasks/{id}/steer`. */
+export const ShareWithUserIdsSchema = z
+  .array(z.string().min(1))
+  .max(50)
+  .describe(
+    "Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text.",
+  );
+
 // ============================================================================
 // Task Steering Messages
 // ============================================================================
@@ -876,8 +903,9 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   // `run.steer()` reaches the in-flight run; a message the SDK reverts to a
   // follow-up, and every queued one, starts the next run on the same agent.
   cursor: ["steer", "queue"],
-  // Grok runs on the ACP client: one `session/prompt` turn, interrupted only
-  // by `session/cancel`. No Grok surface (ACP or headless) exposes a steer.
+  // With an API key, Grok runs on the ACP client: one `session/prompt` turn,
+  // interrupted only by `session/cancel`. No Grok CLI surface exposes a steer.
+  // A Grok Build plan session steers like cursor (`supportedModesForTask`).
   grok: [],
   // `fx acp` steers natively: a `session/prompt` with `_meta.fx.steer` during a
   // running turn lands at the next tool boundary without cancelling it (fx
@@ -886,6 +914,8 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   // `agy --input-format stream-json --output-format stream-json` queues a
   // follow-up user turn on stdin after the running turn emits `result`.
   antigravity: ["queue"],
+  // vibe-acp runs one `session/prompt` turn; no steer surface is measured.
+  vibe: [],
 };
 
 export type DevinProviderMeta = {
@@ -903,7 +933,7 @@ export type ProviderMetaMap = {
   codex: NoProviderMeta;
   pi: NoProviderMeta;
   "claude-managed": NoProviderMeta;
-  opencode: NoProviderMeta;
+  opencode: { nativeAgent?: string };
   acp: NoProviderMeta;
   dsh: NoProviderMeta;
   amp: NoProviderMeta;
@@ -911,7 +941,17 @@ export type ProviderMetaMap = {
   grok: NoProviderMeta;
   fx: NoProviderMeta;
   antigravity: NoProviderMeta;
+  vibe: NoProviderMeta;
 };
+
+export const TASK_METADATA_MAX_BYTES = 16_384;
+
+export const TaskMetadataSchema = z
+  .record(z.string(), z.unknown())
+  .refine(
+    (value) => Buffer.byteLength(JSON.stringify(value), "utf8") <= TASK_METADATA_MAX_BYTES,
+    `Task metadata must not exceed ${TASK_METADATA_MAX_BYTES} bytes.`,
+  );
 
 export const FollowUpConfigSchema = z
   .object({
@@ -1152,6 +1192,9 @@ export const AgentTaskSchema = z
     // Lead follow-up control (optional — null/undefined preserves default behavior)
     followUpConfig: FollowUpConfigSchema.optional(),
 
+    // Caller-supplied, harness-agnostic task metadata (optional JSON object)
+    metadata: TaskMetadataSchema.optional(),
+
     // Pause tracking
     wasPaused: z.boolean().default(false),
 
@@ -1291,6 +1334,8 @@ export const CreateTaskOptionsSchema = z.object({
    * a schema'd task should be defensive about JSON parsing.
    */
   outputSchema: z.record(z.string(), z.unknown()).optional(),
+  /** Caller-supplied, harness-agnostic metadata JSON object (max 16KB). */
+  metadata: TaskMetadataSchema.optional(),
   /**
    * When a `parentTaskId` is set, the child inherits the parent's `outputSchema`
    * by default. Set this to `false` to opt out — used by control-plane children
@@ -1319,6 +1364,8 @@ export const CreateTaskOptionsSchema = z.object({
    * `followUpConfig` always wins.
    */
   inheritParentFollowUpConfig: z.boolean().optional(),
+  /** Same continuation rule as `inheritParentFollowUpConfig`: carry parent `metadata` unless explicitly set. */
+  inheritParentMetadata: z.boolean().optional(),
   followUpConfig: FollowUpConfigSchema.optional(),
   requestedByUserId: z.string().optional(),
   contextKey: z.string().optional(),
@@ -1824,6 +1871,10 @@ export const AgentSchema = z
     runtimePoolId: z.string().nullable().optional(),
     runtimeProvisionAttempts: z.number().int().min(0).optional(),
     runtimeProvisionRetryAt: z.string().nullable().optional(),
+    // The agent profile this worker was created from, and the revision it copied. The values
+    // stay when the profile changes or goes: the worker's own fields are an independent copy.
+    sourceAgentProfileId: z.string().nullable().optional(),
+    sourceAgentProfileRevision: z.number().int().positive().nullable().optional(),
 
     // Profile fields
     description: z.string().optional(),
@@ -1899,6 +1950,19 @@ export const AgentSchema = z
     lastUpdatedAt: z.iso.datetime(),
   })
   .openapi("Agent");
+
+/** The credential a worker process authenticated its registration with. */
+export const RegistrationCredentialSchema = z.enum(["shared_key", "worker_token", "runtime_token"]);
+export type RegistrationCredential = z.infer<typeof RegistrationCredentialSchema>;
+
+export const WorkerCredentialSchema = z
+  .object({
+    // `unknown`: a process of this agent has not registered since the API records it.
+    kind: z.enum([...RegistrationCredentialSchema.options, "unknown"]),
+    registeredAt: z.iso.datetime().nullable(),
+  })
+  .openapi("WorkerCredential");
+export type WorkerCredential = z.infer<typeof WorkerCredentialSchema>;
 
 /** One `agent_history` row (migration 334): a delete or restore, append-only. */
 export const AgentHistoryEventSchema = z
@@ -2061,6 +2125,11 @@ export const AgentCredStatusSchema = z
     piModelIds: z.array(z.string()).optional(),
     /** ACP options advertised by the most recently created session. */
     acp: AgentAcpStatusSchema.nullable().default(null),
+    /**
+     * Claude transport the worker uses when no config row sets `CLAUDE_TRANSPORT`.
+     * Absent from workers older than the `sdk` default.
+     */
+    claudeTransport: z.enum(["cli", "sdk"]).optional(),
   })
   .openapi("AgentCredStatus");
 export type AgentCredStatus = z.infer<typeof AgentCredStatusSchema>;
@@ -2875,6 +2944,12 @@ export const RuntimePoolWorkspaceSchema = z
   .object({ sizeGb: z.number().int().min(1).max(1024).optional() })
   .strict();
 
+const poolIdentitySchema = z
+  .string()
+  .min(1)
+  .max(253, "Pool identity must be a Kubernetes service account name")
+  .nullable();
+
 export const RuntimePoolCreateSchema = z
   .object({
     name: z.string().min(1).max(200),
@@ -2891,6 +2966,8 @@ export const RuntimePoolCreateSchema = z
     resources: RuntimeResourcesSchema.nullable().default(null),
     cache: RuntimePoolCacheSchema.nullable().default(null),
     workspace: RuntimePoolWorkspaceSchema.nullable().default(null),
+    /** Workload identity the pool's runtimes run as. Needs the provider's workloadIdentity trait. */
+    identity: poolIdentitySchema.default(null),
     ttlSec: z.number().int().positive().nullable().default(null),
     enabled: z.boolean().default(true),
   })
@@ -2906,6 +2983,7 @@ export const RuntimePoolUpdateSchema = RuntimePoolCreateSchema.partial().extend(
   resources: RuntimeResourcesSchema.nullable().optional(),
   cache: RuntimePoolCacheSchema.nullable().optional(),
   workspace: RuntimePoolWorkspaceSchema.nullable().optional(),
+  identity: poolIdentitySchema.optional(),
   ttlSec: z.number().int().positive().nullable().optional(),
   enabled: z.boolean().optional(),
 });
@@ -2927,10 +3005,76 @@ export const RuntimePoolCreateAgentSchema = z
     name: z.string().min(1),
     isLead: z.boolean().optional(),
     harnessProvider: ProviderNameSchema.optional(),
-    maxTasks: z.number().int().min(1).max(100).optional(),
+    maxTasks: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("With `agentProfile`, this value replaces the profile's maxTasks."),
     templateId: z.string().min(1).optional(),
+    agentProfile: z
+      .object({
+        id: z.string().min(1),
+        revision: z
+          .number()
+          .int()
+          .positive()
+          .describe(
+            "The revision you previewed with GET /api/agent-profiles/{id}. A different current revision answers 409.",
+          ),
+        includeSetupScript: z
+          .boolean()
+          .optional()
+          .describe(
+            "Copy the profile's setup script too. Default false. Needs the same right as writing a setup script.",
+          ),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "Create a worker from an installed agent profile: copy its role, description, capabilities, maxTasks and instruction files once. Later profile changes never change this worker. Not with templateId or isLead: true.",
+      ),
   })
   .strict();
+
+/**
+ * The extension that owns an asset. `managed`: the package fields are read-only and upgrades
+ * update them. Operator settings stay editable. `replaced`: the asset was edited or detached.
+ * It is freely editable, and upgrades skip it. Absent when no extension owns the asset.
+ */
+export const ManagedBySchema = z
+  .object({
+    extensionId: z.string(),
+    extensionName: z.string(),
+    state: z.enum(["managed", "replaced"]),
+  })
+  .openapi("ManagedBy");
+export type ManagedBy = z.infer<typeof ManagedBySchema>;
+
+export const AgentProfileSummarySchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string(),
+    revision: z.number().int().positive(),
+    /** False while the managing extension is disabled, or when the stored content is invalid. */
+    available: z.boolean(),
+    hasSetupScript: z.boolean(),
+    /** A profile is only ever `managed`: detach refuses the agent-profile kind. */
+    managedBy: ManagedBySchema.optional(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .openapi("AgentProfileSummary");
+export type AgentProfileSummary = z.infer<typeof AgentProfileSummarySchema>;
+
+export const AgentProfileSchema = AgentProfileSummarySchema.extend({
+  sourceTemplateName: z.string(),
+  agentDefaults: AgentProfilePayloadSchema.shape.agentDefaults,
+  files: AgentProfilePayloadSchema.shape.files,
+}).openapi("AgentProfile");
+export type AgentProfile = z.infer<typeof AgentProfileSchema>;
 
 /**
  * One worker process serving a logical agent. The `agents` row (AGENT_ID /
@@ -2957,6 +3101,8 @@ export const RuntimeInstanceSchema = z
     taskId: z.string().nullable().optional(),
     /** Persistent workspace slot (lowest free per agent); null without a pool workspace. */
     workspaceSlot: z.number().int().nullable().optional(),
+    /** The pool image it was started from; null for runtimes started before it was recorded. */
+    image: z.string().nullable().optional(),
     /** Runtime-local concurrent task capacity, self-reported at registration. */
     reportedSlots: z.number().int(),
     /** Process-local credential readiness; null when never reported. */
@@ -3025,6 +3171,16 @@ export type ExecutorMeta = z.infer<typeof ExecutorMetaSchema> & {
    * ran even when the catalog changes or the step fails before any output.
    */
   scriptRun?: ScriptRunCapture;
+  /**
+   * Runtime-only. Set by a serial poller (the retry poller): a script node of an extension then
+   * never waits for a run slot of the extension, so the poller is never held by a wait.
+   */
+  noRunSlotWait?: boolean;
+  /**
+   * Runtime-only. The swarm-script executor writes how long the step waited for a run slot of
+   * its extension, so the step watchdog can name the wait when the budget runs out.
+   */
+  runSlotWaitMs?: number;
 };
 
 /** What one swarm-script execution resolved; see `ExecutorMeta.scriptRun`. */
@@ -3406,8 +3562,28 @@ export const WORKFLOW_EVENT_TRIGGER_NAMES = [
   "jira.issue.assigned",
   "jira.issue.commented",
   "jira.issue.transitioned",
+  "app.row.created",
+  "app.row.updated",
+  "app.row.deleted",
+  "swarm:task.updated",
 ] as const;
 export type WorkflowEventTriggerName = (typeof WORKFLOW_EVENT_TRIGGER_NAMES)[number];
+
+/**
+ * App row and task record events. Dispatched after commit straight to event
+ * triggers, never onto the workflow bus, so no `wait` node can receive them.
+ */
+export const ONTOLOGY_EVENT_NAMES = [
+  "app.row.created",
+  "app.row.updated",
+  "app.row.deleted",
+  "swarm:task.updated",
+] as const satisfies readonly WorkflowEventTriggerName[];
+export type OntologyEventName = (typeof ONTOLOGY_EVENT_NAMES)[number];
+
+export function isOntologyEventName(name: string): name is OntologyEventName {
+  return (ONTOLOGY_EVENT_NAMES as readonly string[]).includes(name);
+}
 
 const matchValue = (what: string) =>
   z.string().trim().min(1).describe(`${what} Compared case-insensitively.`);
@@ -3423,6 +3599,21 @@ export const EventTriggerMatchSchema = z
       "Assignee. On an `assigned` event, the new assignee (GitHub login, Jira display name or accountId); otherwise any current assignee.",
     ),
     status: matchValue("Jira status the issue moved to (payload `status`)."),
+    appId: z
+      .string()
+      .trim()
+      .min(1)
+      .describe("App id (payload `appId`). Required on `app.row.*`. Compared exactly."),
+    model: z.string().trim().min(1).describe("Model name (payload `model`). Compared exactly."),
+    changed: z
+      .array(z.string().min(1))
+      .min(1)
+      .describe("Start when any of these columns changed (payload `changed`)."),
+    where: z
+      .union([z.record(z.string(), z.unknown()), z.string().max(2048)])
+      .describe(
+        'Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`.',
+      ),
   })
   .partial()
   .strict()
@@ -3436,6 +3627,8 @@ export type EventTriggerMatchField = keyof EventTriggerMatch;
 export function eventTriggerMatchFields(eventName: string): EventTriggerMatchField[] {
   if (eventName.startsWith("github.")) return ["repo", "label", "assignee"];
   if (eventName.startsWith("jira.")) return ["project", "label", "assignee", "status"];
+  if (eventName.startsWith("app.row.")) return ["appId", "model", "changed", "where"];
+  if (eventName === "swarm:task.updated") return ["changed", "where"];
   return [];
 }
 
@@ -3497,6 +3690,18 @@ export const TriggerConfigSchema = z
           });
         }
       }
+    }
+    if (
+      trigger.type === "event" &&
+      trigger.eventName.startsWith("app.row.") &&
+      !trigger.match?.appId
+    ) {
+      // Model names are app-local: without the app the trigger would fire on every app.
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `match.appId is required on ${trigger.eventName}`,
+        path: ["match", "appId"],
+      });
     }
     if (trigger.type === "webhook" && trigger.verification && !trigger.hmacSecret) {
       ctx.addIssue({
@@ -3765,6 +3970,7 @@ export const PageSchema = z
     createdAt: z.string(),
     updatedAt: z.string(),
     favorite: z.boolean().optional(),
+    managedBy: ManagedBySchema.optional(),
   })
   .openapi("Page");
 export type Page = z.infer<typeof PageSchema>;
@@ -4345,71 +4551,6 @@ export type ScriptVersionRecord = z.infer<typeof ScriptVersionRecordSchema>;
 // Extension Types
 // ============================================================================
 
-const ExtensionNameSchema = z
-  .string()
-  .min(1)
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "must be a lowercase slug");
-
-const SemverSchema = z
-  .string()
-  .regex(
-    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
-    "must be a semantic version",
-  );
-
-const ExtensionBundlePathSchema = z
-  .string()
-  .min(1)
-  .refine(
-    isSafeBundlePath,
-    "Must be a relative POSIX file path without empty, dot, or parent segments, at most 256 characters",
-  );
-
-const ExtensionAssetNameSchema = z.string().min(1).max(200);
-
-export const ExtensionScriptAssetSchema = z
-  .object({
-    name: ExtensionAssetNameSchema.describe(
-      "Global script name. Must start with `<extension name>-`.",
-    ),
-    file: ExtensionBundlePathSchema.describe("Bundle path of the script source."),
-    description: z.string().min(1),
-    intent: z.string().min(1).optional().describe("Defaults to `description`."),
-  })
-  .strict();
-export type ExtensionScriptAsset = z.infer<typeof ExtensionScriptAssetSchema>;
-
-export const ExtensionScheduleAssetSchema = z
-  .object({
-    name: ExtensionAssetNameSchema.describe("Schedule name. Must start with `<extension name>-`."),
-    description: z.string().min(1).optional(),
-    script: ExtensionAssetNameSchema.describe("Name of a script declared in `assets.scripts`."),
-    cronExpression: z.string().min(1).optional(),
-    intervalMs: z.number().int().positive().optional(),
-    timezone: z.string().min(1).optional(),
-    args: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict();
-export type ExtensionScheduleAsset = z.infer<typeof ExtensionScheduleAssetSchema>;
-
-export const ExtensionWorkflowAssetSchema = z
-  .object({
-    file: ExtensionBundlePathSchema.describe(
-      "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`.",
-    ),
-  })
-  .strict();
-export type ExtensionWorkflowAsset = z.infer<typeof ExtensionWorkflowAssetSchema>;
-
-export const ExtensionSkillAssetSchema = z
-  .object({
-    dir: ExtensionBundlePathSchema.describe(
-      "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`.",
-    ),
-  })
-  .strict();
-export type ExtensionSkillAsset = z.infer<typeof ExtensionSkillAssetSchema>;
-
 /** The content of a workflow file an extension ships (`assets.workflows[].file`). */
 export const ExtensionWorkflowFileSchema = z
   .object({
@@ -4421,76 +4562,33 @@ export const ExtensionWorkflowFileSchema = z
     cooldown: CooldownConfigSchema.optional(),
     input: z.record(z.string(), InputValueSchema).optional(),
     triggerSchema: z.record(z.string(), z.unknown()).optional(),
+    placeholders: z
+      .array(ExtensionPlaceholderNameSchema)
+      .max(32)
+      .refine((names) => new Set(names).size === names.length, "must not repeat a name")
+      .optional()
+      .describe(
+        "Names of the parameters an operator must set (in `params`) before a run. `{{NAME}}` in the definition renders the value.",
+      ),
+    requires: z
+      .array(AutomationIntegrationIdSchema)
+      .refine((ids) => new Set(ids).size === ids.length, "must not repeat an integration")
+      .optional()
+      .describe("Integrations that must be set up before a run."),
   })
   .strict();
 export type ExtensionWorkflowFile = z.infer<typeof ExtensionWorkflowFileSchema>;
 
-export const ExtensionManifestSchema = z
-  .object({
-    $schema: z.string().optional(),
-    name: ExtensionNameSchema,
-    description: z.string(),
-    version: SemverSchema,
-    runtime: z.enum(["api", "worker"]),
-    assets: z
-      .object({
-        hooks: ExtensionBundlePathSchema,
-        // Readonly so a hooks file's `const manifest = {...} as const` satisfies the type.
-        scripts: z.array(ExtensionScriptAssetSchema).readonly().optional(),
-        schedules: z.array(ExtensionScheduleAssetSchema).readonly().optional(),
-        workflows: z.array(ExtensionWorkflowAssetSchema).readonly().optional(),
-        skills: z.array(ExtensionSkillAssetSchema).readonly().optional(),
-      })
-      .strict(),
-    homepage: z.string().url().optional(),
-    author: z.string().min(1).optional(),
-    toolSources: z
-      .array(z.enum(["mcp", "native"]))
-      .min(1)
-      .readonly()
-      .optional()
-      .describe(
-        'Which tool calls reach this extension\'s `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`.',
-      ),
-  })
-  .strict()
-  .superRefine((manifest, ctx) => {
-    const prefix = `${manifest.name}-`;
-    const scriptNames = new Set<string>();
-    const seen = new Set<string>();
-    const checkName = (kind: string, name: string, path: (string | number)[]) => {
-      if (!name.startsWith(prefix)) {
-        ctx.addIssue({ code: "custom", path, message: `${kind} name must start with "${prefix}"` });
-      }
-      const key = `${kind}:${name}`;
-      if (seen.has(key)) {
-        ctx.addIssue({ code: "custom", path, message: `duplicate ${kind} name "${name}"` });
-      }
-      seen.add(key);
-    };
-    for (const [index, script] of (manifest.assets.scripts ?? []).entries()) {
-      checkName("script", script.name, ["assets", "scripts", index, "name"]);
-      scriptNames.add(script.name);
-    }
-    for (const [index, schedule] of (manifest.assets.schedules ?? []).entries()) {
-      checkName("schedule", schedule.name, ["assets", "schedules", index, "name"]);
-      if (!scriptNames.has(schedule.script)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["assets", "schedules", index, "script"],
-          message: `schedule script "${schedule.script}" is not declared in assets.scripts`,
-        });
-      }
-      if ((schedule.cronExpression === undefined) === (schedule.intervalMs === undefined)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["assets", "schedules", index],
-          message: "schedule needs exactly one of cronExpression or intervalMs",
-        });
-      }
-    }
-  })
-  .openapi("ExtensionManifest");
+// The package keeps its own copies of these enums (it imports nothing from src/): keep them equal.
+type SameValues<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const _integrationIdsMatch: SameValues<
+  z.infer<typeof ExtensionIntegrationIdSchema>,
+  AutomationIntegrationId
+> = true;
+const _modelTiersMatch: SameValues<z.infer<typeof ExtensionModelTierSchema>, ModelTier> = true;
+void _integrationIdsMatch;
+void _modelTiersMatch;
+
 const _manifestShapeGuard: import("./extensions/contract").ExtensionManifest = {} as z.infer<
   typeof ExtensionManifestSchema
 >;
@@ -4498,10 +4596,30 @@ const _manifestSchemaGuard: z.infer<typeof ExtensionManifestSchema> =
   {} as import("./extensions/contract").ExtensionManifest;
 void _manifestShapeGuard;
 void _manifestSchemaGuard;
-export type ExtensionManifest = z.infer<typeof ExtensionManifestSchema>;
+
+// Re-exported from @desplega/extensions for the src/ modules that import it from here.
+export {
+  type ExtensionManifest,
+  ExtensionManifestSchema,
+  StoredExtensionManifestSchema,
+} from "@desplega/extensions/schemas";
 
 export const ExtensionStatusSchema = z.enum(["disabled", "enabled", "error", "auto-disabled"]);
 export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;
+
+export const ExtensionSourceSchema = z.enum(["legacy", "builtin", "catalog", "inline", "registry"]);
+export type ExtensionSource = z.infer<typeof ExtensionSourceSchema>;
+
+export const ExtensionSetupScriptSchema = z.object({
+  status: z.enum(["running", "completed", "failed"]),
+  runId: z.string().describe("The script run (`GET /api/script-runs/{id}`) once it ends."),
+  leaseUntil: z
+    .string()
+    .optional()
+    .describe("While `running`: after this time the API that runs it is gone, and it runs again."),
+  error: z.string().optional().describe("While `failed`: why. The next enable runs it again."),
+});
+export type ExtensionSetupScript = z.infer<typeof ExtensionSetupScriptSchema>;
 
 export const ExtensionSchema = z
   .object({
@@ -4521,6 +4639,22 @@ export const ExtensionSchema = z
     lastError: z.string().nullable(),
     agentId: z.string().nullable(),
     createdByAgentId: z.string().nullable(),
+    identityMode: z
+      .enum(["legacy", "principal"])
+      .describe(
+        "How the installation acts at run time. `principal`: as the extension itself, with the runtime grants of its active version. `legacy`: through its `ext:<name>` agent, as installations from before the extension principal do until they are converted.",
+      ),
+    source: ExtensionSourceSchema.describe(
+      "Where the installation came from. `catalog`: predefined catalog in this image. `inline`: inline install. `builtin`: installed at boot by the built-in installer. `registry`: installed by an admin from the remote extension registry. `legacy`: installed before provenance was recorded.",
+    ),
+    setupTaskId: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("The one-time setup task that the Lead got for this installation, if any."),
+    setupScript: ExtensionSetupScriptSchema.nullable()
+      .optional()
+      .describe("The one-time setup script of this installation. Null until its first run starts."),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
@@ -4549,6 +4683,11 @@ export const ExtensionVersionSchema = z
     changedByAgentId: z.string().nullable(),
     changedAt: z.string(),
     changeReason: z.string().nullable(),
+    identityMode: z
+      .enum(["legacy", "principal"])
+      .describe(
+        "`principal` for a version stored since the extension principal: activating it runs the installation as the extension itself. `legacy` for an older version: activating it keeps a legacy installation on its `ext:<name>` agent.",
+      ),
   })
   .openapi("ExtensionVersion");
 export type ExtensionVersion = z.infer<typeof ExtensionVersionSchema>;
@@ -4569,22 +4708,41 @@ export const ExtensionRunSchema = z
   .openapi("ExtensionRun");
 export type ExtensionRun = z.infer<typeof ExtensionRunSchema>;
 
+/** The extension asset kinds that a tracking row (`extension_assets`) can hold. */
+export const ExtensionAssetKindSchema = z.enum([
+  "script",
+  "schedule",
+  "workflow",
+  "skill",
+  "agent-profile",
+  "app",
+  "page",
+]);
+
 /**
- * An extension install names exactly one source: a catalog `template`, or an inline
- * `manifest` with its `files`. Shared by the HTTP body and the `extension-install` tool input.
+ * An extension install names exactly one source: a catalog `template`, a `registry` version, or
+ * an inline `manifest` with its `files`. Shared by the HTTP body and the `extension-install` tool
+ * input.
  */
 export function checkExtensionInstallSource(
-  body: { template?: unknown; manifest?: unknown; files?: unknown },
+  body: { template?: unknown; registry?: unknown; manifest?: unknown; files?: unknown },
   ctx: z.RefinementCtx,
 ): void {
   const inline = body.manifest !== undefined || body.files !== undefined;
-  if (body.template !== undefined && inline) {
+  if (body.registry !== undefined) {
+    if (body.template !== undefined || inline) {
+      ctx.addIssue({
+        code: "custom",
+        message: "registry is mutually exclusive with template, manifest and files",
+      });
+    }
+  } else if (body.template !== undefined && inline) {
     ctx.addIssue({
       code: "custom",
       message: "template is mutually exclusive with manifest and files",
     });
   } else if (body.template === undefined && !inline) {
-    ctx.addIssue({ code: "custom", message: "provide either template, or manifest with files" });
+    ctx.addIssue({ code: "custom", message: "provide template, registry, or manifest with files" });
   } else if (inline && body.manifest === undefined) {
     ctx.addIssue({
       code: "custom",
@@ -4596,18 +4754,31 @@ export function checkExtensionInstallSource(
   }
 }
 
+export const ExtensionRegistryInstallSchema = z
+  .object({
+    name: ExtensionNameSchema,
+    version: SemverSchema,
+    contentHash: RegistryContentHashSchema.describe(
+      "The `listing.contentHash` that the admin reviewed. The install is refused when the content of the registry has another hash.",
+    ),
+  })
+  .strict();
+
 export const ExtensionInstallBodySchema = z
   .object({
     template: ExtensionNameSchema.optional().describe(
       "Name of a predefined extension in the catalog (`GET /api/extensions/catalog`). Mutually exclusive with `manifest` and `files`.",
     ),
+    registry: ExtensionRegistryInstallSchema.optional().describe(
+      "One version of an extension in the remote registry (`GET /api/extensions/registry`). Only an admin may send it. Mutually exclusive with the other sources.",
+    ),
     manifest: ExtensionManifestSchema.optional().describe(
-      "Inline bundle manifest. Requires `files`. Accepted only when `EXTENSION_ALLOW_INLINE_INSTALL` is on and the caller is a lead, operator, or dashboard user.",
+      "Inline extension manifest. Requires `files`. Accepted only when `EXTENSION_ALLOW_INLINE_INSTALL` is on and the caller is a lead, operator, or dashboard user.",
     ),
     files: z
       .record(z.string(), z.string())
       .optional()
-      .describe("Inline bundle files keyed by relative path. Requires `manifest`."),
+      .describe("Inline extension files keyed by relative path. Requires `manifest`."),
     priority: z.number().int().optional().describe("Handler priority. Lower values run first."),
     config: z.record(z.string(), z.unknown()).optional().describe("Extension configuration."),
   })
@@ -4620,12 +4791,13 @@ export type ExtensionInstallBody = z.infer<typeof ExtensionInstallBodySchema>;
 export type ScriptListItem = Omit<
   ScriptRecord,
   "source" | "signatureJson" | "argsJsonSchema" | "contentHash"
-> & { kind: "function" | "durable" };
+> & { kind: "function" | "durable"; managedBy?: ManagedBy };
 
 /** Full record served by `GET /api/scripts/{id}` — includes `source` plus parsed `signature`/`argsJsonSchema`. */
 export type ScriptDetail = Omit<ScriptRecord, "argsJsonSchema"> & {
   signature: unknown;
   argsJsonSchema: unknown;
+  managedBy?: ManagedBy;
 };
 
 // ─── External script APIs (POST /api/x/script/<id>) ──────────────────────────
@@ -4952,6 +5124,9 @@ export const PricingProviderSchema = z.enum([
   "grok",
   "fx",
   "antigravity",
+  // Vibe reports no USD cost; its rows are priced from Mistral's published
+  // rates (VIBE_FIRST_PARTY_PRICING in src/be/seed-pricing.ts).
+  "vibe",
   // SystemOne decisions recorded on a task; model keys are `<host>/<model>`
   // (e.g. `cloudflare/clef`). No seeded rows: unpriced until an operator adds one.
   "system-one",

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://docs.agent-swarm.dev/schemas/v1/extension-listing.schema.json",
+  "title": "SQL admin only",
+  "category": "Guardrails",
+  "tags": ["sql", "db-query", "rbac", "security", "guardrail"],
+  "highlights": [
+    "Keep database queries for admin tasks",
+    "Block the call before it runs",
+    "No settings to fill in"
+  ],
+  "icon": "media/icon.webp",
+  "cover": "media/cover.webp",
+  "pricing": { "kind": "free" },
+  "related": ["github-sender-allowlist", "require-ticket-ref", "require-verification-note"],
+  "featured": true,
+  "featuredRank": 4,
+  "hooks": [
+    {
+      "event": "pre.tool.call",
+      "summary": "Blocks db-query tool calls on a task whose recorded creator does not hold the built-in RBAC admin role. Calls with no task or no recorded creator pass; failed lookups block.",
+      "example": {
+        "input": {
+          "tool": "db-query",
+          "args": {
+            "sql": "SELECT id, email FROM users LIMIT 20"
+          },
+          "requestInfo": {
+            "agentId": "worker-2",
+            "sourceTaskId": "5d20f9b1-90aa-47c0-8200-aabbccddeeff"
+          }
+        },
+        "decision": {
+          "action": "block",
+          "reason": "db-query is restricted to admin task creators. Task 5d20f9b1-90aa-47c0-8200-aabbccddeeff was created by user usr_member_14, who does not hold the RBAC admin role."
+        }
+      }
+    }
+  ],
+  "example": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "event",
+        "type": "event",
+        "eventKind": "tool",
+        "header": "db-query",
+        "meta": "non-admin",
+        "code": "db-query(sql)",
+        "body": "On a task that a non-admin created",
+        "detail": "Hook: pre.tool.call"
+      },
+      {
+        "id": "ext",
+        "type": "extension",
+        "verb": "Checks role",
+        "detail": "Checks the role of the task creator before the call runs"
+      },
+      {
+        "id": "result",
+        "type": "result",
+        "resultKind": "refused",
+        "tone": "blocked",
+        "badge": "Blocked",
+        "preview": "db-query(sql)",
+        "body": "SQL is for admins only",
+        "detail": "Tool call stops before reaching the database"
+      }
+    ],
+    "edges": [
+      { "id": "e-in", "source": "event", "target": "ext", "tone": "incoming" },
+      { "id": "e-out", "source": "ext", "target": "result", "tone": "blocked" }
+    ]
+  }
+}
