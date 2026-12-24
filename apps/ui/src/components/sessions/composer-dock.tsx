@@ -47,6 +47,7 @@ import { useObjectUrl } from "@/hooks/use-object-url";
 import { CHAT_COLUMN } from "@/lib/chat-width";
 import type { ComposerCitations } from "@/lib/composer-citations";
 import { isLongPaste, pastedFileName } from "@/lib/composer-paste";
+import type { ComposerPeople } from "@/lib/composer-people";
 import { isCoarsePointerInput, shouldSubmitOnEnterKeyDown } from "@/lib/enter-submit";
 import { cn } from "@/lib/utils";
 
@@ -214,6 +215,8 @@ export interface ComposerDockProps {
   attachmentLimits?: AttachmentLimits;
   attachmentErrorMessage?: string | null;
   citations?: ComposerCitations;
+  /** Lists people under `@` and says who the send gives access to. Omitted: no people. */
+  people?: ComposerPeople;
   /**
    * Extra buttons for the action row, before the attach button. The session
    * panel's "Add screenshot" goes here.
@@ -331,6 +334,7 @@ export function ComposerDock({
   attachmentLimits = DEFAULT_ATTACHMENT_LIMITS,
   attachmentErrorMessage,
   citations,
+  people,
   extraActions,
   autoFocus,
   fullWidth,
@@ -578,6 +582,7 @@ export function ComposerDock({
               }}
               onPasteFiles={onPasteFiles}
               onPasteLongText={onPasteLongText}
+              onPickPerson={people?.pick}
               placeholder={placeholder}
               ariaLabel={inputLabel}
               disabled={disabled || isPending}
@@ -629,6 +634,15 @@ export function ComposerDock({
               </span>
             ))}
           </div>
+        ) : null}
+        {people ? (
+          // Always mounted: a live region only announces text added to it.
+          <p
+            aria-live="polite"
+            className={cn("px-4 text-xs text-muted-foreground", people.notice && "pb-2")}
+          >
+            {people.notice}
+          </p>
         ) : null}
         <div
           className={cn(

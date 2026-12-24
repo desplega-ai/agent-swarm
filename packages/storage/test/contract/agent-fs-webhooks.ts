@@ -66,12 +66,14 @@ export function agentFsWebhooksContract(engine: ContractEngine): void {
         subscriptionId: "sub",
         url: "https://x/h1",
         secretCiphertext: "cipher",
+        eventTypes: "file.changed",
         now: T2,
       });
       expect(await repo.findById("h1")).toMatchObject({
         subscriptionId: "sub",
         url: "https://x/h1",
         secretCiphertext: "cipher",
+        eventTypes: "file.changed",
         status: "active",
         lastError: null,
         claimedAt: null,

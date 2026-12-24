@@ -1,24 +1,30 @@
 /**
  * The composer's `@` and `/` list. `@` searches the Cmd+K palette's
  * providers (agents first, then tasks, workflows, schedules, pages, apps and
- * files); `/` lists skills. The focus stays in the editor: it forwards Up,
+ * files), with people after agents where the composer can share its session;
+ * `/` lists skills. The focus stays in the editor: it forwards Up,
  * Down, Enter and Tab here (`onKey`), and Escape closes the list through the
  * editor's suggestion plugin.
  */
 
+import { UserRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useVersionGate } from "@/api/hooks/use-feature-gate";
+import { useUsers } from "@/api/hooks/use-users";
 import { useOptionalStatusContext } from "@/app/status-context";
 import { SEARCH_PROVIDERS, type SearchProvider } from "@/components/command-palette/providers";
+import { UserAvatar } from "@/components/shared/user-avatar";
 import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { useCurrentUser } from "@/contexts/current-user-context";
 import { navRequirementMet } from "@/lib/agent-fs/state";
 import { rankResults } from "@/lib/command-palette/match";
 import type { SearchProviderId } from "@/lib/command-palette/route-meta";
 import type { MentionChar } from "@/lib/composer-mentions";
 import { formatRecentOrStamp } from "@/lib/relative-time";
 import { canSeeWithGrants, useGrantsState } from "@/lib/use-can";
+import { userTitle } from "@/lib/user-title";
 
 /** Rows per group. */
 const LIMIT = 4;
@@ -28,9 +34,39 @@ const PROVIDERS: Record<MentionChar, SearchProviderId[]> = {
   "/": ["skills"],
 };
 
-/** Shortest query a provider runs here. A bare `@` lists agents only; a bare `/` lists skills. */
-function minQuery(char: MentionChar, id: SearchProviderId): number {
-  if (char === "/" || id === "agents") return 0;
+type GroupId = SearchProviderId | "people";
+
+/** Everyone active but the viewer. Not a palette provider: a person's link needs People access. */
+function usePeopleSearch() {
+  const { data: users, isFetching, isError } = useUsers();
+  const { userId } = useCurrentUser();
+  const results = useMemo(
+    () =>
+      (users ?? [])
+        .filter((user) => user.status === "active" && !user.mergedIntoUserId && user.id !== userId)
+        .map((user) => ({
+          id: user.id,
+          title: user.name,
+          detail: userTitle(user),
+          keywords: [user.email ?? ""],
+          href: `/people/${user.id}`,
+        })),
+    [users, userId],
+  );
+  return { results, loading: isFetching, error: isError };
+}
+
+const GROUPS: Record<
+  GroupId,
+  Pick<SearchProvider, "label" | "icon" | "clientMatch" | "useSearch">
+> = {
+  ...SEARCH_PROVIDERS,
+  people: { label: "People", icon: UserRound, clientMatch: true, useSearch: usePeopleSearch },
+};
+
+/** Shortest query a group runs here. A bare `@` lists agents and people; a bare `/` lists skills. */
+function minQuery(char: MentionChar, id: GroupId): number {
+  if (char === "/" || id === "agents" || id === "people") return 0;
   return Math.max(1, SEARCH_PROVIDERS[id].minQuery);
 }
 
@@ -72,12 +108,12 @@ function MentionGroup({
   onPick,
   onCount,
 }: {
-  id: SearchProviderId;
+  id: GroupId;
   query: string;
-  onPick: (attrs: { href: string; label: string }) => void;
-  onCount: (id: SearchProviderId, count: number) => void;
+  onPick: (attrs: { href: string; label: string }, id: string) => void;
+  onCount: (id: GroupId, count: number) => void;
 }) {
-  const provider = SEARCH_PROVIDERS[id];
+  const provider = GROUPS[id];
   // A few extra rows: the client matcher can drop some.
   const state = provider.useSearch(query, LIMIT + 3);
   const rows = rankResults(state.results, query, provider.clientMatch).slice(0, LIMIT);
@@ -109,9 +145,13 @@ function MentionGroup({
             key={result.id}
             value={`${id}:${result.id}`}
             title={isFile ? result.id : [result.title, detail].filter(Boolean).join(" · ")}
-            onSelect={() => onPick({ href: result.href, label: result.title })}
+            onSelect={() => onPick({ href: result.href, label: result.title }, result.id)}
           >
-            <Icon />
+            {id === "people" ? (
+              <UserAvatar id={result.id} name={result.title} size="xs" />
+            ) : (
+              <Icon />
+            )}
             {isFile ? (
               <>
                 <span className="min-w-0 flex-1 truncate font-medium">{result.title}</span>
@@ -144,11 +184,12 @@ function MentionGroup({
 }
 
 /** Warms the lists a bare `@` and `/` show, from the composer's first focus. */
-export function MentionPrefetch() {
+export function MentionPrefetch({ people }: { people: boolean }) {
   const slash = useMentionProviders("/");
   return (
     <>
       <PrefetchQuery id="agents" />
+      {people ? <PrefetchQuery id="people" /> : null}
       {slash.map((id) => (
         <PrefetchQuery key={id} id={id} />
       ))}
@@ -156,24 +197,29 @@ export function MentionPrefetch() {
   );
 }
 
-function PrefetchQuery({ id }: { id: SearchProviderId }) {
-  SEARCH_PROVIDERS[id].useSearch("", LIMIT + 3);
+function PrefetchQuery({ id }: { id: GroupId }) {
+  GROUPS[id].useSearch("", LIMIT + 3);
   return null;
 }
 
 export function MentionMenu({
   state,
   onKeyRef,
+  onPickPerson,
 }: {
   state: MentionMenuState;
+  /** Set: people are listed after agents, and this hears about a pick. */
+  onPickPerson?: (userId: string) => void;
   /** Set to the key handler the editor calls while this list is open. True: handled. */
   onKeyRef: React.RefObject<((event: KeyboardEvent) => boolean) | null>;
 }) {
-  const providers = useMentionProviders(state.char).filter(
-    (id) => state.query.length >= minQuery(state.char, id),
-  );
-  const [counts, setCounts] = useState<Partial<Record<SearchProviderId, number>>>({});
-  const onCount = useCallback((id: SearchProviderId, count: number) => {
+  const groups: GroupId[] = [...useMentionProviders(state.char)];
+  if (state.char === "@" && onPickPerson) {
+    groups.splice(groups[0] === "agents" ? 1 : 0, 0, "people");
+  }
+  const providers = groups.filter((id) => state.query.length >= minQuery(state.char, id));
+  const [counts, setCounts] = useState<Partial<Record<GroupId, number>>>({});
+  const onCount = useCallback((id: GroupId, count: number) => {
     setCounts((current) => (current[id] === count ? current : { ...current, [id]: count }));
   }, []);
   const hasRows = providers.some((id) => (counts[id] ?? 0) > 0);
@@ -236,7 +282,10 @@ export function MentionMenu({
                 key={id}
                 id={id}
                 query={state.query}
-                onPick={state.pick}
+                onPick={(attrs, picked) => {
+                  state.pick(attrs);
+                  if (id === "people") onPickPerson?.(picked);
+                }}
                 onCount={onCount}
               />
             ))}

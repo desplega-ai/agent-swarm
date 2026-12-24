@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { mayUseVcsTokens } from "../be/worker-credentials";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { admitVcsLinkLookups, getVcsLinkStates } from "../vcs/link-state";
 import { clientIp } from "./ip-rate-limit";
@@ -28,21 +29,21 @@ const vcsLinkStatesRoute = route({
     "For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. " +
     "Answers come from a server cache that provider webhooks invalidate. " +
     "`unknown` when the provider has no token, the host is not the configured one, or the read failed. " +
-    "ACP task tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos. " +
+    "ACP task tokens and script-run tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos. " +
     "Uncached refs spend a per-caller lookup budget; past it, or when the shared lookup queue is full, the call gets 429.",
   tags: ["Tasks"],
   body: z.object({ refs: z.array(RefSchema).max(100) }),
   responses: {
     200: { description: "One state per ref", schema: z.object({ states: z.array(StateSchema) }) },
     400: { description: "Malformed refs" },
-    403: { description: "The caller authenticated with an ACP task token" },
+    403: { description: "The caller authenticated with an ACP task token or a script-run token" },
     429: {
       description: "The caller's provider-lookup budget, or the shared lookup queue, is full",
     },
   },
   rbac: {
     ungated:
-      "read-only: PR/issue state read with the swarm's own VCS tokens, POST only to batch refs; ACP task tokens are refused",
+      "read-only: PR/issue state read with the swarm's own VCS tokens, POST only to batch refs; ACP task and script-run tokens are refused",
   },
 });
 
@@ -53,10 +54,9 @@ export async function handleVcsLinkStates(
   queryParams: URLSearchParams,
 ): Promise<boolean> {
   if (!vcsLinkStatesRoute.match(req.method, pathSegments)) return false;
-  // Task tokens are ACP harness credentials scoped to one task: no reads on the swarm's VCS tokens.
   const auth = getRequestAuth(req);
-  if (auth?.kind === "agent" && auth.tokenKind === "task") {
-    jsonError(res, "ACP task tokens may not read VCS link states", 403);
+  if (auth?.kind === "agent" && !(await mayUseVcsTokens(auth))) {
+    jsonError(res, "ACP task tokens and scripts may not read VCS link states", 403);
     return true;
   }
   const parsed = await vcsLinkStatesRoute.parse(req, res, pathSegments, queryParams);

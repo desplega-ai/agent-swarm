@@ -11459,7 +11459,7 @@ export interface paths {
         put?: never;
         /**
          * Mint a GitHub App installation token for worker git and gh
-         * @description Internal worker endpoint. Returns a short-lived installation token for worker `git` and `gh`. With a `repo` (`owner/name`) whose owner is listed in the deployment env `GITHUB_APP_REPO_OWNERS`, the API resolves that repository's App installation with the App JWT and mints for it; the repository must also be registered in `swarm_repos` on the configured GitHub host (403 otherwise). Any other call mints for the installation in `GITHUB_APP_INSTALLATION_ID`, so single-installation deployments are unchanged and a caller never picks an installation the operator did not list. Only a registered agent (swarm API key plus X-Agent-ID, or an agent or runtime token) may call it; user, guest and ACP task tokens are refused. 404 when the App is not configured, so workers fall back to `GITHUB_TOKEN`.
+         * @description Internal worker endpoint. Returns a short-lived installation token for worker `git` and `gh`. With a `repo` (`owner/name`) whose owner is listed in the deployment env `GITHUB_APP_REPO_OWNERS`, the API resolves that repository's App installation with the App JWT and mints for it; the repository must also be registered in `swarm_repos` on the configured GitHub host (403 otherwise). Any other call mints for the installation in `GITHUB_APP_INSTALLATION_ID`, so single-installation deployments are unchanged and a caller never picks an installation the operator did not list. Only a registered agent (swarm API key plus X-Agent-ID, or an agent or runtime token) may call it; user, guest, ACP task and script-run tokens are refused. 404 when the App is not configured, so workers fall back to `GITHUB_TOKEN`.
          */
         post: {
             parameters: {
@@ -15657,7 +15657,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Receive agent-fs file.changed events that keep primitive objects in sync */
+        /** Receive agent-fs file and comment events: they keep primitive objects in sync and tell which task wrote a file */
         post: {
             parameters: {
                 query?: never;
@@ -18280,6 +18280,8 @@ export interface paths {
                         slackChannelId?: string;
                         /** @description Slack thread ts in `slackChannelId` the task posts into. */
                         slackThreadTs?: string;
+                        /** @description Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text. */
+                        shareWithUserIds?: string[];
                     };
                 };
             };
@@ -18293,7 +18295,7 @@ export interface paths {
                         "application/json": components["schemas"]["AgentTask"];
                     };
                 };
-                /** @description Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, or a malformed Idempotency-Key */
+                /** @description Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, an unknown user in `shareWithUserIds`, or a malformed Idempotency-Key */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -18302,7 +18304,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read */
+                /** @description Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, `shareWithUserIds` from anyone but the session owner, or an Idempotency-Key replay of a task whose session the caller can no longer read */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -18894,6 +18896,8 @@ export interface paths {
                         source?: "ui" | "mcp" | "script" | "slack" | "api" | "chat" | "app-page";
                         requestedByUserId?: string;
                         attachmentIds?: string[];
+                        /** @description Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text. */
+                        shareWithUserIds?: string[];
                     };
                 };
             };
@@ -18907,7 +18911,7 @@ export interface paths {
                         "application/json": components["schemas"]["SteerResult"];
                     };
                 };
-                /** @description Validation error */
+                /** @description Validation error, or an unknown user in `shareWithUserIds` */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -18916,7 +18920,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller cannot steer this task */
+                /** @description Caller cannot steer this task, or cannot share its session (`shareWithUserIds`) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33218,7 +33222,7 @@ export interface paths {
         put?: never;
         /**
          * Get the live state of VCS links
-         * @description For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed. ACP task tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos. Uncached refs spend a per-caller lookup budget; past it, or when the shared lookup queue is full, the call gets 429.
+         * @description For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed. ACP task tokens and script-run tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos. Uncached refs spend a per-caller lookup budget; past it, or when the shared lookup queue is full, the call gets 429.
          */
         post: {
             parameters: {
@@ -33269,7 +33273,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description The caller authenticated with an ACP task token */
+                /** @description The caller authenticated with an ACP task token or a script-run token */
                 403: {
                     headers: {
                         [name: string]: unknown;

@@ -30,7 +30,7 @@ import { useAutoScroll } from "@/hooks/use-auto-scroll";
 import { CHAT_COLUMN } from "@/lib/chat-width";
 import { useComposerCitations } from "@/lib/composer-citations";
 import { type SessionViewer, typingLabel } from "@/lib/session-presence";
-import { isReadOnlyAccess } from "@/lib/session-sharing";
+import { isReadOnlyAccess, type MentionSession } from "@/lib/session-sharing";
 import {
   anyAgentComposerTarget,
   canSteerAnyAgentTask,
@@ -153,6 +153,15 @@ export const SessionConversation = memo(function SessionConversation({
     composer.current = { focused: false, hasText: false };
     setTyping(false);
   }, [canType, setTyping]);
+
+  const { owner, shares } = detail ?? {};
+  const scheduled = !!detail?.root.scheduleId;
+  const mentionSession = useMemo((): MentionSession | undefined => {
+    if (!shares) return undefined;
+    // Everyone can read a scheduled session, with no share saying so.
+    const everyone = scheduled && shares.everyone === "none" ? "read" : shares.everyone;
+    return { ownerId: owner?.id ?? null, shares: { ...shares, everyone } };
+  }, [owner?.id, shares, scheduled]);
 
   // The whole task, not just its id: the composer needs `status`,
   // `isLeadTask`, `provider`, and `supportedSteerModes` to decide between
@@ -412,6 +421,7 @@ export const SessionConversation = memo(function SessionConversation({
             routeLabel={routeLabel}
             value={value}
             citations={canCite ? citations : undefined}
+            session={mentionSession}
             // Uncontrolled: the draft persists per session (`lib/composer-drafts.ts`).
             // `PendingFollowUps` writes Edit's text back under the same key.
             draftKey={`session:${rootTaskId}`}

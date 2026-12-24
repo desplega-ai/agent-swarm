@@ -592,7 +592,7 @@
       "scenarios": ["skill-install-remote-private"]
     },
     "github-app-worker-tokens": {
-      "description": "POST /api/github/installation-token with a repo: only an owner listed in the deployment-only GITHUB_APP_REPO_OWNERS gets its repo's own installation, and only for a repo registered on the configured GitHub host; a worker-registered repo of an unlisted owner gets the fixed installation, a spoofed host or unregistered repo is 403, an installation of an unlisted account is 502, and the owner list cannot be stored in swarm_config",
+      "description": "POST /api/github/installation-token with a repo: only an owner listed in the deployment-only GITHUB_APP_REPO_OWNERS gets its repo's own installation, and only for a repo registered on the configured GitHub host; a worker-registered repo of an unlisted owner gets the fixed installation, a spoofed host or unregistered repo is 403, an installation of an unlisted account is 502, and the owner list cannot be stored in swarm_config; a task token gets no token and no PR state, also not through a script that it starts, and store-progress gives a script no PR state warning and reads no PR for it, while a worker's token gets the warning for the same text",
       "scenarios": ["github-installation-token-repos"]
     },
     "improvements": {
@@ -908,6 +908,10 @@
       "description": "Owner, reader, writer and everyone access on a session, triage and moves",
       "scenarios": ["core-sessions", "core-use-case-group"]
     },
+    "session-mention-share": {
+      "description": "`shareWithUserIds` on POST /api/tasks and steer gives the named people edit access with the message: a new session, a follow-up and a steer share, access only goes up, a removed person comes back, an ownerless session needs no row. An editor, an agent, a role without session.share and an unknown user are refused with nothing sent, and a person link in the text shares nothing",
+      "scenarios": ["session-mention-share"]
+    },
     "lead-started-session": {
       "description": "A Lead starts a private use-case session for the requester, who sees it in Sessions and can reply",
       "scenarios": ["core-lead-started-session"]
@@ -1043,6 +1047,14 @@
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]
     },
+    "object-events-files": {
+      "description": "The shared agent-fs drive gets a signed webhook at boot; a write that names its task links the file to it, a person's write, a task of another agent, an unknown one and another text do not; changes and comments on linked files are stored once without the comment text, and on other files not at all; a webhook from an earlier release is updated in place with the same secret, and still works when that update fails; when agent-fs comes up after the API, the first worker that asks for its account registers the webhook",
+      "scenarios": ["object-events-files"]
+    },
+    "worker-task-source": {
+      "description": "A real worker with stub harnesses gives each session AGENT_FS_SOURCE with the id of its own task, also when it runs two Claude tasks at the same time, and an ACP agent gets it in its short list of variables",
+      "scenarios": ["worker-task-source"]
+    },
     "object-events-poll": {
       "description": "Without webhooks the swarm reads the open PRs its tasks work on from GitHub and GitLab and stores opened, merged, closed and check results once; a merged PR, a PR that a text only names, a PR that only a task token or its script named, and a PR whose webhooks are complete are not read; at most 50 per run with the longest unread first; VCS_LINK_POLL_MINUTES 0 turns it off without a restart",
       "scenarios": ["object-events-poll"]
@@ -1084,7 +1096,7 @@
       "scenarios": ["core-await-tasks"]
     },
     "task-defer-wake-pr-merged": {
-      "description": "defer-task wakeOn vcs.pr.merged (external-event wait, github adapter): refused with GitHub off or an unknown source, already-happened and unreadable targets rejected, an unconfirmed merged webhook wakes nobody, a confirmed one wakes once, the ceiling still fires, a task-scoped token is refused, the 20-wait cap refuses the 21st but not a timer-only defer",
+      "description": "defer-task wakeOn vcs.pr.merged (external-event wait, github adapter): refused with GitHub off or an unknown source, already-happened and unreadable targets rejected, an unconfirmed merged webhook wakes nobody, a confirmed one wakes once, the ceiling still fires, a task-scoped token is refused, also through a script that it starts, the 20-wait cap refuses the 21st but not a timer-only defer",
       "scenarios": ["defer-wake-pr-merged"]
     },
     "task-defer-wake-pr-checks-done": {

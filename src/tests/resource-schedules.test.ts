@@ -19,7 +19,11 @@ import {
   type UpdateScheduledTaskData,
 } from "../be/db";
 import { modelGroupRefError } from "../be/db/model-profiles";
-import { ResourceForbiddenError, ResourceNotFoundError } from "../be/resources/errors";
+import {
+  ResourceConflictError,
+  ResourceForbiddenError,
+  ResourceNotFoundError,
+} from "../be/resources/errors";
 import {
   assertCanCreateSchedule,
   assertCanUpdateSchedule,
@@ -28,6 +32,7 @@ import {
   updateSchedule,
 } from "../be/resources/schedules";
 import { clearAuditSink, type PermissionVerb, type RbacPrincipal } from "../rbac";
+import { dispatchManualSchedule } from "../scheduler/scheduler";
 import type { ScheduledTask } from "../types";
 import {
   type Agents,
@@ -280,6 +285,29 @@ for (const engine of [sqlite(), postgres()]) {
       expect(modelGroupRefError(error)).toBe(true);
       expect((await getScheduledTaskById(row.id))?.description).toBe(row.description);
       expect(rows).toEqual([]);
+    });
+
+    test("a stale edit cannot rearm a one-time schedule after dispatch", async () => {
+      const row = await createScheduledTask({
+        name: crypto.randomUUID(),
+        scheduleType: "one_time",
+        taskTemplate: "Run once",
+        nextRunAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const edit = { enabled: true, nextRunAt: new Date(Date.now() + 120_000).toISOString() };
+      assertCanUpdateSchedule(principals.operator, row, edit, "http");
+
+      // Run now commits between the caller's read and its write transaction.
+      expect((await dispatchManualSchedule(row))?.task?.id).toBeDefined();
+      const spent = await getScheduledTaskById(row.id);
+      expect(spent?.enabled).toBe(false);
+      expect(spent?.lastRunAt).toBeDefined();
+      for (const source of ["http", "mcp"] as const) {
+        await expect(
+          updateSchedule(principals.operator, row.id, edit, { source }),
+        ).rejects.toBeInstanceOf(ResourceConflictError);
+        expect(await getScheduledTaskById(row.id)).toEqual(spent);
+      }
     });
 
     test("an enable prepared before a concurrent pause restores the recurring deadline", async () => {

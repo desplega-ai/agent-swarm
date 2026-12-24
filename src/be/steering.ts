@@ -28,6 +28,7 @@ import {
   markSteeringPromoted,
   resumeTask,
 } from "./db";
+import { shareSessionWithUsers } from "./session-shares";
 import { getStorage } from "./storage";
 
 /** 409 body for a worker callback about a row that moved to a successor task. */
@@ -78,6 +79,8 @@ export interface RequestSteeringArgs {
    * /api/fs/tasks/{id}/files`). The message carries a snapshot of each.
    */
   attachmentIds?: string[];
+  /** Users who get edit access to the session with this message. The caller checked the sender may share. */
+  shareWith?: { userIds: string[]; actorUserId: string | null };
 }
 
 /**
@@ -445,16 +448,24 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
       : undefined;
   const effectiveMode: SteerMode = degradedFrom ? "queue" : requestedMode;
 
-  const steeringMessage = await createSteeringMessage({
-    taskId: activeTask.id,
-    body,
-    mode: requestedMode,
-    source: args.source ?? "api",
-    createdByKind: args.createdByKind ?? "system",
-    createdByUserId: args.createdByUserId,
-    createdByAgentId: args.createdByAgentId,
-    attachments,
-  });
+  const writeMessage = () =>
+    createSteeringMessage({
+      taskId: activeTask.id,
+      body,
+      mode: requestedMode,
+      source: args.source ?? "api",
+      createdByKind: args.createdByKind ?? "system",
+      createdByUserId: args.createdByUserId,
+      createdByAgentId: args.createdByAgentId,
+      attachments,
+    });
+  const { shareWith } = args;
+  const steeringMessage = shareWith
+    ? await getStorage().transaction(async () => {
+        await shareSessionWithUsers(activeTask.id, shareWith.userIds, shareWith.actorUserId);
+        return writeMessage();
+      })
+    : await writeMessage();
 
   const canReachLiveSession =
     supportedModes.length > 0 && (activeTask.status === "in_progress" || preStart);

@@ -43,7 +43,7 @@ const versionOf = (value: string | null | undefined): number | null =>
   value && Number.isFinite(Number(value)) ? Number(value) : null;
 
 /** The swarm's shared drive, resolved like agent-fs provisioning does: global config, then env. */
-async function sharedDrive(): Promise<{ orgId: string; driveId: string } | null> {
+export async function sharedDrive(): Promise<{ orgId: string; driveId: string } | null> {
   const value = async (key: string) =>
     (await getSwarmConfigs({ scope: "global", key }))[0]?.value?.trim() || process.env[key]?.trim();
   const orgId = (await value("AGENT_FS_DEFAULT_ORG_ID")) || (await value("AGENT_FS_SHARED_ORG_ID"));

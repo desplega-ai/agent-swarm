@@ -33848,7 +33848,7 @@
     "/api/github/installation-token": {
       "post": {
         "summary": "Mint a GitHub App installation token for worker git and gh",
-        "description": "Internal worker endpoint. Returns a short-lived installation token for worker `git` and `gh`. With a `repo` (`owner/name`) whose owner is listed in the deployment env `GITHUB_APP_REPO_OWNERS`, the API resolves that repository's App installation with the App JWT and mints for it; the repository must also be registered in `swarm_repos` on the configured GitHub host (403 otherwise). Any other call mints for the installation in `GITHUB_APP_INSTALLATION_ID`, so single-installation deployments are unchanged and a caller never picks an installation the operator did not list. Only a registered agent (swarm API key plus X-Agent-ID, or an agent or runtime token) may call it; user, guest and ACP task tokens are refused. 404 when the App is not configured, so workers fall back to `GITHUB_TOKEN`.",
+        "description": "Internal worker endpoint. Returns a short-lived installation token for worker `git` and `gh`. With a `repo` (`owner/name`) whose owner is listed in the deployment env `GITHUB_APP_REPO_OWNERS`, the API resolves that repository's App installation with the App JWT and mints for it; the repository must also be registered in `swarm_repos` on the configured GitHub host (403 otherwise). Any other call mints for the installation in `GITHUB_APP_INSTALLATION_ID`, so single-installation deployments are unchanged and a caller never picks an installation the operator did not list. Only a registered agent (swarm API key plus X-Agent-ID, or an agent or runtime token) may call it; user, guest, ACP task and script-run tokens are refused. 404 when the App is not configured, so workers fall back to `GITHUB_TOKEN`.",
         "tags": [
           "GitHub"
         ],
@@ -41929,7 +41929,7 @@
     },
     "/api/objects/agent-fs-webhook/{id}": {
       "post": {
-        "summary": "Receive agent-fs file.changed events that keep primitive objects in sync",
+        "summary": "Receive agent-fs file and comment events: they keep primitive objects in sync and tell which task wrote a file",
         "tags": [
           "Webhooks"
         ],
@@ -48056,6 +48056,15 @@
                     "type": "string",
                     "minLength": 1,
                     "description": "Slack thread ts in `slackChannelId` the task posts into."
+                  },
+                  "shareWithUserIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 50,
+                    "description": "Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text."
                   }
                 },
                 "required": [
@@ -48077,7 +48086,7 @@
             }
           },
           "400": {
-            "description": "Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, or a malformed Idempotency-Key",
+            "description": "Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, an unknown user in `shareWithUserIds`, or a malformed Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
@@ -48087,7 +48096,7 @@
             }
           },
           "403": {
-            "description": "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
+            "description": "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, `shareWithUserIds` from anyone but the session owner, or an Idempotency-Key replay of a task whose session the caller can no longer read",
             "content": {
               "application/json": {
                 "schema": {
@@ -49088,6 +49097,15 @@
                       "minLength": 1
                     },
                     "maxItems": 20
+                  },
+                  "shareWithUserIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 50,
+                    "description": "Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text."
                   }
                 },
                 "required": [
@@ -49109,7 +49127,7 @@
             }
           },
           "400": {
-            "description": "Validation error",
+            "description": "Validation error, or an unknown user in `shareWithUserIds`",
             "content": {
               "application/json": {
                 "schema": {
@@ -49119,7 +49137,7 @@
             }
           },
           "403": {
-            "description": "Caller cannot steer this task",
+            "description": "Caller cannot steer this task, or cannot share its session (`shareWithUserIds`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -84939,7 +84957,7 @@
     "/api/vcs/link-states": {
       "post": {
         "summary": "Get the live state of VCS links",
-        "description": "For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed. ACP task tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos. Uncached refs spend a per-caller lookup budget; past it, or when the shared lookup queue is full, the call gets 429.",
+        "description": "For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed. ACP task tokens and script-run tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos. Uncached refs spend a per-caller lookup budget; past it, or when the shared lookup queue is full, the call gets 429.",
         "tags": [
           "Tasks"
         ],
@@ -85075,7 +85093,7 @@
             }
           },
           "403": {
-            "description": "The caller authenticated with an ACP task token",
+            "description": "The caller authenticated with an ACP task token or a script-run token",
             "content": {
               "application/json": {
                 "schema": {

@@ -147,6 +147,37 @@ export const skillInstallRemotePrivate: Scenario = {
         scopedAuths.length === 1 && scopedAuths[0] === "",
         `task-token sync sends no token, got ${JSON.stringify(scopedAuths)}`,
       );
+
+      // A script that a task token starts has a token of its own, and reads the same way. The
+      // lead's: another agent may not install a skill for the swarm at all.
+      const leadTask = await createAssignedTask(ctx, lead, `Private skill script ${ctx.nonce}`);
+      const leadToken = await ctx.api("POST", "/api/sessions/tokens", {
+        body: { agentId: lead, taskId: leadTask, ttlMs: 600_000 },
+      });
+      expectStatus(leadToken, [200, 201], "mint the lead's task token");
+      const beforeScript = auths.length;
+      const script = await ctx.api("POST", "/api/scripts/run", {
+        apiKey: String(asRecord(leadToken.json).plaintext),
+        body: {
+          args: { sourceRepo: REPO, sourcePath: "skills/private", scope: "swarm" },
+          source: `export default async function (args: any, ctx: any) {
+            const { value } = ctx.stdlib.Redacted;
+            const response = await fetch(value(ctx.swarm.config.mcpBaseUrl) + "/api/skills/install-remote", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + value(ctx.swarm.config.apiKey) },
+              body: JSON.stringify(args),
+            });
+            return response.status + " " + (await response.text());
+          }`,
+        },
+      });
+      expectStatus(script, [200], "the task token runs a script");
+      const scriptAuths = auths.slice(beforeScript);
+      expect(
+        /not found \(HTTP 404\)/i.test(script.text) && scriptAuths.every((sent) => sent === ""),
+        `the script's install sends no token, got ${JSON.stringify(scriptAuths)}: ${script.text.slice(0, 300)}`,
+      );
+      await cancelQuietly(ctx, leadTask);
       await cancelQuietly(ctx, tokenTask);
       await retireAgent(ctx, worker);
 

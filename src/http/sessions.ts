@@ -90,7 +90,7 @@ import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { canMutateTaskNamespace } from "./assets";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
 import { createListTotalCache } from "./list-total-cache";
-import { agentFirstPrincipal, authUserId, requireWorkerTokenManager } from "./request-principal";
+import { authUserId, requireWorkerTokenManager } from "./request-principal";
 import { route } from "./route-def";
 import {
   deniesNonOwnerTaskWrite,
@@ -98,6 +98,7 @@ import {
   resolveSessionActor,
   type SessionActor,
   sessionAccessFor,
+  sessionShareDenial,
   withReadAll,
 } from "./session-access";
 import { jsonError } from "./utils";
@@ -1483,16 +1484,13 @@ export async function handleSessions(
   if (putSessionShares.match(req.method, pathSegments)) {
     const parsed = await putSessionShares.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const actor = await resolveSessionActor(req, myAgentId);
-    // Sharing is a dashboard action: a person, or the operator key itself.
-    const principal = await agentFirstPrincipal(req, myAgentId);
-    if (
-      !can({ principal, verb: "session.share", resource: { kind: "none" }, source: "http" }).allow
-    ) {
-      jsonError(res, "Only the session owner can share it", 403);
+    const root = await getSessionRoot(parsed.params.rootTaskId);
+    const userIds = [...new Set(parsed.body.users.map((user) => user.userId))];
+    const denial = await sessionShareDenial(req, myAgentId, root, userIds);
+    if (denial) {
+      jsonError(res, denial.error, denial.status);
       return true;
     }
-    const root = await getSessionRoot(parsed.params.rootTaskId);
     if (!root) {
       jsonError(res, "Root task not found", 404);
       return true;
@@ -1501,21 +1499,11 @@ export async function handleSessions(
       jsonError(res, "This session has no owner, so it is already open to everyone", 409);
       return true;
     }
-    if (actor.kind === "user" && actor.userId !== root.requestedByUserId) {
-      jsonError(res, "Only the session owner can share it", 403);
-      return true;
-    }
-    const userIds = [...new Set(parsed.body.users.map((user) => user.userId))];
     if (userIds.length !== parsed.body.users.length) {
       jsonError(res, "Each user may appear only once", 400);
       return true;
     }
-    for (const userId of userIds) {
-      if (!(await findUserById(userId))) {
-        jsonError(res, `Unknown user ${userId}`, 400);
-        return true;
-      }
-    }
+    const actor = await resolveSessionActor(req, myAgentId);
     const state = await setSessionShares(
       root,
       parsed.body,

@@ -1,7 +1,8 @@
 import { generateKeyPairSync } from "node:crypto";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
-import { registerWorker, retireAgent } from "./platformb-helpers";
+import { cancelQuietly, createAssignedTask } from "./core-helpers";
+import { callTool, registerWorker, retireAgent } from "./platformb-helpers";
 
 // Repo-scoped GitHub App tokens (POST /api/github/installation-token with `repo`).
 // The API restarts with App credentials and GITHUB_URL pointed at a loopback stand-in for
@@ -9,11 +10,14 @@ import { registerWorker, retireAgent } from "./platformb-helpers";
 // GITHUB_APP_REPO_OWNERS. A worker can register any repo row, so the scenario proves the row
 // alone never selects an installation: only a listed owner's repo, registered on the
 // configured host, gets its own installation's token. Every other call gets the fixed
-// GITHUB_APP_INSTALLATION_ID, as before this feature.
+// GITHUB_APP_INSTALLATION_ID, as before this feature. A task token, and a script that it starts,
+// get no token, no PR state and no warning about the PRs that their text links.
 
 const FIXED_INSTALLATION = 77;
 const ALLOWED = "e2e-allowed";
 const OTHER = "e2e-other";
+/** Merged long ago in `${ALLOWED}/app`: linking it as planned work draws a warning. */
+const OLD_PULL = 7;
 
 export const githubInstallationTokenRepos: Scenario = {
   name: "github-installation-token-repos",
@@ -21,6 +25,7 @@ export const githubInstallationTokenRepos: Scenario = {
   async run(ctx) {
     const lookups: string[] = [];
     const mints: number[] = [];
+    let oldPullReads = 0;
     // Repo -> the installation the stand-in reports, and the account that owns it.
     const installations: Record<string, { id: number; login: string }> = {
       [`${ALLOWED}/app`]: { id: 88, login: ALLOWED },
@@ -41,6 +46,11 @@ export const githubInstallationTokenRepos: Scenario = {
           const found = installations[repo];
           if (!found) return new Response("no installation", { status: 404 });
           return Response.json({ id: found.id, account: { login: found.login } });
+        }
+        if (path === `/api/v3/repos/${ALLOWED}/app/pulls/${OLD_PULL}`) {
+          oldPullReads++;
+          const merged_at = "2020-01-02T00:00:00Z";
+          return Response.json({ state: "closed", merged: true, merged_at, title: "Old cleanup" });
         }
         const mint = path.match(/^\/api\/v3\/app\/installations\/(\d+)\/access_tokens$/);
         if (!mint) return new Response("not found", { status: 404 });
@@ -142,7 +152,7 @@ export const githubInstallationTokenRepos: Scenario = {
         );
       }
       // Counted through a call: `expect` is an assertion, so a bare `.length` read stays narrowed.
-      const calls = () => ({ lookups: lookups.length, mints: mints.length });
+      const calls = () => ({ lookups: lookups.length, mints: mints.length, oldPullReads });
       expect(
         calls().lookups === 0 && calls().mints === 0,
         "a refused repo reaches GitHub not at all",
@@ -165,6 +175,91 @@ export const githubInstallationTokenRepos: Scenario = {
       const none = await mint();
       expectStatus(none, [200], "no repo");
       expect(tokenOf(none) === minted(FIXED_INSTALLATION), "no repo gets the fixed installation");
+
+      // A token for one task gets none of this, also not through a script that it starts.
+      reset();
+      const taskId = await createAssignedTask(ctx, agentId, `gh token ${ctx.nonce}`);
+      const session = await ctx.api("POST", "/api/sessions/tokens", {
+        body: { agentId, taskId, ttlMs: 600_000 },
+      });
+      expectStatus(session, [200, 201], "mint a task token");
+      const apiKey = asString(asRecord(session.json).plaintext, "task token");
+      const refs = [{ provider: "github", repo: `${ALLOWED}/app`, kind: "pull", number: 1 }];
+      const paths = [
+        ["/api/github/installation-token", {}],
+        ["/api/vcs/link-states", { refs }],
+      ] as const;
+      for (const [path, body] of paths) {
+        expectStatus(await ctx.api("POST", path, { apiKey, body }), [403], `${path}, task token`);
+      }
+      const script = await ctx.api("POST", "/api/scripts/run", {
+        apiKey,
+        body: {
+          args: { paths },
+          source: `export default async function ({ paths }: any, ctx: any) {
+            const { value } = ctx.stdlib.Redacted;
+            const statuses = [];
+            for (const [path, body] of paths) {
+              const response = await fetch(value(ctx.swarm.config.mcpBaseUrl) + path, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Authorization: "Bearer " + value(ctx.swarm.config.apiKey) },
+                body: JSON.stringify(body),
+              });
+              statuses.push(response.status);
+            }
+            return statuses.join();
+          }`,
+        },
+      });
+      expectStatus(script, [200], "the task token runs a script");
+      expect(
+        asRecord(script.json).result === "403,403" && calls().mints === 0,
+        `the script got: ${script.text.slice(0, 300)}`,
+      );
+
+      // The PR state warning of store-progress: none for the script, and the PR is not read. The
+      // worker's own token then gets it for the same text, and the script still does not, now that
+      // the state is cached.
+      const oldPullUrl = `http://${host}/${ALLOWED}/app/pull/${OLD_PULL}`;
+      const update = { taskId, progress: "Plan", output: `Planned: ${oldPullUrl}` };
+      const scriptUpdate = async (label: string) => {
+        const run = await ctx.api("POST", "/api/scripts/run", {
+          apiKey,
+          body: {
+            args: update,
+            source: `export default async function (args: any, ctx: any) {
+              return await ctx.swarm.task_storeProgress(args);
+            }`,
+          },
+        });
+        expectStatus(run, [200], `the script stores progress, ${label}`);
+        expect(
+          asRecord(asRecord(run.json).result).success === true && !run.text.includes("Link check"),
+          `the script gets no PR state warning, ${label}: ${run.text.slice(0, 500)}`,
+        );
+      };
+      await scriptUpdate("PR not read yet");
+      expect(calls().oldPullReads === 0, "the script's text makes the server read no PR");
+
+      const workerToken = await ctx.api("POST", `/api/agents/${agentId}/token`, { body: {} });
+      expectStatus(workerToken, [200], "mint the worker's token");
+      const worker = await ctx.connectMcp(agentId, {
+        apiKey: asString(asRecord(workerToken.json).plaintext, "worker token"),
+      });
+      try {
+        const stored = await callTool(worker, "store-progress", update);
+        expect(
+          !stored.isError &&
+            stored.text.includes("Link check") &&
+            stored.text.includes('"Old cleanup" (merged 2020-01-02)'),
+          `the worker gets the PR state warning: ${stored.text.slice(0, 500)}`,
+        );
+      } finally {
+        await worker.close();
+      }
+      expect(calls().oldPullReads === 1, `the worker's text reads the PR once: ${oldPullReads}`);
+      await scriptUpdate("PR state cached");
+      await cancelQuietly(ctx, taskId);
     } finally {
       for (const id of repoIds) await ctx.api("DELETE", `/api/repos/${id}`);
       await retireAgent(ctx, workerId);

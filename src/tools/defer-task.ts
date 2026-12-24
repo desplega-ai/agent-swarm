@@ -11,6 +11,7 @@ import {
 } from "@/be/db";
 import { resolveRequesterTimezone } from "@/be/requester-timezone";
 import { getStorage } from "@/be/storage";
+import { mayUseVcsTokens } from "@/be/worker-credentials";
 import {
   describeEventWait,
   type EventMatch,
@@ -73,12 +74,17 @@ async function admitExternalWait(
     return { error: error instanceof Error ? error.message : "Invalid match." };
   }
   const target = describeEventWait(source, event, match);
-  // A confirm read may use server-held credentials: refuse the ACP task tokens that
+  // A confirm read may use server-held credentials: refuse the tokens that
   // /api/github/installation-token also refuses.
   const auth = getCurrentRequestAuth();
-  if (adapter.readsWithServerCredentials && auth?.kind === "agent" && auth.tokenKind === "task") {
+  if (
+    adapter.readsWithServerCredentials &&
+    auth?.kind === "agent" &&
+    !(await mayUseVcsTokens(auth))
+  ) {
     return {
-      error: "A task-scoped token cannot defer on an external event; defer on a timer instead.",
+      error:
+        "A task-scoped token or a script cannot defer on an external event; defer on a timer instead.",
     };
   }
   if (!adapter.isEnabled()) {

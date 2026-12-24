@@ -7,6 +7,7 @@ import {
 } from "../be/agent-fs-user-keys";
 import { deleteTaskAttachment, getTaskAttachments, getTaskById } from "../be/db";
 import { appendDraftTaskText } from "../be/db/tasks/draft-text";
+import { ensureObjectWebhooksForKnownDrives } from "../be/primitives/object-webhooks";
 import { getUserGrant } from "../be/rbac-roles";
 import {
   ensureAgentFsCredentialsForAgent,
@@ -698,6 +699,9 @@ export async function handleFs(
     try {
       const result = await ensureAgentFsCredentialsForAgent(agentId);
       ensureAgentCredentialsRoute.respond(res, 200, result);
+      // agent-fs can come up after the API: the boot then found no drive, or could not reach it.
+      // Not awaited, never throws.
+      if (result.enabled) void ensureObjectWebhooksForKnownDrives();
     } catch (error) {
       const message = scrubSecrets(error instanceof Error ? error.message : String(error));
       jsonError(res, `Failed to provision agent-fs credentials: ${message}`, 500);
