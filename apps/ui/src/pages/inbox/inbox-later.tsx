@@ -30,7 +30,10 @@ export function LaterButton({
   /** The item leaves after the menu closed: only then the next item can take the focus. */
   const closed = (event?: Event) => {
     event?.preventDefault();
-    if (until.current) onLater(until.current);
+    // Two of these can come before the item is gone: only the first one answers.
+    const at = until.current;
+    until.current = null;
+    if (at) onLater(at);
     else if (!date) button.current?.focus({ preventScroll: true });
   };
   const pick = (at: string) => {

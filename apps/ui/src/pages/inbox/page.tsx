@@ -11,6 +11,7 @@ import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useCan } from "@/lib/use-can";
 import { FirstLoad, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
+import { ALL, type Filter, InboxFilter, matches, NoMatch } from "./inbox-filter";
 import { InboxHeader, NewTaskButton, Stepper } from "./inbox-header";
 import { Item, type ItemProps } from "./inbox-item";
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
@@ -47,6 +48,7 @@ function InboxView({ userId }: { userId: string }) {
   const { data, isError, refetch } = useInbox(userId);
   const { act, say, undo, close, receipts, hidden, returns } = useInboxActions(userId);
   const [picked, setPicked] = useState<{ seeds: string[]; index: number } | null>(null);
+  const [filter, setFilter] = useState<Filter>(ALL);
   const [newTask, setNewTask] = useState(false);
   const mayStart = useCan("task.create.own");
   /** How far an item moves when it comes and goes. */
@@ -54,7 +56,9 @@ function InboxView({ userId }: { userId: string }) {
   /** Answers typed so far: the form unmounts while another item is open. */
   const drafts = useRef(new Map<string, QuestionFlowValues>());
 
-  const items = (data?.items ?? []).filter((item) => !hidden.has(item.id));
+  /** All that waits. The list has only what the filter shows. */
+  const queue = (data?.items ?? []).filter((item) => !hidden.has(item.id));
+  const items = queue.filter((item) => matches(item, filter));
   // A new question of an open session is the same item with a new id: its seeds overlap.
   const found = items.findIndex((item) => item.seeds.some((seed) => picked?.seeds.includes(seed)));
   // The open item left: the next one takes its place.
@@ -64,6 +68,11 @@ function InboxView({ userId }: { userId: string }) {
     if (selected) setPicked({ seeds: selected.seeds, index });
   }, [selected, index]);
   useAnnounceLeft(data?.items, selected, say);
+  const empty = queue.length === 0;
+  useEffect(() => {
+    // The empty page has no filter: the next thing that comes must show.
+    if (empty) setFilter(ALL);
+  }, [empty]);
   useEffect(() => {
     // New task opens ready to type: its editor is a chunk of its own.
     void import("@/components/sessions/composer-editor").catch(() => {});
@@ -81,7 +90,15 @@ function InboxView({ userId }: { userId: string }) {
     if (!item) return false;
     setPicked({ seeds: item.seeds, index: next });
   };
-  const show = ({ seeds }: InboxItem) => setPicked({ seeds, index: 0 });
+  const show = (item: InboxItem) => {
+    if (!matches(item, filter)) setFilter(ALL);
+    setPicked({ seeds: item.seeds, index: 0 });
+  };
+  const onFilter = (next: Filter) => {
+    setFilter(next);
+    // The open item stays when the filter has it. If not, the first one opens.
+    if (selected && !matches(selected, next)) setPicked(null);
+  };
   const takeBack = () => {
     const item = undo();
     if (!item) return false;
@@ -114,17 +131,29 @@ function InboxView({ userId }: { userId: string }) {
   const back = selected && returns.get(selected.id);
   return (
     <>
-      {selected ? (
-        <InboxHeader right={mayStart ? <NewTaskButton onClick={startTask} /> : null}>
-          <Stepper
-            items={items}
-            truncated={data.truncated}
-            index={index}
-            onSelect={select}
-            shelves={shelves}
-          />
+      {empty ? null : (
+        <InboxHeader
+          left={
+            <InboxFilter
+              items={queue}
+              truncated={data.truncated}
+              filter={filter}
+              onFilter={onFilter}
+            />
+          }
+          right={mayStart ? <NewTaskButton onClick={startTask} /> : null}
+        >
+          {selected ? (
+            <Stepper
+              items={items}
+              truncated={data.truncated}
+              index={index}
+              onSelect={select}
+              shelves={shelves}
+            />
+          ) : null}
         </InboxHeader>
-      ) : null}
+      )}
       {isError ? (
         <output className="border-b px-4 py-1.5 text-center text-xs text-muted-foreground">
           Not live: the swarm does not answer. You see the last list it sent.
@@ -133,7 +162,13 @@ function InboxView({ userId }: { userId: string }) {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div
-            key={selected ? `${selected.id}:${selected.lane}:${back?.key}` : "zero"}
+            key={
+              selected
+                ? `${selected.id}:${selected.lane}:${back?.key}`
+                : empty
+                  ? "zero"
+                  : "no-match"
+            }
             initial={{ opacity: 0, y: shift }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -shift }}
@@ -151,8 +186,10 @@ function InboxView({ userId }: { userId: string }) {
                 error={back?.error}
                 act={act}
               />
-            ) : (
+            ) : empty ? (
               <Zero {...shelves} onStarted={onStarted} />
+            ) : (
+              <NoMatch filter={filter} count={queue.length} onClear={() => onFilter(ALL)} />
             )}
           </motion.div>
         </AnimatePresence>
@@ -171,7 +208,7 @@ function OpenItem(props: ItemProps) {
     // The focus is on the item that leaves, on its Undo, or was: a keyboard and a screen reader
     // go on from here.
     const focused = document.activeElement;
-    if (focused === document.body || focused?.closest("article, output"))
+    if (focused === document.body || focused?.closest("article, output, [data-no-match]"))
       card.current?.focus({ preventScroll: true });
   }, []);
   return (

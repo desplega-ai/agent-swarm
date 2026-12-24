@@ -1,4 +1,4 @@
-/** The shelves under the queue: what works now, and what you put away for later. */
+/** The shelves under the queue: what works now, what you put away for later, and what closed. */
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Undo2 } from "lucide-react";
@@ -14,11 +14,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
+import { shortRef } from "./inbox-source";
 import { markItem } from "./use-inbox-actions";
 
 const SHELVES = [
   { id: "working", label: "Working" },
   { id: "later", label: "Later" },
+  { id: "closed", label: "Closed" },
 ] as const;
 
 type ShelfId = (typeof SHELVES)[number]["id"];
@@ -132,7 +134,7 @@ function ShelfList({
         shelf === "working" ? (
           <WorkingRow key={item.id} item={item} />
         ) : (
-          <LaterRow key={item.id} item={item} userId={userId} onBack={onBack} />
+          <AwayRow key={item.id} item={item} userId={userId} onBack={onBack} />
         ),
       )}
       {data.truncated ? (
@@ -161,7 +163,17 @@ function WorkingRow({ item }: { item: InboxItem }) {
   );
 }
 
-function LaterRow({
+/** "Back tomorrow at 09:00", or "Merged 2d ago: shop#482". */
+function reasonOf({ snoozeUntil, closedReason, main, at }: InboxItem): string | null {
+  if (snoozeUntil) return `Back ${wakePhrase(snoozeUntil, new Date())}`;
+  if (!closedReason) return null;
+  const when = formatRelative(at);
+  const ref = main && shortRef(main);
+  return `${closedReason === "merged" ? "Merged" : "Closed"} ${when}${ref ? `: ${ref}` : ""}`;
+}
+
+/** A thing in Later or Closed, with the way back to the queue. */
+function AwayRow({
   item,
   userId,
   onBack,
@@ -185,15 +197,18 @@ function LaterRow({
   };
   return (
     <li className="flex items-center gap-2.5 px-3 py-2 text-sm">
-      <TaskStatusIcon variant="paused" className="size-3.5 shrink-0" />
+      <TaskStatusIcon
+        variant={item.closedReason ? "done" : "paused"}
+        className="size-3.5 shrink-0"
+      />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{item.title}</span>
         <span className="truncate text-xs text-muted-foreground">
           {state === "failed" ? (
             <span role="alert">Not brought back. Try again.</span>
-          ) : item.snoozeUntil ? (
-            `Back ${wakePhrase(item.snoozeUntil, new Date())}`
-          ) : null}
+          ) : (
+            reasonOf(item)
+          )}
         </span>
       </span>
       <Tooltip>

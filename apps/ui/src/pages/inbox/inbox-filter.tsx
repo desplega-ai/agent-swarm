@@ -1,0 +1,317 @@
+/**
+ * A pill with the current filter that grows into the whole list under the pointer. Next to it, when
+ * there is room, stands the filter you had before, so a switch between two is one click.
+ */
+
+import {
+  Eye,
+  Inbox as InboxIcon,
+  type LucideIcon,
+  ShieldQuestion,
+  TriangleAlert,
+} from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { InboxItem } from "@/api/types";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useIsPhone } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
+import { SourceMark, sourceLabel } from "./inbox-source";
+import { useInboxKeys } from "./use-inbox-keys";
+
+/** A lane, a source, or `all`. */
+export type Filter = string;
+export const ALL: Filter = "all";
+
+/** What an item asks for. */
+const KINDS: Record<string, { label: string; icon: LucideIcon }> = {
+  blocking: { label: "Approvals", icon: ShieldQuestion },
+  problem: { label: "Problems", icon: TriangleAlert },
+  review: { label: "Reviews", icon: Eye },
+};
+
+export const matches = (item: InboxItem, filter: Filter) =>
+  filter === ALL || item.lane === filter || item.source === filter;
+
+const labelOf = (filter: Filter) =>
+  filter === ALL ? "All" : (KINDS[filter]?.label ?? sourceLabel(filter));
+
+interface Option {
+  id: Filter;
+  icon: ReactNode;
+  count: number;
+}
+
+function optionsOf(items: InboxItem[], inUse: Filter[]): Option[] {
+  const option = (id: Filter, icon: ReactNode): Option => ({
+    id,
+    icon,
+    count: items.filter((item) => matches(item, id)).length,
+  });
+  // A source without items stays while it is in use: you just answered its last item.
+  const kept = inUse.filter((id) => id !== ALL && !KINDS[id]);
+  const sources = new Set([...items.map((item) => item.source), ...kept]);
+  return [
+    option(ALL, <InboxIcon className="size-4" aria-hidden />),
+    ...Object.entries(KINDS).map(([id, { icon: Icon }]) =>
+      option(id, <Icon className="size-4" aria-hidden />),
+    ),
+    ...[...sources]
+      .map((id) => option(id, <SourceMark source={id} className="size-4" />))
+      .sort((a, b) => b.count - a.count),
+  ];
+}
+
+const PAD = 4;
+const WIDTH = 216;
+/** The space of the line between what an item asks for and where it comes from. */
+const GAP = 9;
+
+export function InboxFilter({
+  items,
+  truncated,
+  filter,
+  onFilter,
+}: {
+  /** The whole queue. */
+  items: InboxItem[];
+  /** More things wait than the queue has. */
+  truncated: boolean;
+  filter: Filter;
+  onFilter: (filter: Filter) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [previous, setPrevious] = useState<Filter | null>(null);
+  const calm = useReducedMotion();
+  const rowHeight = useIsPhone() ? 44 : 32;
+  const root = useRef<HTMLFieldSetElement | null>(null);
+  const pill = useRef<HTMLSpanElement | null>(null);
+  const button = useRef<HTMLButtonElement | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const [pillWidth, setPillWidth] = useState(0);
+
+  const options = optionsOf(items, [filter, previous ?? ALL]);
+  const current = options.find(({ id }) => id === filter);
+  const before = previous === filter ? undefined : options.find(({ id }) => id === previous);
+  // The current one stays under the pointer, and the rest opens below it.
+  const rows = options.filter((option) => option !== current);
+  const split = rows.findIndex(({ id }) => id !== ALL && !KINDS[id]);
+
+  useLayoutEffect(() => {
+    const element = pill.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setPillWidth(element.offsetWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    // A finger does not move the focus: a touch elsewhere closes the list too.
+    const onDown = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const later = (next: boolean, delay: number) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setOpen(next), delay);
+  };
+  const close = () => {
+    window.clearTimeout(timer.current);
+    setOpen(false);
+    // The rows can not hold the focus any more.
+    button.current?.focus({ preventScroll: true });
+  };
+  const pick = (id: Filter) => {
+    close();
+    setPrevious(filter);
+    onFilter(id);
+  };
+  useInboxKeys({
+    f: () => {
+      button.current?.focus();
+      setOpen(!open);
+    },
+  });
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    setOpen(true);
+    const buttons = [...(root.current?.querySelectorAll<HTMLElement>("[data-filter-row]") ?? [])];
+    const at = buttons.indexOf(document.activeElement as HTMLElement);
+    buttons.at((at + (event.key === "ArrowDown" ? 1 : -1)) % buttons.length)?.focus();
+  };
+  const content = ({ id, icon, count }: Option) => (
+    <>
+      {icon}
+      <span className={cn(!open && "@max-2xl/bar:sr-only")}>{labelOf(id)}</span>
+      <span className="text-muted-foreground tabular-nums">
+        {count}
+        {truncated ? "+" : ""}
+      </span>
+    </>
+  );
+  if (!current) return null;
+
+  return (
+    <fieldset
+      ref={root}
+      aria-label="Filter"
+      onKeyDown={onKeyDown}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      className="flex min-w-0 items-center gap-1 text-sm"
+    >
+      <span className="relative h-8 shrink-0 max-md:h-11">
+        {/* Keeps the place of the pill, and gives its width. */}
+        <span
+          ref={pill}
+          aria-hidden
+          className="invisible flex h-full items-center gap-2 px-2.5 whitespace-nowrap"
+        >
+          {current.icon}
+          <span className="@max-2xl/bar:hidden">{labelOf(current.id)}</span>
+          <span className="tabular-nums">
+            {current.count}
+            {truncated ? "+" : ""}
+          </span>
+        </span>
+        <motion.div
+          onPointerEnter={(event) => event.pointerType === "mouse" && later(true, 70)}
+          onPointerLeave={(event) => event.pointerType === "mouse" && later(false, 160)}
+          initial={false}
+          animate={
+            open
+              ? {
+                  width: WIDTH,
+                  height: (rows.length + 1) * rowHeight + (split > 0 ? GAP : 0) + PAD * 2,
+                  x: -PAD,
+                  y: -PAD,
+                }
+              : { width: pillWidth, height: rowHeight, x: 0, y: 0 }
+          }
+          transition={
+            calm ? { duration: 0 } : { type: "spring", stiffness: 560, damping: 42, mass: 0.8 }
+          }
+          className={cn(
+            "absolute top-0 left-0 z-30 overflow-hidden rounded-lg transition-[background-color,box-shadow] duration-200",
+            open ? "bg-popover shadow-lg ring-1 ring-border" : "bg-accent",
+          )}
+        >
+          <motion.div
+            initial={false}
+            animate={{ padding: open ? PAD : 0 }}
+            transition={{ duration: calm ? 0 : 0.18, ease: [0.2, 0, 0, 1] }}
+          >
+            <button
+              ref={button}
+              type="button"
+              data-filter-row
+              data-inbox-filter
+              aria-expanded={open}
+              aria-keyshortcuts="F"
+              onClick={() => {
+                window.clearTimeout(timer.current);
+                setOpen(!open);
+              }}
+              className={cn(
+                "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 text-left whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
+                open && "bg-accent font-medium [&>span:last-child]:ml-auto",
+              )}
+              style={{ height: rowHeight }}
+            >
+              {content(current)}
+            </button>
+            {rows.map((option, index) => (
+              <motion.button
+                key={option.id}
+                type="button"
+                data-filter-row
+                tabIndex={open ? 0 : -1}
+                aria-hidden={!open}
+                onClick={() => pick(option.id)}
+                initial={false}
+                animate={open ? { opacity: 1, y: 0 } : { opacity: 0, y: calm ? 0 : -6 }}
+                transition={{
+                  duration: calm ? 0 : open ? 0.16 : 0.08,
+                  delay: open && !calm ? 0.03 + index * 0.012 : 0,
+                }}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-md px-2.5 text-left whitespace-nowrap outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset [&>span:last-child]:ml-auto",
+                  open ? "cursor-pointer" : "pointer-events-none",
+                  index === split &&
+                    split > 0 &&
+                    "relative mt-[9px] before:absolute before:inset-x-0 before:-top-[5px] before:h-px before:bg-border",
+                )}
+                style={{ height: rowHeight }}
+              >
+                {content(option)}
+              </motion.button>
+            ))}
+          </motion.div>
+        </motion.div>
+      </span>
+      {before ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <motion.button
+              key={before.id}
+              type="button"
+              initial={calm ? false : { opacity: 0, x: -8 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
+              aria-label={`Back to ${labelOf(before.id)}, ${before.count}`}
+              onClick={() => pick(before.id)}
+              className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 @max-3xl/bar:hidden"
+            >
+              {before.icon}
+              <span className="tabular-nums">{before.count}</span>
+            </motion.button>
+          </TooltipTrigger>
+          <TooltipContent>Back to {labelOf(before.id)}</TooltipContent>
+        </Tooltip>
+      ) : null}
+    </fieldset>
+  );
+}
+
+/** The filter hides everything that is left. */
+export function NoMatch({
+  filter,
+  count,
+  onClear,
+}: {
+  filter: Filter;
+  /** How many things wait behind the filter. */
+  count: number;
+  onClear: () => void;
+}) {
+  return (
+    <div data-no-match className="m-auto flex flex-col items-center gap-3 p-6 text-center">
+      <h1 className="text-xl font-semibold">{labelOf(filter)}: all clear</h1>
+      <p className="text-[15px]">
+        {count} other {count === 1 ? "thing needs" : "things need"} you.
+      </p>
+      <Button size="sm" variant="outline" className="max-md:h-11" onClick={onClear}>
+        Show all
+      </Button>
+    </div>
+  );
+}
