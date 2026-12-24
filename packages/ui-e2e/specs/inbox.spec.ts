@@ -451,6 +451,8 @@ test("a flag that goes off elsewhere hides the inbox at once", async ({ page, ap
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await route.fallback();
   });
+  // The page that is open still has the flag on, and a live update makes it read once more.
+  await page.goto("about:blank");
   const calls = countInboxCalls(page);
   await page.goto("/inbox");
   await expect(card(page, "Merge it")).toHaveCount(0);
