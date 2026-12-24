@@ -11630,7 +11630,7 @@ export interface paths {
         };
         /**
          * List what waits for one person
-         * @description The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems and finished work (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
+         * @description The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems (failed sessions, checks and workflows), finished work, and what people said on it since the person put it away (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
          */
         get: {
             parameters: {
@@ -11716,7 +11716,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    kind: "task" | "approval" | "agent";
+                    kind: "task" | "approval" | "agent" | "workflow";
                     id: string;
                 };
                 cookie?: never;
@@ -11791,7 +11791,7 @@ export interface paths {
                 query: {
                     userId: string;
                     status?: "open" | "snoozed" | "dismissed" | "done";
-                    itemType?: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                    itemType?: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
                 };
                 header?: never;
                 path?: never;
@@ -11847,7 +11847,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                        itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
                         itemId: string;
                         /** @enum {string} */
                         status: "open" | "snoozed" | "dismissed" | "done";
@@ -11934,7 +11934,7 @@ export interface paths {
                         userId: string;
                         items: {
                             /** @enum {string} */
-                            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
                             itemId: string;
                             /** @enum {string} */
                             status: "open" | "snoozed" | "dismissed" | "done";
@@ -37134,7 +37134,7 @@ export interface components {
                 id: string;
                 name: string;
             } | null;
-            /** @description When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. */
+            /** @description When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. For something a person said: when they said it. */
             at: string;
             main: components["schemas"]["InboxThing"];
             approval: {
@@ -37147,7 +37147,7 @@ export interface components {
             /** @description The inbox-state rows that belong to this item */
             marks: {
                 /** @enum {string} */
-                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
                 itemId: string;
             }[];
             snoozeUntil: string | null;
@@ -37211,7 +37211,7 @@ export interface components {
             id: string;
             userId: string;
             /** @enum {string} */
-            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
             itemId: string;
             /** @enum {string} */
             status: "open" | "snoozed" | "dismissed" | "done";

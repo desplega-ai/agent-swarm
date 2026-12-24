@@ -5042,7 +5042,7 @@
           },
           "at": {
             "type": "string",
-            "description": "When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed."
+            "description": "When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. For something a person said: when they said it."
           },
           "main": {
             "$ref": "#/components/schemas/InboxThing"
@@ -5091,7 +5091,8 @@
                     "broken_task",
                     "to_read",
                     "to_start_template",
-                    "notification"
+                    "notification",
+                    "workflow_run"
                   ]
                 },
                 "itemId": {
@@ -5428,7 +5429,8 @@
               "broken_task",
               "to_read",
               "to_start_template",
-              "notification"
+              "notification",
+              "workflow_run"
             ]
           },
           "itemId": {
@@ -34473,7 +34475,7 @@
     "/api/inbox": {
       "get": {
         "summary": "List what waits for one person",
-        "description": "The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems and finished work (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
+        "description": "The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems (failed sessions, checks and workflows), finished work, and what people said on it since the person put it away (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
         "tags": [
           "Inbox"
         ],
@@ -34613,7 +34615,8 @@
               "enum": [
                 "task",
                 "approval",
-                "agent"
+                "agent",
+                "workflow"
               ]
             },
             "required": true,
@@ -34727,7 +34730,8 @@
                 "broken_task",
                 "to_read",
                 "to_start_template",
-                "notification"
+                "notification",
+                "workflow_run"
               ]
             },
             "required": false,
@@ -34806,7 +34810,8 @@
                       "broken_task",
                       "to_read",
                       "to_start_template",
-                      "notification"
+                      "notification",
+                      "workflow_run"
                     ]
                   },
                   "itemId": {
@@ -34940,7 +34945,8 @@
                             "broken_task",
                             "to_read",
                             "to_start_template",
-                            "notification"
+                            "notification",
+                            "workflow_run"
                           ]
                         },
                         "itemId": {

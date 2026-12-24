@@ -3,12 +3,15 @@
  * and events for the files that something in the swarm links to. Extra information: an error here
  * is one log line, never an error of the webhook.
  */
+import { getCombServiceUserId } from "../../comb/agent-fs";
+import { AGENT_FS_IDENTITY_KIND } from "../../comb/requester";
 import { fileRef } from "../../links/refs";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { isoTime } from "../../vcs/object-events";
 import { getTaskById } from "../db";
-import { isAgentFsUserOf } from "../seed/agent-fs-provision";
+import { isAgentFsAgent, isAgentFsUserOf } from "../seed/agent-fs-provision";
 import { getStorage } from "../storage";
+import { findUserByEmail, findUserByExternalId } from "../users";
 import { linkTask } from "./links";
 import { storeObjectEvents } from "./object-events";
 
@@ -44,6 +47,19 @@ async function writerTask(data: Values): Promise<string | null> {
   return (await isAgentFsUserOf(task.agentId, email)) ? task.id : null;
 }
 
+/**
+ * The person who commented: their user in the swarm, else the one in agent-fs. Null for an agent
+ * and for the account of the swarm, or when the swarm can not tell.
+ */
+async function commenter(actor: Values): Promise<{ id: string; name?: string } | null> {
+  const id = text(actor.id);
+  const email = text(actor.email);
+  const swarmId = id && email ? await getCombServiceUserId() : null;
+  if (!id || !email || !swarmId || id === swarmId || (await isAgentFsAgent(email))) return null;
+  const linked = await findUserByExternalId(AGENT_FS_IDENTITY_KIND, id);
+  return linked ?? (await findUserByEmail(email)) ?? { id };
+}
+
 /** Call it for a verified delivery that the swarm has handled. */
 export async function recordFileWebhook(
   hook: { orgId: string; driveId: string },
@@ -68,7 +84,9 @@ export async function recordFileWebhook(
       ]);
     }
     if (!(await getStorage().repos.links.isLinked(object.kind, object.ref))) return;
-    const actor = text(asValues(isChange ? data.author : data.actor).displayName);
+    const account = asValues(isChange ? data.author : data.actor);
+    const person = isChange ? null : await commenter(account);
+    const actor = text(account.displayName) ?? person?.name;
     await storeObjectEvents(
       [
         {
@@ -78,7 +96,7 @@ export async function recordFileWebhook(
           occurredAt: isoTime(timestamp),
           data: isChange
             ? { version: data.version, operation: data.operation, ...(taskId ? { taskId } : {}) }
-            : { commentId: text(asValues(data.comment).id) },
+            : { commentId: text(asValues(data.comment).id), person: person?.id },
           dedupKey: `agent-fs|${scrubSecrets(eventId)}`,
         },
       ],

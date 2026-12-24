@@ -1,20 +1,28 @@
-/** Reads what the sessions of an inbox are about: the PR, the issue, the page and so on. */
+/**
+ * Reads what the sessions of an inbox are about (the PR, the issue, the page and so on), and what
+ * people said about it.
+ */
 import {
   isVcsObject,
   mainObjectOf,
   objectKey,
   type SessionObject,
+  sourceOfObject,
   THREAD_LIMIT,
 } from "../../inbox/threads";
 import { type ObjectKind, RELATION_NAMES, RELATIONS } from "../../links/refs";
 import { isRbacEnabled } from "../../rbac";
+import { swarmNamesAt } from "../../vcs/bot-names";
+import type { VcsProvider } from "../../vcs/types";
 import { getUserGrant } from "../rbac-roles";
 import { getStorage } from "../storage";
+import { getUserIdentities } from "../users";
 
 /** The relations that say what a session worked on. */
 export const JOINING = RELATION_NAMES.filter((name) => RELATIONS[name].joins);
 const STATE_VERBS = ["opened", "ready", "reopened", "closed", "merged"];
 const CHECK_VERBS = ["checks-passed", "checks-failed"];
+const PERSON_VERBS = ["commented", "approved", "changes-requested"];
 /** The kinds with a name that the session groups can look up too. */
 const NAMED_KINDS = ["app", "page", "schedule", "script", "workflow"] as const;
 
@@ -30,6 +38,17 @@ export type MainObject = {
   stateAt: string | null;
   /** When the checks failed, if the newest result of a PR is a failure. */
   checksFailedAt: string | null;
+};
+
+/** What another person did last on a thing. */
+export type PersonEvent = {
+  who: string;
+  verb: string;
+  /** The comment or the review itself, when the provider tells it. */
+  url: string | null;
+  at: string;
+  /** When the swarm heard of it: a delivery can come hours later. */
+  storedAt: string;
 };
 
 /** The main object of each session that has one. All sessions must be ones that `userId` can read. */
@@ -95,6 +114,50 @@ export async function describeThings(things: SessionObject[]): Promise<Map<strin
       ];
     }),
   );
+}
+
+/** The newest thing that a person other than `userId` said since `since` on each of the things. */
+export async function newestPersonEvents(
+  userId: string,
+  things: Iterable<SessionObject>,
+  since: string,
+): Promise<Map<string, PersonEvent>> {
+  const { inbox } = getStorage().repos;
+  const heard = unique([...things]).filter((thing) => isVcsObject(thing) || thing.kind === "file");
+  if (heard.length === 0) return new Map();
+  const [identities, [viewer]] = await Promise.all([
+    getUserIdentities(userId),
+    inbox.listPersonNames([userId]),
+  ]);
+  const found = await Promise.all(
+    [...Map.groupBy(heard, (thing) => sourceOfObject(thing)!)].map(async ([source, some]) => {
+      // Bitbucket and Azure DevOps name a person by the display name, and not by the account.
+      const own = identities.flatMap(({ kind, externalId }) => (kind === source ? externalId : []));
+      const except = isVcsObject(some[0]!)
+        ? [...swarmNamesAt(source as VcsProvider), ...own, viewer?.name ?? ""]
+        : [];
+      const rows = await inbox.listNewestPersonEvents(some, PERSON_VERBS, {
+        since,
+        userId,
+        exceptActors: except.map((name) => name.toLowerCase()),
+      });
+      const people = await inbox.listPeopleByLogin(source, [
+        ...new Set(rows.map((row) => row.actor)),
+      ]);
+      const nameOf = new Map(people.map(({ login, name }) => [login, name]));
+      return rows.map((row): [string, PersonEvent] => [
+        objectKey(row),
+        {
+          who: nameOf.get(row.actor) ?? row.actor,
+          verb: row.verb,
+          url: (JSON.parse(row.data ?? "{}") as { url?: string }).url ?? null,
+          at: row.occurredAt,
+          storedAt: row.createdAt,
+        },
+      ]);
+    }),
+  );
+  return new Map(found.flat());
 }
 
 const unique = <T extends { kind: string; ref: string }>(objects: T[]) => [
