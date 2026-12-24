@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+import { agentFsTraceHeaders } from "../otel";
 import { getApiKey } from "../utils/api-key";
 import { isAgentFsProxyEnabled } from "../utils/constants";
 import { resolveHttpRequestAuth } from "./auth";
@@ -279,6 +280,9 @@ export async function handleAgentFsProxy(
     const v = req.headers[name];
     if (typeof v === "string") headers.set(name, v);
   }
+  // Never the browser's own trace headers: when it sends them, the API's request
+  // span already continues its trace, and agent-fs continues that span.
+  for (const [name, value] of Object.entries(agentFsTraceHeaders())) headers.set(name, value);
   if (registerBody !== null) {
     // The body was read and re-encoded: fetch sets the new length.
     headers.delete("content-length");

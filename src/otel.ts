@@ -242,6 +242,16 @@ export function injectTraceContext(headers: Record<string, string>): Record<stri
   return realInjectTraceContext(headers);
 }
 
+/**
+ * `traceparent` and `tracestate` of the active trace, for a request to agent-fs;
+ * `{}` with OTel off or no active trace. Unlike `injectTraceContext` it leaves out
+ * `baggage`, which a browser can fill through the request the API is serving.
+ */
+export function agentFsTraceHeaders(): Record<string, string> {
+  const { traceparent, tracestate } = injectTraceContext({});
+  return { ...(traceparent && { traceparent }), ...(tracestate && { tracestate }) };
+}
+
 export async function shutdownOtel(): Promise<void> {
   if (!realShutdown) return;
   await realShutdown();

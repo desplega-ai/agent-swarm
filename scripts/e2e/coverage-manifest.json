@@ -687,6 +687,10 @@
       "description": "Timers and background work armed while serving a request run outside that request's trace, so the request span ends on time and background spans start their own root trace",
       "scenarios": ["platform-otel-detached-timers"]
     },
+    "otel-agent-fs": {
+      "description": "The API's requests to agent-fs (MCP tool, file upload and download, agent provisioning, /agentfs proxy, scripts on both executors) send a traceparent that names its swarm span in the caller's trace; no baggage, no trace header to another host or with OTel off",
+      "scenarios": ["platform-otel-agent-fs"]
+    },
     "primitive-boards": {
       "description": "board-create/get/list/add/update/remove round trip, refusals (unknown id, invalid elements, agent-fs 409s, stock save without swarm.id) and ctx.boards in both executors over an agent-fs stub",
       "scenarios": ["knowledge-boards"]

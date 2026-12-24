@@ -81,6 +81,7 @@ self.onmessage = async (event: MessageEvent<QuickJSWorkerRequest>) => {
     patchFetchWithEgressSubstitution(
       job.configPayload.egressSecrets ?? [],
       job.configPayload.failedBindings ?? [],
+      job.configPayload.agentFs,
     );
     const { output, leakedHostCalls } = await runQuickJSJob(QuickJS, job);
     postMessage({
