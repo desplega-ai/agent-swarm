@@ -216,12 +216,12 @@ export const inboxPeople: Scenario = {
       await expectItem(seed, { snoozeUntil, lane: null }, "Later", "later");
       await review("robin", "changes_requested");
       const asked = { lane: "outside", title: "robin asked for changes on shop#1" };
-      await mark(await expectItem(seed, asked, "a request for changes"), DONE);
+      await expectItem(seed, asked, "a request for changes");
       await github("pull_request", {
         action: "closed",
         pull_request: pull(1, { merged: true, closed_at: new Date().toISOString() }),
       });
-      await expectNone(seed, "a merge after Done");
+      await expectNone(seed, "a merge after the request");
       await say(comment("robin"));
       await expectItem(seed, said, "a comment after the merge");
 

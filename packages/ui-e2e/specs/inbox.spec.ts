@@ -988,6 +988,9 @@ test("the keys answer the question that is open, and J and K go to the next item
   await page.keyboard.press("j");
   await expect(name).toBeFocused();
   await expect(page.getByRole("article")).toHaveCount(1);
+  // It is the last one: J does not go into the form either.
+  await page.keyboard.press("j");
+  await expect(name).toBeFocused();
   await page.keyboard.press("2");
   await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
   await page.keyboard.press("k");
@@ -1007,14 +1010,17 @@ test("the keys answer the question that is open, and J and K go to the next item
   await expect(merge).toBeFocused();
   await expect(page.getByRole("article")).toHaveCount(1);
 
-  // A text field somewhere else keeps its keys.
-  await page.keyboard.press("n");
-  const field = page.getByRole("dialog").getByRole("textbox", { name: "New task" });
-  await expect(field).toHaveAttribute("contenteditable", "true");
-  await field.pressSequentially("r");
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // A text field somewhere else keeps its keys, also when the pointer is on the form.
+  await approve.hover();
+  await page.evaluate(() => {
+    const field = document.querySelector("main")!.appendChild(document.createElement("input"));
+    field.focus();
+  });
+  await page.keyboard.type("r");
+  await page.keyboard.press("ControlOrMeta+Enter");
   await expect(approve).toBeChecked();
+  await expect(page.getByRole("button", { name: "1 of 2" })).toBeVisible();
+  await page.evaluate(() => document.querySelector("main > input")!.remove());
 
   const { approvalRequest } = await api.get<{ approvalRequest: { status: string } }>(
     `/api/approval-requests/${first}`,
