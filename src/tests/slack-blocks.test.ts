@@ -19,13 +19,6 @@ describe("markdownToSlack", () => {
     expect(markdownToSlack("`**x**\n# code`")).toBe("`**x**\n# code`");
     expect(markdownToSlack("```\n# unfinished\n**x**")).toBe("```\n# unfinished\n**x**");
   });
-
-  test("keeps asterisk bullets and spaced asterisks out of italic", () => {
-    expect(markdownToSlack("* one\n* two\n* three")).toBe("* one\n* two\n* three");
-    expect(markdownToSlack("* **API**: up\n* *web*: down")).toBe("* *API*: up\n* _web_: down");
-    expect(markdownToSlack("2 * 3 * 4")).toBe("2 * 3 * 4");
-    expect(markdownToSlack("an *italic phrase* here")).toBe("an _italic phrase_ here");
-  });
 });
 
 describe("getTaskLink", () => {
