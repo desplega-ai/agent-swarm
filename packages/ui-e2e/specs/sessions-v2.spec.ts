@@ -696,25 +696,13 @@ test.describe("desktop", () => {
     expect(scrollBefore).toBeGreaterThan(0);
 
     await page.evaluate(() => {
-      (
-        window as unknown as { __midMouseDown?: { button: number; defaultPrevented: boolean } }
-      ).__midMouseDown = undefined;
-      document.addEventListener(
-        "mousedown",
-        (event) => {
-          if (event.button === 1) {
-            (
-              window as unknown as {
-                __midMouseDown?: { button: number; defaultPrevented: boolean };
-              }
-            ).__midMouseDown = {
-              button: event.button,
-              defaultPrevented: event.defaultPrevented,
-            };
-          }
-        },
-        { once: true },
-      );
+      const prevented: Record<string, boolean> = {};
+      Object.assign(window, { __middlePrevented: prevented });
+      for (const type of ["mousedown", "mouseup"] as const) {
+        document.addEventListener(type, (event) => {
+          if (event.button === 1) prevented[type] = event.defaultPrevented;
+        });
+      }
     });
 
     const box = await middleTarget.boundingBox();
@@ -727,12 +715,11 @@ test.describe("desktop", () => {
     await page.mouse.move(startX + 10, midY);
     await page.mouse.up({ button: "middle" });
 
-    const midDown = await page.evaluate(
-      () =>
-        (window as unknown as { __midMouseDown?: { button: number; defaultPrevented: boolean } })
-          .__midMouseDown,
+    // The press must not start autoscroll. The release must not paste the last selection (Linux).
+    const prevented = await page.evaluate(
+      () => (window as unknown as { __middlePrevented: unknown }).__middlePrevented,
     );
-    expect(midDown).toEqual({ button: 1, defaultPrevented: true });
+    expect(prevented).toEqual({ mousedown: true, mouseup: true });
     await expect(middleTarget).toHaveCount(0);
     await expect(tabItems).toHaveCount(32);
 
