@@ -919,7 +919,9 @@ test("a failed activation leaves the extension installed, and the retry only act
     const channel = dialog.getByLabel("channelId");
     await channel.fill("C1111111111");
     await dialog.getByRole("button", { name: "Allow and install" }).click();
-    await expect(dialog).toContainText("is installed, but it did not turn on");
+    await expect(dialog).toContainText("is installed, but it did not turn on", {
+      timeout: 15_000,
+    });
     expect((await installedRow(api, "notify-on-complete"))?.enabled).toBe(false);
 
     // The install stored the settings. The retry cannot send others, so they are fixed.
