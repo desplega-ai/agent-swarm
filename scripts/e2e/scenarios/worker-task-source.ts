@@ -79,6 +79,8 @@ export const workerTaskSource: Scenario = {
           STARTUP_SCRIPT_STRICT: "false",
           SKIP_SESSION_SUMMARY: "1",
           ANONYMIZED_TELEMETRY: "false",
+          // A worker that a task session starts has the source of that task. Its own tasks win.
+          AGENT_FS_SOURCE: "task:outer",
           ...env,
         },
         stdout: output,
