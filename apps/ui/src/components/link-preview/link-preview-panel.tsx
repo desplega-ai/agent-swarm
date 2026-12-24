@@ -48,6 +48,8 @@ const TaskPreviewBody = lazy(() =>
 interface PreviewExit {
   onClose?: () => void;
   onBack?: () => void;
+  /** A button of the host, before "Open in new tab". */
+  action?: ReactNode;
 }
 
 /**
@@ -57,12 +59,10 @@ interface PreviewExit {
  */
 export function LinkPreviewContent({
   target,
-  onClose,
-  onBack,
+  ...exit
 }: {
   target: LinkPreviewTarget;
 } & PreviewExit) {
-  const exit = { onClose, onBack };
   if (target.kind === "file") return <FilePreview key={target.route} target={target} {...exit} />;
   if (target.kind === "task") return <TaskPreview key={target.taskId} target={target} {...exit} />;
   return <PagePreview key={`${target.id}${target.query}`} target={target} {...exit} />;
@@ -106,6 +106,7 @@ function PreviewFrame({
   openHref,
   onClose,
   onBack,
+  action,
   children,
 }: {
   icon: ReactNode;
@@ -158,6 +159,7 @@ function PreviewFrame({
           ) : null}
         </div>
         {actions}
+        {action}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button asChild variant="ghost" size="icon" className="size-8">

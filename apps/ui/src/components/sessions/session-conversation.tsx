@@ -82,6 +82,10 @@ export interface SessionConversationProps {
   routeLabel?: string;
   /** Shown right above the composer, while the viewer can type. */
   composerNotice?: ReactNode;
+  /** The composer takes the focus when it opens. */
+  autoFocus?: boolean;
+  /** A follow-up became a task of this session. */
+  onFollowedUp?: TaskComposerProps["onCreated"];
   /** False when this pane stays mounted in the background: pauses polling, scroll pins, and cite listeners. */
   active?: boolean;
 }
@@ -110,6 +114,8 @@ export const SessionConversation = memo(function SessionConversation({
   placeholder,
   routeLabel,
   composerNotice,
+  autoFocus,
+  onFollowedUp,
   active = true,
 }: SessionConversationProps) {
   // Steering (≥1.122.1). Older servers 404 `/api/tasks/:id/steer`, so the
@@ -426,6 +432,8 @@ export const SessionConversation = memo(function SessionConversation({
             // `PendingFollowUps` writes Edit's text back under the same key.
             draftKey={`session:${rootTaskId}`}
             onValueChange={handleComposerValueChange}
+            autoFocus={autoFocus}
+            onCreated={onFollowedUp}
           />
         </div>
       )}
