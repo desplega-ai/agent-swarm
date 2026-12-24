@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+/** Throttle windows (ms) shared with the provider adapters. */
+export const HEARTBEAT_THROTTLE_MS = 5_000;
+export const ACTIVITY_THROTTLE_MS = 5_000;
+
 /**
  * A directory only this user can enter: created 0700, and refused when it is a
  * link, another user's, or open to others. Null when it cannot be trusted.
