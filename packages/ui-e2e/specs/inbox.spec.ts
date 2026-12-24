@@ -980,7 +980,9 @@ test("the keys answer the question that is open, and J and K go to the next item
   const reject = merge.getByRole("radio", { name: "Reject" });
   await expect(merge).toBeFocused();
 
-  // The pointer and the focus are not on the form. A and R only select.
+  // The pointer and the focus are not on the form. A and R only select. The item has the focus
+  // before its question is here.
+  await expect(approve).toBeVisible();
   await page.keyboard.press("a");
   await expect(approve).toBeChecked();
   await page.keyboard.press("r");
@@ -994,6 +996,7 @@ test("the keys answer the question that is open, and J and K go to the next item
   // It is the last one: J does not go into the form either.
   await page.keyboard.press("j");
   await expect(name).toBeFocused();
+  await expect(name.getByRole("radio", { name: "Zenith" })).toBeVisible();
   await page.keyboard.press("2");
   await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
   await page.keyboard.press("k");
