@@ -51,6 +51,45 @@ export class ObjectEventsRepository {
     return row !== null;
   }
 
+  /** The PRs with a check result from a webhook stored at or after `since`. */
+  async listWebhookCheckRefs(since: string): Promise<string[]> {
+    const rows = await this.db.query<{ ref: string }>(sql`
+      SELECT DISTINCT ref FROM object_events
+      WHERE "createdAt" >= ${since} AND kind = 'pull-request' AND source = 'webhook'
+        AND verb IN ('checks-passed', 'checks-failed')`);
+    return rows.map((row) => row.ref);
+  }
+
+  /** The PRs that a task works on since `since` and that no event says are merged or closed, newest first. */
+  async listOpenLinkedPulls(
+    since: string,
+  ): Promise<{ ref: string; url: string; linkedAt: string; hasEvents: boolean }[]> {
+    const rows = await this.db.query<{
+      ref: string;
+      url: string;
+      linkedAt: string;
+      events: number;
+    }>(sql`
+      SELECT p.ref, p.url, p."linkedAt",
+        (SELECT COUNT(*) FROM object_events e WHERE e.kind = 'pull-request' AND e.ref = p.ref) AS events
+      FROM (
+        SELECT "toRef" AS ref, MIN("toUrl") AS url, MIN("createdAt") AS "linkedAt" FROM links
+        WHERE "toKind" = 'pull-request' AND relation IN ('works-on', 'made')
+          AND "createdAt" >= ${since} AND "toUrl" IS NOT NULL
+        GROUP BY "toRef"
+      ) p
+      WHERE NOT EXISTS (
+        SELECT 1 FROM object_events e WHERE e.kind = 'pull-request' AND e.ref = p.ref
+          AND e.verb IN ('merged', 'closed'))
+      ORDER BY p."linkedAt" DESC, p.ref`);
+    return rows.map(({ ref, url, linkedAt, events }) => ({
+      ref,
+      url,
+      linkedAt,
+      hasEvents: Number(events) > 0,
+    }));
+  }
+
   /**
    * Deletes at most `limit` events stored in `[from, before)` whose object has no link. `from`
    * keeps each sweep short: it does not read the linked rows of all time again.

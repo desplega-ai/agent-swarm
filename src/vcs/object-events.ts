@@ -41,7 +41,7 @@ type Found = {
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
 /** The provider's time, or now when the payload has none that can be read. */
-function isoTime(value: unknown): string {
+export function isoTime(value: unknown): string {
   const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
   return new Date(Number.isNaN(time) ? Date.now() : time).toISOString();
 }
@@ -49,12 +49,16 @@ function isoTime(value: unknown): string {
 export const checksKey = (object: ObjectRef, verb: ObjectVerb, sha: string) =>
   `${object.kind}|${object.ref}|${verb}|${sha}`;
 
+/** For what happens once to a PR: it opens, it merges. */
+export const onceKey = (object: ObjectRef, verb: ObjectVerb) =>
+  `${object.kind}|${object.ref}|${verb}`;
+
 /**
  * A PR opens and merges once. A check result counts once per commit. Any other event can happen
  * again, and a redelivery repeats the body, so its hash tells them apart.
  */
 function dedupKey(object: ObjectRef, { verb, sha }: Found, bodyHash: string): string {
-  if (verb === "opened" || verb === "merged") return `${object.kind}|${object.ref}|${verb}`;
+  if (verb === "opened" || verb === "merged") return onceKey(object, verb);
   return checksKey(object, verb, text(sha) ?? bodyHash);
 }
 

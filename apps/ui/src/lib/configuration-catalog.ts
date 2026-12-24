@@ -1525,6 +1525,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}integrations/slack`,
       },
       {
+        key: "VCS_LINK_POLL_MINUTES",
+        label: "Pull request check interval",
+        description:
+          "How often the swarm asks GitHub, GitLab, Bitbucket or Azure DevOps about the pull requests its tasks work on, to learn that one opened, merged, closed or finished its checks. Repositories whose webhooks already send check results are read once per pull request at most. At most 50 pull requests per run. 0 turns it off.",
+        kind: "number",
+        unit: "min",
+        defaultValue: "15",
+        docsUrl: `${DOCS}integrations/github`,
+      },
+      {
         key: "GITHUB_DISABLE",
         label: "Disable GitHub",
         description:

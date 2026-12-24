@@ -1,5 +1,5 @@
 /**
- * Writes `object_events` from verified provider webhooks. An event is extra information: an error
+ * Writes `object_events`, mostly from verified provider webhooks. An event is extra information: an error
  * here is one log line, never an error of the webhook.
  */
 import { createHash } from "node:crypto";
@@ -11,6 +11,7 @@ import {
   getVcsLinkStates,
   invalidateVcsLinkState,
   type VcsLinkRef,
+  type VcsLinkState,
 } from "../../vcs/link-state";
 import {
   checkSuiteResult,
@@ -26,7 +27,10 @@ const DAY_MS = 24 * 60 * 60_000;
 const logFailure = (what: string, error: unknown) =>
   console.error(`[object-events] ${what} failed: ${scrubSecrets(String(error))}`);
 
-async function store(events: VcsObjectEvent[]): Promise<void> {
+export async function storeObjectEvents(
+  events: VcsObjectEvent[],
+  source: "webhook" | "poll",
+): Promise<void> {
   const createdAt = new Date().toISOString();
   await getStorage().repos.objectEvents.insertEvents(
     events.map(({ object, verb, actor, occurredAt, data, dedupKey }) => ({
@@ -36,7 +40,7 @@ async function store(events: VcsObjectEvent[]): Promise<void> {
       verb,
       actor,
       occurredAt,
-      source: "webhook",
+      source,
       data: JSON.stringify(data),
       dedupKey,
       createdAt,
@@ -61,7 +65,7 @@ export async function recordVcsWebhook(
       const isCheck = event.verb === "checks-passed" || event.verb === "checks-failed";
       if (!isCheck || (await isLinked(event))) events.push(event);
     }
-    if (events.length > 0) await store(events);
+    if (events.length > 0) await storeObjectEvents(events, "webhook");
   } catch (error) {
     logFailure(`${provider} webhook`, error);
   }
@@ -91,6 +95,17 @@ export async function wantsCheckSuites(): Promise<boolean> {
   }
 }
 
+/** A new read of the PR. Null when `caller` has no lookups left. */
+export async function readPullState(
+  caller: string,
+  pull: VcsLinkRef,
+): Promise<VcsLinkState | null> {
+  invalidateVcsLinkState(pull.provider, pull.repo, pull.number);
+  if (!admitVcsLinkLookups(caller, [pull])) return null;
+  const [state] = await getVcsLinkStates([pull]);
+  return state ?? null;
+}
+
 /**
  * Stores the check result of each linked PR at the suite's commit. One red suite makes the PR red.
  * One green suite says nothing about the others, so the whole CI of the PR is read from GitHub.
@@ -109,14 +124,15 @@ export async function recordCheckSuite(body: unknown): Promise<void> {
       if (await getStorage().repos.objectEvents.hasEvent(dedupKey)) continue;
       let title: string | undefined;
       if (!suite.failed) {
-        invalidateVcsLinkState("github", suite.repo, number);
-        if (!admitVcsLinkLookups("check-suite", [pull])) continue;
-        const [state] = await getVcsLinkStates([pull]);
+        const state = await readPullState("check-suite", pull);
         if (state?.ci !== "pass") continue;
         title = state.title && scrubSecrets(state.title);
       }
       const data = { title, url, sha: suite.sha };
-      await store([{ object, verb, actor: null, occurredAt: suite.at, data, dedupKey }]);
+      await storeObjectEvents(
+        [{ object, verb, actor: null, occurredAt: suite.at, data, dedupKey }],
+        "webhook",
+      );
     }
   } catch (error) {
     logFailure("GitHub check suite", error);
@@ -131,10 +147,14 @@ const SWEEP_BATCH_ROWS = 500;
  * Deletes the events, 7 days old, of things that nothing in the swarm links to. It looks back two
  * more weeks, so a server that was off for some days still deletes them.
  */
-export async function deleteUnlinkedObjectEvents(now: Date, signal: AbortSignal): Promise<number> {
+export async function deleteUnlinkedObjectEvents(
+  now: Date,
+  deadline: number,
+  signal: AbortSignal,
+): Promise<number> {
   const daysAgo = (days: number) => new Date(now.getTime() - days * DAY_MS).toISOString();
   let deleted = 0;
-  while (!signal.aborted) {
+  while (!signal.aborted && Date.now() < deadline) {
     const count = await getStorage().repos.objectEvents.deleteUnlinkedEvents(
       daysAgo(UNLINKED_DAYS + SWEEP_WINDOW_DAYS),
       daysAgo(UNLINKED_DAYS),

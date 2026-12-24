@@ -1043,6 +1043,10 @@
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]
     },
+    "object-events-poll": {
+      "description": "Without webhooks the swarm reads the open PRs its tasks work on from GitHub and GitLab and stores opened, merged, closed and check results once; a merged PR, a PR that a text only names, and a PR whose webhooks are complete are not read; at most 50 per run with the longest unread first; VCS_LINK_POLL_MINUTES 0 turns it off without a restart",
+      "scenarios": ["object-events-poll"]
+    },
     "object-events-vcs": {
       "description": "Verified GitHub, GitLab, Bitbucket and Azure DevOps webhooks store what happens to a PR or an issue once, also before a task is linked to it, without comment text or secrets; check results only for a linked PR, green only when its whole CI is green, and the webhook never waits for that read; the cleanup deletes week-old events of things that nothing links to",
       "scenarios": ["object-events-vcs"]
