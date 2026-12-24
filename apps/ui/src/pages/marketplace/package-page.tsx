@@ -9,7 +9,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useUiTelemetryOnce } from "@/api/hooks/use-ui-telemetry";
-import { MarketplaceRoute } from "@/components/layout/marketplace-route";
+import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ImageWithFallback } from "@/components/shared/image-with-fallback";
 import { MarkdownView } from "@/components/shared/markdown-view";
@@ -262,9 +262,9 @@ function AccessPanel({
 /** The route: the page shows only while the `AS_FF_MARKETPLACE` feature flag is on. */
 export default function MarketplacePackagePage() {
   return (
-    <MarketplaceRoute>
+    <FeatureFlagRoute flag="MARKETPLACE">
       <PackageDetail />
-    </MarketplaceRoute>
+    </FeatureFlagRoute>
   );
 }
 

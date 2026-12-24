@@ -1292,6 +1292,40 @@ export type InboxItemType =
   | "to_start_template"
   | "notification";
 
+/** One thing of `GET /api/inbox` that waits for the person. */
+export interface InboxItem {
+  /** `<kind>:<id>` of the newest need, for example `approval:<id>`. */
+  id: string;
+  seeds: string[];
+  lane: "blocking" | "problem" | "review" | "outside" | null;
+  /** A task source, `workflow` or `swarm`. */
+  source: string;
+  title: string;
+  why: string | null;
+  agent: { id: string; name: string } | null;
+  /** When the need started. For an agent without credentials: its last report. */
+  at: string;
+  main: {
+    kind: string;
+    ref: string;
+    title: string | null;
+    url: string | null;
+    state: string | null;
+  } | null;
+  approval: { id: string; workflowRunId: string | null } | null;
+  sessionCount: number;
+  marks: { itemType: InboxItemType; itemId: string }[];
+  snoozeUntil: string | null;
+  closedReason: "merged" | "closed" | null;
+}
+
+export interface InboxResponse {
+  items: InboxItem[];
+  counts: { queue: number; working: number; later: number; closed: number };
+  /** More things wait than the response counts or lists. */
+  truncated: boolean;
+}
+
 export type InboxItemStatus = "open" | "snoozed" | "dismissed" | "done";
 
 export interface InboxItemState {

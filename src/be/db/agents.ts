@@ -234,6 +234,29 @@ export async function getAgentNamesByIds(ids: readonly string[]): Promise<Map<st
   return new Map(rows.map((row) => [row.id, row.name]));
 }
 
+/** An agent that waits for credentials, with the names of the keys it misses. */
+export type CredentialWait = {
+  id: string;
+  name: string;
+  missing: string[];
+  lastUpdatedAt: string;
+};
+
+/** Up to `limit` agents that wait for credentials, by name, without their profile fields. */
+export async function listCredentialWaits(limit: number): Promise<CredentialWait[]> {
+  const rows = await agentsRepo().listCredentialWaits(limit);
+  return rows.map((row) => {
+    const reported = row.cred_status ? (JSON.parse(row.cred_status) as AgentCredStatus) : null;
+    const parked = row.credentialMissing ? (JSON.parse(row.credentialMissing) as string[]) : [];
+    return {
+      id: row.id,
+      name: row.name,
+      missing: reported?.missing?.length ? reported.missing : parked,
+      lastUpdatedAt: row.lastUpdatedAt,
+    };
+  });
+}
+
 /** Narrow inline agent fields for hot auth, poll, ping, and capacity reads (no profile markdown). */
 export type AgentHeader = Pick<
   Agent,

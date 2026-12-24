@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   ChevronRight,
@@ -11,23 +10,15 @@ import {
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Streamdown } from "streamdown";
-import {
-  useRespondToApprovalRequest,
-  useSessionApprovalRequest,
-} from "@/api/hooks/use-approval-requests";
+import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useWhoami } from "@/api/hooks/use-whoami";
 import type { ApprovalRequest, SessionApproval } from "@/api/types";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { AnswerView, WRAP } from "@/components/shared/questions/answer-view";
 import { Button } from "@/components/ui/button";
-import { useCurrentUser } from "@/contexts/current-user-context";
-import {
-  answerProgress,
-  hasAnswered,
-  quorumLabel,
-  respondErrorMessage,
-} from "@/lib/approval-format";
+import { useApprovalAnswer } from "@/hooks/use-approval-answer";
+import { answerProgress, hasAnswered, quorumLabel } from "@/lib/approval-format";
 import { canAnswerInline, type InlineViewer, viewerResponder } from "@/lib/approval-inline";
 import { useCan } from "@/lib/use-can";
 import { cn, normalizeNewlines } from "@/lib/utils";
@@ -85,9 +76,7 @@ export function ApprovalLine({
     if (wasPending.current && !pending) void refetch();
     wasPending.current = pending;
   }, [pending, refetch]);
-  const respond = useRespondToApprovalRequest();
-  const queryClient = useQueryClient();
-  const { user } = useCurrentUser();
+  const answer = useApprovalAnswer(approval.id);
   const whoami = useWhoami(true);
   const canRespond = useCan("approval.respond");
   /** This tab's answer was recorded but the approvers policy needs more. */
@@ -115,20 +104,7 @@ export function ApprovalLine({
   const quorum = request ? quorumLabel(request.approvalProgress) : null;
 
   const submit = async (values: QuestionFlowValues) => {
-    if (!request) return;
-    try {
-      const result = await respond.mutateAsync({
-        id: request.id,
-        responses: values,
-        // Display hint only, as on the full page: the server records the credential.
-        claimedRespondedBy: user?.email ?? user?.name ?? undefined,
-      });
-      // Swap in the server's view at once: no wait for the next poll.
-      queryClient.setQueryData(["approval-request", request.id], result);
-      if (result.approvalRequest.status === "pending") setRecorded(true);
-    } catch (error) {
-      throw new Error(respondErrorMessage(error));
-    }
+    if ((await answer(values)).status === "pending") setRecorded(true);
   };
 
   let meta: string | null = null;

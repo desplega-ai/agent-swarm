@@ -35,7 +35,7 @@ export const SEARCH_PROVIDER_IDS = [
 export type SearchProviderId = (typeof SEARCH_PROVIDER_IDS)[number];
 
 /** A runtime switch beyond the version and admin gates. */
-export type PaletteRequirement = "comb" | "runtime-pools" | "marketplace";
+export type PaletteRequirement = "comb" | "runtime-pools" | "marketplace" | "new-inbox";
 
 /** How a static route appears in the palette's "Go to" group. */
 export interface PaletteNav {

@@ -127,6 +127,7 @@ import { handleGitHubToken } from "./github-token";
 import { handleGrokBuildAuth } from "./grok-build-auth";
 import { handleHeartbeat } from "./heartbeat";
 import { handleImprovements } from "./improvements";
+import { handleInbox } from "./inbox";
 import { handleInboxState } from "./inbox-state";
 import { handleIntegrations } from "./integrations";
 import { handleKv } from "./kv";
@@ -492,6 +493,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleUserRoles(req, res, pathSegments, queryParams),
         () => handleUsers(req, res, pathSegments, queryParams),
         () => handleSessions(req, res, pathSegments, queryParams, myAgentId),
+        () => handleInbox(req, res, pathSegments, queryParams, myAgentId),
         () => handleInboxState(req, res, pathSegments, queryParams),
         () => handleTelemetryUi(req, res, pathSegments, queryParams, myAgentId),
         () => handleUsedBy(req, res, pathSegments, queryParams, myAgentId),

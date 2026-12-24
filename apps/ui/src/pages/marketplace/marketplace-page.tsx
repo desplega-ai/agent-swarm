@@ -1,7 +1,7 @@
 import { LayoutGrid, List, PackageSearch } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useUiTelemetryOnce } from "@/api/hooks/use-ui-telemetry";
-import { MarketplaceRoute } from "@/components/layout/marketplace-route";
+import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { SearchBox } from "@/components/shared/search-box";
@@ -58,9 +58,9 @@ const REGISTRY_NOTES = {
 /** The route: the page shows only while the `AS_FF_MARKETPLACE` feature flag is on. */
 export default function MarketplacePage() {
   return (
-    <MarketplaceRoute>
+    <FeatureFlagRoute flag="MARKETPLACE">
       <MarketplaceBrowse />
-    </MarketplaceRoute>
+    </FeatureFlagRoute>
   );
 }
 

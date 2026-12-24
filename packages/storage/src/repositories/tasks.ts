@@ -821,7 +821,7 @@ export type ConcurrentTaskRow = {
 
 type TaskLinkRow = Pick<
   TaskRow,
-  "id" | "requestedByUserId" | "agentId" | "status" | "title" | "task" | "lastUpdatedAt"
+  "id" | "requestedByUserId" | "agentId" | "source" | "status" | "title" | "task" | "lastUpdatedAt"
 >;
 
 export interface TasksRepository {
@@ -4225,7 +4225,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
     for (let i = 0; i < ids.length; i += 500) {
       rows.push(
         ...(await this.db.query<TaskLinkRow>(sql`
-        SELECT id, "requestedByUserId", "agentId", status, title, substr(task, 1, 200) AS task, "lastUpdatedAt"
+        SELECT id, "requestedByUserId", "agentId", source, status, title, substr(task, 1, 200) AS task, "lastUpdatedAt"
         FROM agent_tasks WHERE id IN (${sqlList(ids.slice(i, i + 500))})`)),
       );
     }

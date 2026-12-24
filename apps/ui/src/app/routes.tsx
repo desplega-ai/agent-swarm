@@ -17,6 +17,7 @@ import {
   FolderOpen,
   Gift,
   Globe,
+  Inbox,
   Key,
   KeyRound,
   Layers,
@@ -106,6 +107,7 @@ const ModelsSettingsPage = lazyRoute(
   withModelsSnapshot(() => import("@/pages/settings/models-page")),
 );
 const ExtensionsPage = lazyRoute(() => import("@/pages/settings/extensions-page"));
+const InboxPage = lazyRoute(() => import("@/pages/inbox/page"));
 const MarketplacePage = lazyRoute(() => import("@/pages/marketplace/marketplace-page"));
 const MarketplacePackagePage = lazyRoute(() => import("@/pages/marketplace/package-page"));
 const ExtensionCatalogPage = lazyRoute(() => import("@/pages/settings/extension-catalog-page"));
@@ -861,6 +863,16 @@ export const appRoutes: RouteObject[] = [
         path: "apps",
         element: guard("apps", <AppsListingPage />),
         handle: nav({ title: "Apps", icon: LayoutGrid, section: "apps" }, { search: ["apps"] }),
+      },
+      {
+        path: "inbox",
+        element: <InboxPage />,
+        handle: nav({
+          title: "Inbox",
+          icon: Inbox,
+          keywords: ["waiting", "approvals", "needs you"],
+          requires: "new-inbox",
+        }),
       },
       {
         path: "marketplace",

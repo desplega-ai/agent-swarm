@@ -86,9 +86,10 @@ function LaterNotifier() {
   return null;
 }
 
-/** The Giveaway has its Install buttons and switches in the corner of this toast. */
+/** The Giveaway has its Install buttons in the corner of this toast, the Inbox its answers. */
 function StarNudge() {
-  return useLocation().pathname.startsWith("/marketplace") ? null : <GitHubStarNudge />;
+  const { pathname } = useLocation();
+  return /^\/(marketplace|inbox)/.test(pathname) ? null : <GitHubStarNudge />;
 }
 
 /** Redirects unconfigured browsers to `/setup`, preserving their entry URL. */

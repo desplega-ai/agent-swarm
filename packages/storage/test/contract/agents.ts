@@ -498,6 +498,20 @@ export function agentsContract(engine: ContractEngine): void {
       ]);
     });
 
+    test("listCredentialWaits returns the waiting agents by name, up to the limit", async () => {
+      await repo.insertAgent(
+        newAgent({ id: "w2", name: "Beta", status: "waiting_for_credentials" }),
+      );
+      await repo.insertAgent(
+        newAgent({ id: "w1", name: "Alpha", status: "waiting_for_credentials" }),
+      );
+      await repo.insertAgent(newAgent({ id: "w3", name: "Idle" }));
+      const waits = await repo.listCredentialWaits(10);
+      expect(waits.map((row) => row.id)).toEqual(["w1", "w2"]);
+      expect(waits[0]).toMatchObject({ name: "Alpha", credentialMissing: null, cred_status: null });
+      expect(await repo.listCredentialWaits(1)).toHaveLength(1);
+    });
+
     test("steering fields by ids and the total agent count", async () => {
       expect(await repo.listSteeringFieldsByIds([])).toEqual([]);
       await repo.insertAgent(newAgent({ id: "s2", isLead: true, harnessProvider: "codex" }));

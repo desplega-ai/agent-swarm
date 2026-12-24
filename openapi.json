@@ -4979,6 +4979,221 @@
           "createdAt"
         ]
       },
+      "InboxItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "\"<kind>:<id>\" of the newest need, for example \"approval:<id>\""
+          },
+          "seeds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of all needs in this item"
+          },
+          "lane": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "blocking",
+              "problem",
+              "review",
+              "outside",
+              null
+            ],
+            "description": "Null on a shelf other than the queue"
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the need comes from: \"slack\", \"schedule\", \"workflow\", \"swarm\" and others"
+          },
+          "title": {
+            "type": "string"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "description": "When the need started. For an agent without credentials: its last report."
+          },
+          "main": {
+            "$ref": "#/components/schemas/InboxThing"
+          },
+          "approval": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "workflowRunId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "workflowRunId"
+            ]
+          },
+          "sessionCount": {
+            "type": "integer"
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "itemType": {
+                  "type": "string",
+                  "enum": [
+                    "approval",
+                    "credential_missing",
+                    "broken_task",
+                    "to_read",
+                    "to_start_template",
+                    "notification"
+                  ]
+                },
+                "itemId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "itemType",
+                "itemId"
+              ]
+            },
+            "description": "The inbox-state rows that belong to this item"
+          },
+          "snoozeUntil": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closedReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "merged",
+              "closed",
+              null
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seeds",
+          "lane",
+          "source",
+          "title",
+          "why",
+          "agent",
+          "at",
+          "main",
+          "approval",
+          "sessionCount",
+          "marks",
+          "snoozeUntil",
+          "closedReason"
+        ]
+      },
+      "InboxThing": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "app",
+              "app-query",
+              "app-row",
+              "approval",
+              "file",
+              "issue",
+              "memory",
+              "metric",
+              "page",
+              "pull-request",
+              "repo",
+              "schedule",
+              "script",
+              "script-run",
+              "skill",
+              "task",
+              "ui-page",
+              "url",
+              "user",
+              "workflow",
+              "workflow-run"
+            ]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "title",
+          "url",
+          "state"
+        ]
+      },
       "InboxItemState": {
         "type": "object",
         "properties": {
@@ -34027,6 +34242,130 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox": {
+      "get": {
+        "summary": "List what waits for one person",
+        "description": "Approvals the person can answer, oldest first, then agents that wait for credentials. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
+        "tags": [
+          "Inbox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queue",
+                "working",
+                "later",
+                "closed"
+              ],
+              "default": "queue"
+            },
+            "required": false,
+            "name": "shelf",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One shelf of the inbox, with the count of each shelf",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InboxItem"
+                      }
+                    },
+                    "counts": {
+                      "type": "object",
+                      "properties": {
+                        "queue": {
+                          "type": "integer"
+                        },
+                        "working": {
+                          "type": "integer"
+                        },
+                        "later": {
+                          "type": "integer"
+                        },
+                        "closed": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "queue",
+                        "working",
+                        "later",
+                        "closed"
+                      ]
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "True when more needs exist than this answer counts or lists"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "counts",
+                    "truncated"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or the request acts for no person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agents have no inbox",
             "content": {
               "application/json": {
                 "schema": {

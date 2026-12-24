@@ -115,7 +115,7 @@ const ApproversSchema = z.object({
     .describe("RBAC role names. Users also need approval.respond."),
   policy: z.union([z.literal("any"), z.literal("all"), z.object({ min: z.number().int().min(1) })]),
 });
-type ApproversShape = z.infer<typeof ApproversSchema>;
+export type ApproversShape = z.infer<typeof ApproversSchema>;
 
 const NotificationChannelSchema = z.object({
   channel: z.enum(["slack", "email", "telegram"]),
@@ -1140,7 +1140,7 @@ function userMatchesListed(user: Pick<User, "id" | "email">, listed: string): bo
 }
 
 /** Read the viewer's role names once for the requests that use a role list. */
-async function approverRoleNames(
+export async function approverRoleNames(
   viewer: ApprovalResponder | null,
   requests: { approvers: unknown }[],
 ): Promise<string[] | null> {
@@ -1159,7 +1159,7 @@ async function approverRoleNames(
   return rows.map(({ name }) => name);
 }
 
-function isListedApprover(
+export function isListedApprover(
   approvers: ApproversShape,
   responder: ApprovalResponder,
   roleNames: string[] | null,

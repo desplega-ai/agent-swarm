@@ -61,22 +61,7 @@ export {
 } from "./use-db-query";
 export type { FeatureGateResult } from "./use-feature-gate";
 export { useFeatureGate } from "./use-feature-gate";
-export type {
-  BlockingInboxItem,
-  BlockingInboxResult,
-  BrokenInboxItem,
-  BrokenInboxResult,
-  ToReadInboxItem,
-  ToReadInboxResult,
-  ToStartInboxItem,
-  ToStartInboxResult,
-} from "./use-inbox";
-export {
-  useBlockingInbox,
-  useBrokenInbox,
-  useToReadInbox,
-  useToStartInbox,
-} from "./use-inbox";
+export { useInbox } from "./use-inbox";
 export type { UpdateInboxItemInput, UseInboxStateOptions } from "./use-inbox-state";
 export { useInboxState, useUpdateInboxItem } from "./use-inbox-state";
 export {

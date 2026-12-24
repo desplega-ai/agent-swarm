@@ -91,6 +91,7 @@ import type {
   InboxItemState,
   InboxItemStatus,
   InboxItemType,
+  InboxResponse,
   InboxStateResponse,
   InboxStateUpsertResponse,
   IntegrationsCatalogResponse,
@@ -4676,6 +4677,13 @@ class ApiClient {
     if (!res.ok) throw new Error(`Failed to list task templates: ${res.status}`);
     const data = (await res.json()) as TaskTemplatesResponse;
     return data.templates;
+  }
+
+  /** What waits for the current person. */
+  async fetchInbox(): Promise<InboxResponse> {
+    const res = await fetch(`${this.getBaseUrl()}/api/inbox`, { headers: this.getHeaders() });
+    if (!res.ok) throw new Error(`Failed to load the inbox: ${res.status}`);
+    return res.json();
   }
 
   // ─── Inbox State (Phase 6 ≥1.76.0) ────────────────────────────────────────

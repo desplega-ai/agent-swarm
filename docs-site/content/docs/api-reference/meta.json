@@ -29,6 +29,7 @@
     "grok-build",
     "heartbeat",
     "improvements",
+    "inbox",
     "inbox-state",
     "integrations",
     "kv",

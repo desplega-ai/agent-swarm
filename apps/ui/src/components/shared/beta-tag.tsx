@@ -35,6 +35,17 @@ export function BetaTag({ className, ...props }: TagProps) {
   );
 }
 
+/** "ALPHA" chip for a surface behind a feature flag. Same shape as `BetaTag`. */
+export function AlphaTag({ className, ...props }: TagProps) {
+  return (
+    <TagChip
+      label="ALPHA"
+      className={cn("border-status-info/30 text-status-info-strong", className)}
+      {...props}
+    />
+  );
+}
+
 /** "NEW" chip for a surface that is new or rebuilt. Same shape as `BetaTag`. */
 export function NewTag({ className, ...props }: TagProps) {
   return (

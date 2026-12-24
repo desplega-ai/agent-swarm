@@ -11621,6 +11621,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what waits for one person
+         * @description Approvals the person can answer, oldest first, then agents that wait for credentials. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    shelf?: "queue" | "working" | "later" | "closed";
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One shelf of the inbox, with the count of each shelf */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["InboxItem"][];
+                            counts: {
+                                queue: number;
+                                working: number;
+                                later: number;
+                                closed: number;
+                            };
+                            /** @description True when more needs exist than this answer counts or lists */
+                            truncated: boolean;
+                        };
+                    };
+                };
+                /** @description Validation error, or the request acts for no person */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agents have no inbox */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inbox-state": {
         parameters: {
             query?: never;
@@ -36957,6 +37036,50 @@ export interface components {
             createdBy?: string;
             updatedBy?: string;
         };
+        InboxItem: {
+            /** @description "<kind>:<id>" of the newest need, for example "approval:<id>" */
+            id: string;
+            /** @description The ids of all needs in this item */
+            seeds: string[];
+            /**
+             * @description Null on a shelf other than the queue
+             * @enum {string|null}
+             */
+            lane: "blocking" | "problem" | "review" | "outside" | null;
+            /** @description Where the need comes from: "slack", "schedule", "workflow", "swarm" and others */
+            source: string;
+            title: string;
+            why: string | null;
+            agent: {
+                id: string;
+                name: string;
+            } | null;
+            /** @description When the need started. For an agent without credentials: its last report. */
+            at: string;
+            main: components["schemas"]["InboxThing"];
+            approval: {
+                id: string;
+                workflowRunId: string | null;
+            } | null;
+            sessionCount: number;
+            /** @description The inbox-state rows that belong to this item */
+            marks: {
+                /** @enum {string} */
+                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                itemId: string;
+            }[];
+            snoozeUntil: string | null;
+            /** @enum {string|null} */
+            closedReason: "merged" | "closed" | null;
+        };
+        InboxThing: {
+            /** @enum {string} */
+            kind: "agent" | "app" | "app-query" | "app-row" | "approval" | "file" | "issue" | "memory" | "metric" | "page" | "pull-request" | "repo" | "schedule" | "script" | "script-run" | "skill" | "task" | "ui-page" | "url" | "user" | "workflow" | "workflow-run";
+            ref: string;
+            title: string | null;
+            url: string | null;
+            state: string | null;
+        } | null;
         InboxItemState: {
             id: string;
             userId: string;
