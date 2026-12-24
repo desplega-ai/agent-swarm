@@ -695,7 +695,9 @@ test.describe("desktop", () => {
     const scrollBefore = await tablist.evaluate((el) => el.scrollLeft);
     expect(scrollBefore).toBeGreaterThan(0);
 
+    await page.locator("[contenteditable=true]").focus();
     await page.evaluate(() => {
+      document.addEventListener("paste", () => document.body.setAttribute("data-pasted", ""), true);
       (
         window as unknown as { __midMouseDown?: { button: number; defaultPrevented: boolean } }
       ).__midMouseDown = undefined;
@@ -734,6 +736,8 @@ test.describe("desktop", () => {
     );
     expect(midDown).toEqual({ button: 1, defaultPrevented: true });
     await expect(middleTarget).toHaveCount(0);
+    // On Linux, a middle click also pastes where the focus is.
+    await expect(page.locator("body")).not.toHaveAttribute("data-pasted");
     await expect(tabItems).toHaveCount(32);
 
     // Right-click menu: Close removes only the clicked tab.

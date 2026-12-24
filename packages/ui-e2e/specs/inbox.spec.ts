@@ -451,6 +451,8 @@ test("a flag that goes off elsewhere hides the inbox at once", async ({ page, ap
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await route.fallback();
   });
+  // The page that is open still has the flag on, and a live update makes it read once more.
+  await page.goto("about:blank");
   const calls = countInboxCalls(page);
   await page.goto("/inbox");
   await expect(card(page, "Merge it")).toHaveCount(0);
@@ -1485,8 +1487,13 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
   await expect(panel).toHaveCount(0);
 
   // A link in the text of the item, and the same file in the line of things: one tab.
+  // The pointer leaves at once, so the preview of the link never opens.
+  const preview = page.locator('[data-slot="hover-card-content"]');
   await item.getByRole("paragraph").getByRole("link", { name: "plan.md" }).click();
+  await page.mouse.move(0, 0);
   await expect(panel.getByRole("heading", { name: "The plan" })).toBeVisible();
+  await page.waitForTimeout(600);
+  await expect(preview).toHaveCount(0);
   await item.getByRole("list", { name: "Related" }).getByRole("link", { name: "plan.md" }).click();
   await expect(tabs).toHaveText(["Details", "plan.md"]);
 
@@ -1494,6 +1501,8 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
   await panel.getByRole("button", { name: "Open large" }).click();
   const large = page.getByRole("dialog", { name: "plan.md" });
   await expect(large.getByRole("heading", { name: "The plan" })).toBeVisible();
+  // An open preview of the link goes a moment later, and Escape would close that first.
+  await expect(preview).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(large).toHaveCount(0);
   await expect(shown).toHaveText("plan.md");
@@ -1527,10 +1536,16 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
   await page.keyboard.press("Escape");
   await item.getByRole("link", { name: "Ask for a change" }).click();
   const field = await followUp(panel, "Make it");
+  const body = page.locator("body");
+  await body.evaluate((element) => {
+    element.addEventListener("paste", () => element.setAttribute("data-pasted", ""), true);
+  });
   await tabs.filter({ hasText: "plan.md" }).click({ button: "middle" });
   await expect(tabs).toHaveText(["Details", title]);
   await field.pressSequentially(" short");
   await expect(field).toHaveText("Make it short");
+  // On Linux, a middle click also pastes where the focus is.
+  await expect(body).not.toHaveAttribute("data-pasted");
 
   // The details come back with their button.
   await panel.getByRole("button", { name: "Close Details" }).click();

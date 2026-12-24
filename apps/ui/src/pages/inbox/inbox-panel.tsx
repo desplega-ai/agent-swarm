@@ -320,6 +320,8 @@ function Tab({
       role="presentation"
       // A middle click closes, as in a browser. The press must not start autoscroll.
       onMouseDown={(event) => event.button === 1 && event.preventDefault()}
+      // On Linux, the release would paste into the text that has the focus.
+      onMouseUp={(event) => event.button === 1 && event.preventDefault()}
       onAuxClick={(event) => event.button === 1 && onClose()}
       className={cn(
         "group/tab relative flex h-11 max-w-48 min-w-0 shrink-0 items-center border-r border-border-subtle text-sm",
