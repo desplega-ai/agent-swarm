@@ -41,9 +41,12 @@ export const LATER_NOTE = "We notify you in this browser while the dashboard is 
 export function SnoozeMenuItems({
   onSnooze,
   onPickDate,
+  note = true,
 }: {
   onSnooze: (at: string) => void;
   onPickDate: () => void;
+  /** Says that this browser notifies. False where a thing can come back without that. */
+  note?: boolean;
 }) {
   const now = new Date();
   return (
@@ -67,10 +70,12 @@ export function SnoozeMenuItems({
         <CalendarClock />
         Pick a date and time…
       </DropdownMenuItem>
-      <p className="flex max-w-64 gap-1.5 px-2 pt-1.5 pb-1 text-meta text-muted-foreground">
-        <Bell aria-hidden className="mt-px size-3 shrink-0" />
-        {LATER_NOTE}
-      </p>
+      {note ? (
+        <p className="flex max-w-64 gap-1.5 px-2 pt-1.5 pb-1 text-meta text-muted-foreground">
+          <Bell aria-hidden className="mt-px size-3 shrink-0" />
+          {LATER_NOTE}
+        </p>
+      ) : null}
     </>
   );
 }

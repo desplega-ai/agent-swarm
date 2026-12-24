@@ -211,6 +211,7 @@ export function useSessionListTriage() {
       void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       void queryClient.invalidateQueries({ queryKey: ["session"] });
       void queryClient.invalidateQueries({ queryKey: ["inbox-state"] });
+      void queryClient.invalidateQueries({ queryKey: ["inbox"] });
     },
   });
   const { mutate, isPending } = mutation;

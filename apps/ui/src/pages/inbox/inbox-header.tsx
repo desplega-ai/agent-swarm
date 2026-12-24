@@ -1,6 +1,6 @@
 /** The header of the inbox: Prev, the queue, and Next around the exact center. */
 
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
@@ -11,18 +11,38 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
-import { SourceTile } from "./inbox-item";
+import { hasTime, SourceTile } from "./inbox-item";
+import { Shelves, type ShelvesProps } from "./inbox-shelves";
 
 const LANES: { id: NonNullable<InboxItem["lane"]>; label: string }[] = [
   { id: "blocking", label: "Waiting on you" },
+  { id: "problem", label: "Problems" },
+  { id: "review", label: "To review" },
 ];
 
 /** The bar at the top. It keeps its height while the items load. */
-export function InboxHeader({ children }: { children?: ReactNode }) {
+export function InboxHeader({ children, right }: { children?: ReactNode; right?: ReactNode }) {
   return (
-    <header className="flex h-12 shrink-0 items-center justify-center border-b px-2 md:px-4">
-      {children}
+    <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b px-2 md:px-4">
+      <div />
+      <div className="flex min-w-0 items-center justify-center">{children}</div>
+      <div className="flex min-w-0 items-center justify-end">{right}</div>
     </header>
+  );
+}
+
+export function NewTaskButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      aria-label="New task"
+      aria-keyshortcuts="N"
+      className="max-md:h-11 max-md:min-w-11"
+      onClick={onClick}
+    >
+      <Plus /> <span className="max-md:hidden">New task</span> <KeyHint>N</KeyHint>
+    </Button>
   );
 }
 
@@ -78,20 +98,36 @@ export function Stepper({
   truncated,
   index,
   onSelect,
+  shelves,
 }: {
   items: InboxItem[];
   /** More things wait than the list has. */
   truncated: boolean;
   index: number;
   onSelect: (index: number) => void;
+  shelves: ShelvesProps;
 }) {
   return (
-    <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1">
       <Step item={items[index - 1]} side="prev" onClick={() => onSelect(index - 1)} />
-      <Queue items={items} truncated={truncated} index={index} onSelect={onSelect} />
+      <Queue
+        items={items}
+        truncated={truncated}
+        index={index}
+        onSelect={onSelect}
+        shelves={shelves}
+      />
       <Step item={items[index + 1]} side="next" onClick={() => onSelect(index + 1)} />
     </div>
   );
+}
+
+/** A result is Markdown. In one line of a row, its marks are noise. */
+function plainText(markdown: string | null) {
+  return markdown
+    ?.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/[*`]+/g, "");
 }
 
 /**
@@ -131,7 +167,7 @@ function QueueRow({
           <span className={cn("min-w-0 flex-1 truncate", current && "font-medium")}>
             {item.title}
           </span>
-          {item.approval ? (
+          {hasTime(item) ? (
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               {formatRelative(item.at)}
             </span>
@@ -145,7 +181,7 @@ function QueueRow({
         >
           <span className="flex flex-col gap-1 overflow-hidden">
             {/* A row without a reason keeps the same height. */}
-            <span className="h-[1.375rem] truncate pt-0.5">{item.why}</span>
+            <span className="h-[1.375rem] truncate pt-0.5">{plainText(item.why)}</span>
             <span className="truncate pb-0.5 text-xs text-muted-foreground">
               {item.agent ? `${item.agent.name} in ${source}` : source}
             </span>
@@ -156,7 +192,7 @@ function QueueRow({
   );
 }
 
-function Queue({ items, truncated, index, onSelect }: Parameters<typeof Stepper>[0]) {
+function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof Stepper>[0]) {
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
   const wide = useMediaQuery("(min-width: 768px)");
@@ -198,6 +234,15 @@ function Queue({ items, truncated, index, onSelect }: Parameters<typeof Stepper>
       </section>
     );
   });
+  const under = (
+    <Shelves
+      {...shelves}
+      onBack={(item) => {
+        onOpenChange(false);
+        shelves.onBack(item);
+      }}
+    />
+  );
   if (!wide) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
@@ -210,6 +255,7 @@ function Queue({ items, truncated, index, onSelect }: Parameters<typeof Stepper>
         >
           <SheetTitle className="sr-only">What waits for you</SheetTitle>
           {lanes}
+          {under}
         </SheetContent>
       </Sheet>
     );
@@ -223,6 +269,7 @@ function Queue({ items, truncated, index, onSelect }: Parameters<typeof Stepper>
         className="max-h-[min(44rem,75dvh)] w-[44rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl p-2 [scrollbar-gutter:auto]"
       >
         {lanes}
+        {under}
       </PopoverContent>
     </Popover>
   );
