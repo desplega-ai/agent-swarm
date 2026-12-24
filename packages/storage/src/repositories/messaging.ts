@@ -540,12 +540,15 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
   ): Promise<void> {
     // The cursor only stores milliseconds. If another message joined the same
     // millisecond between fetch and acknowledgement, leave the batch unread.
+    // A later reply from the reader is excluded from unread pages, so it
+    // must not prevent the last incoming message in that millisecond from advancing.
     await this.db.run(sql`
       INSERT INTO channel_read_state ("agentId", "channelId", "lastReadAt")
       SELECT ${agentId}, ${through.channelId}, ${through.createdAt}
       WHERE ${through.id} = (
         SELECT m.id FROM channel_messages m
         WHERE m."channelId" = ${through.channelId} AND m."createdAt" = ${through.createdAt}
+          AND (m."agentId" IS NULL OR m."agentId" != ${agentId} OR m.id = ${through.id})
         ORDER BY ${this.insertionOrder("m")} DESC LIMIT 1
       )
       ON CONFLICT("agentId", "channelId") DO UPDATE SET "lastReadAt" = excluded."lastReadAt"

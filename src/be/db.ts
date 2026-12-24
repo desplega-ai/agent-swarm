@@ -3615,6 +3615,8 @@ export async function updateReadState(
   await messaging.setChannelLastRead(agentId, channelId, new Date().toISOString());
 }
 
+export { acknowledgeOwnPost } from "./db/messaging";
+
 export async function getLastReadAt(agentId: string, channelId: string): Promise<string | null> {
   const result = await getStorage().repos.messaging.findChannelReadState(agentId, channelId);
   return result?.lastReadAt ?? null;
@@ -3627,7 +3629,10 @@ export async function getUnreadMessages(
   const lastReadAt = await getLastReadAt(agentId, channelId);
 
   const rows = await getStorage().repos.messaging.listChannelMessagesSince(channelId, lastReadAt);
-  return rows.map((row) => rowToChannelMessage(row, row.agentName ?? undefined));
+  // Replies can be newer than the read mark while another agent's messages are pending.
+  return rows
+    .filter((row) => row.agentId !== agentId)
+    .map((row) => rowToChannelMessage(row, row.agentName ?? undefined));
 }
 
 export async function getMentionsForAgent(
