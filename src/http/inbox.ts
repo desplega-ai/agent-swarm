@@ -4,7 +4,7 @@ import { InboxSchema, InboxShelfSchema, inboxFor } from "../inbox/items";
 import { authUserId, getRequestAuth } from "../utils/request-auth-context";
 import { agentFirstPrincipal } from "./request-principal";
 import { route } from "./route-def";
-import { resolveSessionActor } from "./session-access";
+import { mayChangeOwnerless, resolveSessionActor } from "./session-access";
 import { jsonError } from "./utils";
 
 const getInbox = route({
@@ -13,7 +13,7 @@ const getInbox = route({
   pattern: ["api", "inbox"],
   summary: "List what waits for one person",
   description:
-    "Approvals the person can answer, oldest first, then agents that wait for credentials. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
+    "The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then failed and finished sessions (newest first). `working` holds the sessions that still run, and `later` what the person snoozed. An approval and its session are one item. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
   tags: ["Inbox"],
   query: z.object({
     shelf: InboxShelfSchema.default("queue"),
@@ -56,6 +56,7 @@ export async function handleInbox(
   // The shared key answers approvals as "operator", whichever person is picked.
   const { userId } = actor;
   const voteKeys = authUserId(getRequestAuth(req)) ? [userId] : [userId, "operator"];
-  getInbox.respond(res, 200, await inboxFor({ userId, voteKeys }, parsed.query));
+  const viewer = { userId, voteKeys, changesOwnerless: await mayChangeOwnerless(req) };
+  getInbox.respond(res, 200, await inboxFor(viewer, parsed.query));
   return true;
 }

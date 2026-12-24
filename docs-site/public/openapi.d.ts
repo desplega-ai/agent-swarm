@@ -11630,7 +11630,7 @@ export interface paths {
         };
         /**
          * List what waits for one person
-         * @description Approvals the person can answer, oldest first, then agents that wait for credentials. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
+         * @description The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then failed and finished sessions (newest first). `working` holds the sessions that still run, and `later` what the person snoozed. An approval and its session are one item. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
          */
         get: {
             parameters: {
@@ -37048,19 +37048,23 @@ export interface components {
             lane: "blocking" | "problem" | "review" | "outside" | null;
             /** @description Where the need comes from: "slack", "schedule", "workflow", "swarm" and others */
             source: string;
+            /** @description The question. For a session without a title: the start of its first prompt. */
             title: string;
+            /** @description One or two lines: a question, a reason, the start of a result, or a step */
             why: string | null;
             agent: {
                 id: string;
                 name: string;
             } | null;
-            /** @description When the need started. For an agent without credentials: its last report. */
+            /** @description When the need started. For a session: its last activity. For an agent without credentials: its last report. */
             at: string;
             main: components["schemas"]["InboxThing"];
             approval: {
                 id: string;
                 workflowRunId: string | null;
             } | null;
+            /** @description The failed task of a session, when the person may start it again */
+            failedTaskId: string | null;
             sessionCount: number;
             /** @description The inbox-state rows that belong to this item */
             marks: {

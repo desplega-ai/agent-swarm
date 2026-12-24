@@ -425,6 +425,17 @@ export type SessionPageMemberRow = {
   preview: string | null;
 };
 
+/** The newest task of a session, with its texts cut for a list row. */
+export type SessionNewestTaskRow = {
+  root_id: string;
+  id: string;
+  agentId: string | null;
+  failureReason: string | null;
+  progress: string | null;
+  /** The newest output of the whole chain, without follow-ups of the system. */
+  output: string | null;
+};
+
 export type SessionPageShareRow = {
   root_id: string;
   id: string | null;
@@ -748,9 +759,9 @@ export interface SessionsRepository {
    * root's `agent_tasks` row (`r.*`, or with `slim` the task list's slim columns
    * and `task` cut to its preview bytes) with the summary columns as `__chainCount`,
    * `__lastActivityAt`, `__latestStatus`, `__readState`, `__snoozeUntil`,
-   * `__needsYou` and `__threadRoots`. Order: with `snoozeFirst`, snooze time
-   * ascending (no snooze first); then last activity, root creation and root id,
-   * each descending.
+   * `__needsYou`, `__openTasks`, `__pendingApproval` and `__threadRoots`. Order:
+   * with `snoozeFirst`, snooze time ascending (no snooze first); then last
+   * activity, root creation and root id, each descending.
    */
   listSessionPage<T>(
     rules: SessionTreeRules,
@@ -762,6 +773,8 @@ export interface SessionsRepository {
    * activity first, then newest created, then id descending.
    */
   listSessionPageMembers(rootIds: readonly string[]): Promise<SessionPageMemberRow[]>;
+  /** One row per root: its task with the newest activity, then newest created, then highest id. */
+  listSessionNewestTasks(rootIds: readonly string[]): Promise<SessionNewestTaskRow[]>;
   /** Active shares of the roots with the user name, oldest first, then id. */
   listSessionPageShares(rootIds: readonly string[]): Promise<SessionPageShareRow[]>;
   /**
@@ -887,6 +900,9 @@ export interface SessionsRepository {
   findSessionTokenByHash(tokenHash: string): Promise<SessionTokenLookupRow | null>;
   touchSessionToken(id: string, now: string): Promise<void>;
 }
+
+/** The most characters of a reason, a step or an output in `SessionNewestTaskRow`. */
+export const SESSION_TEXT_CHARS = 400;
 
 /** The table and name column of each resource kind a session group can name. */
 const RESOURCE_NAMES: Record<SessionResourceKind, { table: string; column: string }> = {
@@ -1402,7 +1418,8 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
     return this.db.query<T>(sql`SELECT ${root}, a."chainCount" AS "__chainCount",
         a."lastActivityAt" AS "__lastActivityAt", a."latestStatus" AS "__latestStatus",
         a."readState" AS "__readState", a."snoozeUntil" AS "__snoozeUntil",
-        a."needsYou" AS "__needsYou", ${this.sessionThreadRootsSql(rules)} AS "__threadRoots"
+        a."needsYou" AS "__needsYou", a."openTasks" AS "__openTasks",
+        a."pendingApproval" AS "__pendingApproval", ${this.sessionThreadRootsSql(rules)} AS "__threadRoots"
       FROM (SELECT * FROM (${this.sessionSummarySql(rules, spec)}) page
             ORDER BY ${order("page")} LIMIT ${page.limit} OFFSET ${page.offset}) a
       ${this.sessionPageJoin()} agent_tasks r ON r.id = a.root_id
@@ -1418,6 +1435,27 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
   }
 
   abstract listSessionPageMembers(rootIds: readonly string[]): Promise<SessionPageMemberRow[]>;
+
+  listSessionNewestTasks(rootIds: readonly string[]): Promise<SessionNewestTaskRow[]> {
+    const text = (column: string) =>
+      sql`NULLIF(trim(substr(t.${sqlIdent(column)}, 1, ${SESSION_TEXT_CHARS})), '')`;
+    const newestFirst = sql`t."lastUpdatedAt" DESC, t."createdAt" DESC, t.id DESC`;
+    const members = sql`session_members m ${this.sessionPageJoin()} agent_tasks t ON t.id = m."taskId"`;
+    return this.db.query<SessionNewestTaskRow>(sql`
+      SELECT newest.root_id, newest.id, newest."agentId", newest."failureReason", newest.progress,
+        (SELECT ${text("output")} FROM ${members}
+          WHERE m."rootId" = newest.root_id AND ${text("output")} IS NOT NULL
+            AND NOT (t.source = 'system' AND COALESCE(t."taskType", '') = 'follow-up')
+          ORDER BY ${newestFirst} LIMIT 1) AS output
+      FROM (
+        SELECT m."rootId" AS root_id, t.id, t."agentId",
+          ${text("failureReason")} AS "failureReason", ${text("progress")} AS progress,
+          ROW_NUMBER() OVER (PARTITION BY m."rootId" ORDER BY ${newestFirst}) AS ordinal
+        FROM ${members}
+        WHERE m."rootId" IN (${sqlList(rootIds)})
+      ) newest
+      WHERE newest.ordinal = 1`);
+  }
 
   listSessionPageShares(rootIds: readonly string[]): Promise<SessionPageShareRow[]> {
     return this.db.query<SessionPageShareRow>(sql`

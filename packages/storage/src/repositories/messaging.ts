@@ -258,6 +258,7 @@ export interface MessagingRepository {
     userId: string;
     status?: string;
     itemType?: string;
+    itemIds?: readonly string[];
   }): Promise<InboxItemStateRow[]>;
   /**
    * Upsert on (userId, itemType, itemId). `readAt` is sticky (the first
@@ -737,10 +738,12 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
     userId: string;
     status?: string;
     itemType?: string;
+    itemIds?: readonly string[];
   }): Promise<InboxItemStateRow[]> {
     const conditions = [sql`"userId" = ${f.userId}`];
     if (f.status) conditions.push(sql`status = ${f.status}`);
     if (f.itemType) conditions.push(sql`"itemType" = ${f.itemType}`);
+    if (f.itemIds) conditions.push(sql`"itemId" IN (${sqlList(f.itemIds)})`);
     return this.db.query<InboxItemStateRow>(sql`
       SELECT * FROM inbox_item_state${sqlWhere(conditions)}
       ORDER BY "lastUpdatedAt" DESC, ${this.insertionOrder()} DESC`);

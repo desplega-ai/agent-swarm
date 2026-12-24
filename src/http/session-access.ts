@@ -145,6 +145,16 @@ export async function hasSessionWrite(
   return hasSessionAccess(access, "write");
 }
 
+/**
+ * Whether the request may change a session that has no owner (Slack, schedules,
+ * operator key). A user token needs a grant-all role for that when RBAC is on.
+ */
+export async function mayChangeOwnerless(req: IncomingMessage): Promise<boolean> {
+  const auth = getRequestAuth(req);
+  if (auth?.kind !== "user" || !isRbacEnabled()) return true;
+  return (await getUserGrant(auth.userId)).grantsAll;
+}
+
 export const NOT_YOUR_TASK_DENIED =
   "You can only change tasks you requested, or sessions shared with you to edit.";
 
@@ -161,9 +171,8 @@ export async function deniesNonOwnerTaskWrite(
   task: { id: string; requestedByUserId?: string | null },
 ): Promise<boolean> {
   const auth = getRequestAuth(req);
-  if (auth?.kind !== "user" || !isRbacEnabled()) return false;
-  if (task.requestedByUserId === auth.userId) return false;
-  if ((await getUserGrant(auth.userId)).grantsAll) return false;
+  if (auth?.kind !== "user" || task.requestedByUserId === auth.userId) return false;
+  if (await mayChangeOwnerless(req)) return false;
   const root = await getSessionRoot(task.id);
   if (!root?.requestedByUserId) return true;
   return !hasSessionAccess(await sessionAccessForRoot(auth.userId, root), "write");

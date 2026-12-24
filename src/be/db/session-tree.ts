@@ -28,7 +28,7 @@ import {
   sessionThreadGroupKey,
   sourceOfKey,
 } from "../../assets/source-key";
-import { isTerminalTaskStatus, TERMINAL_TASK_STATUSES } from "../../types";
+import { type AgentTaskStatus, isTerminalTaskStatus, TERMINAL_TASK_STATUSES } from "../../types";
 import { literalPrefixPattern } from "../db";
 import type { DbParam } from "../db-client";
 import { getStorage } from "../storage";
@@ -37,8 +37,23 @@ import {
   MACHINE_SESSION_SOURCES,
   type SessionViewer,
 } from "./session-visibility";
+import type { AgentTaskRow } from "./tasks/read";
 
 export type SessionReadState = "unread" | "read" | "later" | "done";
+
+/** A root task with its summary columns, as `listSessionPageRows` reads it. */
+export type SessionPageRow = AgentTaskRow & {
+  __chainCount: number;
+  __lastActivityAt: string;
+  __latestStatus: AgentTaskStatus;
+  __readState: SessionReadState | null;
+  __snoozeUntil: string | null;
+  __needsYou: number;
+  __openTasks: number;
+  __pendingApproval: number;
+  __threadRoots: number;
+};
+
 export interface SessionFilters {
   /** Restrict roots to these raw task sources (`agent_tasks.source`). */
   source?: string[];
@@ -69,8 +84,8 @@ export interface SessionFilters {
   groupKey?: string;
   /** Match shared and viewer-personal namespace roots and direct leaves. */
   noGroup?: boolean;
-  /** Filter by chain-wide read state or the Inbox section. */
-  triage?: "inbox" | "working" | "later" | "done" | "unread";
+  /** Filter by chain-wide read state or the Inbox section. `open`: not Later and not Done, in any group. */
+  triage?: "inbox" | "working" | "later" | "done" | "unread" | "open";
   /** Filter by latest chain status or pending human attention. */
   status?: "running" | "failed" | "needs";
   /** Match a requester anywhere in the chain or an active share recipient. */
@@ -322,9 +337,9 @@ function summarySpec(opts: SessionFilters): SessionSummarySpec {
     read: userId ? readStateSpec(userId, opts.now) : undefined,
     viewerUserId: userId ?? null,
     withUserId: opts.withUserId,
-    triage: opts.triage,
+    triage: opts.triage === "open" ? undefined : opts.triage,
     status: opts.status,
-    excludesTriaged: excludesTriaged(opts),
+    excludesTriaged: opts.triage === "open" || excludesTriaged(opts),
   };
 }
 
@@ -350,10 +365,10 @@ export function legacySessionSummaryQuery(opts: SessionFilters = {}): SqlFragmen
 }
 
 /** One page of the session list: root rows with their summary columns (see the repository). */
-export function listSessionPageRows<T>(
-  opts: SessionFilters & { triage?: string; limit?: number; offset?: number; slim?: boolean },
-): Promise<T[]> {
-  return sessionsRepo().listSessionPage<T>(treeRules(), summarySpec(opts), {
+export function listSessionPageRows(
+  opts: SessionFilters & { limit?: number; offset?: number; slim?: boolean },
+): Promise<SessionPageRow[]> {
+  return sessionsRepo().listSessionPage<SessionPageRow>(treeRules(), summarySpec(opts), {
     snoozeFirst: opts.triage === "later",
     limit: opts.limit ?? 25,
     offset: opts.offset ?? 0,
