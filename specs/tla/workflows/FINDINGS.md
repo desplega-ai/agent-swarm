@@ -2026,3 +2026,28 @@ scheduling. The same 13 workflow test files: 207 pass / 0 fail / 0 `test.failing
 | `Probe-join-retry-sweep.cfg` | holds | 156,259,430 | - |
 | `Probe-child-run-unreadable.cfg`, `Probe-replay-unreadable.cfg` | CX14 (`TerminalNeverFails`) | 1,544 / 1,212 | 20 / 19 |
 | `Cal-*`, `Ctl-*`, `Fix-CX*` and every other `Probe-*` config | verdict and holding count as in the earlier tables | - | - |
+
+## Sync with #4487, #4498, #4510, #4522 and #4528 (`main` @ `3f508178b0`)
+
+#4510 and #4522 record which PR, issue, file or page a task is about, in a new `links` table. Three
+of those writes sit inside transactions the model already has: `linkTaskVcs` and `linkTaskRequest`
+run right after the task INSERT in `createTaskExtended`, after the F9 `getStepExecutionBlock` check,
+and `linkTaskOutput` runs in the task completion transaction. Each runs in its own savepoint and
+logs its error, so a failed link neither refuses the task nor rolls it back. On Postgres a
+serialization conflict in that savepoint retries the whole outer transaction, as any other statement
+in it does. The transactions stay one atomic action each (`TaskIns` in `XTaskIns` and `P5i`, the
+dispatch in `XRun`, and `TaskFinish`), and no workflow guard reads `links`.
+
+#4528 polls the provider for linked PRs and writes only `object_events`. #4498 lets a worker
+container exchange the shared key for its own token and completes an agent row created with that
+token. #4487 changes a usage total. None of them writes a run, a step or a task status, moves a
+guard or changes an ordering, so the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every
+`db.ts` line (+4 in `createTaskExtended`, +8 past `getSessionCostSummary`) and `db/tasks/write.ts`
+line (+3), and notes the link writes in the `XRun` and `TaskFinish` rows.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
+`test.failing`.
