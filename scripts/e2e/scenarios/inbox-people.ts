@@ -265,15 +265,20 @@ export const inboxPeople: Scenario = {
         ["comment", quietSeed, "to_read", `pull-request github|${REPO}#3`, "outside", 14],
         ["failure", `workflow:${weekly.id}`, "workflow_run", weekly.runId, "problem", 3],
       ] as const) {
-        const snooze = (wakesIn: number) => {
+        const old = { marks: [{ itemType, itemId }] };
+        const snooze = async (wakesIn: number) => {
           const at = daysFromNow(wakesIn);
-          const old = { marks: [{ itemType, itemId }] };
-          return mark(old, { status: "snoozed", snoozeUntil: at }).then(() => at);
+          await mark(old, { status: "snoozed", snoozeUntil: at });
+          return at;
         };
         await expectNone(oldSeed, `an old ${what}`);
         const wakesAt = await snooze(6);
         await expectNone(oldSeed, `an old ${what} in Later is in the queue`);
         await expectItem(oldSeed, { snoozeUntil: wakesAt }, `an old ${what} in Later`, "later");
+        await mark(old, { status: "open" });
+        await expectItem(oldSeed, { lane }, `an old ${what} after Bring back`);
+        await mark(old, DONE);
+        await expectNone(oldSeed, `an old ${what} after Bring back and Done`);
         await snooze(1 - days);
         await expectItem(oldSeed, { lane }, `an old ${what} after Later`);
         await snooze(-1 - days);

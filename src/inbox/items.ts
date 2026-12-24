@@ -301,8 +301,8 @@ async function peopleOn(
 }
 
 /**
- * What this person put in Later, until some days after it came back: a thing that gets old in
- * Later must not disappear there.
+ * What this person put in Later, until some days after it came back, by itself or by hand: a
+ * thing that gets old in Later must not disappear.
  */
 async function laterIds(
   userId: string,
@@ -311,9 +311,16 @@ async function laterIds(
   itemIds?: string[],
 ): Promise<string[]> {
   if (itemIds?.length === 0) return [];
-  const marks = await listInboxState({ userId, itemType, status: "snoozed", itemIds });
+  const [snoozed, open] = await Promise.all(
+    (["snoozed", "open"] as const).map((status) =>
+      listInboxState({ userId, itemType, status, itemIds }),
+    ),
+  );
   const since = daysAgo(days);
-  return marks.filter((mark) => (mark.snoozeUntil ?? "") > since).map((mark) => mark.itemId);
+  return [
+    ...snoozed!.filter((mark) => (mark.snoozeUntil ?? "") > since),
+    ...open!.filter((mark) => mark.lastUpdatedAt > since),
+  ].map((mark) => mark.itemId);
 }
 
 /**
