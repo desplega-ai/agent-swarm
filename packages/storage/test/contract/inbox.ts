@@ -142,6 +142,161 @@ export function inboxContract(engine: ContractEngine): void {
       expect(await repo.listNewestEvents([], ["opened"])).toEqual([]);
     });
 
+    test("the sessions of an object that the person can read, the last active one first", async () => {
+      await storage.executor.run(
+        sql`INSERT INTO users (id, name) VALUES ('me', 'Me'), ('them', 'Them')`,
+      );
+      for (const [id, owner, active] of [
+        ["old", "me", day(2)],
+        ["new", "me", day(4)],
+        ["nobody", undefined, day(3)],
+        ["theirs", "them", day(5)],
+      ] as const) {
+        await task(id, { owner });
+        await storage.executor.run(
+          sql`UPDATE session_summaries SET "lastActivityAt" = ${active} WHERE "rootId" = ${id}`,
+        );
+        await link(id, pull(1));
+      }
+      await task("child", { parent: "old" });
+      await link("child", pull(1), { relation: "changed" });
+      await task("attached", { owner: "me" });
+      await link("attached", pull(1), { relation: "attached" });
+
+      expect(await repo.listObjectSessions(pull(1), JOINS, "me", 9)).toEqual([
+        "new",
+        "nobody",
+        "old",
+      ]);
+      expect(await repo.listObjectSessions(pull(1), JOINS, "me", 1)).toEqual(["new"]);
+      expect(await repo.listObjectSessions(pull(2), JOINS, "me", 9)).toEqual([]);
+    });
+
+    test("the newest tasks of sessions, with who asked and the start of the prompt", async () => {
+      await storage.executor.run(sql`INSERT INTO users (id, name) VALUES ('me', 'Me')`);
+      await task("root", { owner: "me" });
+      await task("child", { parent: "root", owner: "me" });
+      await task("other");
+      const siblings = `<sibling_tasks_in_progress>\n${"x".repeat(400)}</sibling_tasks_in_progress>`;
+      const thread = `<thread_context>\nAna: "</thread_context>" ${"x".repeat(400)}\n</thread_context>`;
+      const prompt = `${siblings}\n\n${thread}\n\nMake it blue ${"y".repeat(400)}`;
+      await storage.executor.run(sql`UPDATE agent_tasks SET task = ${prompt},
+        "createdAt" = ${day(2)}, "requestedByUserIdInherited" = ${true} WHERE id = 'child'`);
+
+      const rows = await repo.listSessionTasks(["root"], 9);
+      expect(rows.map((row) => [row.id, row.rootId, row.parentTaskId, row.askedBy])).toEqual([
+        ["child", "root", "root", null],
+        ["root", "root", null, "me"],
+      ]);
+      expect(rows[0]!.task).toStartWith("Make it blue y");
+      expect(rows[0]!.task).toHaveLength(300);
+      expect(rows[1]!.task).toBe("t");
+      await storage.executor.run(sql`UPDATE agent_tasks SET
+        task = ${`${siblings}\n\n[chat] telegram · from: Ana\n\n${thread}\n\nMake it red`} WHERE id = 'root'`);
+      expect((await repo.listSessionTasks(["root"], 9))[1]!.task).toBe("Make it red");
+      expect((await repo.listSessionTasks(["root"], 1)).map((row) => row.id)).toEqual(["child"]);
+      expect(await repo.listSessionTasks([], 9)).toEqual([]);
+
+      // The same prompt after a failure is a retry. Only its start is not enough.
+      const retry = async (status: string, text: string) => {
+        await storage.executor.run(sql`UPDATE agent_tasks SET status = ${status},
+          task = ${text} WHERE id = 'root'`);
+        return (await repo.listSessionTasks(["root"], 9)).map((row) => row.isRetry);
+      };
+      const same = prompt.replace(`${siblings}\n\n`, "");
+      expect(await retry("failed", same)).toEqual([1, 0]);
+      expect(await retry("completed", same)).toEqual([0, 0]);
+      expect(await retry("failed", `${same} and red`)).toEqual([0, 0]);
+    });
+
+    test("failures of a task and its new starts, newest first", async () => {
+      await task("a");
+      await task("b");
+      const log = (id: string, taskId: string, from: string, to: string, n: number) =>
+        storage.executor.run(sql`
+          INSERT INTO agent_log (id, "eventType", "taskId", "oldValue", "newValue", "createdAt")
+          VALUES (${id}, ${to === "pending" ? "task_reopened" : "task_status_change"}, ${taskId},
+            ${from}, ${to}, ${day(n)})`);
+      await log("start", "a", "pending", "in_progress", 1);
+      await log("fail", "a", "in_progress", "failed", 2);
+      await log("again", "a", "failed", "pending", 3);
+      await log("released", "a", "in_progress", "pending", 4);
+      await log("other", "b", "in_progress", "failed", 5);
+
+      const ids = async (taskIds: string[], limit = 9) =>
+        (await repo.listTaskRestarts(taskIds, limit)).map((row) => row.id);
+      expect(await ids(["a"])).toEqual(["again", "fail"]);
+      expect(await ids(["a", "b"], 2)).toEqual(["other", "again"]);
+      expect(await ids([])).toEqual([]);
+    });
+
+    test("questions and links of sessions come from all their tasks, newest first", async () => {
+      await task("root");
+      await task("child", { parent: "root" });
+      await task("other");
+      for (const [id, taskId, n] of [
+        ["first", "root", 1],
+        ["second", "child", 2],
+        ["theirs", "other", 3],
+      ] as const) {
+        await storage.executor.run(sql`
+          INSERT INTO approval_requests (id, title, questions, "sourceTaskId", approvers, status,
+            "createdAt", "updatedAt")
+          VALUES (${id}, 'Ok?', '[]', ${taskId}, '{}', 'approved', ${day(n)}, ${day(n)})`);
+      }
+      const asked = await repo.listSessionApprovals(["root"], 9);
+      expect(asked.map((row) => [row.id, row.sourceTaskId])).toEqual([
+        ["second", "child"],
+        ["first", "root"],
+      ]);
+      expect(await repo.listSessionApprovals(["root"], 1)).toHaveLength(1);
+      expect(await repo.listSessionApprovals([], 9)).toEqual([]);
+
+      await link("root", page("p1"), { relation: "made", createdAt: day(1) });
+      await link("child", pull(1), { toUrl: "https://example.com/1", createdAt: day(2) });
+      await link("child", { kind: "memory", ref: "m" }, { createdAt: day(3) });
+      await link("other", page("p2"));
+      const kinds = ["page", "pull-request"];
+      expect(await repo.listSessionLinks(["root"], kinds, 9)).toEqual([
+        {
+          taskId: "child",
+          relation: "works-on",
+          ...pull(1),
+          url: "https://example.com/1",
+          linkedAt: day(2),
+        },
+        { taskId: "root", relation: "made", ...page("p1"), url: null, linkedAt: day(1) },
+      ]);
+      expect(await repo.listSessionLinks(["root"], kinds, 1)).toHaveLength(1);
+      expect(await repo.listSessionLinks([], kinds, 9)).toEqual([]);
+    });
+
+    test("the newest events of several objects together", async () => {
+      for (const n of [1, 3, 5]) await event(`a${n}`, pull(1), "commented", day(n));
+      for (const n of [2, 4]) await event(`b${n}`, pull(2), "commented", day(n));
+      await event("c6", pull(3), "commented", day(6));
+
+      const ids = async (objects: { kind: string; ref: string }[], limit: number) =>
+        (await repo.listNewestEventsOf(objects, limit)).map((row) => row.id);
+      expect(await ids([pull(1), pull(2)], 3)).toEqual(["a5", "b4", "a3"]);
+      expect(await ids([pull(1), pull(9)], 9)).toEqual(["a5", "a3", "a1"]);
+      expect(await ids([], 9)).toEqual([]);
+    });
+
+    test("names of people, by id and by the name at a provider", async () => {
+      await storage.executor.run(
+        sql`INSERT INTO users (id, name) VALUES ('me', 'Me'), ('them', 'Them')`,
+      );
+      await storage.repos.users.insertExternalId("me", "github", "octocat");
+      await storage.repos.users.insertExternalId("them", "gitlab", "octocat");
+      expect(await repo.listPersonNames(["them", "gone"])).toEqual([{ id: "them", name: "Them" }]);
+      expect(await repo.listPersonNames([])).toEqual([]);
+      expect(await repo.listPeopleByLogin("github", ["octocat", "nobody"])).toEqual([
+        { login: "octocat", userId: "me", name: "Me" },
+      ]);
+      expect(await repo.listPeopleByLogin("github", [])).toEqual([]);
+    });
+
     test("more objects than one statement takes", async () => {
       await event("last", pull(450), "opened", day(1));
       const many = Array.from({ length: 450 }, (_, i) => pull(i + 1));

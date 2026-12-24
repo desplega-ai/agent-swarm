@@ -11700,6 +11700,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inbox/items/{kind}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one inbox item with its timeline
+         * @description The item of `GET /api/inbox` with the need `<kind>:<id>` (one of its `seeds`). It adds what happened in its sessions and to the things they worked on, the other things around it, and what comes next. It has only what the person may read. The request must act for a person, as in `GET /api/inbox`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    kind: "task" | "approval" | "agent";
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The item, its events and its things */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InboxDetail"];
+                    };
+                };
+                /** @description Validation error, or the request acts for no person */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agents have no inbox */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Not in the inbox of this person */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inbox-state": {
         parameters: {
             query?: never;
@@ -37090,6 +37168,45 @@ export interface components {
              */
             state: "open" | "merged" | "closed" | null;
         } | null;
+        InboxDetail: components["schemas"]["InboxItem"] & {
+            /** @description The newest 100, the oldest first */
+            events: components["schemas"]["InboxEvent"][];
+            /** @description True when older events can exist */
+            eventsTruncated: boolean;
+            /** @description What else the sessions worked on, made, changed or named. At most 50. */
+            things: (components["schemas"]["InboxThing"] & {
+                /** @enum {string} */
+                relation: "works-on" | "made" | "changed" | "attached" | "about" | "uses" | "cites" | "mentions";
+            })[];
+            /** @description At most 20 sessions about the main thing: the ones of the item, then the newest */
+            sessions: {
+                rootId: string;
+                title: string;
+                /** @enum {string} */
+                status: "draft" | "backlog" | "unassigned" | "offered" | "reviewing" | "pending" | "in_progress" | "paused" | "completed" | "failed" | "cancelled" | "superseded" | "skipped";
+                /** @description Its last activity */
+                at: string;
+            }[];
+            /** @description What comes after the answer */
+            next: string[];
+        };
+        InboxEvent: {
+            id: string;
+            at: string;
+            /** @description The swarm asked for it later: the time can be too late */
+            approximate: boolean;
+            /** @description Where it happened: a provider, "file", "page", a task source or "swarm" */
+            source: string;
+            /** @description A person, an agent or a login. "You" is the person of the request. */
+            who: string | null;
+            /** @enum {string} */
+            verb: "started" | "wrote" | "restarted" | "finished" | "failed" | "cancelled" | "asked" | "answered" | "timed-out" | "made" | "changed" | "deleted" | "opened" | "ready" | "reopened" | "closed" | "merged" | "commented" | "resolved" | "approved" | "changes-requested" | "checks-passed" | "checks-failed";
+            thing: components["schemas"]["InboxThing"];
+            /** @enum {string|null} */
+            tone: "good" | "bad" | null;
+            /** @description The start of a message, a reason, or the part of the work that ended */
+            detail: string | null;
+        };
         InboxItemState: {
             id: string;
             userId: string;

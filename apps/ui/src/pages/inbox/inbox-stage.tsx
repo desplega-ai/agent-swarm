@@ -1,13 +1,16 @@
 /**
  * The scroll area of the inbox. The open item stays in the middle of the screen, and what is
- * above and below it fades out at the edges.
+ * above and below it fades out at the edges. A part of the history that you open takes the
+ * screen, and the item takes it back when you close it.
  */
 
 import { ArrowDown, ArrowUp } from "lucide-react";
 import {
+  createContext,
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -18,6 +21,11 @@ import { Button } from "@/components/ui/button";
 /** The height of the fade. A tall item starts right under it. */
 const EDGE = 44;
 const MOVE_MS = 340;
+
+const StageFocus = createContext<(part: HTMLElement | null) => void>(() => {});
+
+/** Shows a part of the history. `null` goes back to the item. */
+export const useStageFocus = () => useContext(StageFocus);
 
 export function CenterStage({
   target,
@@ -34,14 +42,17 @@ export function CenterStage({
   const top = useRef<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
-  /** The item holds its place, until the person scrolls. */
-  const held = useRef(true);
+  /** What holds its place: the item, a part above it, or nothing after a move by the person. */
+  const held = useRef<"item" | HTMLElement | null>("item");
+  /** The scroll position at which the item is at the top edge. */
+  const start = useRef(0);
   const frame = useRef<number | null>(null);
   const [away, setAway] = useState<"up" | "down" | null>(null);
 
   /**
    * Sets the free space around the content. Returns the scroll position that
-   * puts the item `y` pixels under the top edge, and the `y` it should have.
+   * puts the item `y` pixels under the top edge, and the `y` it should have: an open part of
+   * the history moves the item down only as far as its first line needs.
    */
   const measure = useCallback(() => {
     const [view, item, content] = [scroller.current, target.current, body.current];
@@ -57,12 +68,16 @@ export function CenterStage({
     const after = Math.max(EDGE, room - center - (all.bottom - box.top));
     top.current.style.height = `${before}px`;
     bottom.current.style.height = `${after}px`;
+    start.current = before + above;
+    const part = held.current instanceof HTMLElement ? held.current : null;
     // The part of the item that must stay in view: a field in use, or any control of a tall item.
     const focus = document.activeElement;
     const inside = focus instanceof HTMLElement && focus !== item && item.contains(focus);
     const typing = inside && focus.matches('input, textarea, [contenteditable="true"]');
     return {
-      y: center,
+      y: part?.isConnected
+        ? Math.max(center, box.top - part.getBoundingClientRect().top + EDGE)
+        : center,
       focus: inside && (typing || !fits) ? focus : null,
       now: box.top - view.getBoundingClientRect().top,
       scrollFor: (to: number) => before + above - to,
@@ -74,7 +89,7 @@ export function CenterStage({
     frame.current = null;
   }, []);
 
-  /** Moves back to the item. Measures again in each frame: the item can grow during the move. */
+  /** Moves to what is held. Measures again in each frame: rows open or close during the move. */
   const glide = useCallback(() => {
     stop();
     const from = measure()?.now;
@@ -93,13 +108,26 @@ export function CenterStage({
     frame.current = requestAnimationFrame(tick);
   }, [measure, stop]);
 
+  const focus = useCallback(
+    (part: HTMLElement | null) => {
+      held.current = part ?? "item";
+      glide();
+    },
+    [glide],
+  );
+
   useLayoutEffect(() => {
     const view = scroller.current;
     if (!view) return;
     const place = () => {
       if (frame.current !== null) return;
+      const [from, scrolled] = [start.current, view.scrollTop];
       const at = measure();
       if (!at) return;
+      const holds = held.current !== null && !at.focus;
+      // The history came or changed: the item stays where the person sees it.
+      if (!holds && from - scrolled < view.clientHeight)
+        view.scrollTop = scrolled + start.current - from;
       if (at.focus) {
         // Do not move the page under someone who answers. Only keep the whole control in view.
         const box = at.focus.getBoundingClientRect();
@@ -107,7 +135,7 @@ export function CenterStage({
         if (under > 0) view.scrollTop += under;
         return;
       }
-      if (held.current) view.scrollTop = at.scrollFor(at.y);
+      if (holds) view.scrollTop = at.scrollFor(at.y);
     };
     place();
     const observer = new ResizeObserver(place);
@@ -116,7 +144,13 @@ export function CenterStage({
     // A field can grow while someone types in it: take the center back after.
     const left = () =>
       requestAnimationFrame(() => {
-        if (held.current && !measure()?.focus) glide();
+        if (!held.current || measure()?.focus) return;
+        const next = document.activeElement;
+        if (!next || !view.contains(next) || !next.matches(":focus-visible")) return glide();
+        // The keyboard went to another control: that one must stay in view.
+        stop();
+        held.current = null;
+        next.scrollIntoView({ block: "nearest" });
       });
     view.addEventListener("focusout", left);
     return () => {
@@ -131,7 +165,7 @@ export function CenterStage({
     if (!view || !item) return;
     const release = () => {
       stop();
-      held.current = false;
+      held.current = null;
     };
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -155,20 +189,19 @@ export function CenterStage({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
+        className="min-h-0 flex-1 scroll-py-11 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
       >
         <div ref={top} aria-hidden />
-        <div ref={body}>{children}</div>
+        <div ref={body}>
+          <StageFocus.Provider value={focus}>{children}</StageFocus.Provider>
+        </div>
         <div ref={bottom} aria-hidden />
       </div>
       {away ? (
         <Button
           size="sm"
           variant="outline"
-          onClick={() => {
-            held.current = true;
-            glide();
-          }}
+          onClick={() => focus(null)}
           className="hit-area absolute bottom-5 left-1/2 z-10 max-w-[80%] -translate-x-1/2 bg-popover shadow-lg dark:bg-popover"
         >
           {away === "up" ? <ArrowUp /> : <ArrowDown />}

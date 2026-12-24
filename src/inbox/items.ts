@@ -27,7 +27,7 @@ import { isRbacEnabled } from "../rbac";
 import type { DashboardSectionId } from "../rbac/sections";
 import { type InboxItemState, InboxItemTypeSchema } from "../types";
 import { z } from "../utils/zod-openapi";
-import { groupByMain, isVcsObject, objectKey } from "./threads";
+import { groupByMain, objectKey, sourceOfObject } from "./threads";
 
 /** The most rows one read of the inbox loads per kind of need. */
 const READ_LIMIT = 200;
@@ -40,7 +40,7 @@ const CLOSED_DAYS = 14;
 
 export const InboxShelfSchema = z.enum(["queue", "working", "later", "closed"]);
 
-const InboxThingSchema = z
+export const InboxThingSchema = z
   .object({
     kind: z.enum(OBJECT_KINDS),
     ref: z.string(),
@@ -108,7 +108,7 @@ export const InboxSchema = z.object({
 });
 
 type Shelf = z.infer<typeof InboxShelfSchema>;
-type InboxItem = z.infer<typeof InboxItemSchema>;
+export type InboxItem = z.infer<typeof InboxItemSchema>;
 type SessionRows = { rows: SessionPageRow[]; truncated: boolean };
 
 /** One thing that can need the person: a session, an approval without one, or an agent. */
@@ -160,21 +160,18 @@ const NO_ROWS: SessionRows = { rows: [], truncated: false };
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
-/**
- * What waits for one person: approvals to answer (oldest first), agents without
- * credentials, then problems and results (newest first). Sessions about the same
- * thing are one item, together with their approvals. Done and Later are the rows
- * that Sessions uses too.
- */
-export async function inboxFor(
-  viewer: InboxViewer,
-  { shelf, limit }: { shelf: Shelf; limit: number },
-): Promise<z.infer<typeof InboxSchema>> {
-  const { userId } = viewer;
+/** Tells which sections of the dashboard the role of this person has. */
+export async function sectionsOf(userId: string) {
   const sections = isRbacEnabled() ? await getUserSections(userId) : null;
-  const shows = (section: DashboardSectionId) => !sections || sections.includes(section);
+  return (section: DashboardSectionId) => !sections || sections.includes(section);
+}
+
+/** All threads of one person. With `rootIds`, only these sessions are read. */
+async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
+  const { userId } = viewer;
+  const shows = await sectionsOf(userId);
   const sessions = (filter: SessionFilters) =>
-    shows("sessions") ? sessionRows(userId, filter) : NO_ROWS;
+    shows("sessions") ? sessionRows(userId, { ...filter, rootIds }) : NO_ROWS;
   const [approvals, credentials, mine, failed, snoozed, done] = await Promise.all([
     shows("approvals") ? approvalAsks(viewer, shows("sessions")) : NO_ASKS,
     shows("agents") ? credentialAsks() : NO_ASKS,
@@ -209,6 +206,21 @@ export async function inboxFor(
   const threads = groupByMain([...needs.values()], mains).flatMap(
     (group) => threadOf(group, mains.get(group[0]!.id), marks, userId) ?? [],
   );
+  return { threads, approvals, credentials, mine, failed, snoozed, done };
+}
+
+/**
+ * What waits for one person: approvals to answer (oldest first), agents without
+ * credentials, then problems and results (newest first). Sessions about the same
+ * thing are one item, together with their approvals. Done and Later are the rows
+ * that Sessions uses too.
+ */
+export async function inboxFor(
+  viewer: InboxViewer,
+  { shelf, limit }: { shelf: Shelf; limit: number },
+): Promise<z.infer<typeof InboxSchema>> {
+  const { threads, approvals, credentials, mine, failed, snoozed, done } =
+    await readThreads(viewer);
   const onShelf = (name: Shelf) => threads.filter((thread) => thread.shelf === name);
 
   const shown = inOrder(onShelf(shelf), shelf);
@@ -232,6 +244,19 @@ export async function inboxFor(
     truncated: cut[shelf] || items.length < shown.length,
   };
 }
+
+/** The item with the need `seed`, as in the list, when it is about one of these sessions or none. */
+export async function inboxItemWith(
+  viewer: InboxViewer,
+  seed: string,
+  rootIds: string[],
+): Promise<InboxItem | undefined> {
+  const { threads } = await readThreads(viewer, rootIds);
+  const thread = threads.find(({ needs }) => needs.some((need) => seedsOf(need).includes(seed)));
+  return thread && (await threadItems(viewer, [thread]))[0];
+}
+
+const seedsOf = ({ id, ask }: Need) => ask?.seeds ?? [`task:${id}`];
 
 const newestFirst = (rows: SessionPageRow[]) =>
   rows.toSorted((a, b) => b.__lastActivityAt.localeCompare(a.__lastActivityAt));
@@ -372,8 +397,8 @@ async function threadItems(viewer: InboxViewer, threads: Thread[]): Promise<Inbo
       ...text,
       lane,
       at,
-      source: (main && providerOf(main)) ?? item.source,
-      seeds: needs.flatMap((need) => need.ask?.seeds ?? [`task:${need.id}`]),
+      source: (main && sourceOfObject(main)) ?? item.source,
+      seeds: needs.flatMap(seedsOf),
       main: main
         ? { kind: main.kind, ref: main.ref, title: main.title, url: main.url, state: main.state }
         : null,
@@ -389,13 +414,6 @@ const sessionMark = (itemId: string): InboxItem["marks"][number] => ({
   itemType: "to_read",
   itemId,
 });
-
-/** Where the main thing lives. Null for the kinds that say less than where the work started. */
-function providerOf({ kind, ref }: MainObject): string | null {
-  if (isVcsObject({ kind })) return ref.split("|")[0]!;
-  if (kind === "app-row" || kind === "app-query") return "app";
-  return kind === "file" || kind === "page" || kind === "app" ? kind : null;
-}
 
 function sessionItem(
   viewer: InboxViewer,

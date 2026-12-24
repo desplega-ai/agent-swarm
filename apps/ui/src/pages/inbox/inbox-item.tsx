@@ -127,7 +127,8 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
       {/* The frame is the card: inside it, the answer is the band at the bottom. */}
       <section
         aria-label="Your answer"
-        className="-mx-5 -mb-5 overflow-hidden rounded-b-[11px] border-t border-border bg-background/50 text-card-foreground"
+        // The things around the item come under it: then the bottom of the card is theirs.
+        className="-mx-5 -mb-5 overflow-hidden border-border border-t bg-background/50 text-card-foreground group-last/item:rounded-b-[11px] group-not-last/item:border-b"
       >
         {error ? (
           <p role="alert" className="px-5 pt-3 text-sm text-status-error-strong">

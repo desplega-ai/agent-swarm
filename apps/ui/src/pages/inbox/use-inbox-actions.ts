@@ -96,9 +96,12 @@ export function useInboxActions(userId: string) {
         const text = await send();
         // A read that started before the write would show the item again for a moment.
         await queryClient.cancelQueries({ queryKey: ["inbox"] });
+        const queueKey = inboxKey(userId, "queue");
         queryClient.setQueryData<InboxResponse>(
-          inboxKey(userId, "queue"),
+          queueKey,
           (queue) => queue && { ...queue, items: queue.items.filter(({ id }) => id !== item.id) },
+          // The rest of the list is as old as before: only an answer of the server makes it new.
+          { updatedAt: queryClient.getQueryState(queueKey)?.dataUpdatedAt },
         );
         unhide(item);
         if (typeof text === "string") show({ text });

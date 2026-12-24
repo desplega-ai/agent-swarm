@@ -1,8 +1,23 @@
-/** Where an item comes from, and the thing it is about. */
+/** Where an item comes from, the thing it is about, and the things around it. */
 
-import { AppWindow, Folder, Globe, type LucideIcon } from "lucide-react";
+import {
+  AppWindow,
+  CalendarClock,
+  CircleDot,
+  FileCode,
+  FileText,
+  Folder,
+  GitPullRequest,
+  Globe,
+  LinkIcon,
+  type LucideIcon,
+  MessageCircleQuestion,
+  MessageSquare,
+  Workflow,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
-import type { InboxItem } from "@/api/types";
+import type { InboxThing } from "@/api/types";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
 import {
@@ -11,8 +26,6 @@ import {
   type TaskStatusVariant,
 } from "@/components/shared/task-status-icon";
 import { cn } from "@/lib/utils";
-
-type MainThing = NonNullable<InboxItem["main"]>;
 
 /** The places that are no task source, or that the task lists show without a name of their own. */
 const PLACES: Record<string, { label: string; icon?: LucideIcon; logo?: string }> = {
@@ -51,15 +64,17 @@ const ROUTES: Record<string, string> = {
   app: "/apps",
   "app-query": "/apps",
   "app-row": "/apps",
+  approval: "/approval-requests",
   metric: "/usage/metrics",
   page: "/pages",
   schedule: "/schedules",
   script: "/scripts",
   skill: "/skills",
+  task: "/sessions",
   workflow: "/workflows",
 };
 
-function pathOf({ kind, ref }: MainThing): string | null {
+function pathOf({ kind, ref }: InboxThing): string | null {
   // agent-fs|<org>/<drive>/<path>
   if (kind === "file") {
     const path = ref.slice(ref.indexOf("|") + 1);
@@ -70,36 +85,137 @@ function pathOf({ kind, ref }: MainThing): string | null {
 }
 
 /** "shop#482", or "shop!482" for a merge request on GitLab. Nothing for a thing without a number. */
-export function shortRef({ kind, ref }: MainThing): string | null {
+export function shortRef({ kind, ref }: InboxThing): string | null {
   if (kind !== "pull-request" && kind !== "issue") return null;
-  const name = ref.slice(ref.lastIndexOf("/") + 1);
+  // github|acme/shop#482, linear|SHOP-218
+  const name = ref.slice(Math.max(ref.lastIndexOf("/"), ref.indexOf("|")) + 1);
   return kind === "pull-request" && ref.startsWith("gitlab|") ? name.replace("#", "!") : name;
 }
 
-/** The thing the item is about. It opens on its own page, or at its provider in a new tab. */
-export function MainLink({ main }: { main: MainThing }) {
-  const ref = shortRef(main);
-  const text = (
+const APP = { label: "App", icon: AppWindow };
+const KINDS: Record<string, { label: string; icon: LucideIcon }> = {
+  app: APP,
+  "app-query": APP,
+  "app-row": APP,
+  approval: { label: "Question", icon: MessageCircleQuestion },
+  file: { label: "File", icon: FileText },
+  issue: { label: "Issue", icon: CircleDot },
+  page: { label: "Page", icon: Globe },
+  "pull-request": { label: "Pull request", icon: GitPullRequest },
+  schedule: { label: "Schedule", icon: CalendarClock },
+  script: { label: "Script", icon: FileCode },
+  task: { label: "Session", icon: MessageSquare },
+  url: { label: "Link", icon: LinkIcon },
+  workflow: { label: "Workflow", icon: Workflow },
+};
+const kindOf = (kind: string) => KINDS[kind] ?? { label: taskSourceLabel(kind), icon: LinkIcon };
+
+/** What to call a thing without a number. */
+function titleOf({ kind, title, url }: InboxThing): string {
+  if (title) return title;
+  return (kind === "url" && url?.replace(/^https?:\/\/(www\.)?/, "")) || kindOf(kind).label;
+}
+
+export const thingName = (thing: InboxThing) => shortRef(thing) ?? titleOf(thing);
+
+/** "shop#482 Fix the cart". */
+export function ThingText({ thing }: { thing: InboxThing }) {
+  const ref = shortRef(thing);
+  if (!ref) return titleOf(thing);
+  return (
     <>
-      {ref ? <span className={cn(main.title && "text-muted-foreground")}>{ref} </span> : null}
-      {main.title ?? (ref ? null : taskSourceLabel(main.kind))}
+      <span className={cn(thing.title && "text-muted-foreground")}>{ref} </span>
+      {thing.title}
     </>
   );
-  const className =
-    "min-w-0 truncate rounded-sm outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/60 max-md:h-11 max-md:leading-11";
-  const path = pathOf(main);
+}
+
+/** Opens a thing on its own page, or at its provider in a new tab. Plain text without an address. */
+export function ThingLink({
+  thing,
+  className,
+  children,
+}: {
+  thing: InboxThing;
+  className: string;
+  children: ReactNode;
+}) {
+  const path = pathOf(thing);
+  const look = cn(
+    "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+    className,
+  );
   if (path) {
     return (
-      <Link to={path} className={className}>
-        {text}
+      <Link to={path} className={look}>
+        {children}
       </Link>
     );
   }
-  if (!main.url) return <span className="min-w-0 truncate">{text}</span>;
+  if (!thing.url) return <span className={cn(look, "no-underline")}>{children}</span>;
   return (
-    <a href={main.url} target="_blank" rel="noopener noreferrer" className={className}>
-      {text}
+    <a href={thing.url} target="_blank" rel="noopener noreferrer" className={look}>
+      {children}
     </a>
+  );
+}
+
+/** The thing the item is about. */
+export function MainLink({ main }: { main: InboxThing }) {
+  return (
+    <ThingLink
+      thing={main}
+      className="min-w-0 truncate max-md:h-11 max-md:leading-11 [&:is(a):hover]:underline [&:is(a):hover]:underline-offset-4"
+    >
+      <ThingText thing={main} />
+    </ThingLink>
+  );
+}
+
+/** The line of things shows this many at first. */
+const SHOWN = 6;
+
+/** The other things around the item, under its question. */
+export function RelatedThings({ things }: { things: InboxThing[] }) {
+  const [all, setAll] = useState(false);
+  const hidden = all ? 0 : things.length - SHOWN;
+  const chip = "flex h-8 max-w-full items-center gap-2 px-2 text-sm max-md:h-11";
+  return (
+    <ul aria-label="Related" className="flex flex-wrap gap-x-1 px-3 py-2.5">
+      {(hidden > 0 ? things.slice(0, SHOWN) : things).map((thing) => {
+        const { icon: Icon, label } = kindOf(thing.kind);
+        const state = STATES[thing.state ?? ""];
+        return (
+          <li key={`${thing.kind}:${thing.ref}`} className="min-w-0">
+            <ThingLink thing={thing} className={cn(chip, "[&:is(a):hover]:bg-accent/60")}>
+              <Icon
+                role="img"
+                aria-label={label}
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span className="truncate">
+                <ThingText thing={thing} />
+              </span>
+              {state ? <TaskStatusIcon {...state} className="size-3.5 shrink-0" /> : null}
+            </ThingLink>
+          </li>
+        );
+      })}
+      {hidden > 0 ? (
+        <li>
+          <button
+            type="button"
+            onClick={() => setAll(true)}
+            className={cn(
+              chip,
+              "cursor-pointer rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+            )}
+          >
+            {hidden} more
+          </button>
+        </li>
+      ) : null}
+    </ul>
   );
 }
 

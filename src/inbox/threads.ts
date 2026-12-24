@@ -16,6 +16,13 @@ export const objectKey = ({ kind, ref }: { kind: string; ref: string }) => `${ki
 export const isVcsObject = ({ kind }: { kind: string }) =>
   kind === "pull-request" || kind === "issue";
 
+/** Where a thing lives. Null for the kinds that say less than where the work started. */
+export function sourceOfObject({ kind, ref }: { kind: string; ref: string }): string | null {
+  if (isVcsObject({ kind })) return ref.split("|")[0]!;
+  if (kind === "app-row" || kind === "app-query") return "app";
+  return kind === "file" || kind === "page" || kind === "app" ? kind : null;
+}
+
 /**
  * The one thing that a session is about: its newest PR, else its newest issue, else the newest
  * other thing that not too many sessions share. `objects` come newest first. `sessions` counts the
