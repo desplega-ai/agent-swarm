@@ -377,7 +377,7 @@ The Claude Code CLI emits its own OpenTelemetry signal — metrics, log events, 
 Agent Swarm leaves Claude Code's telemetry **off by default** and never force-enables it. Two independent controls govern it:
 
 1. **The operator enables Claude Code's exporters** through swarm config — the env vars below. This is what makes Claude Code emit anything at all.
-2. **The `SWARM_ENABLE_HARNESS_OTEL` gate** makes the adapter inject a `TRACEPARENT` at spawn time so the harness's spans nest inside the worker's trace (and, for Claude Code, pins privacy-safe logging defaults). This is what makes the two services show up as **one end-to-end trace**. The same gate also covers Codex — see [Codex Telemetry](#codex-telemetry).
+2. **The `SWARM_ENABLE_HARNESS_OTEL` gate** makes the worker set `TRACEPARENT` for the session so the harness's spans nest inside the worker's trace (and, for Claude Code, pins privacy-safe logging defaults). This is what makes the two services show up as **one end-to-end trace**. [Shell commands](#shell-commands) lists what each harness does with it.
 
 ### Enabling Claude Code's exporters
 
@@ -395,14 +395,30 @@ These are independent of the `SWARM_ENABLE_HARNESS_OTEL` gate by design: an oper
 
 ### The `SWARM_ENABLE_HARNESS_OTEL` gate
 
-`SWARM_ENABLE_HARNESS_OTEL` is the single gate for harness-subprocess trace linking — it covers **both Claude Code and Codex**. When it is truthy (`1`, `true`, `yes`, `on` — case-insensitive), the adapter, on every session spawn:
+`SWARM_ENABLE_HARNESS_OTEL` is the single gate for harness trace linking. When it is truthy (`1`, `true`, `yes`, `on` — case-insensitive), the worker, on every session spawn:
 
-- **Injects `TRACEPARENT`** (and `TRACESTATE` when present) derived from the active `worker.session` span. A harness launched with this env var parents its own root span to the worker's trace instead of starting a disconnected root. (Claude Code reads `TRACEPARENT` in non-interactive `-p` mode; Codex's Rust OpenTelemetry SDK reads it via the standard `tracecontext` propagator.)
+- **Sets `TRACEPARENT`** (and `TRACESTATE` when present) in the session environment. It names the `worker.session` span. A harness with its own exporters parents its root span to it instead of starting a disconnected root: Claude Code reads it in non-interactive `-p` mode, and Codex reads it through its `tracecontext` propagator. The shell commands that the agent runs see it too, see [Shell commands](#shell-commands).
 - **Pins Claude-Code-specific privacy defaults** (claude only) — `OTEL_LOG_USER_PROMPTS=0`, `OTEL_LOG_TOOL_DETAILS=0`, `OTEL_LOG_TOOL_CONTENT=0`, `OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false`. These are only set when the operator has not already set them explicitly. Codex does not read these env vars — it has no equivalent.
 
 The gate is read per-spawn from the resolved swarm config, so flipping it takes effect on the next session — no container restart required. When the gate is off, spawn behavior is unchanged: a harness with its own exporters enabled still emits, but its root span is disconnected from the worker trace.
 
 **Migration note.** The gate was originally introduced as `SWARM_ENABLE_CLAUDE_CODE_OTEL`. That name is kept as a **deprecated alias** — a truthy value of *either* `SWARM_ENABLE_HARNESS_OTEL` or `SWARM_ENABLE_CLAUDE_CODE_OTEL` turns injection on for every harness. Prefer `SWARM_ENABLE_HARNESS_OTEL` in new config; the alias may be removed in a future release.
+
+### Shell commands
+
+With the gate on, a command that the agent runs in its shell sees `TRACEPARENT`. A CLI that reads it, such as `agent-fs`, continues the task's trace:
+
+| Harness | Span that `TRACEPARENT` names in the shell |
+|---|---|
+| Claude Code, own traces off | `worker.session` |
+| Claude Code, own traces on | The `claude_code.tool.execution` span of that command. `worker.session` when `ANTHROPIC_BASE_URL` points to another host |
+| Codex, pi, opencode, fx, Vibe, dsh, Antigravity, Amp, Grok on OpenRouter or an xAI key, every ACP target | `worker.session` |
+| Cursor, Grok on a Grok Build plan | None. The Cursor SDK gives its shell the worker's own environment, not the session's |
+| Claude Managed Agents, Devin | None. The shell runs on the vendor's machine |
+
+When the shell also has `OTEL_EXPORTER_OTLP_ENDPOINT`, such a CLI can export spans of its own, under the `OTEL_SERVICE_NAME` of that shell.
+
+With its own traces on and `CLAUDE_TRANSPORT=cli`, Claude Code can start a separate trace for its tool calls. The default `sdk` transport keeps them in the task's trace. A Codex `shell_environment_policy` in `config.toml` can remove the variable.
 
 ### Expected SigNoz behavior
 
@@ -411,10 +427,9 @@ The gate is read per-spawn from the resolved swarm config, so flipping it takes 
 
   ```
   worker.session
-  └── worker.session.create
-      └── claude_code.interaction
-          ├── claude_code.llm_request
-          └── claude_code.tool
+  └── claude_code.interaction
+      ├── claude_code.llm_request
+      └── claude_code.tool
   ```
 
   A complete-task query (`agentswarm.task.id = '<task-id>'`) then returns the worker's `worker.tool` spans **and** Claude Code's `claude_code.*` spans in a single trace.
@@ -430,7 +445,7 @@ The gate is read per-spawn from the resolved swarm config, so flipping it takes 
 
 ## Codex Telemetry
 
-The Codex CLI also emits its own OpenTelemetry traces. Like Claude Code, it starts a fresh root span unless it is handed a W3C trace context at spawn — so the same `SWARM_ENABLE_HARNESS_OTEL` gate injects `TRACEPARENT` into the Codex subprocess env, and Codex's Rust OpenTelemetry SDK parents its spans to the worker trace via the standard `tracecontext` propagator.
+The Codex CLI also emits its own OpenTelemetry traces. Like Claude Code, it starts a fresh root span unless it is handed a W3C trace context at spawn — so the same `SWARM_ENABLE_HARNESS_OTEL` gate sets `TRACEPARENT` in the Codex environment, and Codex's Rust OpenTelemetry SDK parents its spans to the worker trace via the standard `tracecontext` propagator.
 
 ### Enabling Codex's exporters
 
@@ -438,7 +453,7 @@ Codex configures its OTLP exporter through **TOML**, not env vars — an `[otel.
 
 ### What the gate does for Codex
 
-When `SWARM_ENABLE_HARNESS_OTEL` (or the deprecated `SWARM_ENABLE_CLAUDE_CODE_OTEL` alias) is on and a sampled `worker.session` span is active, the codex-adapter injects `TRACEPARENT` (and `TRACESTATE` when present) into the minimal env it builds for the Codex subprocess.
+When `SWARM_ENABLE_HARNESS_OTEL` (or the deprecated `SWARM_ENABLE_CLAUDE_CODE_OTEL` alias) is on and a sampled `worker.session` span is active, the environment of the Codex subprocess has `TRACEPARENT` (and `TRACESTATE` when present).
 
 No privacy-default env vars are set for Codex — the `OTEL_LOG_*` switches are Claude-Code-specific and Codex does not read them. Codex's own redaction is governed by its TOML `otel.*` settings, which the operator controls separately.
 

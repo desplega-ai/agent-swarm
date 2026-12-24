@@ -142,6 +142,9 @@ const BASE_ENV_KEYS = [
   // worktree node_modules hardlink instead of copying (Dockerfile.worker).
   "BUN_INSTALL_CACHE_DIR",
   "NODE_PATH",
+  // The task's trace, for the harness and the shell commands it runs.
+  "TRACEPARENT",
+  "TRACESTATE",
   // Which task a file on agent-fs comes from (set per task in runner.ts).
   "AGENT_FS_SOURCE",
 ] as const;

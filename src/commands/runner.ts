@@ -69,6 +69,7 @@ import {
   type ProviderSession,
   type ProviderSessionConfig,
 } from "../providers/index.ts";
+import { buildOtelTraceparentEnv } from "../providers/otel-env.ts";
 import { effectiveReasoningEffort } from "../providers/reasoning-effort.ts";
 import { validateProviderDependencies } from "../providers/runtime-dependencies.ts";
 import {
@@ -5773,11 +5774,9 @@ export async function spawnProviderProcess(
   // Create the long-lived `worker.session` span up front so the provider
   // session — and the harness subprocess it spawns — is created within its
   // trace context. This makes `worker.session.create` a child of
-  // `worker.session` instead of a separate root span, and gives the
-  // claude-adapter an active span to derive `TRACEPARENT` from when
-  // `SWARM_ENABLE_CLAUDE_CODE_OTEL` is on, so Claude Code's spans nest under
-  // our trace. `agentswarm.provider.session_id` is stamped once the provider
-  // session exists (below) and refreshed on the `session_init` event.
+  // `worker.session` instead of a separate root span.
+  // `agentswarm.provider.session_id` is stamped once the provider session
+  // exists (below) and refreshed on the `session_init` event.
   const sessionSpan = startSpan("worker.session", {
     "agent.id": opts.agentId,
     "agentswarm.task.id": effectiveTaskId,
@@ -5791,6 +5790,11 @@ export async function spawnProviderProcess(
   // The harness sends its swarm MCP calls itself, with headers fixed at spawn,
   // so `worker.session` is the closest span a `POST /mcp` can name as parent.
   config.traceHeaders = withSpanContext(sessionSpan, () => injectTraceContext({}));
+  // The same parent for the harness's own spans and for the shell commands it runs.
+  config.env = {
+    ...config.env,
+    ...withSpanContext(sessionSpan, () => buildOtelTraceparentEnv(freshEnv)),
+  };
 
   const session = await withSpanContext(sessionSpan, () =>
     withSpan(
