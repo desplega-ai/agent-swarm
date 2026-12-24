@@ -30,8 +30,6 @@ export type PersonEventRow = NewestEventRow & {
 /** Whose events count, and since when. */
 export type PersonEventFilter = {
   since: string;
-  /** The person who looks: what they did themselves does not count. */
-  userId: string;
   /** Names at the provider that do not count, in lower case. */
   exceptActors: readonly string[];
 };
@@ -222,13 +220,13 @@ export class InboxRepository {
   }
 
   /**
-   * The newest event with one of the `verbs` of each object that another person caused. The
-   * filter is in the query: a comment of a bot must not hide the one of a person before it.
+   * The newest event with one of the `verbs` of each object that a person caused. The filter is
+   * in the query: a comment of a bot must not hide the one of a person before it.
    */
   async listNewestPersonEvents(
     objects: readonly InboxObject[],
     verbs: readonly string[],
-    { since, userId, exceptActors }: PersonEventFilter,
+    { since, exceptActors }: PersonEventFilter,
   ): Promise<PersonEventRow[]> {
     const isExcepted = exceptActors.length
       ? sql`lower(n.actor) IN (${sqlList(exceptActors)})`
@@ -244,7 +242,7 @@ export class InboxRepository {
             WHERE n.kind = asked.kind AND n.ref = asked.ref AND n."occurredAt" >= ${since}
               AND n.verb IN (${sqlList(verbs)}) AND n.actor IS NOT NULL
               AND lower(n.actor) NOT LIKE '%[bot]' AND NOT (${isExcepted})
-              AND (n.kind <> 'file' OR ${personOf(sql`n.data`)} <> ${userId})
+              AND (n.kind <> 'file' OR ${personOf(sql`n.data`)} IS NOT NULL)
             ORDER BY n."occurredAt" DESC, n.verb, n."createdAt" DESC, n.id DESC LIMIT 1)`),
       ),
     );

@@ -11,8 +11,8 @@ import { appTicket } from "./use-app-realtime";
 
 /** All open pages get the event at once: each one waits a random part of this time. */
 const SPREAD_MS = 1_000;
-/** From the start of one read to the start of the next, however many events come. */
-const READ_GAP_MS = 2_000;
+/** From the start of one read to the start of the next: a busy swarm sends an event each second. */
+const READ_GAP_MS = 5_000;
 
 /** Keeps the open lists of this person fresh. True while the channel works. */
 export function useInboxRealtime(userId: string): boolean {

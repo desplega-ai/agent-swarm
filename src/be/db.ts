@@ -9774,6 +9774,8 @@ export async function upsertInboxState(opts: {
     opts.lastReadAt !== undefined,
   );
   if (!row) throw new Error("Failed to upsert inbox state");
+  // Done, Later and back again. Somebody who reads a session moves nothing.
+  if (!opts.readAt && opts.lastReadAt === undefined) publishInboxChanged();
   return rowToInboxItemState(row);
 }
 

@@ -144,15 +144,14 @@ export function inboxContract(engine: ContractEngine): void {
       expect(await repo.listNewestEvents([], ["opened"])).toEqual([]);
     });
 
-    test("the newest event of another person, per object", async () => {
+    test("the newest event of a person, per object", async () => {
       const file = (path: string) => ({ kind: "file", ref: `agent-fs|org/drive/${path}` });
       const by = (actor: string, data?: string) => ({ actor, ...(data ? { data } : {}) });
       const said = async (object: { kind: string; ref: string }, since = day(1)) =>
         (
           await repo.listNewestPersonEvents([object], ["commented", "approved"], {
             since,
-            userId: "me",
-            exceptActors: ["my-login", "swarm-bot"],
+            exceptActors: ["swarm-bot"],
           })
         ).map((row) => `${row.actor} ${row.verb}`);
 
@@ -162,7 +161,6 @@ export function inboxContract(engine: ContractEngine): void {
       await event("poll", pull(1), "approved", day(3));
       await event("app", pull(1), "commented", day(4), by("Renovate[bot]"));
       await event("swarm", pull(1), "commented", day(5), by("Swarm-Bot"));
-      await event("me", pull(1), "commented", day(6), by("My-Login"));
       await event("merge", pull(1), "merged", day(7), by("robin"));
       expect(await said(pull(1))).toEqual(["robin commented"]);
       expect(await said(pull(1), day(3))).toEqual([]);
@@ -174,14 +172,12 @@ export function inboxContract(engine: ContractEngine): void {
 
       // The writer of a file comment has only a display name: the data tells who it is.
       await event("agent", file("a.md"), "commented", day(3), by("Coder"));
-      await event("mine", file("a.md"), "commented", day(4), by("Me", '{"person":"me"}'));
       expect(await said(file("a.md"))).toEqual([]);
       await event("theirs", file("a.md"), "commented", day(2), by("Robin", '{"person":"them"}'));
       expect(await said(file("a.md"))).toEqual(["Robin commented"]);
 
       const [row] = await repo.listNewestPersonEvents([pull(1)], ["commented"], {
         since: day(1),
-        userId: "me",
         exceptActors: [],
       });
       expect(row).toEqual({

@@ -4,8 +4,8 @@ import { expect, test } from "../fixtures";
 const FLAG = "AS_FF_NEW_INBOX";
 /** Without live updates, the page asks again every 10 s. An answer goes out after 5 s. */
 const NEXT_POLL = { timeout: 20_000 };
-/** An event goes out after 1 s, and the page waits up to 1 s more before it reads. */
-const LIVE = { timeout: 3_500 };
+/** An event goes out after 1 s, and the page reads at most every 5 s. */
+const LIVE = { timeout: 7_500 };
 
 type Api = {
   get: <T>(path: string) => Promise<T>;

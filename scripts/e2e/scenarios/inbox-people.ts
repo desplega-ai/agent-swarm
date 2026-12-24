@@ -224,6 +224,13 @@ export const inboxPeople: Scenario = {
       await expectNone(seed, "a merge after the request");
       await say(comment("robin"));
       await expectItem(seed, said, "a comment after the merge");
+      // Ana answers: nothing waits for her any more, until somebody says something again.
+      await say(comment("Ana-Dev"));
+      await expectNone(seed, "Ana's answer");
+      await say(comment("Swarm-Robot"));
+      await expectNone(seed, "the swarm after Ana's answer");
+      await say(comment("robin"));
+      await expectItem(seed, said, "a comment after Ana's answer");
 
       // ── Work that waits for Ana already stays what it is. ──
       const open = await start("Fix the cart");
@@ -250,6 +257,8 @@ export const inboxPeople: Scenario = {
       });
       await finish(writing);
       await mark(await expectItem(fileSeed, { source: "file" }, "a written file"), DONE);
+      const robin = { id: "fs-robin", email: "robin@example.test", displayName: "Robin" };
+      const self = { id: "fs-ana", email: "ana@example.test", displayName: "Ana" };
       const discuss = (actor: Row) =>
         agentFs.deliver(ctx, "comment.created", {
           path: `/${PLAN}`,
@@ -259,12 +268,12 @@ export const inboxPeople: Scenario = {
       for (const actor of [
         agent,
         { id: FILES_ACCOUNT, email: "swarm@example.test", displayName: "Swarm" },
-        { id: "fs-ana", email: "ana@example.test", displayName: "Ana" },
+        self,
       ]) {
         await discuss(actor);
         await expectNone(fileSeed, `a comment on the file by ${actor.displayName}`);
       }
-      await discuss({ id: "fs-robin", email: "robin@example.test", displayName: "Robin" });
+      await discuss(robin);
       const fileItem = await expectItem(
         fileSeed,
         {
@@ -283,6 +292,10 @@ export const inboxPeople: Scenario = {
       );
       await mark(fileItem, DONE);
       await expectNone(fileSeed, "the file after Done");
+      await discuss(robin);
+      await expectItem(fileSeed, { lane: "outside" }, "the next comment on the file");
+      await discuss(self);
+      await expectNone(fileSeed, "Ana's answer on the file");
 
       // ── A workflow that fails, fails again, and works again: one item, one item, none. ──
       const nightly = await createWorkflow(ctx, "nightly", {
@@ -475,13 +488,20 @@ export const inboxPeople: Scenario = {
       await tells("a finished task", () => finish(last));
       await tells("a failed workflow", () => run(false));
       await tells("a comment", () => say(comment("robin")));
+      await tells("Done", async () => mark(await itemOf(seed), DONE));
+      await tells("Done for a list of sessions", async () => {
+        const body = { action: "done", triage: "inbox" };
+        const triage = await ctx.api("POST", "/api/session-triage", { headers: asUser(ana), body });
+        expectStatus(triage, [200], "put all sessions away");
+        expect(Number(asRecord(triage.json).updated) > 0, `no session: ${triage.text}`);
+      });
       await tells("five questions", async () => {
         for (let n = 1; n <= 5; n++) await ask(`Question ${n}`);
       });
       const more = await first.next(isEvent, 1_300);
       expect(more === null, `five quick questions make two events: ${JSON.stringify(more)}`);
 
-      // A step of a running task is not news for an inbox.
+      // A step of a running task is not news for an inbox, and neither is a person who reads it.
       const running = await start("Fix the header");
       while (await first.next(isEvent, 1_300)) {}
       const mcp = await ctx.connectMcp(lead, { headers: { "X-Source-Task-Id": running } });
@@ -490,8 +510,10 @@ export const inboxPeople: Scenario = {
       } finally {
         await mcp.close();
       }
+      const cursor = { status: "open", lastReadAt: new Date().toISOString() };
+      await mark({ marks: [{ itemType: "to_read", itemId: running }] }, cursor);
       const step = await first.next(isEvent, 1_800);
-      expect(step === null, `a step of a task is an event: ${JSON.stringify(step)}`);
+      expect(step === null, `a step or a read is an event: ${JSON.stringify(step)}`);
       await finish(running);
       for (const [who, { frames }] of others)
         expect(!frames.some(isEvent), `${who} hears the inbox: ${JSON.stringify(frames)}`);

@@ -51,6 +51,9 @@ export type PersonEvent = {
   storedAt: string;
 };
 
+/** `person`: who commented on a file. A code host has only the name of the account. */
+type PersonEventData = { url?: string; person?: string };
+
 /** The main object of each session that has one. All sessions must be ones that `userId` can read. */
 export async function mainObjectsOf(
   userId: string,
@@ -116,7 +119,10 @@ export async function describeThings(things: SessionObject[]): Promise<Map<strin
   );
 }
 
-/** The newest thing that a person other than `userId` said since `since` on each of the things. */
+/**
+ * What another person said last on each of the things since `since`. A thing on which `userId`
+ * was the last one to say something is not in it: they answered already.
+ */
 export async function newestPersonEvents(
   userId: string,
   things: Iterable<SessionObject>,
@@ -132,15 +138,22 @@ export async function newestPersonEvents(
   const found = await Promise.all(
     [...Map.groupBy(heard, (thing) => sourceOfObject(thing)!)].map(async ([source, some]) => {
       // Bitbucket and Azure DevOps name a person by the display name, and not by the account.
-      const own = identities.flatMap(({ kind, externalId }) => (kind === source ? externalId : []));
-      const except = isVcsObject(some[0]!)
-        ? [...swarmNamesAt(source as VcsProvider), ...own, viewer?.name ?? ""]
-        : [];
-      const rows = await inbox.listNewestPersonEvents(some, PERSON_VERBS, {
+      const accounts = identities.filter(({ kind }) => kind === source);
+      const own = [viewer?.name ?? "", ...accounts.map(({ externalId }) => externalId)].map(
+        (name) => name.toLowerCase(),
+      );
+      const isVcs = isVcsObject(some[0]!);
+      const newest = await inbox.listNewestPersonEvents(some, PERSON_VERBS, {
         since,
-        userId,
-        exceptActors: except.map((name) => name.toLowerCase()),
+        exceptActors: isVcs
+          ? swarmNamesAt(source as VcsProvider).map((name) => name.toLowerCase())
+          : [],
       });
+      const rows = newest
+        .map((row) => ({ ...row, data: JSON.parse(row.data ?? "{}") as PersonEventData }))
+        .filter(({ actor, data }) =>
+          isVcs ? !own.includes(actor.toLowerCase()) : data.person !== userId,
+        );
       const people = await inbox.listPeopleByLogin(source, [
         ...new Set(rows.map((row) => row.actor)),
       ]);
@@ -150,7 +163,7 @@ export async function newestPersonEvents(
         {
           who: nameOf.get(row.actor) ?? row.actor,
           verb: row.verb,
-          url: (JSON.parse(row.data ?? "{}") as { url?: string }).url ?? null,
+          url: row.data.url ?? null,
           at: row.occurredAt,
           storedAt: row.createdAt,
         },
