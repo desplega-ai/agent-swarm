@@ -64,12 +64,13 @@ export function Shelves({ counts, ...props }: ShelvesProps) {
 }
 
 /** At the bottom of the empty inbox: "4 working", "2 later". */
-export function ShelfButtons({ counts, ...props }: ShelvesProps) {
+export function ShelfButtons({ counts, userId, onBack }: ShelvesProps) {
+  const [open, setOpen] = useState<ShelfId | null>(null);
   return (
     <div className="flex justify-center gap-1 pb-4">
       {SHELVES.map(({ id, label }) =>
         counts[id] > 0 ? (
-          <Popover key={id}>
+          <Popover key={id} open={open === id} onOpenChange={(next) => setOpen(next ? id : null)}>
             <PopoverTrigger asChild>
               <Button size="sm" variant="ghost" className="max-md:h-11">
                 <span className="tabular-nums">{counts[id]}</span> {label.toLowerCase()}
@@ -81,7 +82,14 @@ export function ShelfButtons({ counts, ...props }: ShelvesProps) {
               aria-label={label}
               className="max-h-96 w-96 max-w-[calc(100vw-1rem)] overflow-y-auto p-1"
             >
-              <ShelfList shelf={id} {...props} />
+              <ShelfList
+                shelf={id}
+                userId={userId}
+                onBack={(item) => {
+                  setOpen(null);
+                  onBack(item);
+                }}
+              />
             </PopoverContent>
           </Popover>
         ) : null,

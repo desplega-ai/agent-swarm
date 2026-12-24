@@ -64,6 +64,10 @@ function InboxView({ userId }: { userId: string }) {
     if (selected) setPicked({ seeds: selected.seeds, index });
   }, [selected, index]);
   useAnnounceLeft(data?.items, selected, say);
+  useEffect(() => {
+    // New task opens ready to type: its editor is a chunk of its own.
+    void import("@/components/sessions/composer-editor").catch(() => {});
+  }, []);
 
   // An item came while the person writes a task on the empty page: the text moves to the dialog.
   const waits = selected !== undefined;
