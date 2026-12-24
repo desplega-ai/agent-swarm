@@ -1369,6 +1369,8 @@ export interface InboxStory {
   events: InboxEvent[];
   eventsTruncated: boolean;
   things: InboxThing[];
+  /** The newest sessions about the main thing, the last active one first. */
+  sessions: { rootId: string; title: string; status: AgentTaskStatus; at: string }[];
   /** What comes after the answer. */
   next: string[];
 }

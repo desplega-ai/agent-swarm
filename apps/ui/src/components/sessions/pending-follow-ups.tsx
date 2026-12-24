@@ -158,10 +158,13 @@ export function PendingFollowUps({
   rootTaskId,
   items,
   draftKey,
+  onSent,
 }: {
   rootTaskId: string;
   items: PendingFollowUp[];
   draftKey: string;
+  /** A Retry became a task of this session. */
+  onSent?: (task: AgentTask) => void;
 }) {
   const queryClient = useQueryClient();
   const send = useSendFollowUp(rootTaskId);
@@ -173,7 +176,7 @@ export function PendingFollowUps({
   };
   const retry = (item: PendingFollowUp) => {
     drop(item.mutationId);
-    send.mutate(item.variables);
+    send.mutate(item.variables, { onSuccess: (created) => onSent?.(created) });
   };
   const edit = (item: PendingFollowUp) => {
     const key = composerDraftStorageKey(draftKey);

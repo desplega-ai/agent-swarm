@@ -15,8 +15,8 @@ import {
   MessageSquare,
   Workflow,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { Link } from "react-router-dom";
+import { createContext, type MouseEvent, type ReactNode, useContext, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import type { InboxThing } from "@/api/types";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
@@ -25,6 +25,7 @@ import {
   TaskStatusIcon,
   type TaskStatusVariant,
 } from "@/components/shared/task-status-icon";
+import { isPlainClick } from "@/lib/link-preview";
 import { cn } from "@/lib/utils";
 
 /** The places that are no task source, or that the task lists show without a name of their own. */
@@ -74,7 +75,9 @@ const ROUTES: Record<string, string> = {
   workflow: "/workflows",
 };
 
-function pathOf({ kind, ref }: InboxThing): string | null {
+type ThingId = Pick<InboxThing, "kind" | "ref">;
+
+export function pathOf({ kind, ref }: ThingId): string | null {
   // agent-fs|<org>/<drive>/<path>
   if (kind === "file") {
     const path = ref.slice(ref.indexOf("|") + 1);
@@ -130,7 +133,37 @@ export function ThingText({ thing }: { thing: InboxThing }) {
   );
 }
 
-/** Opens a thing on its own page, or at its provider in a new tab. Plain text without an address. */
+/**
+ * How a thing opens in the side panel. Undefined when it has no tab there: its link goes to its
+ * own page. `write` puts the focus in the composer of a session.
+ */
+export const OpenThing = createContext<
+  (thing: ThingId, options?: { write?: boolean }) => (() => void) | undefined
+>(() => undefined);
+
+/** The address of a thing, its plain click, and the same for a key. */
+export function useOpenThing(thing: ThingId | undefined, options?: { write?: boolean }) {
+  const openIn = useContext(OpenThing);
+  const navigate = useNavigate();
+  const to = (thing && pathOf(thing)) ?? "";
+  const inPanel = thing && openIn(thing, options);
+  return {
+    /** Empty for a thing without a page in the swarm. */
+    to,
+    open: () => (inPanel ? inPanel() : to && navigate(to)),
+    // Another click keeps the link: a new tab, or a new window.
+    onClick: (event: MouseEvent) => {
+      if (!inPanel || !isPlainClick(event)) return;
+      event.preventDefault();
+      inPanel();
+    },
+  };
+}
+
+/**
+ * Opens a thing in the side panel, on its own page, or at its provider in a new tab. Plain text
+ * without an address.
+ */
 export function ThingLink({
   thing,
   className,
@@ -140,14 +173,14 @@ export function ThingLink({
   className: string;
   children: ReactNode;
 }) {
-  const path = pathOf(thing);
+  const { to, onClick } = useOpenThing(thing);
   const look = cn(
     "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
     className,
   );
-  if (path) {
+  if (to) {
     return (
-      <Link to={path} className={look}>
+      <Link to={to} onClick={onClick} className={look}>
         {children}
       </Link>
     );
@@ -172,6 +205,30 @@ export function MainLink({ main }: { main: InboxThing }) {
   );
 }
 
+/** What a thing is, its name, and its state. */
+export function ThingChip({
+  thing,
+  className,
+  children,
+}: {
+  thing: InboxThing;
+  className: string;
+  children?: ReactNode;
+}) {
+  const { icon: Icon, label } = kindOf(thing.kind);
+  const state = STATES[thing.state ?? ""];
+  return (
+    <ThingLink thing={thing} className={cn(className, "[&:is(a):hover]:bg-accent/60")}>
+      <Icon role="img" aria-label={label} className="size-4 shrink-0 text-muted-foreground" />
+      <span className="truncate">
+        <ThingText thing={thing} />
+      </span>
+      {state ? <TaskStatusIcon {...state} className="size-3.5 shrink-0" /> : null}
+      {children}
+    </ThingLink>
+  );
+}
+
 /** The line of things shows this many at first. */
 const SHOWN = 6;
 
@@ -182,25 +239,11 @@ export function RelatedThings({ things }: { things: InboxThing[] }) {
   const chip = "flex h-8 max-w-full items-center gap-2 px-2 text-sm max-md:h-11";
   return (
     <ul aria-label="Related" className="flex flex-wrap gap-x-1 px-3 py-2.5">
-      {(hidden > 0 ? things.slice(0, SHOWN) : things).map((thing) => {
-        const { icon: Icon, label } = kindOf(thing.kind);
-        const state = STATES[thing.state ?? ""];
-        return (
-          <li key={`${thing.kind}:${thing.ref}`} className="min-w-0">
-            <ThingLink thing={thing} className={cn(chip, "[&:is(a):hover]:bg-accent/60")}>
-              <Icon
-                role="img"
-                aria-label={label}
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              <span className="truncate">
-                <ThingText thing={thing} />
-              </span>
-              {state ? <TaskStatusIcon {...state} className="size-3.5 shrink-0" /> : null}
-            </ThingLink>
-          </li>
-        );
-      })}
+      {(hidden > 0 ? things.slice(0, SHOWN) : things).map((thing) => (
+        <li key={`${thing.kind}:${thing.ref}`} className="min-w-0">
+          <ThingChip thing={thing} className={chip} />
+        </li>
+      ))}
       {hidden > 0 ? (
         <li>
           <button

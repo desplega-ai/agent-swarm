@@ -1,7 +1,7 @@
 /** The open item: what is asked, why, and the answer. */
 
 import { ArrowRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
@@ -13,6 +13,7 @@ import {
   MARKDOWN_IMAGE_COMPONENTS,
   MARKDOWN_IMAGE_REHYPE_PLUGINS,
 } from "@/components/shared/markdown-image";
+import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { RelativeTime } from "@/components/shared/relative-time";
@@ -24,21 +25,26 @@ import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn, normalizeNewlines } from "@/lib/utils";
 import { LaterButton } from "./inbox-later";
-import { MainLink, SourceTile, StateLabel, sourceLabel } from "./inbox-source";
+import { MainLink, SourceTile, StateLabel, sourceLabel, useOpenThing } from "./inbox-source";
 import { type Act, markItem } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 
-const TIME_LABEL = { blocking: "Asked", problem: "Failed", review: "Finished", outside: "Asked" };
+export const TIME_LABEL = {
+  blocking: "Asked",
+  problem: "Failed",
+  review: "Finished",
+  outside: "Asked",
+};
 
 /** An agent without credentials has no start: its time is only its last report. */
 export function hasTime({ id }: InboxItem) {
   return !id.startsWith("agent:");
 }
 
-/** The session behind an item, when this person may read it. */
-function sessionPath({ seeds }: InboxItem) {
+/** The newest session of an item, when this person may read it. */
+export function sessionOf({ seeds }: InboxItem) {
   const seed = seeds.find((entry) => entry.startsWith("task:"));
-  return seed && `/sessions/${seed.slice("task:".length)}`;
+  return seed ? { kind: "task", ref: seed.slice("task:".length) } : undefined;
 }
 
 /** What the page keeps for an item while another one is open. */
@@ -57,9 +63,9 @@ export interface ItemProps {
 }
 
 export function Item({ item, userId, draft, error, act }: ItemProps) {
-  const session = sessionPath(item);
-  const navigate = useNavigate();
-  useInboxKeys({ o: session ? () => navigate(session) : undefined });
+  const session = sessionOf(item);
+  const { open } = useOpenThing(session);
+  useInboxKeys({ o: session && open });
   return (
     <>
       <div className="flex flex-col gap-3">
@@ -68,7 +74,7 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
           {item.main ? (
             <MainLink main={item.main} />
           ) : (
-            <SessionLink to={session} className="shrink-0">
+            <SessionLink session={session} className="shrink-0">
               {sourceLabel(item.source)}
             </SessionLink>
           )}
@@ -79,7 +85,7 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
           {hasTime(item) ? (
             <SessionLink
               // Next to the main thing, this is the way to the session.
-              to={item.main ? session : undefined}
+              session={item.main ? session : undefined}
               className={cn(
                 "text-muted-foreground",
                 item.main ? "shrink-0" : "min-w-0 truncate",
@@ -113,16 +119,7 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
         </div>
         <h1 className="text-2xl font-semibold text-balance wrap-anywhere">{item.title}</h1>
         {/* The line above names the main thing already. */}
-        {item.why && item.why !== item.main?.title ? (
-          <div className="prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere">
-            <Streamdown
-              components={MARKDOWN_IMAGE_COMPONENTS}
-              rehypePlugins={MARKDOWN_IMAGE_REHYPE_PLUGINS}
-            >
-              {normalizeNewlines(item.why)}
-            </Streamdown>
-          </div>
-        ) : null}
+        {item.why && item.why !== item.main?.title ? <Why text={item.why} /> : null}
       </div>
       {/* The frame is the card: inside it, the answer is the band at the bottom. */}
       <section
@@ -147,20 +144,37 @@ export function Item({ item, userId, draft, error, act }: ItemProps) {
   );
 }
 
+const WHY_COMPONENTS = { ...MARKDOWN_IMAGE_COMPONENTS, "swarm-link": SwarmLinkChip };
+
+/** Media shows in place. A file or a page of the swarm opens in the side panel. */
+function Why({ text }: { text: string }) {
+  const links = useSwarmLinkPlugins();
+  const plugins = useMemo(() => [...MARKDOWN_IMAGE_REHYPE_PLUGINS, ...links.slice(-1)], [links]);
+  return (
+    <div className="prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere">
+      <Streamdown components={WHY_COMPONENTS} rehypePlugins={plugins}>
+        {normalizeNewlines(text)}
+      </Streamdown>
+    </div>
+  );
+}
+
 /** Opens the newest session of the item. Plain text when there is none to open. */
 function SessionLink({
-  to,
+  session,
   className,
   children,
 }: {
-  to: string | undefined;
+  session: ReturnType<typeof sessionOf>;
   className: string;
   children: ReactNode;
 }) {
+  const { to, onClick } = useOpenThing(session);
   if (!to) return <span className={className}>{children}</span>;
   return (
     <Link
       to={to}
+      onClick={onClick}
       aria-keyshortcuts="O"
       className={cn(
         "rounded-sm outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/60 max-md:flex max-md:h-11 max-md:items-center",
@@ -195,8 +209,11 @@ function SessionAnswer({
   userId,
   session,
   act,
-}: Pick<ItemProps, "item" | "userId" | "act"> & { session: string }) {
-  const navigate = useNavigate();
+}: Pick<ItemProps, "item" | "userId" | "act"> & {
+  session: NonNullable<ReturnType<typeof sessionOf>>;
+}) {
+  const look = useOpenThing(session);
+  const change = useOpenThing(session, { write: true });
   const mayStart = useCan("task.create.own");
   const done = () => act(item, "Marked done", () => markItem(userId, item, { status: "done" }));
   const { failedTaskId } = item;
@@ -211,7 +228,7 @@ function SessionAnswer({
   // E is Done in Sessions too.
   useInboxKeys({
     a: problem ? retry : done,
-    r: problem ? done : () => navigate(session),
+    r: problem ? done : change.open,
     e: done,
   });
   return (
@@ -238,14 +255,14 @@ function SessionAnswer({
             Looks good <KeyHint tone="inverted">A</KeyHint>
           </Button>
           <Button asChild size="sm" variant="outline">
-            <Link to={session} aria-keyshortcuts="R">
+            <Link to={change.to} onClick={change.onClick} aria-keyshortcuts="R">
               Ask for a change <KeyHint>R</KeyHint>
             </Link>
           </Button>
         </>
       )}
       <Button asChild size="sm" variant="ghost" className="-mr-2.5 ml-auto">
-        <Link to={session} aria-keyshortcuts="O">
+        <Link to={look.to} onClick={look.onClick} aria-keyshortcuts="O">
           Open session <KeyHint>O</KeyHint>
         </Link>
       </Button>

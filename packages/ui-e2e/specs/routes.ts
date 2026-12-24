@@ -6,10 +6,13 @@ export interface Route {
   needs?: "agent" | "task" | "page" | "workflowRun";
   skip?: string;
   tag?: "@local";
+  /** The feature flag of the page. Without it, the page does not exist. */
+  flag?: string;
 }
 
 export const routes: Route[] = [
   { path: "/", name: "home" },
+  { path: "/inbox", name: "inbox", flag: "AS_FF_NEW_INBOX", tag: "@local" },
   { path: "/agents", name: "agents" },
   { path: "/tasks", name: "tasks" },
   { path: "/sessions", name: "sessions" },

@@ -38,6 +38,10 @@ function withStoryTitles(story: InboxStory): InboxStory {
   return {
     ...story,
     things: story.things.map(withSessionTitle),
+    sessions: story.sessions.map((session) => ({
+      ...session,
+      title: taskListTitle({ task: session.title }),
+    })),
     events: story.events.map((event) => ({
       ...event,
       thing: withSessionTitle(event.thing),
@@ -49,19 +53,21 @@ function withStoryTitles(story: InboxStory): InboxStory {
 
 /**
  * What happened around the open item. It is read again after each answer of the list (`listAt`),
- * because the list knows first that an item left: the story of that one is a 404.
+ * because the list knows first that an item left: the story of that one is a 404. With null, it
+ * stays as it is: the item left, or another part of the page reads it already.
  */
-export function useInboxStory(userId: string, itemId: string, listAt: number) {
+export function useInboxStory(userId: string, itemId: string, listAt: number | null) {
   const query = useQuery({
     // Not under "inbox": a write asks for the list only.
     queryKey: ["inbox-story", userId, itemId],
     queryFn: () => api.fetchInboxStory(itemId),
     select: withStoryTitles,
+    refetchOnMount: listAt !== null,
   });
   const { refetch } = query;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new answer of the list starts it.
+  // A new answer of the list starts it.
   useEffect(() => {
-    void refetch({ cancelRefetch: false });
+    if (listAt !== null) void refetch({ cancelRefetch: false });
   }, [refetch, listAt]);
   return query;
 }

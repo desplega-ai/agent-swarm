@@ -72,12 +72,21 @@ export function defineOverflowSuite(name: (typeof VIEWPORTS)[number]["name"]) {
   test.describe(`no horizontal overflow at ${viewport.width}px`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } });
     for (const route of routes) {
-      test(`${viewport.name} ${route.path}`, { tag: ["@overflow"] }, async ({ page, seed }) => {
+      const tag = route.tag ? ["@overflow", route.tag] : ["@overflow"];
+      test(`${viewport.name} ${route.path}`, { tag }, async ({ page, seed, api }) => {
         test.skip(Boolean(route.needs) && !seed, "remote run without seed");
         test.skip(Boolean(route.skip), route.skip);
         const path = route.needs ? resolveRoute(route, seed!) : route.path;
         test.skip(path === null, "seed has no entity for this route");
         await abortCrossOriginFrameRequests(page);
+        const flag =
+          route.flag &&
+          (await api.put<{ id: string }>("/api/config", {
+            scope: "global",
+            key: route.flag,
+            value: "true",
+            isSecret: false,
+          }));
         if (route.needs === "page") {
           // The viewer is ready independently of polling and the iframe's background requests.
           await page.goto(path!, { waitUntil: "domcontentloaded" });
@@ -94,6 +103,10 @@ export function defineOverflowSuite(name: (typeof VIEWPORTS)[number]["name"]) {
           innerWidth,
         );
         expect(await overlappingAxisLabels(page), `${path} axis labels overlap`).toEqual([]);
+        if (flag) {
+          await expect(page, "the flag is on").toHaveURL(new RegExp(`${path}(\\?|$)`));
+          await api.delete(`/api/config/${flag.id}`);
+        }
       });
     }
   });

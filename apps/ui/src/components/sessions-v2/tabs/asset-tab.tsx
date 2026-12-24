@@ -7,7 +7,7 @@
  */
 
 import { FileText, Globe, ListTodo, type LucideIcon } from "lucide-react";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { usePageMeta } from "@/api/hooks/use-pages";
 import { useTask } from "@/api/hooks/use-tasks";
 import { LinkPreviewContent } from "@/components/link-preview/link-preview-panel";
@@ -39,8 +39,16 @@ export function useAssetTabLabel(tab: string): { title: string; icon: LucideIcon
   return { title: task ? taskListTitle(task) : "Task", icon: ListTodo };
 }
 
-/** The body of an asset tab. `onBack`: the phone screen's back button. */
-export function AssetTab({ tab, onBack }: { tab: string; onBack?: () => void }) {
+/** The body of an asset tab. `onBack`: the phone screen's back button. `action`: a button of the host. */
+export function AssetTab({
+  tab,
+  onBack,
+  action,
+}: {
+  tab: string;
+  onBack?: () => void;
+  action?: ReactNode;
+}) {
   const target = useAssetTabTarget(tab);
   if (!target) {
     return (
@@ -54,7 +62,7 @@ export function AssetTab({ tab, onBack }: { tab: string; onBack?: () => void }) 
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <LinkPreviewContent target={target} onBack={onBack} />
+      <LinkPreviewContent target={target} onBack={onBack} action={action} />
     </div>
   );
 }
