@@ -229,6 +229,7 @@ function usePaletteGate(): (gate: Gate | undefined) => boolean {
   const { data: status } = useStatusContext();
   const runtimePools = useRuntimePoolsGate().open;
   const marketplace = useFeatureFlag("MARKETPLACE").open;
+  const newInbox = useFeatureFlag("NEW_INBOX").open;
   return (gate) => {
     if (!gate) return true;
     if (!canSeeWithGrants(grants.grants, gate.section, grants)) return false;
@@ -236,6 +237,7 @@ function usePaletteGate(): (gate: Gate | undefined) => boolean {
     if (gate.requires === "comb") return navRequirementMet("comb", status?.agent_fs?.comb);
     if (gate.requires === "runtime-pools") return runtimePools;
     if (gate.requires === "marketplace") return marketplace;
+    if (gate.requires === "new-inbox") return newInbox;
     return true;
   };
 }

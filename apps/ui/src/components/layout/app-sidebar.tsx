@@ -21,6 +21,7 @@ import { FolderOpenIcon } from "@/components/icons/folder-open";
 import { GiftIcon } from "@/components/icons/gift";
 import { GlobeIcon } from "@/components/icons/globe";
 import { HomeIcon } from "@/components/icons/home";
+import { InboxIcon } from "@/components/icons/inbox";
 import { LayoutGridIcon } from "@/components/icons/layout-grid";
 import { ListTodoIcon } from "@/components/icons/list-todo";
 import { MessageCircleIcon } from "@/components/icons/message-circle";
@@ -30,7 +31,7 @@ import { UsersIcon } from "@/components/icons/users";
 import { WorkflowIcon } from "@/components/icons/workflow";
 import { WrenchIcon } from "@/components/icons/wrench";
 import { UserSwitcher } from "@/components/identity/user-switcher";
-import { BetaTag, NewTag } from "@/components/shared/beta-tag";
+import { AlphaTag, BetaTag, NewTag } from "@/components/shared/beta-tag";
 import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -90,6 +91,8 @@ interface NavItem {
    * keeps its plain icon + tooltip.
    */
   beta?: { tooltip: string };
+  /** A surface behind a feature flag: an "ALPHA" tag chip. Expanded sidebar only, like `beta`. */
+  alpha?: { tooltip: string };
   /**
    * New or rebuilt surface: renders a "NEW" tag chip next to the label once
    * the API reaches `minVersion`. Expanded sidebar only, like `beta`.
@@ -99,8 +102,9 @@ interface NavItem {
    * Runtime switch: the item renders only when the named feature is on.
    * `comb` reads `/status` `agent_fs.comb.enabled` (AGENT_FS_API_URL set, COMB_ENABLED not false).
    * `marketplace` reads the `AS_FF_MARKETPLACE` feature flag of the global configuration.
+   * `new-inbox` reads `AS_FF_NEW_INBOX`.
    */
-  requires?: "comb" | "marketplace";
+  requires?: "comb" | "marketplace" | "new-inbox";
   /**
    * The page id. Hidden when the caller's role does not list it
    * (`canSeeWithGrants`). The server still gates the routes. Unknown grants
@@ -144,6 +148,14 @@ interface FooterItem extends NavItem {
  * landing page: `useFirstVisiblePath` reads only the groups and the footer.
  */
 const topNav: NavItem[] = [
+  {
+    title: "Inbox",
+    path: "/inbox",
+    icon: InboxIcon,
+    // No section: every person has an inbox. The API leaves out what the role cannot see.
+    requires: "new-inbox",
+    alpha: { tooltip: "What waits for you, one thing at a time. This page is still changing." },
+  },
   {
     title: MARKETPLACE_NAME,
     path: "/marketplace",
@@ -322,6 +334,7 @@ function useNavGates() {
   const grants = useGrantsState();
   const runtimePools = useRuntimePoolsGate();
   const marketplace = useFeatureFlag("MARKETPLACE");
+  const newInbox = useFeatureFlag("NEW_INBOX");
   const canSee = (section: PageId | undefined) => canSeeWithGrants(grants.grants, section, grants);
   const isGated = (item: Pick<NavItem, "gate" | "section">) =>
     (!!item.gate && gates[item.gate.minVersion]?.supported === false) || !canSee(item.section);
@@ -335,7 +348,8 @@ function useNavGates() {
     isHidden: (item: NavItem) =>
       isGated(item) ||
       (item.requires === "comb" && !navRequirementMet("comb", status.data?.agent_fs?.comb)) ||
-      (item.requires === "marketplace" && !marketplace.open),
+      (item.requires === "marketplace" && !marketplace.open) ||
+      (item.requires === "new-inbox" && !newInbox.open),
     isFlyoutHidden: (entry: FlyoutEntry) =>
       isGated(entry) ||
       (entry.requires === "runtime-pools" && !runtimePools.open) ||
@@ -401,6 +415,7 @@ function NavIconLink({
         <item.icon ref={iconRef} size={16} className="shrink-0" />
         <span>{item.title}</span>
         {showBeta && item.beta && <BetaTag tooltip={item.beta.tooltip} className="ml-auto" />}
+        {showBeta && item.alpha && <AlphaTag tooltip={item.alpha.tooltip} className="ml-auto" />}
         {showNew && item.newTag && <NewTag tooltip={item.newTag.tooltip} className="ml-auto" />}
       </NavLink>
     </SidebarMenuButton>

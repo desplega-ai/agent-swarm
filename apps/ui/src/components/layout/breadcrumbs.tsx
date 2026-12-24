@@ -46,6 +46,7 @@ import { useTaskPath } from "./use-task-path";
 const routeLabels: Record<string, string> = {
   dashboard: "Dashboard",
   apps: "Apps",
+  inbox: "Inbox",
   marketplace: MARKETPLACE_NAME,
   agents: "Agents",
   tasks: "Tasks",
