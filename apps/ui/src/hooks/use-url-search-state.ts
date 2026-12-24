@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { UNSAFE_DataRouterContext, useSearchParams } from "react-router-dom";
 
 export type QueryParamValue = boolean | number | string | null | undefined;
 
@@ -67,39 +67,46 @@ export function readNumberParam(
 
 export function useUrlSearchState() {
   const [searchParams, setSearchParams] = useSearchParams();
-
-  const setParam = useCallback(
-    (key: string, value: QueryParamValue, options: SetQueryParamOptions = {}) => {
-      const { defaultValue = "", replace = true, reset = [] } = options;
+  // `setSearchParams` hands its updater the params of this render, and the router renders a new
+  // URL in a transition: a second write before that render would drop the first one. So a write
+  // builds on the location the router holds now.
+  const router = useContext(UNSAFE_DataRouterContext)?.router;
+  const writeParams = useCallback(
+    (edit: (next: URLSearchParams) => void, replace: boolean) => {
       setSearchParams(
         (prev) => {
-          const next = new URLSearchParams(prev);
-          setOrDeleteParam(next, key, value, defaultValue);
-          for (const resetKey of reset) next.delete(resetKey);
+          const next = new URLSearchParams(router ? router.state.location.search : prev);
+          edit(next);
           return next;
         },
         { replace },
       );
     },
-    [setSearchParams],
+    [router, setSearchParams],
+  );
+
+  const setParam = useCallback(
+    (key: string, value: QueryParamValue, options: SetQueryParamOptions = {}) => {
+      const { defaultValue = "", replace = true, reset = [] } = options;
+      writeParams((next) => {
+        setOrDeleteParam(next, key, value, defaultValue);
+        for (const resetKey of reset) next.delete(resetKey);
+      }, replace);
+    },
+    [writeParams],
   );
 
   const setParams = useCallback(
     (updates: Record<string, QueryParamValue>, options: SetQueryParamsOptions = {}) => {
       const { defaultValues = {}, replace = true, reset = [] } = options;
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          for (const [key, value] of Object.entries(updates)) {
-            setOrDeleteParam(next, key, value, defaultValues[key] ?? "");
-          }
-          for (const resetKey of reset) next.delete(resetKey);
-          return next;
-        },
-        { replace },
-      );
+      writeParams((next) => {
+        for (const [key, value] of Object.entries(updates)) {
+          setOrDeleteParam(next, key, value, defaultValues[key] ?? "");
+        }
+        for (const resetKey of reset) next.delete(resetKey);
+      }, replace);
     },
-    [setSearchParams],
+    [writeParams],
   );
 
   return { searchParams, setParam, setParams };
@@ -130,8 +137,8 @@ export function useUrlSearchInput(
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestOptions = useRef(paramOptions);
   latestOptions.current = paramOptions;
-  // `setParam` builds on the search params of its render. The delayed write must use the
-  // newest one, or it writes back params that changed while it waited (a tab, a view).
+  // Outside a data router, `setParam` builds on the search params of its render. The delayed
+  // write must use the newest one, or it writes back params that changed while it waited.
   const latestSetParam = useRef(setParam);
   latestSetParam.current = setParam;
 
