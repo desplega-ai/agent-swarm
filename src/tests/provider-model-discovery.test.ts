@@ -73,6 +73,22 @@ test("selected key isolation, rotation, URL identity, TTL, single-flight, saniti
   expect(await discover({ ...route, key: "a,b" })).toMatchObject({ diagnostic: "invalid-route" });
   expect(calls).toBe(4);
 });
+test("shortening TTL refreshes successful facts without bypassing failure backoff", async () => {
+  let now = 0;
+  let calls = 0;
+  const discover = createModelDiscovery({
+    now: () => now,
+    fetchImpl: (async () =>
+      ++calls === 1 ? Response.json(fixture) : new Response(null, { status: 503 })) as typeof fetch,
+  });
+  await discover({ ...route, ttlMs: 3600000 });
+  now = 60000;
+  expect((await discover({ ...route, ttlMs: 1000 })).stale).toBe(true);
+  now += 2000;
+  expect((await discover({ ...route, ttlMs: 1000 })).stale).toBe(true);
+  expect(calls).toBe(2);
+});
+
 test("bounded stale on transient failures, negative backoff, stale expiry and denial invalidation", async () => {
   let now = 0;
   let status = 200;

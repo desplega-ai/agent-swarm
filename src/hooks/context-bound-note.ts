@@ -52,10 +52,9 @@ async function deliverContextBoundNote(
   contextTokens: number,
   model: string | undefined,
   inject: (note: string) => unknown,
-  reportedWindow?: number,
 ): Promise<void> {
   try {
-    const note = await renderContextBoundNote(contextTokens, model, reportedWindow);
+    const note = await renderContextBoundNote(contextTokens, model);
     if (note) await inject(note);
   } catch {
     // Fail open.

@@ -68,7 +68,8 @@ process keeps at most 128 selected-alias entries and 128 in-flight requests,
 with single-flight per provider, normalized inference URL, full credential
 identity and exact alias. It retains no raw metadata, headers or model inventory.
 Key rotation or route changes miss the cache. Optional `ttlMs` is a positive
-integer up to 3,600,000; its default is 300,000. Negative/backoff TTL is 30 seconds.
+integer up to 3,600,000; its default is 300,000. Lowering it applies to cached
+observations on the next session. Failure backoff remains 30 seconds.
 
 Transient network, 429 or server failures may reuse last-known-good facts for
 at most 24 hours, marked stale. Interrupted response streams are transient
@@ -108,10 +109,13 @@ inside the provider object. Explicit policy wins, but preparation rejects a
 policy exceeding a known gateway bound or a contradictory combination. Gateway
 facts take precedence over catalog fallback. Partial discovery never borrows
 an unverified output ceiling from the catalog. Without a context fact, the
-legacy fallback remains 200,000 and is labeled in safe diagnostics.
+legacy fallback remains 200,000 for the harness and telemetry. Context-bound
+notes omit the percentage when only this default is available.
 Existing context-only catalog rows remain supported; this feature changes no
 database schema or inventory publication. Existing catalog output facts now
-survive the catalog/API/runtime projection; durable input discovery is deferred.
+survive the catalog/API/runtime projection. When a live catalog row omits input,
+the worker retains the snapshot input limit for the same provider and model.
+Partial gateway results never inherit that input limit.
 
 Before the first prompt, the adapter waits for SDK model activation, verifies
 the selected runtime model and refuses unenforced ceilings. Smaller runtime

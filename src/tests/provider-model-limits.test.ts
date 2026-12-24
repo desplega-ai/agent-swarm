@@ -39,11 +39,17 @@ describe("effective route limits", () => {
       context: 500000,
       output: 32000,
       source: "catalog",
+      contextBasis: "catalog",
     });
     expect(
       effectiveModelLimits({ discovered: { input: 900000 }, catalog: { output: 128000 } }).output,
     ).toBeUndefined();
-    expect(effectiveModelLimits({})).toMatchObject({ context: 200000, source: "legacy" });
+    expect(effectiveModelLimits({})).toMatchObject({
+      context: 200000,
+      source: "legacy",
+      contextBasis: "fallback",
+    });
+    expect(effectiveModelLimits({ discovered: { output: 4096 } }).contextBasis).toBe("fallback");
   });
   test("rejects contradictory or invalid policy without echoing values", () => {
     for (const n of [0, -1, Infinity, NaN, 1.5, Number.MAX_SAFE_INTEGER + 1]) {

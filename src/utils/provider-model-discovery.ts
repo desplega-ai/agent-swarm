@@ -162,7 +162,14 @@ export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () 
       deniedRoutes.delete(routeIdentity);
     }
     const previous = cache.get(identity);
-    if (previous && now() < previous.nextAt) {
+    const ttlMs = route.ttlMs ?? 300000;
+    const cached = previous?.result;
+    // The current session can shorten freshness, but never failure backoff.
+    const expired =
+      cached?.stale === false &&
+      cached.observedAt !== undefined &&
+      now() - cached.observedAt >= ttlMs;
+    if (previous && !expired && now() < previous.nextAt) {
       // A negative backoff must not extend the maximum stale age.
       if (previous.result.stale && now() - (previous.result.observedAt ?? 0) > MAX_STALE_MS)
         return { diagnostic: previous.result.diagnostic };
@@ -281,7 +288,7 @@ export function createModelDiscovery(deps: { fetchImpl?: typeof fetch; now?: () 
       cache.set(identity, {
         routeIdentity,
         result,
-        nextAt: now() + (success?.limits ? (route.ttlMs ?? 300000) : BACKOFF_MS),
+        nextAt: now() + (success?.limits ? ttlMs : BACKOFF_MS),
         good: success?.limits ? success : good,
       });
       return result;

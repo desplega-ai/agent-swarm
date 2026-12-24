@@ -7,7 +7,12 @@ export interface ModelLimits {
 
 export interface EffectiveModelLimits extends ModelLimits {
   context: number;
-  contextBasis: "explicit" | "configured-input-plus-output" | "input-conservative" | "fallback";
+  contextBasis:
+    | "explicit"
+    | "configured-input-plus-output"
+    | "input-conservative"
+    | "catalog"
+    | "fallback";
   source: "litellm-model-info" | "operator" | "catalog" | "legacy";
 }
 
@@ -42,9 +47,12 @@ export function effectiveModelLimits(options: {
   ) {
     throw new Error("Explicit combined model limit exceeds applicable gateway bounds");
   }
-  let context =
-    explicit?.context ?? discovered?.context ?? (!discovered ? catalog?.context : undefined);
+  let context = explicit?.context ?? discovered?.context;
   let contextBasis: EffectiveModelLimits["contextBasis"] = "explicit";
+  if (!context && !discovered && catalog?.context) {
+    context = catalog.context;
+    contextBasis = "catalog";
+  }
   if (!context && input) {
     if (options.semantics === "input-plus-output" && output) {
       context = input + output;
@@ -56,9 +64,8 @@ export function effectiveModelLimits(options: {
   }
   if (!context) {
     context = catalog?.context ?? 200000;
-    contextBasis = "fallback";
+    contextBasis = catalog?.context ? "catalog" : "fallback";
   }
-  if (!explicit?.context && !discovered && catalog?.context) contextBasis = "fallback";
   // Gateway/catalog output is a maximum, not a required generation size. A
   // conservative combined window can be smaller; explicit contradictions still fail.
   if (output && !explicit?.output) output = Math.min(output, context);

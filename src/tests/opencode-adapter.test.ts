@@ -446,6 +446,40 @@ test("runtime reconciliation happens before prompt and a smaller window remains 
   }
 });
 
+test("an unknown gateway window keeps the telemetry default but omits the note percentage", async () => {
+  const server = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 404 }) });
+  try {
+    const baseURL = `http://127.0.0.1:${server.port}/v1`;
+    const { session, host, emitted } = await startSession(
+      [],
+      testConfig({
+        model: "openrouter/unknown-window",
+        env: {
+          OPENROUTER_API_KEY: "synthetic-unknown-key",
+          OPENROUTER_BASE_URL: baseURL,
+          CONTEXT_BOUND_NOTE_TOKENS: "40000",
+          PROVIDER_MODEL_DISCOVERY: JSON.stringify({ openrouter: { mode: "litellm", baseURL } }),
+        },
+      }),
+    );
+    try {
+      session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
+      session.handleOpencodeEvent(
+        ev("session.step.ended", { sessionID: SESSION_ID, tokens: tokens(100000, 1000) }),
+      );
+      await waitFor(() => host.synthetics.length === 1);
+      expect(emitted.find((e) => e.type === "context_usage")).toMatchObject({
+        contextTotalTokens: 200000,
+      });
+      expect(host.synthetics[0]?.text).not.toContain("%");
+    } finally {
+      await session.abort();
+    }
+  } finally {
+    server.stop(true);
+  }
+});
+
 test("disabled discovery and mismatched routes make no metadata calls", async () => {
   let calls = 0;
   const server = Bun.serve({

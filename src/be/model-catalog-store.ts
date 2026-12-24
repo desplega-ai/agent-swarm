@@ -501,6 +501,7 @@ function catalogModelToFacts(model: CatalogModel): ModelCatalogFacts {
   return {
     name: model.name ?? null,
     contextWindow: model.limit?.context ?? null,
+    maxOutput: model.limit?.output ?? null,
     releaseDate: model.release_date ?? null,
     status: model.status ?? null,
     reasoning: model.reasoning ?? null,

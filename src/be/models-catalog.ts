@@ -119,7 +119,15 @@ function slimModel(modelKey: string, model: ModelsDevModel): CatalogModel {
           },
         }
       : {}),
-    ...(model.limit ? { limit: { context: model.limit.context, output: model.limit.output } } : {}),
+    ...(model.limit
+      ? {
+          limit: {
+            context: model.limit.context,
+            input: model.limit.input,
+            output: model.limit.output,
+          },
+        }
+      : {}),
     ...(typeof model.release_date === "string" ? { release_date: model.release_date } : {}),
     ...(typeof model.status === "string" ? { status: model.status } : {}),
     ...(model.reasoning !== undefined ? { reasoning: model.reasoning } : {}),

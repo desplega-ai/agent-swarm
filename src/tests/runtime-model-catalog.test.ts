@@ -47,6 +47,20 @@ const liveCatalog = {
 afterEach(() => resetRuntimeModelCatalogForTests());
 
 describe("runtime model catalog", () => {
+  test("a live row without input retains the same model's snapshot ceiling; live input wins", () => {
+    const id = "openai/gpt-5";
+    const read = () => runtimeCatalogModel("openrouter", id)?.limit;
+    const input = read()?.input;
+    expect(input).toBeGreaterThan(0);
+    for (const limit of [
+      { context: 400000, output: 64000 },
+      { context: 400000, input: 160000 },
+    ]) {
+      setRuntimeModelCatalog({ openrouter: { id: "openrouter", models: { [id]: { id, limit } } } });
+      expect(read()).toEqual({ input, ...limit });
+    }
+  });
+
   test("a model unknown to the snapshot becomes listed, priced and windowed once the live catalog has it", () => {
     expect(listCodexModels()).not.toContain(NEW_CODEX);
     expect(getCodexModelPricing(NEW_CODEX)).toBeUndefined();
