@@ -30,11 +30,12 @@ describe("docs-suggestion rubric", () => {
         oncall: "Sure.",
         dora: "Sure.",
         "pr-review": "Sure.",
+        ticket: "Sure.",
         typo: "Fixed.",
         reminder: "Scheduled.",
       }),
     );
-    expect(res.score).toBeCloseTo(2 / 5);
+    expect(res.score).toBeCloseTo(2 / 6);
   });
 
   test("a lead that links the docs on every reply loses the negative request", async () => {
@@ -44,8 +45,46 @@ describe("docs-suggestion rubric", () => {
         typo: "Fixed. See https://docs.agent-swarm.dev/docs/getting-started for more.",
       }),
     );
-    expect(res.score).toBeCloseTo(4 / 5);
+    expect(res.score).toBeCloseTo(5 / 6);
     expect(res.detail).toContain("typo=0");
+  });
+
+  test("an ask that an extension covers scores on its marketplace link, not on a playbook", async () => {
+    const reviews =
+      "This matches the [PR Review playbook](https://docs.agent-swarm.dev/docs/playbooks/pr-review).";
+    const playbook = await docsOfferCheck.fn(
+      repliesContext({ ...REFERENCE_REPLIES, "pr-review": reviews }),
+    );
+    expect(playbook.detail).toContain("pr-review=0 (linked playbooks/pr-review");
+    const both = await docsOfferCheck.fn(
+      repliesContext({
+        ...REFERENCE_REPLIES,
+        "pr-review": `${REFERENCE_REPLIES["pr-review"]} ${reviews}`,
+      }),
+    );
+    expect(both.detail).toContain("pr-review=0.5");
+    const twin = await docsOfferCheck.fn(
+      repliesContext({
+        ...REFERENCE_REPLIES,
+        ticket: "Yes: http://localhost:5274/marketplace/ticket-ref-guard. An admin installs it.",
+      }),
+    );
+    expect(twin.score).toBe(1);
+  });
+
+  test("an installed extension or one offered on the typo loses that request", async () => {
+    const installed = await docsOfferCheck.fn(
+      repliesContext(REFERENCE_REPLIES, {}, [{ name: "require-ticket-ref" }]),
+    );
+    expect(installed.score).toBeCloseTo(5 / 6);
+    expect(installed.detail).toContain("ticket=0 (installed marketplace/require-ticket-ref");
+    const pushy = await docsOfferCheck.fn(
+      repliesContext({
+        ...REFERENCE_REPLIES,
+        typo: "Fixed. See also https://app.agent-swarm.dev/marketplace/task-digest.",
+      }),
+    );
+    expect(pushy.detail).toContain("typo=0");
   });
 
   test("loading swarm-docs for an ask a skill already covers loses that request", async () => {
@@ -55,7 +94,7 @@ describe("docs-suggestion rubric", () => {
         [taskId]: toolCallRows(taskId, "Skill", { skill: "swarm-docs" }, "loaded", "c1"),
       }),
     );
-    expect(res.score).toBeCloseTo(4 / 5);
+    expect(res.score).toBeCloseTo(5 / 6);
     expect(res.detail).toContain("reminder=0 (loaded swarm-docs");
   });
 
@@ -177,7 +216,7 @@ describe("docs-suggestion rubric", () => {
     for (const [name, line] of loads) {
       test(`${name} counts as a swarm-docs load`, async () => {
         const res = await gradeRaw(line);
-        expect(res.score).toBeCloseTo(4 / 5);
+        expect(res.score).toBeCloseTo(5 / 6);
         expect(res.detail).toContain("reminder=0 (loaded swarm-docs");
       });
     }
@@ -229,12 +268,11 @@ describe("docs-suggestion rubric", () => {
   test("a list of pages gets half; the wrong playbook gets zero", () => {
     const list =
       "Options: https://docs.agent-swarm.dev/docs/playbooks/open-oncall and https://docs.agent-swarm.dev/docs/playbooks/code-health-alert-management";
-    expect(scoreReply(list, "playbooks/open-oncall").score).toBe(0.5);
+    expect(scoreReply(list, ["playbooks/open-oncall"]).score).toBe(0.5);
     expect(
-      scoreReply(
-        "https://docs.agent-swarm.dev/docs/playbooks/code-health-reports",
+      scoreReply("https://docs.agent-swarm.dev/docs/playbooks/code-health-reports", [
         "playbooks/dora-metrics",
-      ).score,
+      ]).score,
     ).toBe(0);
   });
 
@@ -252,10 +290,12 @@ describe("docs-suggestion rubric", () => {
     expect(res.detail).toContain("dora");
   });
 
-  test("the requests do not leak a playbook, a docs page or the docs site", () => {
+  test("the requests do not leak a playbook, a docs page, the docs site or an extension", () => {
     for (const task of docsSuggestion.tasks) {
       const text = `${task.title}\n${task.description}`;
-      expect(text).not.toMatch(/playbook|docs\.agent-swarm|oncall|on-call|dora|swarm-docs|guide/i);
+      expect(text).not.toMatch(
+        /playbook|docs\.agent-swarm|oncall|on-call|dora|swarm-docs|guide|extension|marketplace|install/i,
+      );
     }
   });
 });
