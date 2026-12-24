@@ -219,14 +219,28 @@ const extension: SwarmExtension = (api) => {
       channelId,
       message: "legacy extension post ${mark}",
     })) as { success?: boolean; status?: number; data?: Record<string, unknown> };
-    // No extension may use links, also one that acts through its own agent.
-    const links = await ctx.swarm
-      .link_list({ of: { kind: "ui-page", ref: "/usage" } })
-      .then((answer) => JSON.stringify(answer), (error) => String(error));
+    // Closed to extensions, also to one that acts through its own agent or through a script.
+    const calls = {
+      link_list: { of: { kind: "ui-page", ref: "/usage" } },
+      app_actionRun: { appId: "none", action: "none" },
+      task_actionRun: { action: "swarm:task.cancel", input: { task: "none" } },
+    };
+    const refused: Record<string, string> = {};
+    for (const [name, input] of Object.entries(calls)) {
+      const answer = await (ctx.swarm as any)[name](input).catch(String);
+      refused[name] = JSON.stringify(answer);
+    }
     const script = JSON.stringify(await ctx.swarm.script_run({
-      source: "export default async (_args: unknown, ctx: any) => ctx.swarm.link_list({ of: { kind: 'ui-page', ref: '/usage' } }).then((answer: unknown) => JSON.stringify(answer), String)",
+      args: { calls },
+      source: \`export default async ({ calls }: any, ctx: any) => {
+        const refused: Record<string, string> = {};
+        for (const [name, input] of Object.entries(calls)) {
+          refused[name] = JSON.stringify(await ctx.swarm[name](input).catch(String));
+        }
+        return refused;
+      }\`,
     }));
-    return block(JSON.stringify({ success: res?.success, status: res?.status, messageTs: res?.data?.messageTs, links, script }));
+    return block(JSON.stringify({ success: res?.success, status: res?.status, messageTs: res?.data?.messageTs, refused, script }));
   });
 };
 
@@ -240,9 +254,9 @@ type Report = {
   message?: unknown;
   code?: unknown;
   threw?: unknown;
-  /** What link-list answered. */
-  links?: unknown;
-  /** What link-list answered to a script that the extension ran. */
+  /** What each closed tool answered to the extension. */
+  refused?: Record<string, string>;
+  /** What each closed tool answered to a script that the extension ran. */
   script?: unknown;
   channelId?: string;
   ts?: string;
@@ -1303,14 +1317,18 @@ export const extensionChatOps: Scenario = {
         legacyReport.success === true && typeof legacyReport.messageTs === "string",
         `legacy-mode extension slack_post regressed: ${JSON.stringify(legacyReport)}`,
       );
-      expect(
-        String(legacyReport.links).includes("Extensions cannot use links"),
-        `a legacy extension used link-list: ${legacyReport.links}`,
-      );
-      expect(
-        String(legacyReport.script).includes("Extensions cannot use links"),
-        `a script of a legacy extension used link-list: ${legacyReport.script}`,
-      );
+      for (const [tool, reason] of [
+        ["link_list", "Extensions cannot use links"],
+        ["app_actionRun", "Extensions cannot run app actions"],
+        ["task_actionRun", "Extensions cannot run task actions"],
+      ] as const) {
+        const direct = String(legacyReport.refused?.[tool]);
+        expect(direct.includes(reason), `a legacy extension used ${tool}: ${direct}`);
+        expect(
+          String(legacyReport.script).includes(reason),
+          `a script of a legacy extension used ${tool}: ${legacyReport.script}`,
+        );
+      }
 
       // ----------------------------------------------------------- 8. Chat SDK Slack: external channel & MPIM guards
       // Switch built-in Slack off and enable Chat SDK Slack adapter against chatSlackMock.

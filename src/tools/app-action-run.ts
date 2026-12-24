@@ -5,6 +5,7 @@ import { runAppAction } from "../apps/action-runner";
 import { AppNameSchema } from "../apps/definition";
 import { appDefinitionNeedsRepair, getApp } from "../apps/store";
 import { getAgentById } from "../be/db";
+import { isExtensionCaller } from "../extensions/dispatcher";
 import { can } from "../rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "./utils";
 
@@ -43,7 +44,7 @@ export function registerAppActionRunTool(server: McpServer) {
       }),
     },
     async ({ appId, action, input, waitSeconds }, info) => {
-      if (info.callOrigin === "extension")
+      if (isExtensionCaller(info))
         return toolErr("Extensions cannot run app actions.", { data: { code: "forbidden" } });
       if (!info.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       const agent = await getAgentById(info.agentId);
