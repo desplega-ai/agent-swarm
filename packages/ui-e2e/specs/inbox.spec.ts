@@ -1168,6 +1168,14 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
   await field.pressSequentially(" short");
   await expect(field).toHaveText("Make it short");
 
+  // The details come back with their button.
+  await panel.getByRole("button", { name: "Close Details" }).click();
+  await expect(tabs).toHaveText([title]);
+  await details.click();
+  await expect(panel).toHaveCount(0);
+  await details.click();
+  await expect(shown).toHaveText("Details");
+
   // The last tab closes the panel, and so does the button.
   await panel.getByRole("button", { name: `Close ${title}` }).click();
   await panel.getByRole("button", { name: "Close Details" }).click();
@@ -1264,6 +1272,90 @@ test("a change goes to the session, its item goes to Working, and the next one o
   await queue.getByRole("button", { name: /^Working/ }).click();
   await expect(queue.getByText(title)).toBeVisible();
   await clean.assertClean();
+  await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the keys stay with the panel or with the inbox, and a change with its item", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const suffix = Date.now();
+  const [first, second] = [`Write the letter ${suffix}`, `Write the invoice ${suffix}`];
+  await sessions.finished(first);
+  await sessions.finished(second);
+  await page.goto("/inbox");
+  const open = page.getByRole("article");
+  await expect(open).toHaveCount(1);
+  const title = (await open.getAttribute("aria-label")) as string;
+  const next = title === first ? second : first;
+  const panel = sidePanel(page);
+  const isOpen = async (name: string) => {
+    await expect(card(page, name)).toBeVisible();
+    await expect(open).toHaveCount(1);
+  };
+  const session = (name: string) => panel.getByRole("tab", { name, selected: true });
+
+  // The session of each item is open.
+  await page.keyboard.press("o");
+  await expect(session(title)).toBeFocused();
+  await page.keyboard.press("j");
+  await isOpen(next);
+  await page.keyboard.press("o");
+  await expect(session(next)).toBeFocused();
+  await page.keyboard.press("k");
+  await isOpen(title);
+
+  // After a press in the panel, the arrow keys scroll there.
+  await panel.getByText(`The result of ${title}`).click();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(400);
+  await isOpen(title);
+  await card(page, title).getByRole("heading", { name: title }).click();
+  await page.keyboard.press("ArrowDown");
+  await isOpen(next);
+  await page.keyboard.press("ArrowUp");
+  await isOpen(title);
+
+  // The next item does not take the focus into its composer, and this one does not later.
+  await page.keyboard.press("r");
+  await followUp(panel, "Make it short");
+  await page.getByRole("button", { name: /^Next: / }).click();
+  await isOpen(next);
+  await expect(session(next)).toBeVisible();
+  await expect(panel.getByRole("textbox", { name: "Follow up" })).toBeVisible();
+  await page.keyboard.press("k");
+  await isOpen(title);
+  const field = panel.getByRole("textbox", { name: "Follow up" });
+  await expect(field).toHaveText("Make it short");
+  await page.keyboard.press("j");
+  await isOpen(next);
+  await page.keyboard.press("k");
+  await isOpen(title);
+
+  // It does not go out at first. Retry counts as sent.
+  await page.keyboard.press("r");
+  await expect(field).toBeFocused();
+  let failed = false;
+  await page.route("**/api/tasks", (route) => {
+    if (failed || route.request().method() !== "POST") return route.fallback();
+    failed = true;
+    return route.abort();
+  });
+  await page.keyboard.press("Enter");
+  await expect(panel.getByText("Not sent")).toBeVisible();
+  await isOpen(title);
+  const created = page.waitForResponse(
+    (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
+  );
+  await panel.getByRole("button", { name: "Retry" }).click();
+  const { id } = await (await created).json();
+  await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
+  await isOpen(next);
   await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
   await sessions.close();
 });
@@ -1390,6 +1482,17 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await sheet.getByRole("button", { name: "Close the panel" }).click();
   await expect(sheet).toHaveCount(0);
   await expect(item.getByRole("link", { name: "Page e2e public page" })).toBeFocused();
+
+  // A link in the session opens in the sheet too.
+  await item.getByRole("link", { name: "Open session" }).click();
+  const session = sheet.getByRole("tabpanel", { name: "Session" });
+  await session.getByRole("link", { name: "e2e public page" }).click();
+  await expect(sheet.getByRole("tab", { selected: true })).toHaveText("e2e public page");
+  await expect(
+    sheet.frameLocator("iframe").getByRole("heading", { name: "e2e public page" }),
+  ).toBeVisible();
+  await sheet.getByRole("button", { name: "Close the panel" }).click();
+  await expect(sheet).toHaveCount(0);
 
   await item.getByRole("link", { name: "Ask for a change" }).click();
   await followUp(sheet, "Make it short");

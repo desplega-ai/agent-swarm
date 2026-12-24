@@ -351,6 +351,7 @@ export const SessionConversation = memo(function SessionConversation({
               rootTaskId={rootTaskId}
               items={pendingFollowUps}
               draftKey={`session:${rootTaskId}`}
+              onSent={onFollowedUp}
             />
           )}
         </div>

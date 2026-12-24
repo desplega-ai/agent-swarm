@@ -3,7 +3,7 @@
  * stays open from one item to the next.
  */
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { focusQuietly } from "@/components/sessions-v2/pane/quiet-focus";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -20,14 +20,15 @@ interface ItemTabs {
   active: string;
 }
 
-/** Asks the panel to take the focus. Each open of a tab is a new one. */
+/** Asks the panel to take the focus, for one item. Each open of a tab is a new one. */
 export interface PanelFocus {
+  seeds: string[];
   write: boolean;
 }
 
 export type InboxPanel = ReturnType<typeof useInboxPanel>;
 
-const isOf = (seeds: string[]) => (entry: ItemTabs) =>
+const isOf = (seeds: string[]) => (entry: { seeds: string[] }) =>
   entry.seeds.some((seed) => seeds.includes(seed));
 
 function withTab(before: ItemTabs | undefined, seeds: string[], tab: string): ItemTabs {
@@ -78,11 +79,13 @@ export function useInboxPanel(link: InboxLink | null) {
   return {
     open,
     inline,
-    focus,
+    focusOf: (seeds: string[]) => (focus && isOf(seeds)(focus) ? focus : null),
+    /** The next item does not take it over, and it does not come back with this one. */
+    dropFocus: useCallback(() => setFocus(null), []),
     of,
     show,
     /** Opens a tab from outside the panel or from a link in it: the focus goes with it. */
-    openTab: (seeds: string[], tab: string, write = false) => show(seeds, tab, { write }),
+    openTab: (seeds: string[], tab: string, write = false) => show(seeds, tab, { seeds, write }),
     closeTab: ({ seeds, tabs, active }: ItemTabs, tab: string) => {
       const at = tabs.indexOf(tab);
       const left = tabs.filter((other) => other !== tab);
@@ -94,7 +97,7 @@ export function useInboxPanel(link: InboxLink | null) {
         ...(next ? [{ seeds, tabs: left, active: tab === active ? next : active }] : []),
       ]);
       if (!next) close();
-      else if (!writes) setFocus({ write: false });
+      else if (!writes) setFocus({ seeds, write: false });
     },
     close,
     giveBack,

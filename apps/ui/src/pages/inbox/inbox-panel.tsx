@@ -195,7 +195,13 @@ function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
   const mine = panel.of(item.seeds);
   const tabs = mine.tabs.filter(canShow);
   const active = tabs.includes(mine.active) ? mine.active : (tabs[0] ?? DETAILS);
-  const { focus } = panel;
+  const { dropFocus } = panel;
+  const focus = panel.focusOf(item.seeds);
+  const shown = useRef(item.id);
+  useEffect(() => {
+    if (shown.current !== item.id) dropFocus();
+    shown.current = item.id;
+  }, [item.id, dropFocus]);
   useEffect(() => {
     if (focus && !focus.write)
       root.current

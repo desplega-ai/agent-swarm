@@ -29,7 +29,7 @@ import { Timeline } from "./inbox-timeline";
 import { useInboxActions, useWhyLeft } from "./use-inbox-actions";
 import { useInboxAddress, useInboxLink } from "./use-inbox-address";
 import { useInboxKeys } from "./use-inbox-keys";
-import { isInPanel, useInboxPanel } from "./use-inbox-panel";
+import { DETAILS, isInPanel, useInboxPanel } from "./use-inbox-panel";
 
 const SNAPPY = [0.2, 0, 0, 1] as const;
 
@@ -204,12 +204,14 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const toggleDetails = () => {
     if (!selected) return false;
     if (panel.open) panel.close();
-    else panel.show(selected.seeds, panel.of(selected.seeds).active, null);
+    else panel.show(selected.seeds, DETAILS, null);
   };
   const [next, before] = [() => select(index + 1), () => select(index - 1)];
   const scrolls = () => {
     const focused = document.activeElement;
-    return focused === document.body ? pressed.current : isInPanel(focused);
+    // A press on text gives the focus to the page around the panel.
+    const isAround = focused?.contains(document.querySelector("[data-inbox-panel]"));
+    return isAround ? pressed.current : isInPanel(focused);
   };
   useInboxKeys({
     j: next,
