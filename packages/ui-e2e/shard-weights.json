@@ -30,6 +30,7 @@
   "specs/extensions.spec.ts": 79,
   "specs/favorites.spec.ts": 27,
   "specs/home.spec.ts": 22,
+  "specs/inbox.spec.ts": 58,
   "specs/invites.spec.ts": 30,
   "specs/link-preview.spec.ts": 14,
   "specs/managed-assets.spec.ts": 27,
