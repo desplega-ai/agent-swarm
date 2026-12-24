@@ -227,6 +227,8 @@ function TabItem({
               }
               listeners?.onMouseDown?.(event);
             }}
+            // On Linux, a middle click also pastes the last selection into the focused composer.
+            onMouseUp={(event) => event.button === 1 && event.preventDefault()}
             onAuxClick={(event) => {
               if (event.button !== 1 || pinned) return;
               event.preventDefault();
