@@ -62,7 +62,7 @@ export class ObjectEventsRepository {
 
   /**
    * The PRs that a task works on since `since` and that no event says are merged or closed, newest
-   * first. A PR that `exceptWriter` linked is left out, also when a child task has it from there.
+   * first. Links of `exceptWriter` do not count.
    */
   async listOpenLinkedPulls(
     since: string,
@@ -80,14 +80,12 @@ export class ObjectEventsRepository {
         SELECT "toRef" AS ref, MIN("toUrl") AS url, MIN("createdAt") AS "linkedAt" FROM links
         WHERE "toKind" = 'pull-request' AND relation IN ('works-on', 'made')
           AND "createdAt" >= ${since} AND "toUrl" IS NOT NULL
+          AND writer <> ${exceptWriter}
         GROUP BY "toRef"
       ) p
       WHERE NOT EXISTS (
         SELECT 1 FROM object_events e WHERE e.kind = 'pull-request' AND e.ref = p.ref
           AND e.verb IN ('merged', 'closed'))
-        AND NOT EXISTS (
-          SELECT 1 FROM links l WHERE l."toKind" = 'pull-request' AND l."toRef" = p.ref
-            AND l.writer = ${exceptWriter})
       ORDER BY p."linkedAt" DESC, p.ref`);
     return rows.map(({ ref, url, linkedAt, events }) => ({
       ref,

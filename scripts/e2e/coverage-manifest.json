@@ -1044,7 +1044,7 @@
       "scenarios": ["links-by-hand"]
     },
     "object-events-poll": {
-      "description": "Without webhooks the swarm reads the open PRs its tasks work on from GitHub and GitLab and stores opened, merged, closed and check results once; a merged PR, a PR that a text only names, a PR that a task token named, and a PR whose webhooks are complete are not read; at most 50 per run with the longest unread first; VCS_LINK_POLL_MINUTES 0 turns it off without a restart",
+      "description": "Without webhooks the swarm reads the open PRs its tasks work on from GitHub and GitLab and stores opened, merged, closed and check results once; a merged PR, a PR that a text only names, a PR that only a task token or its script named, and a PR whose webhooks are complete are not read; at most 50 per run with the longest unread first; VCS_LINK_POLL_MINUTES 0 turns it off without a restart",
       "scenarios": ["object-events-poll"]
     },
     "object-events-vcs": {

@@ -1048,7 +1048,7 @@ export async function updateTaskVcs(
       new Date().toISOString(),
     );
     if (updated) {
-      await linkTaskVcs(taskId, vcs.vcsUrl);
+      await linkTaskVcs(taskId, vcs.vcsUrl, updated.parentTaskId);
       await reconcileTaskPullRequestAttachments(taskId, updated.agentId, [
         updated.output,
         vcs.vcsProvider === "github" ? vcs.vcsUrl : null,
@@ -2470,7 +2470,7 @@ export async function createTaskExtended(
         sourceScriptRunId: options?.workflowRunId ? null : (provenance?.sourceScriptRunId ?? null),
       });
       if (!inserted) throw new Error("Failed to create task");
-      await linkTaskVcs(id, inserted.vcsUrl);
+      await linkTaskVcs(id, inserted.vcsUrl, inserted.parentTaskId);
       await linkTaskRequest(id, inserted.source, inserted.task);
 
       if (routingDecisionSnapshot) {

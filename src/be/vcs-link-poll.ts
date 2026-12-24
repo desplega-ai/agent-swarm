@@ -10,7 +10,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import type { VcsLinkState } from "../vcs/link-state";
 import { checksKey, isoTime, onceKey, type VcsObjectEvent } from "../vcs/object-events";
 import { type VcsLinkRef, vcsRefFromUrl } from "../vcs/refs";
-import { TASK_TOKEN_VCS_RULE } from "./db/links";
+import { UNTRUSTED_VCS_RULE } from "./db/links";
 import { readPullState, storeObjectEvents } from "./db/object-events";
 import { withLoopPath } from "./event-loop-lag";
 import { getStorage } from "./storage";
@@ -84,7 +84,7 @@ async function pullsToRead(now: number): Promise<{ pulls: Pull[]; left: number }
   const pulls: Pull[] = [];
   for (const row of await objectEvents.listOpenLinkedPulls(
     daysAgo(LINKED_DAYS),
-    TASK_TOKEN_VCS_RULE,
+    UNTRUSTED_VCS_RULE,
   )) {
     if (row.hasEvents && complete.has(repoOf(row.ref))) continue;
     const vcs = vcsRefFromUrl(row.url);

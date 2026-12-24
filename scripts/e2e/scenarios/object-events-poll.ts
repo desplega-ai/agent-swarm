@@ -152,33 +152,68 @@ export const objectEventsPoll: Scenario = {
       expect(readsOf("acme/app#3") === 0, "a PR that a text only names was read");
 
       // ── A PR that a task token names is not read: that token may not spend the swarm's. ──
-      provider.pulls.set("acme/secret#9", { sha: "g1", checks: "success" });
+      for (const n of [9, 10])
+        provider.pulls.set(`acme/secret#${n}`, { sha: `g${n}`, checks: "success" });
       const tokenTask = await createAssignedTask(ctx, worker, "poll by token");
       const minted = await ctx.api("POST", "/api/sessions/tokens", {
         body: { agentId: worker, taskId: tokenTask, ttlMs: 600_000 },
       });
       expectStatus(minted, [200, 201], "mint a task token");
+      const token = String(asRecord(minted.json).plaintext);
+      const secretPull = (n: number) => ({
+        vcsProvider: "github",
+        vcsRepo: "acme/secret",
+        vcsNumber: n,
+        vcsUrl: `https://github.com/acme/secret/pull/${n}`,
+      });
       expectStatus(
         await ctx.api("PATCH", `/api/tasks/${tokenTask}/vcs`, {
-          apiKey: String(asRecord(minted.json).plaintext),
-          body: {
-            vcsProvider: "github",
-            vcsRepo: "acme/secret",
-            vcsNumber: 9,
-            vcsUrl: "https://github.com/acme/secret/pull/9",
-          },
+          apiKey: token,
+          body: secretPull(9),
         }),
         [200],
         "a task token names a PR",
       );
-      // The child gets the PR of its parent.
+      // The child gets the PR of its parent, also when a trusted caller creates it.
       await createAssignedTask(ctx, worker, "child", { parentTaskId: tokenTask });
-      const linked = main.db.query<{ writer: string }>(
-        sql`SELECT writer FROM links WHERE "toRef" = 'github|acme/secret#9' AND relation = 'works-on' ORDER BY writer`,
+      // A script that the token starts has a credential of its own.
+      const viaScript = await ctx.api("POST", "/api/scripts/run", {
+        apiKey: token,
+        body: {
+          args: { taskId: tokenTask, body: secretPull(10) },
+          source: `export default async function ({ taskId, body }: any, ctx: any) {
+            const { value } = ctx.stdlib.Redacted;
+            const response = await fetch(value(ctx.swarm.config.mcpBaseUrl) + "/api/tasks/" + taskId + "/vcs", {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + value(ctx.swarm.config.apiKey) },
+              body: JSON.stringify(body),
+            });
+            return response.status;
+          }`,
+        },
+      });
+      expectStatus(viaScript, [200], "the token runs a script");
+      expect(viaScript.text.includes("200"), `the script named a PR: ${viaScript.text}`);
+      const writers = (n: number) =>
+        main.db
+          .query<{ writer: string }>(
+            sql`SELECT writer FROM links WHERE "toRef" = ${`github|acme/secret#${n}`} AND relation = 'works-on'`,
+          )
+          .map((row) => row.writer)
+          .join();
+      const untrusted = "rule:task-vcs:untrusted";
+      expect(
+        writers(9) === `${untrusted},${untrusted}` && writers(10) === untrusted,
+        `links of the PRs: ${writers(9)} and ${writers(10)}`,
       );
-      expect(linked.length === 2, `links of the PR: ${JSON.stringify(linked)}`);
       await twoMoreRuns("acme/app#2");
-      expect(readsOf("acme/secret#9") === 0, "the poll read a PR that a task token named");
+      expect(
+        readsOf("acme/secret#9") + readsOf("acme/secret#10") === 0,
+        "the poll read a PR that a task token named",
+      );
+      // A person or a worker that names the same PR makes it one of the swarm's.
+      await link("acme/secret", 9);
+      await settles("github|acme/secret#9", "checks-passed,opened");
 
       // ── A webhook that comes later adds no second row for the same fact. ──
       const send = async (event: string, body: object) =>

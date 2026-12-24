@@ -102,7 +102,7 @@ export function objectEventsContract(engine: ContractEngine): void {
         link("mentioned", { relation: "mentions" }),
         link("no url", { toUrl: null }),
         link("refused", { writer: "rule:refused" }),
-        link("child of refused", { toRef: "refused" }),
+        link("refused and open", { writer: "rule:refused", toRef: "open", createdAt: day(9) }),
       ]);
       await repo.insertEvents([
         event("opened", { ref: "open", verb: "opened" }),
