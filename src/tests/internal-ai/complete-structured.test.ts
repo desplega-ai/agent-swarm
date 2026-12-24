@@ -393,6 +393,23 @@ describe("defaultSpawnClaudeCli", () => {
     });
   }
 
+  test("passes --strict-mcp-config without --mcp-config to disable MCP servers", async () => {
+    let capturedCmd: string[] | undefined;
+    const spawn = spyOn(Bun, "spawn").mockImplementation(((options: { cmd?: string[] }) => {
+      capturedCmd = options.cmd;
+      throw new Error("test stops before CLI spawn");
+    }) as unknown as typeof Bun.spawn);
+    try {
+      await expect(defaultSpawnClaudeCli("prompt", "haiku")).rejects.toThrow(
+        "test stops before CLI spawn",
+      );
+      expect(capturedCmd).toContain("--strict-mcp-config");
+      expect(capturedCmd).not.toContain("--mcp-config");
+    } finally {
+      spawn.mockRestore();
+    }
+  });
+
   test("sets SKIP_SESSION_SUMMARY=1 in the child env (Stop-hook recursion guard)", async () => {
     // Without this guard, the spawned `claude -p` summarizer session fires the
     // same global Stop hook on exit, which spawns another summarizer claude,
