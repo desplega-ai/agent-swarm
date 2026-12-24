@@ -18,7 +18,7 @@
         "@chat-adapter/teams": "4.49.0",
         "@chat-adapter/telegram": "4.49.0",
         "@cursor/sdk": "1.6.1",
-        "@desplega.ai/agent-fs-just-bash": "0.18.57",
+        "@desplega.ai/agent-fs-just-bash": "0.18.58",
         "@desplega.ai/business-use": "^0.4.3",
         "@earendil-works/pi-agent-core": "^1.11.0",
         "@earendil-works/pi-ai": "^1.11.0",
@@ -525,7 +525,7 @@
 
     "@cursor/sdk-win32-x64": ["@cursor/sdk-win32-x64@1.6.1", "", { "os": "win32", "cpu": "x64", "bin": { "rg": "./bin/rg.exe" } }, "sha512-Cbg6ertHocwP13KCamxYGxAcMzHEQRvvzw/R0+Id4SEkJP1BFUO5yQkXf5L2pZkAy1Zle3p0raIa+GPTtSDZhA=="],
 
-    "@desplega.ai/agent-fs-just-bash": ["@desplega.ai/agent-fs-just-bash@0.18.57", "", { "peerDependencies": { "just-bash": ">=3.0.1" }, "optionalPeers": ["just-bash"] }, "sha512-BfpO9AVPAiPnwwOHJyFYKzxnmCjR9EHFHsTfqtg+jwY+W6bPEPACiDNijkEZ3mEHtcEanXz6trtMdo6TaYaGiw=="],
+    "@desplega.ai/agent-fs-just-bash": ["@desplega.ai/agent-fs-just-bash@0.18.58", "", { "peerDependencies": { "just-bash": ">=3.0.1" }, "optionalPeers": ["just-bash"] }, "sha512-y4mkyF2rlXdfZoA89Pzsc/g0B5GzfBloEiuPfYDPeqe+qiOHutTNAk1/sM3dG4LZuJL4y2Aeu8h3S9BhawtJGg=="],
 
     "@desplega.ai/agent-swarm-sdk": ["@desplega.ai/agent-swarm-sdk@workspace:packages/agent-swarm-sdk"],
 
