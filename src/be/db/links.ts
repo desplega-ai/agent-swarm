@@ -12,6 +12,7 @@ import {
   vcsRefOfUrl,
 } from "../../links/refs";
 import { SERVER_GENERATED_ATTACHMENT_CAPABILITY, type TaskAttachment } from "../../types";
+import { getCurrentRequestAuth } from "../../utils/request-auth-context";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { getSwarmConfigs } from "../db";
 import { getStorage } from "../storage";
@@ -21,6 +22,12 @@ const MAX_TEXT_LINKS = 50;
 
 /** The writer of the links that the text of a task gives. */
 export const REQUEST_RULE = "rule:request";
+
+/**
+ * The writer of a PR that an ACP task token named. Such a token may not spend the swarm's VCS
+ * tokens, so the poll in vcs-link-poll.ts leaves these PRs out.
+ */
+export const TASK_TOKEN_VCS_RULE = "rule:task-vcs:task-token";
 
 const PAGE_ID_RE = /\b[0-9a-f]{32}\b/g;
 
@@ -63,7 +70,9 @@ export async function linkTask(
 /** The PR or issue in the task's VCS columns. */
 export async function linkTaskVcs(taskId: string, vcsUrl: string | null | undefined) {
   if (!vcsUrl) return;
-  await linkTask(taskId, "rule:task-vcs", () => {
+  const auth = getCurrentRequestAuth();
+  const byTaskToken = auth?.kind === "agent" && auth.tokenKind === "task";
+  await linkTask(taskId, byTaskToken ? TASK_TOKEN_VCS_RULE : "rule:task-vcs", () => {
     const to = vcsRefOfUrl(vcsUrl);
     return to ? [{ relation: "works-on", to }] : [];
   });

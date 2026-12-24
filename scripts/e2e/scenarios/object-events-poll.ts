@@ -151,6 +151,35 @@ export const objectEventsPoll: Scenario = {
       expect(readsOf("acme/app#1") === readsAtMerge, "a merged PR is still read");
       expect(readsOf("acme/app#3") === 0, "a PR that a text only names was read");
 
+      // ── A PR that a task token names is not read: that token may not spend the swarm's. ──
+      provider.pulls.set("acme/secret#9", { sha: "g1", checks: "success" });
+      const tokenTask = await createAssignedTask(ctx, worker, "poll by token");
+      const minted = await ctx.api("POST", "/api/sessions/tokens", {
+        body: { agentId: worker, taskId: tokenTask, ttlMs: 600_000 },
+      });
+      expectStatus(minted, [200, 201], "mint a task token");
+      expectStatus(
+        await ctx.api("PATCH", `/api/tasks/${tokenTask}/vcs`, {
+          apiKey: String(asRecord(minted.json).plaintext),
+          body: {
+            vcsProvider: "github",
+            vcsRepo: "acme/secret",
+            vcsNumber: 9,
+            vcsUrl: "https://github.com/acme/secret/pull/9",
+          },
+        }),
+        [200],
+        "a task token names a PR",
+      );
+      // The child gets the PR of its parent.
+      await createAssignedTask(ctx, worker, "child", { parentTaskId: tokenTask });
+      const linked = main.db.query<{ writer: string }>(
+        sql`SELECT writer FROM links WHERE "toRef" = 'github|acme/secret#9' AND relation = 'works-on' ORDER BY writer`,
+      );
+      expect(linked.length === 2, `links of the PR: ${JSON.stringify(linked)}`);
+      await twoMoreRuns("acme/app#2");
+      expect(readsOf("acme/secret#9") === 0, "the poll read a PR that a task token named");
+
       // ── A webhook that comes later adds no second row for the same fact. ──
       const send = async (event: string, body: object) =>
         expectStatus(

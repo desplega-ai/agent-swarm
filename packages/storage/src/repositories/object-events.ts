@@ -60,9 +60,13 @@ export class ObjectEventsRepository {
     return rows.map((row) => row.ref);
   }
 
-  /** The PRs that a task works on since `since` and that no event says are merged or closed, newest first. */
+  /**
+   * The PRs that a task works on since `since` and that no event says are merged or closed, newest
+   * first. A PR that `exceptWriter` linked is left out, also when a child task has it from there.
+   */
   async listOpenLinkedPulls(
     since: string,
+    exceptWriter: string,
   ): Promise<{ ref: string; url: string; linkedAt: string; hasEvents: boolean }[]> {
     const rows = await this.db.query<{
       ref: string;
@@ -81,6 +85,9 @@ export class ObjectEventsRepository {
       WHERE NOT EXISTS (
         SELECT 1 FROM object_events e WHERE e.kind = 'pull-request' AND e.ref = p.ref
           AND e.verb IN ('merged', 'closed'))
+        AND NOT EXISTS (
+          SELECT 1 FROM links l WHERE l."toKind" = 'pull-request' AND l."toRef" = p.ref
+            AND l.writer = ${exceptWriter})
       ORDER BY p."linkedAt" DESC, p.ref`);
     return rows.map(({ ref, url, linkedAt, events }) => ({
       ref,

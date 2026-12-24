@@ -101,6 +101,8 @@ export function objectEventsContract(engine: ContractEngine): void {
         link("old", { createdAt: day(1) }),
         link("mentioned", { relation: "mentions" }),
         link("no url", { toUrl: null }),
+        link("refused", { writer: "rule:refused" }),
+        link("child of refused", { toRef: "refused" }),
       ]);
       await repo.insertEvents([
         event("opened", { ref: "open", verb: "opened" }),
@@ -110,7 +112,7 @@ export function objectEventsContract(engine: ContractEngine): void {
         event("polled", { ref: "made", verb: "checks-passed", source: "poll", createdAt: day(1) }),
         event("too old", { ref: "old", verb: "checks-passed", createdAt: day(1) }),
       ]);
-      expect(await repo.listOpenLinkedPulls(day(5))).toEqual([
+      expect(await repo.listOpenLinkedPulls(day(5), "rule:refused")).toEqual([
         { ref: "made", url: "https://example.com/made", linkedAt: day(11), hasEvents: true },
         { ref: "open", url: "https://example.com/open", linkedAt: day(10), hasEvents: true },
       ]);
