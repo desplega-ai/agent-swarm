@@ -6,6 +6,7 @@ import {
   getSessionRoot,
   hasSessionAccess,
   type SessionAccess,
+  type SessionRoot,
   sessionAccess,
   sessionAccessForRoot,
 } from "../be/session-shares";
@@ -14,6 +15,7 @@ import { can, isRbacEnabled, type RbacPrincipal } from "../rbac";
 import type { AgentTask } from "../types";
 import { authUserId, getRequestAuth, isOperatorAuth } from "../utils/request-auth-context";
 import { dashboardUserIdHeader } from "./favorite-owner";
+import { agentFirstPrincipal } from "./request-principal";
 import { type RouteDef, routePathParams } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -211,6 +213,43 @@ export async function denyParentAttach(
     return true;
   }
   return false;
+}
+
+/**
+ * Why the request may not share a session with `userIds`, or null. Sharing is
+ * a dashboard action of the session's owner, or of the operator key itself:
+ * never of an agent. A null `root` is a session this request starts, so its
+ * sender owns it. A create and a steer are admitted on other verbs, so this is
+ * where a role without `session.share` is refused.
+ */
+export async function sessionShareDenial(
+  req: IncomingMessage,
+  myAgentId: string | undefined,
+  root: SessionRoot | null,
+  userIds: readonly string[],
+): Promise<{ status: 400 | 403; error: string } | null> {
+  const principal = await agentFirstPrincipal(req, myAgentId);
+  const allowed = can({
+    principal,
+    verb: "session.share",
+    resource: { kind: "none" },
+    source: "http",
+  }).allow;
+  if (!allowed) {
+    const error =
+      principal.kind === "user"
+        ? "Your role can't share sessions"
+        : "Only the session owner can share it";
+    return { status: 403, error };
+  }
+  const actor = await resolveSessionActor(req, myAgentId);
+  if (actor.kind === "user" && root?.requestedByUserId && root.requestedByUserId !== actor.userId) {
+    return { status: 403, error: "Only the session owner can share it" };
+  }
+  for (const userId of new Set(userIds)) {
+    if (!(await findUserById(userId))) return { status: 400, error: `Unknown user ${userId}` };
+  }
+  return null;
 }
 
 /**

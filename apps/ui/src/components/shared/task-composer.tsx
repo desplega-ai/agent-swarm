@@ -94,6 +94,8 @@ import {
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { type ComposerCitations, messageWithCitations } from "@/lib/composer-citations";
 import { useComposerDraft } from "@/lib/composer-drafts";
+import { addComposerPicks, useComposerPeople } from "@/lib/composer-people";
+import type { MentionSession } from "@/lib/session-sharing";
 import { taskListTitle } from "@/lib/task-title";
 import { useCan } from "@/lib/use-can";
 import { randomUUID } from "@/lib/uuid";
@@ -142,6 +144,11 @@ export interface TaskComposerProps {
   onValueChange?: (next: string) => void;
   citations?: ComposerCitations;
   /**
+   * The session's owner and shares (Sessions, with `draftKey`): `@` then lists
+   * people, and a send shares the session with those picked. Omitted: it does not.
+   */
+  session?: MentionSession;
+  /**
    * Extra action-row buttons (the session panel's "Add screenshot"). Receives
    * a callback that adds a file to this composer's attachments.
    */
@@ -181,6 +188,7 @@ interface SendInput {
   parentTaskId?: string;
   requestedByUserId?: string;
   attachments: File[];
+  shareWithUserIds?: string[];
 }
 
 /** The send's mutation key: one per draft, so every box on it sees the send. */
@@ -313,6 +321,7 @@ export const TaskComposer = memo(function TaskComposer({
   onValueChange,
   draftKey,
   citations,
+  session,
   renderActions,
   fullWidth,
   bar,
@@ -343,6 +352,9 @@ export const TaskComposer = memo(function TaskComposer({
     [isControlled, onValueChange, setInternalDraft],
   );
 
+  // A caller's follow-up runs its own action, which cannot share.
+  const people = useComposerPeople(draftKey, draft, onFollowUp ? undefined : session);
+
   const invalidateSent = (taskId: string, parentTaskId: string | undefined) => {
     if (rootTaskId) queryClient.invalidateQueries({ queryKey: ["session", rootTaskId] });
     queryClient.invalidateQueries({ queryKey: ["sessions"] });
@@ -370,6 +382,7 @@ export const TaskComposer = memo(function TaskComposer({
     }
     setDraft("");
     citations?.clear();
+    people?.clear();
     setAttachments([]);
   };
 
@@ -393,6 +406,7 @@ export const TaskComposer = memo(function TaskComposer({
         requestedByUserId: input.requestedByUserId,
         source: "ui",
         draft: isDraft,
+        shareWithUserIds: input.shareWithUserIds,
       });
       if (isDraft) showDraft(created);
       // Per-file failures come back in the result; the upload never throws.
@@ -452,6 +466,7 @@ export const TaskComposer = memo(function TaskComposer({
       if (input.attachments.length === 0) {
         setDraft("");
         citations?.clear();
+        people?.clear();
       }
       setAttachments((current) => [...failed, ...current]);
       setAttachmentError(startedWithout);
@@ -463,6 +478,7 @@ export const TaskComposer = memo(function TaskComposer({
       toast.error(error.message);
       // `showDraft` cleared the box; the send failed, so it all comes back.
       setDraft(input.task);
+      if (draftKey) addComposerPicks(draftKey, input.shareWithUserIds);
       setAttachments((current) => [...input.attachments, ...current]);
       // The draft shows in the session.
       invalidateSent(error.taskId, input.parentTaskId);
@@ -490,6 +506,7 @@ export const TaskComposer = memo(function TaskComposer({
     onSuccess: (input) => {
       setDraft("");
       citations?.clear();
+      people?.clear();
       setAttachments((current) => current.filter((file) => !input.attachments.includes(file)));
     },
     onError: (error) => {
@@ -543,12 +560,14 @@ export const TaskComposer = memo(function TaskComposer({
             ? { agentId: followUpAgentId, routingReason: "continuity" as const }
             : {}),
           requestedByUserId: userId ?? undefined,
+          shareWithUserIds: people?.shareWith,
           idempotencyKey: randomUUID(),
         },
         { onSuccess: (created) => onCreated?.(created) },
       );
       setDraft("");
       citations?.clear();
+      people?.clear();
       return;
     }
     createTask.mutate({
@@ -556,6 +575,7 @@ export const TaskComposer = memo(function TaskComposer({
       parentTaskId: targetTask?.id ?? rootTaskId,
       requestedByUserId: userId ?? undefined,
       attachments,
+      shareWithUserIds: people?.shareWith,
     });
   };
 
@@ -632,6 +652,7 @@ export const TaskComposer = memo(function TaskComposer({
           value={draft}
           onValueChange={setDraft}
           citations={citations}
+          people={people}
           extraActions={extraActions}
           fullWidth={fullWidth}
           bar={bar}
@@ -662,6 +683,7 @@ export const TaskComposer = memo(function TaskComposer({
         value={draft}
         onChange={setDraft}
         citations={citations}
+        people={people}
         onSubmit={submit}
         isPending={draftSending}
         isError={sending.isError}

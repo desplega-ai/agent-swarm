@@ -64,7 +64,12 @@ import { reopenTask } from "../be/db/tasks/reopen";
 import { IdempotencyKeyTakenError, requestFingerprint } from "../be/db/workflow-idempotency";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import { getUserGrant } from "../be/rbac-roles";
-import { hasSessionAccess, type SessionAccess } from "../be/session-shares";
+import {
+  getSessionRoot,
+  hasSessionAccess,
+  type SessionAccess,
+  shareSessionWithUsers,
+} from "../be/session-shares";
 import {
   getTaskSteeringFields,
   markSteeringUndeliverable,
@@ -122,6 +127,7 @@ import {
   ReasoningEffortSchema,
   ResumeReasonSchema,
   RoutingReasonSchema,
+  ShareWithUserIdsSchema,
   SteeringMessageSchema,
   SteeringSourceSchema,
   SteerModeSchema,
@@ -170,6 +176,7 @@ import {
   SESSION_READ_DENIED,
   SESSION_WRITE_DENIED,
   sessionAccessFor,
+  sessionShareDenial,
 } from "./session-access";
 import { resolveTaskRequester } from "./task-requester";
 import { jsonError, parseBody } from "./utils";
@@ -548,6 +555,7 @@ const createTask = route({
         .min(1)
         .optional()
         .describe("Slack thread ts in `slackChannelId` the task posts into."),
+      shareWithUserIds: ShareWithUserIdsSchema.optional(),
     })
     .superRefine((body, ctx) => {
       if (
@@ -600,13 +608,13 @@ const createTask = route({
     201: { description: "Task created", schema: AgentTaskSchema },
     400: {
       description:
-        "Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, or a malformed Idempotency-Key",
+        "Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, an unknown user in `shareWithUserIds`, or a malformed Idempotency-Key",
     },
     409: { description: "Idempotency-Key was already used for a different request" },
     410: { description: "The task created under this Idempotency-Key was deleted" },
     403: {
       description:
-        "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read",
+        "Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, `shareWithUserIds` from anyone but the session owner, or an Idempotency-Key replay of a task whose session the caller can no longer read",
     },
     422: {
       description: "Task creation blocked by an extension",
@@ -758,6 +766,7 @@ const steerTaskRoute = route({
     // Files uploaded to this task first (`POST /api/fs/tasks/{id}/files`).
     // The worker receives a fetch command for each one.
     attachmentIds: z.array(z.string().min(1)).max(MAX_STEERING_ATTACHMENTS).optional(),
+    shareWithUserIds: ShareWithUserIdsSchema.optional(),
   }),
   rbac: { permission: "task.steer.own" },
   responses: {
@@ -765,8 +774,11 @@ const steerTaskRoute = route({
       description: "Steering accepted (see `outcome` for what actually happened)",
       schema: SteerResultSchema,
     },
-    400: { description: "Validation error" },
-    403: { description: "Caller cannot steer this task" },
+    400: { description: "Validation error, or an unknown user in `shareWithUserIds`" },
+    403: {
+      description:
+        "Caller cannot steer this task, or cannot share its session (`shareWithUserIds`)",
+    },
     404: { description: "Task not found" },
     422: {
       description: "Requested mode unsupported by the target harness and onUnsupported=fail",
@@ -2095,19 +2107,38 @@ export async function handleTasks(
         );
         return true;
       }
+      const shareWith = parsed.body.shareWithUserIds ?? [];
+      const sharer = shareWith.length > 0 ? await resolveSessionActor(req, myAgentId) : null;
+      if (sharer) {
+        // The prepared parent: a running sibling under the contextKey may have become it.
+        const parentId = prepared.options.parentTaskId;
+        const root = parentId ? await getSessionRoot(parentId) : null;
+        const denial = await sessionShareDenial(req, myAgentId, root, shareWith);
+        if (denial) {
+          jsonError(res, denial.error, denial.status);
+          return true;
+        }
+      }
       // Extension pre-hooks ran above, outside the transaction; the key record
-      // commits with the task, so a rollback drops both.
-      const task = claim
-        ? await getStorage().transaction(async () => {
-            // A concurrent request with this key committed while this one got ready.
-            if (await findAcceptedTaskCreate(claim)) throw new IdempotencyKeyTakenError();
-            const created = await createTaskExtended(prepared.description, prepared.options);
-            await recordAcceptedTaskCreate(claim, created.id);
-            return created;
-          })
-        : await createTaskExtended(prepared.description, prepared.options, {
-            readCommitted: true,
-          });
+      // and the shares commit with the task, so a rollback drops them all.
+      const task =
+        claim || sharer
+          ? await getStorage().transaction(async () => {
+              // A concurrent request with this key committed while this one got ready.
+              if (claim && (await findAcceptedTaskCreate(claim))) {
+                throw new IdempotencyKeyTakenError();
+              }
+              const created = await createTaskExtended(prepared.description, prepared.options);
+              if (claim) await recordAcceptedTaskCreate(claim, created.id);
+              if (sharer) {
+                const sender = sharer.kind === "user" ? sharer.userId : null;
+                await shareSessionWithUsers(created.id, shareWith, sender);
+              }
+              return created;
+            })
+          : await createTaskExtended(prepared.description, prepared.options, {
+              readCommitted: true,
+            });
 
       ensure({
         id: "created",
@@ -2440,6 +2471,17 @@ export async function handleTasks(
       parsed.body.requestedByUserId,
     );
 
+    // Before the steer: a refused share must not resume a paused task.
+    const shareWith = parsed.body.shareWithUserIds ?? [];
+    if (shareWith.length > 0) {
+      const root = await getSessionRoot(task.id);
+      const denial = await sessionShareDenial(req, myAgentId, root, shareWith);
+      if (denial) {
+        jsonError(res, denial.error, denial.status);
+        return true;
+      }
+    }
+
     try {
       const auth = getRequestAuth(req);
       const createdByAgentId =
@@ -2455,6 +2497,13 @@ export async function handleTasks(
         createdByAgentId,
         createdByUserId: requestedByUserId,
         attachmentIds: parsed.body.attachmentIds,
+        shareWith:
+          shareWith.length > 0
+            ? {
+                userIds: shareWith,
+                actorUserId: sessionActor.kind === "user" ? sessionActor.userId : null,
+              }
+            : undefined,
       });
       steerTaskRoute.respond(res, 200, result);
     } catch (error) {

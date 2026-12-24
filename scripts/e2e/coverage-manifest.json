@@ -908,6 +908,10 @@
       "description": "Owner, reader, writer and everyone access on a session, triage and moves",
       "scenarios": ["core-sessions", "core-use-case-group"]
     },
+    "session-mention-share": {
+      "description": "`shareWithUserIds` on POST /api/tasks and steer gives the named people edit access with the message: a new session, a follow-up and a steer share, access only goes up, a removed person comes back, an ownerless session needs no row. An editor, an agent, a role without session.share and an unknown user are refused with nothing sent, and a person link in the text shares nothing",
+      "scenarios": ["session-mention-share"]
+    },
     "lead-started-session": {
       "description": "A Lead starts a private use-case session for the requester, who sees it in Sessions and can reply",
       "scenarios": ["core-lead-started-session"]

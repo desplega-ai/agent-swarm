@@ -78,6 +78,8 @@ export interface paths {
                         slackChannelId?: string;
                         /** @description Slack thread ts in `slackChannelId` the task posts into. */
                         slackThreadTs?: string;
+                        /** @description Users who get edit access to this task's session when the message is accepted, in the same transaction. Additive: access is never lowered or removed. Only the session's owner (or the operator key) may set it; anyone else gets a 403 and nothing is sent. Ids are never read from the message text. */
+                        shareWithUserIds?: string[];
                     };
                 };
             };
@@ -91,7 +93,7 @@ export interface paths {
                         "application/json": components["schemas"]["AgentTask"];
                     };
                 };
-                /** @description Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, or a malformed Idempotency-Key */
+                /** @description Validation error, an unknown `model` (set `allowCustomModel` to store a custom id), a `vcsRepo` that is not exactly one registered repo, agentId/offeredTo targets an extension identity, an unknown user in `shareWithUserIds`, or a malformed Idempotency-Key */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -100,7 +102,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, or an Idempotency-Key replay of a task whose session the caller can no longer read */
+                /** @description Parent/session access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject the assignment, `shareWithUserIds` from anyone but the session owner, or an Idempotency-Key replay of a task whose session the caller can no longer read */
                 403: {
                     headers: {
                         [name: string]: unknown;

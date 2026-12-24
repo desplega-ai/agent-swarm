@@ -21,6 +21,9 @@ export const SESSION_SHARING_MIN_VERSION = "2.3.1";
 /** `presence:session:<rootTaskId>` rooms and the Comb-independent ticket route. */
 export const SESSION_PRESENCE_MIN_VERSION = "2.3.1";
 
+/** `shareWithUserIds` on a create and a steer. Older servers drop it without an error. */
+export const SESSION_MENTION_SHARE_MIN_VERSION = "2.24.1";
+
 /**
  * Whether the composer is read-only. Only an explicit `read` locks it: a
  * missing `access` (older servers) keeps today's composer.
@@ -67,6 +70,66 @@ export function setPerson(
 
 export function setEveryone(shares: SessionShares, everyone: SessionEveryoneAccess): SessionShares {
   return { ...shares, everyone };
+}
+
+/** The session a message goes to. A new one is its sender's, with no shares. */
+export interface MentionSession {
+  /** Null: ownerless, already open to everyone. */
+  ownerId: string | null;
+  shares: Pick<SessionShares, "everyone" | "users">;
+}
+
+const names = (people: { name: string }[]) =>
+  new Intl.ListFormat("en").format(people.map((person) => person.name));
+
+/**
+ * What sending does for the people a message names: who gets edit access, and
+ * the line the composer shows about it before the send. The server applies the
+ * same rules to `shareWith` (`sessionShareDenial`, `shareSessionWithUsers`).
+ */
+export function mentionAccess({
+  people,
+  picked,
+  session: { ownerId, shares },
+  viewerId,
+  mayShare,
+}: {
+  people: { id: string; name: string }[];
+  /** The people chosen from the "@" list. A link that was pasted is not a choice to share. */
+  picked: readonly string[];
+  session: MentionSession;
+  viewerId: string | null;
+  /** The viewer's role holds `session.share`. */
+  mayShare: boolean;
+}): { shareWith: string[]; notice: string | null } {
+  if (!ownerId) return { shareWith: [], notice: null };
+  const access = (id: string) =>
+    id === ownerId
+      ? "write"
+      : shares.everyone === "write"
+        ? "write"
+        : (shares.users.find((user) => user.userId === id)?.access ?? shares.everyone);
+  const isOwner = viewerId === ownerId;
+  const gains = people.filter(
+    ({ id }) => isOwner && mayShare && picked.includes(id) && access(id) !== "write",
+  );
+  const lockedOut = people.filter(
+    (person) => access(person.id) === "none" && !gains.includes(person),
+  );
+  const notice = [
+    gains.length > 0 && `${names(gains)} will get edit access when you send.`,
+    lockedOut.length > 0 &&
+      `${names(lockedOut)} won't get access. ${
+        !isOwner
+          ? "Only the session owner can share it."
+          : mayShare
+            ? "Pick a name from the @ list to share."
+            : "Your role can't share sessions."
+      }`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return { shareWith: gains.map((person) => person.id), notice: notice || null };
 }
 
 export const EVERYONE_OPTIONS: {

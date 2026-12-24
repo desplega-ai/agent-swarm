@@ -9,13 +9,14 @@
  */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
 import { SESSION_TREE_KEY } from "@/api/hooks/use-session-tree";
 import type { AgentTask } from "@/api/types";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useComposerDraft } from "@/lib/composer-drafts";
+import { useComposerPeople } from "@/lib/composer-people";
 import {
   formatComposeAttachmentUploadError,
   uploadComposeAttachments,
@@ -55,6 +56,7 @@ export type StartSessionComposerProps = Pick<
   | "attachments"
   | "onAttachmentsChange"
   | "attachmentErrorMessage"
+  | "people"
 >;
 
 export function useStartSession({
@@ -76,6 +78,12 @@ export function useStartSession({
   const queryClient = useQueryClient();
   const { userId } = useCurrentUser();
   const { text: draft, setText: setDraft, clear: clearDraft } = useComposerDraft(draftKey);
+  const session = useMemo(
+    () =>
+      userId ? { ownerId: userId, shares: { everyone: "none" as const, users: [] } } : undefined,
+    [userId],
+  );
+  const people = useComposerPeople(draftKey, draft, session);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [uploadedCount, setUploadedCount] = useState(0);
@@ -85,6 +93,7 @@ export function useStartSession({
       task: string;
       requestedByUserId?: string;
       attachments: File[];
+      shareWithUserIds?: string[];
     }) => {
       setAttachmentError(null);
       setUploadedCount(0);
@@ -100,6 +109,7 @@ export function useStartSession({
         contextKey,
         key,
         draft: isDraft,
+        shareWithUserIds: input.shareWithUserIds,
       });
       try {
         const uploadResult = await uploadComposeAttachments({
@@ -120,6 +130,7 @@ export function useStartSession({
       if (uploadError) toast.error(uploadError);
       if (!uploadError) setAttachments([]);
       clearDraft();
+      people?.clear();
       queryClient.invalidateQueries({ queryKey: ["sessions"] });
       // A session that starts in a group changes the tree counts (sessions v2).
       queryClient.invalidateQueries({ queryKey: SESSION_TREE_KEY });
@@ -137,6 +148,7 @@ export function useStartSession({
       task: buildTask ? buildTask(trimmed) : trimmed,
       requestedByUserId: userId ?? undefined,
       attachments,
+      shareWithUserIds: people?.shareWith,
     });
   };
 
@@ -177,6 +189,7 @@ export function useStartSession({
         setAttachmentError(null);
       },
       attachmentErrorMessage: attachmentError,
+      people,
     },
   };
 }

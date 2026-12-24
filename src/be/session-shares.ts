@@ -319,3 +319,41 @@ export async function autoShareSlackSession(
     }
   });
 }
+
+/**
+ * Give `userIds` edit access to the session holding `taskId`: the people its
+ * owner names in a message. Additive: access only goes up, and a share that
+ * was revoked comes back, because naming the person is explicit. Call it in
+ * the transaction that writes the message, so neither exists without the
+ * other. Sends no notification.
+ *
+ * `actorUserId` is the sender, null for the operator key. A root they do not
+ * own stays as it is: `sessionShareDenial` refuses that send, except when task
+ * dedup answers a create with someone else's task.
+ */
+export async function shareSessionWithUsers(
+  taskId: string,
+  userIds: readonly string[],
+  actorUserId: string | null,
+): Promise<void> {
+  if (userIds.length === 0) return;
+  const root = await getSessionRoot(taskId);
+  // An ownerless root is already open to everyone.
+  if (!root?.requestedByUserId) return;
+  if (actorUserId && root.requestedByUserId !== actorUserId) return;
+  const now = new Date().toISOString();
+  const active = await sessionsRepo().listActiveShares(root.id);
+  for (const userId of new Set(userIds)) {
+    if (hasSessionAccess(await sessionAccessForRoot(userId, root), "write")) continue;
+    const readShare = active.find((row) => row.userId === userId);
+    if (readShare) await sessionsRepo().revokeShare(readShare.id, now, actorUserId);
+    await sessionsRepo().insertShare({
+      id: crypto.randomUUID(),
+      rootTaskId: root.id,
+      userId,
+      access: "write",
+      createdAt: now,
+      actor: actorUserId,
+    });
+  }
+}

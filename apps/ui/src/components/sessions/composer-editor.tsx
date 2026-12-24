@@ -44,6 +44,8 @@ export interface ComposerEditorProps {
   onPasteFiles: (files: File[]) => boolean;
   /** Pasted text long enough to be a file. True when it was attached instead. */
   onPasteLongText: (text: string) => boolean;
+  /** Lists people under `@`, and hears about a pick. Omitted: no people. */
+  onPickPerson?: (userId: string) => void;
   placeholder?: string;
   ariaLabel?: string;
   disabled?: boolean;
@@ -58,7 +60,7 @@ function insertPlainText(view: EditorView, text: string) {
 }
 
 export default function ComposerEditor(props: ComposerEditorProps) {
-  const { value, placeholder, ariaLabel, disabled, autoFocus, className } = props;
+  const { value, placeholder, ariaLabel, disabled, autoFocus, className, onPickPerson } = props;
   const latest = useRef(props);
   latest.current = props;
   // The last text this editor sent up: a different `value` came from outside.
@@ -209,8 +211,8 @@ export default function ComposerEditor(props: ComposerEditorProps) {
   return (
     <>
       <EditorContent editor={editor} />
-      {focused ? <MentionPrefetch /> : null}
-      {menu ? <MentionMenu state={menu} onKeyRef={menuKey} /> : null}
+      {focused ? <MentionPrefetch people={!!onPickPerson} /> : null}
+      {menu ? <MentionMenu state={menu} onKeyRef={menuKey} onPickPerson={onPickPerson} /> : null}
     </>
   );
 }
