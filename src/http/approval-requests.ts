@@ -15,6 +15,7 @@ import {
   type StoredConfigQuestion,
   skippedConfigResult,
 } from "../be/approval-config-question";
+import { stopTaskForQuestion } from "../be/ask-stop";
 import { resolveTaskAuditUserId } from "../be/audit-user";
 import {
   type ApprovalRequest,
@@ -22,6 +23,7 @@ import {
   createApprovalRequest,
   getApprovalRequestById,
   getPendingApprovalVoteState,
+  getTaskById,
   getWorkflowRun,
   getWorkflowRunStep,
   listApprovalRequestSummaries,
@@ -36,6 +38,7 @@ import { findUserById } from "../be/users";
 import { setupApprovalNotifications } from "../extensions/setup-task";
 import { can, isRbacEnabled, type RbacPrincipal } from "../rbac";
 import type { User } from "../types";
+import { getAppUrl } from "../utils/constants";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { cancelApprovalRequest } from "../workflows/approval-cancel";
@@ -442,6 +445,7 @@ const createRoute = route({
     workflowRunId: z.string().uuid().optional(),
     workflowRunStepId: z.string().uuid().optional(),
     sourceTaskId: z.string().uuid().optional(),
+    blocking: z.boolean().optional().describe("SPIKE: end sourceTaskId as waiting on a person."),
     timeoutSeconds: z
       .number()
       .int()
@@ -1061,6 +1065,13 @@ export async function handleApprovalRequests(
           scrubSecrets(err instanceof Error ? err.message : String(err)),
         );
       });
+    }
+
+    if (parsed.body.blocking && parsed.body.sourceTaskId) {
+      const source = await getTaskById(parsed.body.sourceTaskId);
+      if (source?.agentId === callerAgentId) {
+        await stopTaskForQuestion(source, request.id, `${getAppUrl()}/approval-requests/${id}`);
+      }
     }
 
     createRoute.respond(res, 201, {

@@ -715,6 +715,14 @@ export const workflowApprovals: Scenario = {
         200,
       );
       expect(working, "the worker took its task and has it in progress");
+      // SPIKE (ask-stop-resume): this case covers the off switch, where the task keeps running.
+      expectStatus(
+        await ctx.api("PUT", "/api/config", {
+          body: { scope: "agent", scopeId: workerId, key: "ASK_STOP_RESUME", value: "false" },
+        }),
+        [200],
+        "turn stop-and-resume off for the worker",
+      );
 
       const asked = await callToolOk(connection, "request-human-input", {
         title: `Question ${marker}`,

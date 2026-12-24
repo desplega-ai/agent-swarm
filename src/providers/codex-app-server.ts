@@ -268,6 +268,12 @@ export class CodexAppServer {
 
     if (isRequestId(message.id)) {
       if (typeof message.method === "string") {
+        // SPIKE (ask-stop-resume): the one server request a client can answer.
+        if (message.method === "item/tool/requestUserInput" && this.onUserInput) {
+          const id = message.id;
+          void this.onUserInput(message.params).then((result) => this.write({ id, result }));
+          return;
+        }
         this.rejectServerRequest(message.id, message.method);
         return;
       }
@@ -314,6 +320,8 @@ export class CodexAppServer {
       new Error(`Codex app-server returned an invalid response for ${pending.method}`),
     );
   }
+
+  onUserInput?: (params: unknown) => Promise<unknown>;
 
   private rejectServerRequest(id: string | number, method: string): void {
     this.write({

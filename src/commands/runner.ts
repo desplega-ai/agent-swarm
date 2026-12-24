@@ -100,6 +100,7 @@ import {
 } from "../types.ts";
 import { isApiDrainingResponse } from "../utils/api-drain.ts";
 import { getApiKey } from "../utils/api-key.ts";
+import { isStoppedToAsk } from "../utils/ask-mode.ts";
 import { computeBudgetBackoffMs } from "../utils/budget-backoff.ts";
 import { ensure, initialize } from "../utils/business-use";
 import { isCodexAuthFailureReason } from "../utils/codex-auth-failure.ts";
@@ -3712,6 +3713,7 @@ interface ProviderSessionInfo {
   sessionId: string | null;
   provider?: ProviderName;
   providerMeta?: Record<string, unknown>;
+  tags?: string[];
 }
 
 /** Fetch provider session metadata for a task (for resume continuity). */
@@ -3729,8 +3731,10 @@ async function fetchProviderSessionInfo(
       claudeSessionId?: string;
       provider?: ProviderName;
       providerMeta?: Record<string, unknown>;
+      tags?: string[];
     };
     return {
+      tags: data.tags,
       sessionId: data.claudeSessionId || null,
       provider: data.provider,
       providerMeta: data.providerMeta,
@@ -6434,7 +6438,14 @@ export async function spawnProviderProcess(
         }
         // shortcut: a crashed runner leaves the transcript to Claude Code's own
         // cleanupPeriodDays pruning; add a boot sweep if worker disks fill up.
-        if (adapter.name === "claude" && result.sessionId)
+        // SPIKE (ask-stop-resume): a task that stopped to ask keeps its transcript for `--resume`.
+        if (
+          adapter.name === "claude" &&
+          result.sessionId &&
+          !isStoppedToAsk(
+            (await fetchProviderSessionInfo(opts.apiUrl, opts.apiKey, effectiveTaskId))?.tags,
+          )
+        )
           await removeClaudeSessionTranscript(result.sessionId, config.env ?? process.env);
 
         // Final log flush
@@ -9349,6 +9360,17 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             } else {
               console.log(`[${role}] Child task — parent session ID not found, starting fresh`);
             }
+          }
+          // SPIKE (ask-stop-resume): a task that stopped to ask continues its own session.
+          // shortcut: no fallback when the transcript is gone (other worker, rebuilt container).
+          if (
+            taskObj?.taskType === "hitl-follow-up" &&
+            parentSession?.sessionId &&
+            parentSession.provider === provider &&
+            isStoppedToAsk(parentSession.tags)
+          ) {
+            resumeSessionId = parentSession.sessionId;
+            console.log(`[${role}] Resuming asking session ${resumeSessionId.slice(0, 8)}`);
           }
 
           // Extract model from task data for per-task model selection

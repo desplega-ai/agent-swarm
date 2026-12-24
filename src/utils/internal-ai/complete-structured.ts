@@ -126,7 +126,10 @@ export async function defaultSpawnClaudeCli(
     ? "claude-bridge"
     : (process.env.CLAUDE_BINARY ?? "claude").trim();
   const claudeBinaryArgv = (claudeBinaryRaw || "claude").split(/\s+/);
+  // No MCP servers: this session reads a transcript that holds task instructions,
+  // and with the swarm's tools it carries them out (completes tasks).
   const cmd = [...claudeBinaryArgv, "-p", "--model", model, "--output-format", "json"];
+  cmd.push("--strict-mcp-config");
   if (jsonSchema) {
     cmd.push("--json-schema", JSON.stringify(jsonSchema));
   }

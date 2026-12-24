@@ -123,6 +123,14 @@ async function budgetFollowUpOf(creatorAgentId: string): Promise<AgentTask | und
 }
 
 // The assignee proves that each copy is a real task of its path, not a stray row.
+// SPIKE (ask-stop-resume): these cover the off switch path, a follow-up task per answer.
+beforeAll(() => {
+  process.env.ASK_STOP_RESUME = "false";
+});
+afterAll(() => {
+  delete process.env.ASK_STOP_RESUME;
+});
+
 describe.each([
   ["reboot retry", rebootRetryOf, () => workerId],
   ["HITL follow-up", hitlFollowUpOf, () => workerId],

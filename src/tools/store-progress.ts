@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import {
   completeTask,
+  createApprovalRequest,
   createLogEntry,
   failTask,
   getAgentById,
@@ -58,6 +59,7 @@ import {
 import { TaskUiSpecInputSchema } from "@/ui-spec/schema";
 import { scriptActionIssues, scriptActionPinIssues } from "@/ui-spec/script-actions";
 import { validateTaskUiSpec } from "@/ui-spec/validate";
+import { getAppUrl } from "@/utils/constants";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import {
@@ -279,6 +281,19 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .describe(
             "The reason for failure (used when failing), or the one-line reason for a skip (required with status 'skipped').",
           ),
+        questions: z
+          .array(
+            z.object({
+              id: z.string(),
+              type: z.enum(["text", "boolean", "single-select"]),
+              label: z.string(),
+              options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+            }),
+          )
+          .optional()
+          .describe(
+            "With status 'completed': questions for a person about what happens next. The task is done; an answer starts a follow-up task. No answer does nothing.",
+          ),
         attachments: z
           .array(AttachmentWireSchema)
           .max(20)
@@ -358,6 +373,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         output,
         failureReason,
         attachments: wireAttachments,
+        questions,
         citations,
         about,
         uiSpec,
@@ -1021,6 +1037,20 @@ export const registerStoreProgressTool = (server: McpServer) => {
         !("wasForcedOverwrite" in result && result.wasForcedOverwrite);
       if (skipWasFresh && result.task) finalizeSkippedTaskReaction(result.task, "store-progress");
 
+      // SPIKE (ask-stop-resume): finish with a question. The task is complete and
+      // stays complete; the request only points back at it.
+      let questionUrl: string | undefined;
+      if (questions?.length && status === "completed" && result.success && result.task) {
+        const request = await createApprovalRequest({
+          id: crypto.randomUUID(),
+          title: result.task.title ?? "Next step?",
+          questions: questions.map((q) => ({ ...q, required: true })),
+          approvers: { policy: "any" },
+          sourceTaskId: result.task.id,
+        });
+        questionUrl = `${getAppUrl()}/approval-requests/${request.id}`;
+      }
+
       const linkData = await linkProgress({
         taskId,
         agentId: requestInfo.agentId,
@@ -1036,6 +1066,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         result.message,
         ...(learningResult ? [learningSentence(learningResult)] : []),
         ...(success && decided.uiSpecNote ? [decided.uiSpecNote] : []),
+        ...(questionUrl ? [`Question posted: ${questionUrl}`] : []),
       ].join(" ");
       const task = result.task
         ? {

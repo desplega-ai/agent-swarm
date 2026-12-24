@@ -153,6 +153,14 @@ async function followUpsFor(parentTaskId: string) {
   );
 }
 
+// SPIKE (ask-stop-resume): these cover the off switch path, a follow-up task per answer.
+beforeAll(() => {
+  process.env.ASK_STOP_RESUME = "false";
+});
+afterAll(() => {
+  delete process.env.ASK_STOP_RESUME;
+});
+
 describe("approval sweeps", () => {
   beforeAll(async () => {
     try {

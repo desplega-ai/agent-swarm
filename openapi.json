@@ -12066,6 +12066,10 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "blocking": {
+                    "type": "boolean",
+                    "description": "SPIKE: end sourceTaskId as waiting on a person."
+                  },
                   "timeoutSeconds": {
                     "type": "integer",
                     "minimum": 1,

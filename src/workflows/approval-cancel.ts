@@ -8,6 +8,7 @@ import {
 import { getWorkflowRunStatus } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import { can, type RbacPrincipal } from "../rbac";
+import { askStopTag } from "../utils/ask-mode";
 import {
   createApprovalFollowUpTask,
   postApprovalCancellationUpdates,
@@ -150,6 +151,12 @@ export async function cancelApprovalRequestAndRun(
         runCancelled = result.cancelled;
         treeRunIds = result.runIds;
       }
+    }
+
+    // A task that stopped to ask still has to hear that no answer is coming.
+    const source = request.sourceTaskId ? await getTaskById(request.sourceTaskId) : null;
+    if (source?.tags?.includes(askStopTag(request.id))) {
+      await createApprovalFollowUpTask(request, "hitl.follow_up");
     }
 
     const slackReason = data.slackReason ?? data.reason;

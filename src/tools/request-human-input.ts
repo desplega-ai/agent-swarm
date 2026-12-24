@@ -4,8 +4,9 @@ import {
   ConfigQuestionSettingsSchema,
   normalizeApprovalQuestions,
 } from "@/be/approval-config-question";
+import { stopTaskForQuestion } from "@/be/ask-stop";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { createApprovalRequest, getAgentCurrentTask } from "@/be/db";
+import { createApprovalRequest, getAgentCurrentTask, getTaskById } from "@/be/db";
 import { extensionActorId } from "@/extensions/principal";
 import { setupApprovalNotifications } from "@/extensions/setup-task";
 import { extensionApprovalTitle } from "@/tools/extension-scope";
@@ -86,6 +87,12 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
           .describe(
             "Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7).",
           ),
+        blocking: z
+          .boolean()
+          .optional()
+          .describe(
+            "Default true: asking ENDS your task as waiting on a person, and a continuation task starts with the answer, a timeout or a cancellation. Stop working after the call. Pass false only for a question you can work past; the answer then reaches this session.",
+          ),
         detached: z
           .boolean()
           .optional()
@@ -99,7 +106,7 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         url: z.string().optional(),
       }),
     },
-    async ({ title, questions, timeoutSeconds, detached }, requestInfo) => {
+    async ({ title, questions, timeoutSeconds, blocking, detached }, requestInfo) => {
       const extension = requestExtension(requestInfo);
       if (extension) {
         if (questions.some((q) => q.type === "config")) {
@@ -176,9 +183,19 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       const appUrl = getAppUrl();
       const url = `${appUrl}/approval-requests/${request.id}`;
 
-      return toolOk(`Created approval request "${id}". Human can respond at: ${url}`, {
-        data: { yourAgentId: requestInfo.agentId, requestId: request.id, url },
-      });
+      const stopped =
+        blocking !== false &&
+        !!sourceTaskId &&
+        (await stopTaskForQuestion(await getTaskById(sourceTaskId), request.id, url));
+
+      return toolOk(
+        `Created approval request "${id}". Human can respond at: ${url}${
+          stopped
+            ? " Your task is now closed as waiting on a person. Stop now: a continuation task starts with the answer."
+            : ""
+        }`,
+        { data: { yourAgentId: requestInfo.agentId, requestId: request.id, url } },
+      );
     },
   );
 };

@@ -11,6 +11,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { recordContextState } from "../hooks/context-bound-note";
 import type { RunStopHookSessionSummaryOpts } from "../hooks/hook";
+import { isAskStopResumeEnabled } from "../utils/ask-mode";
 import { findClaudeSdkProtocolFlag } from "../utils/claude-transport";
 import { getContextWindowSize } from "../utils/context-window";
 import {
@@ -604,6 +605,12 @@ class ClaudeSdkSession implements ProviderSession {
       );
       const binaryPrefix = [executable, ...this.options.claudeBinaryArgv.slice(1)];
       const finalArgs = [
+        // SPIKE (ask-stop-resume): makes Claude offer AskUserQuestion; the PreToolUse
+        // hook decides the call. The SDK's `canUseTool` also does it, but changes
+        // when the session closes.
+        ...(isAskStopResumeEnabled(config.env || process.env)
+          ? ["--permission-prompt-tool", "stdio"]
+          : []),
         ...(this.options.systemPromptFile
           ? ["--append-system-prompt-file", this.options.systemPromptFile]
           : config.systemPrompt
@@ -627,6 +634,7 @@ class ClaudeSdkSession implements ProviderSession {
           // them as the spawned Claude's one `--settings` flag.
           settings: this.options.settings,
           permissionMode: "bypassPermissions",
+          ...(config.resumeSessionId ? { resume: config.resumeSessionId } : {}),
           allowDangerouslySkipPermissions: true,
           stderr: (text) => {
             const scrubbed = scrubSecrets(text);

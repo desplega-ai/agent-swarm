@@ -1,3 +1,5 @@
+import { askAndStop, type HarnessQuestion } from "../hooks/ask-question";
+import { isAskStopResumeEnabled } from "../utils/ask-mode";
 /**
  * Codex provider adapter.
  *
@@ -245,6 +247,7 @@ interface CodexThread {
 }
 
 interface CodexAppServerClient {
+  onUserInput?: (params: unknown) => Promise<unknown>;
   readonly version?: string;
   request<T>(method: string, params?: unknown, options?: { timeoutMs: number }): Promise<T>;
   onNotification(listener: (notification: CodexAppServerNotification) => void): () => void;
@@ -638,7 +641,15 @@ export async function buildCodexConfig(
     sandbox_mode: "danger-full-access",
     skip_git_repo_check: true,
     show_raw_agent_reasoning: false,
-    features: { apps: false, hooks: true, plugin_hooks: true },
+    features: {
+      apps: false,
+      hooks: true,
+      plugin_hooks: true,
+      // SPIKE (ask-stop-resume): `request_user_input` outside plan mode (under development).
+      ...(isAskStopResumeEnabled(config.env || process.env)
+        ? { default_mode_request_user_input: true }
+        : {}),
+    },
     mcp_servers: mcpServers as CodexConfig,
     plugins: { [LEGACY_CONTEXT_MODE_CODEX_PLUGIN]: { enabled: false } },
     ...reasoningConfig,
@@ -961,6 +972,20 @@ class AppServerCodexThread implements CodexThread {
       case "item/started":
       case "item/completed": {
         if (!params.item || typeof params.item !== "object") break;
+        // SPIKE (ask-stop-resume): `request_user_input_async` sends no server request.
+        // The question is an agent message and the call already returned `accepted`.
+        const raw = params.item as {
+          delivery?: unknown;
+          questions?: Array<{ title: string; options?: string[] | null }> | null;
+        };
+        if (notification.method === "item/completed" && raw.delivery === "async" && raw.questions) {
+          void this.client.onUserInput?.({
+            questions: raw.questions.map((q) => ({
+              question: q.title,
+              options: q.options?.map((label) => ({ label })),
+            })),
+          });
+        }
         push({
           type: notification.method === "item/started" ? "item.started" : "item.completed",
           item: normalizeAppServerItem(params.item as Record<string, unknown>),
@@ -1236,7 +1261,7 @@ export class CodexSession implements ProviderSession {
    * with the cost report and the session summary. Codex ignores `continue: false`
    * from a PostToolUse hook for an MCP tool (0.177.1), so the stop is here.
    */
-  private endTurnAfterTaskClose(): void {
+  endTurnAfterTaskClose(): void {
     this.taskClosed = true;
     this.acceptsSteering = false;
     this.thread.interrupt().catch((error) => {
@@ -1536,7 +1561,7 @@ export class CodexSession implements ProviderSession {
           if (
             item.type === "mcp_tool_call" &&
             !this.taskClosed &&
-            isTaskClosingCall(item.tool, item.arguments, this.config.taskId) &&
+            isTaskClosingCall(item.tool, item.arguments, this.config.taskId, this.config.env) &&
             swarmToolSucceeded(item.result, this.config.taskId)
           ) {
             this.endTurnAfterTaskClose();
@@ -2251,11 +2276,6 @@ export async function createInProcessCodexSession(
   // Native resume is deprecated. Follow-up continuity is delivered via the
   // context preamble (see src/commands/context-preamble.ts). Any stray
   // resumeSessionId is logged and ignored — we always start a fresh thread.
-  if (config.resumeSessionId) {
-    console.warn(
-      "[codex-adapter] resumeSessionId ignored — native resume is disabled by deprecation plan",
-    );
-  }
   const effort = mergedConfig.model_reasoning_effort;
   const turnEffort = typeof effort === "string" ? effort : undefined;
   let threadStart: ThreadStarted | undefined;
@@ -2280,11 +2300,37 @@ export async function createInProcessCodexSession(
       },
     });
     try {
+      if (config.taskId && isAskStopResumeEnabled(config.env || process.env)) {
+        client.onUserInput = async (params) => {
+          try {
+            await askAndStop(
+              {
+                baseUrl: config.apiUrl,
+                headers: {
+                  Authorization: `Bearer ${config.apiKey}`,
+                  "X-Agent-ID": config.agentId,
+                },
+                taskId: config.taskId,
+              },
+              (params as { questions: HarnessQuestion[] }).questions,
+            );
+            liveSession?.endTurnAfterTaskClose();
+          } catch (error) {
+            bufferedEmit({
+              type: "raw_stderr",
+              content: `[codex] ${scrubSecrets(String(error))}\n`,
+            });
+          }
+          // A JSON-RPC error reaches the model as `{"answers":{}}` anyway.
+          return { answers: {} };
+        };
+      }
       const response = await client.request<{
         thread: { id: string };
         model?: string;
         reasoningEffort?: string | null;
-      }>("thread/start", {
+      }>(config.resumeSessionId ? "thread/resume" : "thread/start", {
+        ...(config.resumeSessionId ? { threadId: config.resumeSessionId } : {}),
         model: resolvedModel,
         cwd: config.cwd,
         developerInstructions: config.systemPrompt,

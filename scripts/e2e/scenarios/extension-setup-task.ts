@@ -255,6 +255,8 @@ export const extensionSetupTask: Scenario = {
             args: {
               title: `Approve ${name}`,
               questions: [{ id: "ok", type: "approval", label: "Use this list?" }],
+              // SPIKE (ask-stop-resume): a blocking ask would end the setup task.
+              blocking: false,
               ...extra,
             },
           },

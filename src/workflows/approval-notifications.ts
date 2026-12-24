@@ -1,4 +1,5 @@
 import { formatConfigResult } from "../be/approval-config-question";
+import { isAskStopResumeOn } from "../be/ask-stop";
 import {
   type ApprovalRequest,
   type ApprovalVote,
@@ -14,6 +15,7 @@ import {
   updateApprovalRequestNotifications,
 } from "../be/db";
 import { approvalCancellationNotificationKey } from "../be/db/approvals";
+import { requestSteering } from "../be/steering";
 import { extensionCreatorOf } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import { getSlackApp } from "../slack/app";
@@ -26,6 +28,7 @@ import {
 } from "../slack/external-channel";
 import { chatThreadOfContextKey } from "../tasks/context-key";
 import { TERMINAL_TASK_STATUSES } from "../types";
+import { askStopTag } from "../utils/ask-mode";
 import { getAppUrl } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { ApprovalQuestionLike } from "./approval-inline";
@@ -610,7 +613,10 @@ export async function createApprovalFollowUpTask(
   if (!sourceTask) return false;
   // Timeouts only: the first sweep after deploy would otherwise create one task per finished backlog row.
   // A human answer still gets a follow-up after the source task finishes, as before.
+  // A task that stopped on this request has nobody else to wake it, on any outcome.
+  const stopped = !!sourceTask.tags?.includes(askStopTag(request.id));
   if (
+    !stopped &&
     templateEventType === "hitl.timeout" &&
     (TERMINAL_TASK_STATUSES as readonly string[]).includes(sourceTask.status)
   ) {
@@ -635,7 +641,22 @@ export async function createApprovalFollowUpTask(
           reason: request.resolutionReason ?? "",
         });
 
-  const followUp = await createTaskExtended(taskText, {
+  // The asker is still working: put the answer into its live session, not a second task.
+  if (
+    !stopped &&
+    sourceTask.status === "in_progress" &&
+    (await isAskStopResumeOn(sourceTask.agentId))
+  ) {
+    await requestSteering({ taskId: sourceTask.id, message: taskText, mode: "steer" });
+    return true;
+  }
+
+  // A fresh continuation session only gets 600 characters of the parent from the preamble.
+  const continuationText = stopped
+    ? `${taskText}\n\nYou stopped task ${sourceTask.id} to ask this. Finish it now. Its full instructions:\n\n${sourceTask.task}`
+    : taskText;
+
+  const followUp = await createTaskExtended(continuationText, {
     agentId: sourceTask.agentId,
     routingReason: sourceTask.agentId ? "continuity" : undefined,
     routingSource: sourceTask.agentId ? "engine_default" : undefined,

@@ -1304,6 +1304,20 @@ export async function handleHook(): Promise<void> {
         }
       }
 
+      // SPIKE (ask-stop-resume): the question tool stops the task instead of failing.
+      const askTaskId = process.env.AGENT_SWARM_TASK_ID;
+      if (msg.tool_name === "AskUserQuestion" && askTaskId && mcpConfig) {
+        const { claudeAskDecision } = await import("./ask-question");
+        const decision = await claudeAskDecision(
+          { baseUrl: getBaseUrl(), headers: mcpConfig.headers, taskId: askTaskId },
+          (msg.tool_input ?? {}) as Record<string, unknown>,
+        );
+        if (decision) {
+          console.log(JSON.stringify(decision));
+          return;
+        }
+      }
+
       // Block `gh pr create|edit` when the body for a public repo leaks internal
       // identifiers. Exit code 2 blocks the call and stderr reaches the model.
       const prGuardBlock = async (toolInput: unknown): Promise<string | null> =>

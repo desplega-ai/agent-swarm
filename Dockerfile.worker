@@ -292,7 +292,7 @@ RUN mkdir -p /home/worker/.wts \
 RUN mkdir -p /home/worker/.claude/commands /home/worker/.claude/agents \
     && echo '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true}' > /home/worker/.claude.json \
     && echo '{ \
-  "permissions": { "allow": ["mcp__agent-swarm__*"], "deny": ["AskUserQuestion", "NotebookEdit", "EnterPlanMode", "ExitPlanMode", "Artifact", "Workflow", "ReportFindings", "ScheduleWakeup"] }, \
+  "permissions": { "allow": ["mcp__agent-swarm__*"], "deny": ["NotebookEdit", "EnterPlanMode", "ExitPlanMode", "Artifact", "Workflow", "ReportFindings", "ScheduleWakeup"] }, \
   "outputStyle": "Concise", \
   "attribution": { "commit": "", "pr": "", "sessionUrl": false }, \
   "autoMemoryEnabled": false, \

@@ -25,6 +25,7 @@ import {
   type RunStopHookSessionSummaryOpts,
   runStopHookSessionSummarySubprocess,
 } from "../hooks/hook";
+import { isAskStopResumeEnabled } from "../utils/ask-mode";
 import {
   isClaudeBridgeEffective,
   resolveClaudeTransport,
@@ -1094,6 +1095,14 @@ class ClaudeSession implements ProviderSession {
     // stdin message instead. Only take that path when the CLI is new enough
     // to honor it; otherwise keep the long-standing `-p` invocation so an
     // older worker image behaves exactly as it did before steering existed.
+    // SPIKE (ask-stop-resume): without a permission prompt tool Claude does not
+    // offer AskUserQuestion in a headless session; the PreToolUse hook answers it.
+    if (isAskStopResumeEnabled(this.config.env || process.env)) {
+      cmd.push("--permission-prompt-tool", "stdio");
+    }
+    // Set only for a task that stopped to ask, on this worker's own transcript.
+    if (this.config.resumeSessionId) cmd.push("--resume", this.config.resumeSessionId);
+
     if (this.queueSteeringSupported) {
       cmd.push("--input-format", "stream-json");
     } else {
@@ -1394,12 +1403,6 @@ export class ClaudeAdapter implements ProviderAdapter {
     // Native resume is deprecated. Follow-up continuity is delivered via the
     // context preamble (see src/commands/context-preamble.ts). Any stray
     // resumeSessionId is logged and ignored — we always spawn a fresh session.
-    if (config.resumeSessionId) {
-      console.warn(
-        "[claude-adapter] resumeSessionId ignored — native resume is disabled by deprecation plan",
-      );
-    }
-
     const model = config.model || "opus";
 
     const cacheTtl = await resolveDynamicPromptCacheTtl(config, config.env || process.env);

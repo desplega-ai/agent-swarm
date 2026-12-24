@@ -1321,6 +1321,8 @@ export interface paths {
                         workflowRunStepId?: string;
                         /** Format: uuid */
                         sourceTaskId?: string;
+                        /** @description SPIKE: end sourceTaskId as waiting on a person. */
+                        blocking?: boolean;
                         /** @description Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). */
                         timeoutSeconds?: number;
                         /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped. */

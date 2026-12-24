@@ -1,3 +1,4 @@
+import { isAskStopResumeEnabled } from "./ask-mode";
 /**
  * The swarm tool calls that close a task, shared by the Claude hook and the
  * provider adapters: each stops its session after such a call succeeds, because
@@ -16,11 +17,18 @@ export function isTaskClosingCall(
   toolName: string | undefined,
   args: unknown,
   ownTaskId: string | undefined,
+  env?: Record<string, string | undefined>,
 ): boolean {
   if (!ownTaskId || !toolName || typeof args !== "object" || args === null) return false;
   const input = args as { taskId?: unknown; status?: unknown };
   if (input.taskId !== undefined && input.taskId !== ownTaskId) return false;
   if (/defer[-_]task$/.test(toolName)) return true;
+  // SPIKE shortcut: judged from the arguments, so a refused stop (workflow step,
+  // outputSchema) still ends the session. Decide from the tool result instead.
+  if (/request[-_]human[-_]input$/.test(toolName)) {
+    const ask = args as { blocking?: unknown; detached?: unknown };
+    return ask.blocking !== false && !ask.detached && isAskStopResumeEnabled(env);
+  }
   return (
     /store[-_]progress$/.test(toolName) &&
     (input.status === "completed" || input.status === "failed")
