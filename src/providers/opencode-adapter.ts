@@ -1806,7 +1806,9 @@ export class OpencodeAdapter implements ProviderAdapter {
     session.emitSessionInit(
       {
         ...(opencodeVersion ? { version: opencodeVersion } : {}),
-        ...(effectiveLimits ? { modelLimits: { ...effectiveLimits, ...discoveryObservation } } : {}),
+        ...(effectiveLimits
+          ? { modelLimits: { ...effectiveLimits, ...discoveryObservation } }
+          : {}),
       },
       nativeAgent !== undefined ? { nativeAgent } : undefined,
     );

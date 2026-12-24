@@ -566,7 +566,9 @@ test("native agent sessions retain discovered limits, capped output and conserva
         contextPercent: 50,
       });
       const init = emitted.find((event) => event.type === "session_init");
-      expect(init?.type === "session_init" && init.providerMeta).toEqual({ nativeAgent: "reviewer" });
+      expect(init?.type === "session_init" && init.providerMeta).toEqual({
+        nativeAgent: "reviewer",
+      });
       expect(init?.type === "session_init" && init.harnessVariantMeta?.modelLimits).toMatchObject({
         output: 32000,
         discovered: { input: 32000, output: 64000 },
