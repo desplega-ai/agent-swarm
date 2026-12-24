@@ -5741,7 +5741,12 @@ export async function spawnProviderProcess(
     resumeSessionId: opts.resumeSessionId,
     iteration: opts.iteration,
     runnerSessionId: opts.runnerSessionId,
-    env: withHarnessTelemetryEnv(freshEnv) as Record<string, string>,
+    env: {
+      // The agent-fs CLI sends it with each write, so the swarm links the file to this task.
+      // Here and not in process.env, which parallel tasks share.
+      ...(realTaskId ? { AGENT_FS_SOURCE: `task:${realTaskId}` } : {}),
+      ...(withHarnessTelemetryEnv(freshEnv) as Record<string, string>),
+    },
     // Propagate the selected OAuth slot so the adapter refreshes back to the
     // correct pool key. Undefined for non-codex providers and single-cred
     // deploys — only a real pool slot (isPoolBacked) may set this, otherwise

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { createHmac } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { closeDb, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
+import { FILE_EVENT_TYPES } from "../be/db/file-events";
 import {
   ensureObjectWebhook,
   ensureObjectWebhooksForKnownDrives,
@@ -211,7 +212,7 @@ describe("ensureObjectWebhook", () => {
   test("registers one drive hook with the service key, then is a no-op", async () => {
     expect((await ensureObjectWebhook(ORG, DRIVE)).status).toBe("registered");
     expect(hooks).toHaveLength(1);
-    expect(hooks[0]?.eventTypes).toEqual(["file.changed"]);
+    expect(hooks[0]?.eventTypes).toEqual([...FILE_EVENT_TYPES]);
     expect(hooks[0]?.url).toStartWith(`${BASE}/api/objects/agent-fs-webhook/`);
     expect(calls.every((c) => c.bearer === `Bearer ${SERVICE_KEY}`)).toBe(true);
     calls.length = 0;
@@ -264,7 +265,8 @@ describe("ensureObjectWebhook", () => {
     });
     try {
       expect((await ensureObjectWebhook(ORG, DRIVE)).status).toBe("failed");
-      expect(await ensureObjectWebhooksForKnownDrives()).toEqual([]);
+      // The shared drive is checked at each boot, also without objects on it.
+      expect(await ensureObjectWebhooksForKnownDrives()).toMatchObject([{ status: "busy" }]);
     } finally {
       await upsertSwarmConfig({
         scope: "global",

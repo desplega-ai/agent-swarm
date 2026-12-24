@@ -5,17 +5,19 @@ import { getPublicMcpBaseUrl } from "@/utils/constants";
 import { registerVolatileSecret, scrubSecrets } from "@/utils/secret-scrubber";
 import { getEncryptionKey } from "../crypto/key-bootstrap";
 import { decryptSecret, encryptSecret } from "../crypto/secrets-cipher";
+import { FILE_EVENT_TYPES } from "../db/file-events";
 import {
   AgentFsRequestError,
   agentFsRequest,
   resolveAgentFsServiceCredentials,
 } from "../seed/agent-fs-provision";
 import { getStorage } from "../storage";
+import { sharedDrive } from "./object-embed";
 import { applyFileChange, type FileChangeResult } from "./objects";
 
 /**
- * Keeps `primitive_objects` in sync with agent-fs: one signed `file.changed`
- * webhook per drive that holds objects, registered with the API's own
+ * Keeps `primitive_objects` in sync with agent-fs, and feeds db/file-events.ts: one signed
+ * webhook per drive that holds objects, and one for the shared drive, registered with the API's own
  * agent-fs key (org admin; agents are only drive editors). Everything here is
  * best-effort. Without agent-fs, a base URL agent-fs accepts or a
  * webhook-capable agent-fs, objects still work and object-reindex is the fallback.
@@ -23,6 +25,8 @@ import { applyFileChange, type FileChangeResult } from "./objects";
 
 /** Receiver route: `POST /api/objects/agent-fs-webhook/{id}`, id = row id. */
 export const OBJECT_WEBHOOK_PATH = "/api/objects/agent-fs-webhook/";
+
+const EVENT_TYPES = FILE_EVENT_TYPES.join();
 
 const SECRET_NAME = "AGENT_FS_OBJECT_WEBHOOK_SECRET";
 // A replica that claimed registration and died frees the claim after this.
@@ -43,6 +47,7 @@ type HookRow = {
   lastError: string | null;
   claimedAt: string | null;
   attemptedAt: string | null;
+  eventTypes: string | null;
 };
 
 type ServiceCredentials = { apiUrl: string; apiKey: string; orgId: string };
@@ -88,10 +93,15 @@ export async function ensureObjectWebhook(orgId: string, driveId: string): Promi
   }
 }
 
-/** Boot pass over every drive that already holds objects. Never throws. */
+/**
+ * Boot pass over the swarm's shared drive, where agents write their files, and every drive that
+ * already holds objects. Never throws.
+ */
 export async function ensureObjectWebhooksForKnownDrives(): Promise<EnsureResult[]> {
   try {
     const drives = await getStorage().repos.pages.listObjectDrives(MAX_BOOT_DRIVES);
+    const shared = await sharedDrive();
+    if (shared && !drives.some((drive) => drive.driveId === shared.driveId)) drives.push(shared);
     const results: EnsureResult[] = [];
     for (const { orgId, driveId } of drives) {
       results.push(await ensureObjectWebhook(orgId, driveId));
@@ -127,7 +137,8 @@ async function ensure(orgId: string, driveId: string): Promise<EnsureResult> {
   const row: HookRow | null = await hooks.findByDrive(orgId, driveId);
   if (!row) throw new Error("webhook row vanished after insert");
   const url = `${base}${OBJECT_WEBHOOK_PATH}${row.id}`;
-  if (row.status === "active" && row.url === url && row.secretCiphertext) {
+  const isCurrent = row.url === url && row.eventTypes === EVENT_TYPES;
+  if (row.status === "active" && isCurrent && row.secretCiphertext) {
     return { status: "active" };
   }
 
@@ -156,6 +167,7 @@ async function ensure(orgId: string, driveId: string): Promise<EnsureResult> {
       subscriptionId,
       url,
       secretCiphertext: encryptSecret(secret, getEncryptionKey()),
+      eventTypes: EVENT_TYPES,
       now: doneIso,
     });
     console.log(`[objects] agent-fs webhook registered for drive ${driveId}`);
@@ -188,7 +200,7 @@ async function register(
         body: { driveId: row.driveId, ...body },
       }),
     );
-  const settings = { url, eventTypes: ["file.changed"] };
+  const settings = { url, eventTypes: [...FILE_EVENT_TYPES] };
 
   let existingId = row.subscriptionId;
   if (!existingId) {

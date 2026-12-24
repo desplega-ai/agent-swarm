@@ -218,8 +218,8 @@ export const knowledgeObjects: Scenario = {
       expect(hooks.length === 1, `one drive hook registered: ${JSON.stringify(hooks)}`);
       const hook = hooks[0] as (typeof hooks)[number];
       expect(
-        JSON.stringify(hook.eventTypes) === JSON.stringify(["file.changed"]),
-        "the hook asks for file.changed only",
+        hook.eventTypes.join() === "file.changed,comment.created,comment.resolved,comment.reopened",
+        `the hook asks for: ${hook.eventTypes}`,
       );
       const receiver = new URL(hook.url).pathname;
       // The receiver reads the changed file with the service key: no agent is calling.

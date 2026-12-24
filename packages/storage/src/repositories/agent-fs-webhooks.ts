@@ -18,6 +18,8 @@ export type AgentFsObjectWebhookRow = {
   lastError: string | null;
   claimedAt: string | null;
   attemptedAt: string | null;
+  /** Comma-separated; null for a hook from before the column: `file.changed` only. */
+  eventTypes: string | null;
   createdAt: string;
   updatedAt: string;
   created_by: string | null;
@@ -38,7 +40,13 @@ export interface AgentFsWebhooksRepository {
   /** Marks the row registered and frees the lease. */
   markActive(
     id: string,
-    update: { subscriptionId: string; url: string; secretCiphertext: string; now: string },
+    update: {
+      subscriptionId: string;
+      url: string;
+      secretCiphertext: string;
+      eventTypes: string;
+      now: string;
+    },
   ): Promise<void>;
   /** Marks the row failed and frees the lease; the stored secret stays. */
   markFailed(id: string, lastError: string, now: string): Promise<void>;
@@ -80,12 +88,19 @@ export abstract class BaseAgentFsWebhooksRepository implements AgentFsWebhooksRe
 
   async markActive(
     id: string,
-    u: { subscriptionId: string; url: string; secretCiphertext: string; now: string },
+    u: {
+      subscriptionId: string;
+      url: string;
+      secretCiphertext: string;
+      eventTypes: string;
+      now: string;
+    },
   ): Promise<void> {
     await this.db.run(sql`
       UPDATE agent_fs_object_webhooks
          SET "subscriptionId" = ${u.subscriptionId}, url = ${u.url},
-             "secretCiphertext" = ${u.secretCiphertext}, status = 'active',
+             "secretCiphertext" = ${u.secretCiphertext}, "eventTypes" = ${u.eventTypes},
+             status = 'active',
              "lastError" = NULL, "claimedAt" = NULL, "attemptedAt" = ${u.now}, "updatedAt" = ${u.now}
        WHERE id = ${id}`);
   }

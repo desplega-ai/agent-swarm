@@ -1,18 +1,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { recordFileWebhook } from "../be/db/file-events";
 import { handleObjectWebhookEvent, objectWebhookSecret } from "../be/primitives/object-webhooks";
 import { decodeStandardWebhookSecret, verifyStandardWebhookSignature } from "../workflows/triggers";
 import { route } from "./route-def";
 import { BODY_TOO_LARGE, enforceContentLengthCap, jsonError } from "./utils";
 
-/** A `file.changed` envelope is metadata only (a few hundred bytes). */
+/** A `file.changed` envelope is a few hundred bytes. A comment envelope holds at most 8,000 characters of text. */
 const MAX_BODY_BYTES = 64 * 1024;
 
 const objectWebhook = route({
   method: "post",
   path: "/api/objects/agent-fs-webhook/{id}",
   pattern: ["api", "objects", "agent-fs-webhook", null],
-  summary: "Receive agent-fs file.changed events that keep primitive objects in sync",
+  summary:
+    "Receive agent-fs file and comment events: they keep primitive objects in sync and tell which task wrote a file",
   tags: ["Webhooks"],
   params: z.object({ id: z.string().describe("Receiver id the swarm registered with agent-fs") }),
   auth: { apiKey: false },
@@ -93,6 +95,7 @@ export async function handleObjectWebhooks(
 
   const outcome = await handleObjectWebhookEvent(hook, envelope);
   if (outcome.status === 200) {
+    await recordFileWebhook(hook, envelope);
     objectWebhook.respond(res, 200, outcome.result);
   } else {
     jsonError(res, outcome.error, outcome.status);

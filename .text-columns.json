@@ -64,6 +64,9 @@
     "secretCiphertext": {
       "exempt": "ciphertext"
     },
+    "eventTypes": {
+      "exempt": "enum or fixed-format value"
+    },
     "status": {
       "exempt": "enum or fixed-format value"
     },

@@ -8,6 +8,7 @@ A link says that two things belong together: `task made page`, `customer about P
 |---|---|
 | Work on a task that has a PR or an issue, or open a PR on your branch | `task works-on pull-request` or `issue` |
 | Create or edit a page, app, app row, script, workflow, schedule, skill, metric, board or sheet with its tool | `task made` or `task changed` |
+| Write a file with the `agent-fs` CLI | `task made` or `task changed` |
 | Attach a file, a page or a URL with `attachments` | `task attached` |
 | Name a source with `citations` | `task cites` |
 | Name a PR, an issue or a dashboard address in `output` | `task mentions` |

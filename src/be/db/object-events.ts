@@ -1,5 +1,5 @@
 /**
- * Writes `object_events`, mostly from verified provider webhooks. An event is extra information: an error
+ * Writes `object_events`, here for PRs and issues, mostly from verified provider webhooks. An event is extra information: an error
  * here is one log line, never an error of the webhook.
  */
 import { createHash } from "node:crypto";
@@ -27,8 +27,13 @@ const DAY_MS = 24 * 60 * 60_000;
 const logFailure = (what: string, error: unknown) =>
   console.error(`[object-events] ${what} failed: ${scrubSecrets(String(error))}`);
 
+type StoredEvent = Omit<VcsObjectEvent, "verb" | "data"> & {
+  verb: string;
+  data: Record<string, unknown>;
+};
+
 export async function storeObjectEvents(
-  events: VcsObjectEvent[],
+  events: StoredEvent[],
   source: "webhook" | "poll",
 ): Promise<void> {
   const createdAt = new Date().toISOString();
