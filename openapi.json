@@ -5012,13 +5012,15 @@
             "description": "Where the need comes from: \"slack\", \"schedule\", \"workflow\", \"swarm\" and others"
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "The question. For a session without a title: the start of its first prompt."
           },
           "why": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "One or two lines: a question, a reason, the start of a result, or a step"
           },
           "agent": {
             "type": [
@@ -5040,7 +5042,7 @@
           },
           "at": {
             "type": "string",
-            "description": "When the need started. For an agent without credentials: its last report."
+            "description": "When the need started. For a session: its last activity. For an agent without credentials: its last report."
           },
           "main": {
             "$ref": "#/components/schemas/InboxThing"
@@ -5065,6 +5067,13 @@
               "id",
               "workflowRunId"
             ]
+          },
+          "failedTaskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The failed task of a session, when the person may start it again"
           },
           "sessionCount": {
             "type": "integer"
@@ -5125,6 +5134,7 @@
           "at",
           "main",
           "approval",
+          "failedTaskId",
           "sessionCount",
           "marks",
           "snoozeUntil",
@@ -34256,7 +34266,7 @@
     "/api/inbox": {
       "get": {
         "summary": "List what waits for one person",
-        "description": "Approvals the person can answer, oldest first, then agents that wait for credentials. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
+        "description": "The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then failed and finished sessions (newest first). `working` holds the sessions that still run, and `later` what the person snoozed. An approval and its session are one item. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.",
         "tags": [
           "Inbox"
         ],

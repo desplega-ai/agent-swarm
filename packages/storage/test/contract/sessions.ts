@@ -787,6 +787,7 @@ export function sessionsContract(engine: ContractEngine): void {
       expect(full).toMatchObject({ id: "p1", output: "out", progress: "prog", __chainCount: 1 });
       expect(full!.task).toBe("x".repeat(5000));
       expect(slim).toMatchObject({ id: "p1", progress: "prog", __chainCount: 1, __threadRoots: 0 });
+      expect(slim).toMatchObject({ __openTasks: 1, __pendingApproval: 0 });
       expect(slim).not.toHaveProperty("output");
       const task = slim!.task as Uint8Array;
       expect(task.length).toBeLessThan(5000);
@@ -873,6 +874,11 @@ export function sessionsContract(engine: ContractEngine): void {
       );
       expect(await repo.hasReadSession(RULES, summary("u1", { rootId: "r1" }))).toBe(true);
       expect(await repo.hasReadSession(RULES, summary("u1", { rootId: "r3" }))).toBe(false);
+      // Open sessions, whatever their group: r3 is Done, and r2 moves to Later.
+      await storage.executor.run(sql`
+        INSERT INTO inbox_item_state ("userId", "itemType", "itemId", status, "snoozeUntil", "createdAt", "lastUpdatedAt")
+        VALUES ('u1', 'to_read', 'r2', 'snoozed', '2026-11-22T09:00:00.000Z', ${NOW}, ${NOW})`);
+      expect(await ids({ ...summary("u1"), excludesTriaged: true })).toEqual(["r1"]);
 
       const tree = await repo.listSessionTreeRows(RULES, summary("u1"), {
         mine: false,
@@ -1299,6 +1305,52 @@ export function sessionsContract(engine: ContractEngine): void {
         { key: "shared/j/", title: null, prompt: "plain" },
         { key: "shared/k/", title: null, prompt: "ask\n\nnow" },
       ]);
+    });
+
+    test("newest task per session: ties, cut texts, and the output of the chain", async () => {
+      const task = (
+        id: string,
+        parent: string | null,
+        at: string,
+        f: { output?: string; reason?: string; progress?: string; followUp?: boolean } = {},
+      ) =>
+        storage.executor.run(sql`
+          INSERT INTO agent_tasks (id, task, status, "createdAt", "lastUpdatedAt", "parentTaskId",
+            source, "taskType", output, "failureReason", progress)
+          VALUES (${id}, 't', 'completed', ${at}, ${at}, ${parent}, ${f.followUp ? "system" : "ui"},
+            ${f.followUp ? "follow-up" : null}, ${f.output ?? null}, ${f.reason ?? null},
+            ${f.progress ?? null})`);
+      const T1 = "2026-11-21T10:00:00.000Z";
+      const T2 = "2026-11-21T11:00:00.000Z";
+      await task("n1", null, T1, { output: "  The result  " });
+      // The newest task has no output of its own, and a follow-up of the system does not count.
+      await task("n2", "n1", T2, { output: "Told the user", followUp: true });
+      await task("n3", null, T1, { reason: "x".repeat(900), progress: "   " });
+      // Same times: the highest id is the newest.
+      await task("n4", "n3", T1, { progress: "Step 2" });
+      await task("n5", null, T1);
+      const rows = await repo.listSessionNewestTasks(["n1", "n3"]);
+      expect(rows.toSorted((a, b) => a.root_id.localeCompare(b.root_id))).toEqual([
+        {
+          root_id: "n1",
+          id: "n2",
+          agentId: null,
+          failureReason: null,
+          progress: null,
+          output: "The result",
+        },
+        {
+          root_id: "n3",
+          id: "n4",
+          agentId: null,
+          failureReason: null,
+          progress: "Step 2",
+          output: null,
+        },
+      ]);
+      await task("n6", "n3", T2, { reason: "y".repeat(900) });
+      const [cut] = await repo.listSessionNewestTasks(["n3"]);
+      expect([cut?.id, cut?.failureReason]).toEqual(["n6", "y".repeat(400)]);
     });
 
     test("page members, thread labels and visible prefix roots: ties and viewer scopes", async () => {

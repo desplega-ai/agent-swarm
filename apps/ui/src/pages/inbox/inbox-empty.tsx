@@ -5,16 +5,28 @@ import { UserSwitcher } from "@/components/identity/user-switcher";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useCan } from "@/lib/use-can";
 import { InboxHeader } from "./inbox-header";
+import { NewTask } from "./inbox-new-task";
+import { ShelfButtons, type ShelvesProps } from "./inbox-shelves";
 
-/** Nothing waits, in the exact middle of the page. */
-export function Zero() {
+/** Nothing waits, in the exact middle of the page: start something, or look what works. */
+export function Zero({ onStarted, ...shelves }: ShelvesProps & { onStarted: () => void }) {
+  const mayStart = useCan("task.create.own");
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="m-auto flex w-full max-w-xl flex-col gap-1 px-4 py-8 text-center">
-        <h1 className="text-2xl font-semibold">Nothing needs you</h1>
-        <p className="text-[15px]">Close this tab. New things show here when they need you.</p>
+      <div data-inbox-zero className="m-auto flex w-full max-w-xl flex-col gap-6 px-4 py-8">
+        <div className="flex flex-col gap-1 text-center">
+          <h1 className="text-2xl font-semibold">Nothing needs you</h1>
+          <p className="text-[15px]">
+            {mayStart
+              ? "Close this tab, or start something new."
+              : "Close this tab. New things show here when they need you."}
+          </p>
+        </div>
+        {mayStart ? <NewTask onStarted={onStarted} /> : null}
       </div>
+      <ShelfButtons {...shelves} />
     </div>
   );
 }

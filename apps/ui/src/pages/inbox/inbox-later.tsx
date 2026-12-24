@@ -1,0 +1,91 @@
+/** Later: when the item comes back. The same times as in Sessions. */
+
+import { type ComponentProps, useRef, useState } from "react";
+import { SnoozeSheet } from "@/components/sessions-v2/mobile/session-sheets";
+import { SnoozeDateDialog, SnoozeMenuItems } from "@/components/sessions-v2/sidebar/snooze-picker";
+import { KeyHint } from "@/components/shared/questions/keyboard";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useIsPhone } from "@/hooks/use-mobile";
+import { useInboxKeys } from "./use-inbox-keys";
+
+export function LaterButton({
+  title,
+  onLater,
+}: {
+  title: string;
+  onLater: (until: string) => void;
+}) {
+  const phone = useIsPhone();
+  const button = useRef<HTMLButtonElement | null>(null);
+  const [menu, setMenu] = useState(false);
+  const [date, setDate] = useState(false);
+  const until = useRef<string | null>(null);
+  useInboxKeys({ l: () => setMenu(true) });
+
+  /** The item leaves after the menu closed: only then the next item can take the focus. */
+  const closed = (event?: Event) => {
+    event?.preventDefault();
+    if (until.current) onLater(until.current);
+    else if (!date) button.current?.focus({ preventScroll: true });
+  };
+  const pick = (at: string) => {
+    until.current = at;
+    setMenu(false);
+    setDate(false);
+  };
+  const pickDate = () => {
+    setMenu(false);
+    setDate(true);
+  };
+  const trigger: ComponentProps<typeof Button> = {
+    ref: button,
+    type: "button",
+    size: "sm",
+    variant: "ghost",
+    className: "-mr-2.5 max-md:h-11",
+    "aria-keyshortcuts": "L",
+    children: (
+      <>
+        Later <KeyHint>L</KeyHint>
+      </>
+    ),
+  };
+  return (
+    <>
+      {phone ? (
+        <>
+          <Button {...trigger} aria-haspopup="dialog" onClick={() => setMenu(true)} />
+          <SnoozeSheet
+            open={menu}
+            onOpenChange={setMenu}
+            what={title}
+            note={false}
+            onSnooze={pick}
+            onPickDate={pickDate}
+            onCloseAutoFocus={closed}
+          />
+        </>
+      ) : (
+        <DropdownMenu open={menu} onOpenChange={setMenu}>
+          <DropdownMenuTrigger asChild>
+            <Button {...trigger} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-60" onCloseAutoFocus={closed}>
+            <SnoozeMenuItems note={false} onSnooze={pick} onPickDate={pickDate} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <SnoozeDateDialog
+        open={date}
+        onOpenChange={setDate}
+        onSnooze={pick}
+        onRestoreFocus={() => closed()}
+      />
+    </>
+  );
+}

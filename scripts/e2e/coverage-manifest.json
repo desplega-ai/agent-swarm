@@ -1051,6 +1051,10 @@
       "description": "GET /api/inbox gives a person the approvals they can answer, oldest first, then agents without credentials; an approval that names nobody goes to the people of its session, or to everybody when it has no owner; a vote removes it for the voter and an answer for everybody; a request without a person gets 400 and an agent 403",
       "scenarios": ["inbox-read"]
     },
+    "inbox-sessions": {
+      "description": "GET /api/inbox holds failed sessions of the person or without an owner as problems, finished sessions of the person or shared with them to review, and running ones under Working; finished sessions without an owner and private ones of others are not there and not in a count; Done and Later agree with GET /api/sessions in both directions; a follow-up brings a Done session back; an approval and its session are one item",
+      "scenarios": ["inbox-sessions"]
+    },
     "links-by-hand": {
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]

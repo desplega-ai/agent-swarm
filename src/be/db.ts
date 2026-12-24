@@ -288,7 +288,6 @@ import {
   countSessionRoots,
   listSessionPageRows,
   type SessionFilters,
-  type SessionReadState,
   type SessionRowFields,
   sessionPageFields,
 } from "./db/session-tree";
@@ -9727,6 +9726,7 @@ export async function listInboxState(opts: {
   userId: string;
   status?: InboxItemStatus;
   itemType?: InboxItemType;
+  itemIds?: readonly string[];
 }): Promise<InboxItemState[]> {
   const rows = await getStorage().repos.messaging.listInboxItemStates(opts);
   return rows.map(rowToInboxItemState);
@@ -9981,17 +9981,7 @@ export async function listRecentSessions(
 export async function listRecentSessions(
   opts: ListRecentSessionsOpts = {},
 ): Promise<SessionListItem[] | SessionListItemSummary[]> {
-  const rootRows = await listSessionPageRows<
-    AgentTaskRow & {
-      __chainCount: number;
-      __lastActivityAt: string;
-      __latestStatus: AgentTaskStatus;
-      __readState: SessionReadState | null;
-      __snoozeUntil: string | null;
-      __needsYou: number;
-      __threadRoots: number;
-    }
-  >(opts);
+  const rootRows = await listSessionPageRows(opts);
   const fields = await sessionPageFields(
     rootRows.map((row) => ({
       id: row.id,

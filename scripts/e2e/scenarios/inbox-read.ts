@@ -121,8 +121,14 @@ export const inboxRead: Scenario = {
           item.why === QUESTION.description &&
           asRecord(item.agent).id === workerId &&
           asRecord(item.approval).id === inSession &&
-          Bun.deepEquals(item.marks, [{ itemType: "approval", itemId: inSession }]),
+          Bun.deepEquals(item.seeds, [`approval:${inSession}`, `task:${sessionOfB}`]) &&
+          Bun.deepEquals(item.marks, [{ itemType: "to_read", itemId: sessionOfB }]),
         `an item of a session: ${JSON.stringify(item)}`,
+      );
+      const alone = items.find(({ id }) => id === `approval:${forAll}`);
+      expect(
+        Bun.deepEquals(alone?.marks, [{ itemType: "approval", itemId: forAll }]),
+        `an approval without a session: ${JSON.stringify(alone)}`,
       );
 
       // An agent without credentials comes after the approvals.

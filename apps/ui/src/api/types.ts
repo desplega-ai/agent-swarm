@@ -1303,7 +1303,7 @@ export interface InboxItem {
   title: string;
   why: string | null;
   agent: { id: string; name: string } | null;
-  /** When the need started. For an agent without credentials: its last report. */
+  /** When the need started, or the last activity of a session or an agent. */
   at: string;
   main: {
     kind: string;
@@ -1313,15 +1313,19 @@ export interface InboxItem {
     state: string | null;
   } | null;
   approval: { id: string; workflowRunId: string | null } | null;
+  /** The failed task of a session, when this person may start it again. */
+  failedTaskId: string | null;
   sessionCount: number;
   marks: { itemType: InboxItemType; itemId: string }[];
   snoozeUntil: string | null;
   closedReason: "merged" | "closed" | null;
 }
 
+export type InboxShelf = "queue" | "working" | "later" | "closed";
+
 export interface InboxResponse {
   items: InboxItem[];
-  counts: { queue: number; working: number; later: number; closed: number };
+  counts: Record<InboxShelf, number>;
   /** More things wait than the response counts or lists. */
   truncated: boolean;
 }

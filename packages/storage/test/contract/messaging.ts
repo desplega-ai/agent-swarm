@@ -489,6 +489,11 @@ export function messagingContract(engine: ContractEngine): void {
         (await repo.listInboxItemStates({ userId: "u1", status: "done" })).map((r) => r.itemId),
       ).toEqual(["t2"]);
       expect(await repo.listInboxItemStates({ userId: "u1", itemType: "page" })).toEqual([]);
+      expect(
+        (await repo.listInboxItemStates({ userId: "u1", itemIds: ["t1", "t3"] })).map(
+          (r) => r.itemId,
+        ),
+      ).toEqual(["t1"]);
     });
   });
 }

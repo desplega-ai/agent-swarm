@@ -92,6 +92,7 @@ import type {
   InboxItemStatus,
   InboxItemType,
   InboxResponse,
+  InboxShelf,
   InboxStateResponse,
   InboxStateUpsertResponse,
   IntegrationsCatalogResponse,
@@ -4679,9 +4680,10 @@ class ApiClient {
     return data.templates;
   }
 
-  /** What waits for the current person. */
-  async fetchInbox(): Promise<InboxResponse> {
-    const res = await fetch(`${this.getBaseUrl()}/api/inbox`, { headers: this.getHeaders() });
+  /** One shelf of the inbox of the current person. The queue is what waits for them. */
+  async fetchInbox(shelf: InboxShelf): Promise<InboxResponse> {
+    const url = `${this.getBaseUrl()}/api/inbox?shelf=${shelf}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to load the inbox: ${res.status}`);
     return res.json();
   }
