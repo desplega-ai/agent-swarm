@@ -32,7 +32,12 @@ import {
 import { changesScheduleTarget, mergeScheduleTiming } from "../schedules/validate";
 import { getStorage } from "../storage";
 import { scheduleWriteCheck, workerWritesRestricted } from "../worker-write-restriction";
-import { ResourceForbiddenError, ResourceInvalidError, ResourceNotFoundError } from "./errors";
+import {
+  ResourceConflictError,
+  ResourceForbiddenError,
+  ResourceInvalidError,
+  ResourceNotFoundError,
+} from "./errors";
 import { authorize, type Gate, lockManagedAsset, lockPackageFields, precheck } from "./gates";
 
 type Source = "http" | "mcp";
@@ -152,6 +157,13 @@ export async function updateSchedule(
     const existing = await getScheduledTaskById(id);
     if (!existing) throw notFound();
     authorize(updateGates(principal, existing, changes, source));
+    // A timer or Run now can consume the occurrence after the caller validates
+    // its snapshot. A stale edit must not restore the deadline or re-enable it.
+    if (existing.scheduleType === "one_time" && !existing.enabled && existing.lastRunAt) {
+      throw new ResourceConflictError(
+        "One-time schedule has already executed. Create a new one instead.",
+      );
+    }
     const patch = await lockPackageFields("schedule", existing, changes);
     // A pause can clear the deadline after the caller saw an already enabled schedule.
     // Keep any pending run and never mutate the caller's patch across transaction retries.
