@@ -335,24 +335,37 @@ export const inboxThreads: Scenario = {
       );
       await ctx.api("POST", `/api/approval-requests/${approval}/cancel`, { body: {} });
 
-      // ── Failed checks are a problem until they pass. ──
-      const mr = await session("Make search faster", userA, { vcs: [MR] });
+      // ── Failed checks are a problem until they pass, but not for a cancelled session alone. ──
+      const dropped = await createAssignedTask(ctx, workerId, "Not needed any more", {
+        source: "ui",
+        requestedByUserId: userA,
+      });
+      expectStatus(
+        await ctx.api("PATCH", `/api/tasks/${dropped}/vcs`, { body: MR }),
+        [200],
+        "set the merge request of the cancelled session",
+      );
+      const cancelled = await ctx.api("POST", `/api/tasks/${dropped}/cancel`, { body: {} });
+      expectStatus(cancelled, [200], "cancel a session");
       await pipeline(1, "failed");
+      expect((await itemOf(userA, dropped)) === undefined, "a cancelled session is a problem");
+      const mr = await session("Make search faster", userA, { vcs: [MR] });
       expectItem(
         await itemOf(userA, mr),
         {
+          id: `task:${mr}`,
           lane: "problem",
           source: "gitlab",
           title: "Checks failed on app!7",
           why: "Faster search",
           failedTaskId: null,
         },
-        [mr],
+        [dropped, mr],
         "failed checks",
       );
       await pipeline(2, "success");
       const passed = { lane: "review", title: "Make search faster" };
-      expectItem(await itemOf(userA, mr), passed, [mr], "checks that pass again");
+      expectItem(await itemOf(userA, mr), passed, [dropped, mr], "checks that pass again");
 
       // ── A merge or a close takes the item away, and a reopened PR brings it back. ──
       await github(1, "closed");
@@ -400,6 +413,13 @@ export const inboxThreads: Scenario = {
       );
       await mark(await itemOf(userA, quiet, "closed"), { status: "open" });
       expectItem(await itemOf(userA, quiet), { lane: "review" }, [quiet], "back after 8 days");
+
+      // ── Done on Closed does not take the PR back: a later result on it goes to Closed. ──
+      await github(2, "closed", { merged: true });
+      await mark(await itemOf(userA, both, "closed"), { status: "done" });
+      const late = await session("Write the notes", userA, { vcs: [pr(2)] });
+      expect((await itemOf(userA, late)) === undefined, "a result on a merged PR is in the queue");
+      expectItem(await itemOf(userA, late, "closed"), { closedReason: "merged" }, [late], "late");
     } finally {
       await sut.stop();
     }

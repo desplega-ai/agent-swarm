@@ -108,7 +108,9 @@ export function InboxFilter({
   useLayoutEffect(() => {
     const element = pill.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => setPillWidth(element.offsetWidth));
+    const measure = () => setPillWidth(element.offsetWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -157,13 +159,14 @@ export function InboxFilter({
     const at = buttons.indexOf(document.activeElement as HTMLElement);
     buttons.at((at + (event.key === "ArrowDown" ? 1 : -1)) % buttons.length)?.focus();
   };
+  const plus = truncated ? "+" : "";
   const content = ({ id, icon, count }: Option) => (
     <>
       {icon}
       <span className={cn(!open && "@max-2xl/bar:sr-only")}>{labelOf(id)}</span>
       <span className="text-muted-foreground tabular-nums">
         {count}
-        {truncated ? "+" : ""}
+        {plus}
       </span>
     </>
   );
@@ -190,10 +193,12 @@ export function InboxFilter({
           <span className="@max-2xl/bar:hidden">{labelOf(current.id)}</span>
           <span className="tabular-nums">
             {current.count}
-            {truncated ? "+" : ""}
+            {plus}
           </span>
         </span>
         <motion.div
+          // A new element after the first measure: it starts with its width, and does not grow to it.
+          key={pillWidth > 0 ? "measured" : "new"}
           onPointerEnter={(event) => event.pointerType === "mouse" && later(true, 70)}
           onPointerLeave={(event) => event.pointerType === "mouse" && later(false, 160)}
           initial={false}
@@ -277,12 +282,15 @@ export function InboxFilter({
               initial={calm ? false : { opacity: 0, x: -8 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-              aria-label={`Back to ${labelOf(before.id)}, ${before.count}`}
+              aria-label={`Back to ${labelOf(before.id)}, ${before.count}${plus}`}
               onClick={() => pick(before.id)}
               className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 @max-3xl/bar:hidden"
             >
               {before.icon}
-              <span className="tabular-nums">{before.count}</span>
+              <span className="tabular-nums">
+                {before.count}
+                {plus}
+              </span>
             </motion.button>
           </TooltipTrigger>
           <TooltipContent>Back to {labelOf(before.id)}</TooltipContent>

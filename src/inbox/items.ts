@@ -284,12 +284,13 @@ function threadOf(
   const finished = open.find(({ row }) => row && isFinished(row));
   const closed = main && closedAt(main);
   if (closed) {
-    const takenBack = (marks.get(objectKey(main))?.lastUpdatedAt ?? "") > closed;
+    const back = marks.get(objectKey(main));
+    const takenBack = back?.status === "open" && back.lastUpdatedAt > closed;
     if (finished && takenBack) return thread("queue", "review", finished);
     const left = finished ?? group.find(({ state }) => state === "quiet");
     if (left && closed > daysAgo(CLOSED_DAYS)) return thread("closed", null, left, closed);
   } else {
-    const own = open.find(({ row }) => row && isOwn(row, userId));
+    const own = open.find(({ row }) => row && isFinished(row) && isOwn(row, userId));
     if (own && main?.checksFailedAt) {
       const title = `Checks failed on ${shortRef(main)}`;
       const text = { title, why: main.title, failedTaskId: null };
