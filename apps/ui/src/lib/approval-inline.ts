@@ -58,6 +58,14 @@ export function viewerResponder(viewer: InlineViewer): string | null {
   return viewer.kind === "operator" ? OPERATOR_RESPONDER : viewer.user.id;
 }
 
+/** `true` when every question of the request has an inline form. */
+export function hasInlineForm(request: Pick<ApprovalRequest, "questions">): boolean {
+  return (
+    request.questions.length > 0 &&
+    request.questions.every((question) => INLINE_TYPES.has(question.type))
+  );
+}
+
 /**
  * `true` when the card shows the form inline: the request is pending and not
  * expired, the role grants `approval.respond`, the viewer is known, listed as
@@ -74,8 +82,7 @@ export function canAnswerInline(
 ): boolean {
   if (request.status !== "pending" || !canRespond || !viewer) return false;
   if (request.expiresAt && Date.parse(request.expiresAt) <= now) return false;
-  if (request.questions.length === 0) return false;
-  if (!request.questions.every((question) => INLINE_TYPES.has(question.type))) return false;
+  if (!hasInlineForm(request)) return false;
   if (hasAnswered(request, viewerResponder(viewer))) return false;
   return mayAnswer(request.approvers, viewer, request.viewerCanRespond);
 }

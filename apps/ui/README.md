@@ -28,6 +28,7 @@ has no sidebar entry, no search entry and no route for it.
 | Key | On without the key | Feature |
 |---|---|---|
 | `AS_FF_MARKETPLACE` | From API 2.23.0. Set `false` to turn it off. | The Marketplace: find and install extensions. The dashboard calls it by `MARKETPLACE_NAME` in `src/lib/marketplace-name.ts`. |
+| `AS_FF_NEW_INBOX` | No | The Inbox: one page that shows a person what waits for them, one item at a time. |
 
 Set the key in Settings, Configuration, as a global value. The dashboard reads the configuration
 rows, so an environment variable of the API process alone does not turn a feature on. To add a

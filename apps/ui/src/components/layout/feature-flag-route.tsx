@@ -4,15 +4,15 @@ import { Navigate } from "react-router-dom";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Button } from "@/components/ui/button";
-import { useFeatureFlag } from "@/lib/feature-flags";
+import { type FeatureFlag, useFeatureFlag } from "@/lib/feature-flags";
 import { useFirstVisiblePath } from "./app-sidebar";
 
 /**
- * Wraps the Marketplace routes. While the `AS_FF_MARKETPLACE` feature flag is off, the route goes to the first
+ * Wraps the routes of a feature behind a flag. While the flag is off, the route goes to the first
  * page the caller sees, as `SectionRoute` does for a page outside the role.
  */
-export function MarketplaceRoute({ children }: { children: ReactNode }) {
-  const gate = useFeatureFlag("MARKETPLACE");
+export function FeatureFlagRoute({ flag, children }: { flag: FeatureFlag; children: ReactNode }) {
+  const gate = useFeatureFlag(flag);
   const target = useFirstVisiblePath();
   if (gate.open) return children;
   // The configuration did not load: the flag is unknown, so the page says so and waits.

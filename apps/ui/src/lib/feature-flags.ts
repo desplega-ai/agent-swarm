@@ -14,13 +14,13 @@ import { useFeatureGate, useGatePending } from "@/api/hooks/use-feature-gate";
 export const FEATURE_FLAG_PREFIX = "AS_FF_";
 
 /** The `<NAME>` part of each `AS_FF_<NAME>` key in use. */
-export type FeatureFlag = "MARKETPLACE";
+export type FeatureFlag = "MARKETPLACE" | "NEW_INBOX";
 
 /**
  * The API version from which a flag is on without its key. The hosted dashboard also serves older
- * swarms: there the feature still needs the key.
+ * swarms: there the feature still needs the key. A flag without an entry always needs its key.
  */
-const ON_SINCE: Record<FeatureFlag, string> = { MARKETPLACE: "2.23.0" };
+const ON_SINCE: Partial<Record<FeatureFlag, string>> = { MARKETPLACE: "2.23.0" };
 
 /** What the key says, in any case. Undefined for no value and for any other one. */
 function flagValue(value: string | undefined): boolean | undefined {
@@ -52,11 +52,13 @@ export function useFeatureFlag(flag: FeatureFlag): FeatureFlagState {
   const key = `${FEATURE_FLAG_PREFIX}${flag}`;
   const refused = error?.message.endsWith(": 403") ?? false;
   const answered = dataUpdatedAt >= PAGE_LOADED_AT;
-  const shipped = useFeatureGate(ON_SINCE[flag]);
-  const versionPending = useGatePending(shipped);
+  const onSince = ON_SINCE[flag];
+  // An API in dev mode passes every version check, so a flag without a release must skip it.
+  const shipped = useFeatureGate(onSince ?? "0.0.0");
+  const versionPending = useGatePending(shipped) && onSince !== undefined;
   const value = flagValue(data?.find((entry) => entry.key === key)?.value);
   return {
-    open: !refused && answered && (value ?? shipped.supported),
+    open: !refused && answered && (value ?? (onSince !== undefined && shipped.supported)),
     loading: !refused && (answered ? value === undefined && versionPending : !isError),
     failed: !refused && !answered && isError,
     retry: () => void refetch(),
