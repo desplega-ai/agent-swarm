@@ -33,8 +33,8 @@ import {
  * why. A linked approver's click resolves the run, Deny without a reason. The card shows the
  * outcome after a click and after a dashboard answer, and a late click changes nothing. A text
  * question has the link only. A non-lead agent cannot send a card, over REST or from a workflow.
- * An agent's `request-human-input` posts its card in the thread its task came from, and only the
- * task's requester may answer it there.
+ * An agent's `request-human-input` posts its card in the thread its task came from, never in the
+ * thread of another agent's task, and only the task's requester may answer it there.
  */
 async function approvalButtons(ctx: ScenarioContext, platform: ChatPlatform): Promise<void> {
   const origin = asString(
@@ -303,9 +303,25 @@ async function approvalButtons(ctx: ScenarioContext, platform: ChatPlatform): Pr
       },
     });
     expectStatus(task, [201], "create the asking task");
-    const session = await ctx.connectMcp(leadId, {
-      headers: { "X-Source-Task-ID": asString(asRecord(task.json).id, "asking task id") },
-    });
+    const taskId = asString(asRecord(task.json).id, "asking task id");
+    // A worker that names the lead's task gets a request, but not on that task or in its thread.
+    const foreignTitle = `${platform} foreign ask ${ctx.nonce}`;
+    const foreign = expectToolOk(
+      await callTool(
+        await ctx.connectMcp(workerId, { headers: { "X-Source-Task-ID": taskId } }),
+        "request-human-input",
+        { title: foreignTitle, questions: shipIt },
+      ),
+      "request-human-input that names another agent's task",
+    );
+    const foreignId = asString(foreign.data.requestId, "foreign request id");
+    const { sourceTaskId } = await getApproval(foreignId);
+    expect(
+      sourceTaskId !== taskId,
+      `the request is not attached to another agent's task: ${sourceTaskId}`,
+    );
+
+    const session = await ctx.connectMcp(leadId, { headers: { "X-Source-Task-ID": taskId } });
     const askTitle = `${platform} agent asks ${ctx.nonce}`;
     const asked = expectToolOk(
       await callTool(session, "request-human-input", { title: askTitle, questions: shipIt }),
@@ -322,6 +338,11 @@ async function approvalButtons(ctx: ScenarioContext, platform: ChatPlatform): Pr
     expect(
       (await getApproval(askId)).resolvedBy === approver.id,
       "the requester's click resolves the agent's request",
+    );
+
+    expect(
+      !fake.messages.some((m) => m.text.includes(foreignTitle)),
+      `a worker cannot post a card in another agent's thread: ${seen()}`,
     );
 
     // Every refusal went to its reader; the channel only ever got the cards.
