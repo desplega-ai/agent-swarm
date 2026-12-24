@@ -21,6 +21,7 @@ import type { MemoryRepository } from "./repositories/memory";
 import type { MessagingRepository } from "./repositories/messaging";
 import type { ModelsRepository } from "./repositories/models";
 import type { OAuthRepository } from "./repositories/oauth";
+import type { ObjectEventsRepository } from "./repositories/object-events";
 import type { PagesRepository } from "./repositories/pages";
 import type { PromptTemplatesRepository } from "./repositories/prompt-templates";
 import type { RbacRepository } from "./repositories/rbac";
@@ -71,6 +72,7 @@ export type Repositories = {
   promptTemplates: PromptTemplatesRepository;
   agentProfiles: AgentProfilesRepository;
   links: LinksRepository;
+  objectEvents: ObjectEventsRepository;
 };
 
 /**

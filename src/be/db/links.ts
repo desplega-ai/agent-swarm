@@ -101,14 +101,16 @@ export async function linkTaskOutput(taskId: string, output: string | null | und
  */
 export async function linkTaskRequest(taskId: string, source: string, request: string) {
   if (source === "system") return;
-  const pages = new Set(request.match(PAGE_ID_RE));
+  const pages = new Set<string>(request.match(PAGE_ID_RE));
   if (pages.size === 0 && !request.includes("://")) return;
-  await linkTask(taskId, REQUEST_RULE, () =>
-    mentionsOf(taskId, [
-      ...objectRefsInText(request),
+  await linkTask(taskId, REQUEST_RULE, () => {
+    const named = objectRefsInText(request);
+    for (const { kind, ref } of named) if (kind === "page") pages.delete(ref);
+    return mentionsOf(taskId, [
+      ...named,
       ...[...pages].map((ref) => ({ kind: "page" as const, ref })),
-    ]),
-  );
+    ]);
+  });
 }
 
 export async function linkTaskAttachment(taskId: string, attachment: TaskAttachment) {

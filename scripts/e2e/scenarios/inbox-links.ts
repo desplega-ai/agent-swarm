@@ -18,6 +18,7 @@ import {
   readTask,
   registerWorker,
 } from "./core-helpers";
+import { hmacSignature } from "./platform-helpers";
 import { agentFsRawJsonRejection, startStub } from "./script-helpers";
 
 type Link = { relation: string; toKind: string; toRef: string; writer: string };
@@ -427,7 +428,14 @@ export const inboxLinksBroken: Scenario = {
   name: "inbox-links-broken",
   order: 698,
   async run(shared) {
-    const sut = await startSut(false, { SLACK_DISABLE: "true" }, {}, undefined, shared.db.engine);
+    const secret = "links-broken-secret";
+    const sut = await startSut(
+      false,
+      { SLACK_DISABLE: "true" },
+      { GITHUB_DISABLE: "false", GITHUB_WEBHOOK_SECRET: secret },
+      undefined,
+      shared.db.engine,
+    );
     const db = openReadOnlyDb(sutDbTarget(sut));
     const ctx: ScenarioContext = {
       ...shared,
@@ -436,7 +444,10 @@ export const inboxLinksBroken: Scenario = {
       connectMcp: createMcpConnector(sut.baseUrl, sut.apiKey),
     };
     try {
-      await seedOfflineDb(sutDbTarget(sut), [sql`ALTER TABLE links RENAME TO links_gone`]);
+      await seedOfflineDb(sutDbTarget(sut), [
+        sql`ALTER TABLE links RENAME TO links_gone`,
+        sql`ALTER TABLE object_events RENAME TO object_events_gone`,
+      ]);
       const pr = "https://github.com/acme/broken/pull/1";
       const worker = await registerWorker(ctx, "links-broken");
       const taskId = await createAssignedTask(ctx, worker, `links broken ${pr}`);
@@ -486,6 +497,33 @@ export const inboxLinksBroken: Scenario = {
       expect(
         db.get(sql`SELECT kind FROM task_citations WHERE task_id = ${taskId}`) !== null,
         "the source is stored",
+      );
+      const issue = JSON.stringify({
+        action: "opened",
+        issue: {
+          number: 1,
+          title: "Broken",
+          body: "",
+          html_url: "https://github.com/acme/broken/issues/1",
+        },
+        repository: { full_name: "acme/broken" },
+        sender: { login: "octocat" },
+      });
+      expectStatus(
+        await ctx.api("POST", "/api/github/webhook", {
+          apiKey: null,
+          rawBody: issue,
+          headers: {
+            "X-GitHub-Event": "issues",
+            "X-Hub-Signature-256": hmacSignature(secret, issue),
+          },
+        }),
+        [200],
+        "a webhook whose event cannot be stored",
+      );
+      expect(
+        (await Bun.file(sut.logPath).text()).includes("[object-events] github webhook failed"),
+        "no log for the event that is lost",
       );
       for (const rule of ["request", "task-vcs", "tool", "attachment", "output", "citation"]) {
         const logged = await pollUntil(async () => {

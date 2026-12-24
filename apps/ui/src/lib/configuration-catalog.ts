@@ -1117,6 +1117,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}guides/deployment#database-retention`,
       },
       {
+        key: "OBJECT_EVENTS_RETENTION_DAYS",
+        label: "Pull request and issue event retention",
+        description:
+          "Delete what happened to pull requests and issues (opened, approved, merged) more than this many days ago. New installs start at 90 days; reset to turn this sweep off. Existing installs: off until set. Events of things that nothing in the swarm links to are always deleted after 7 days.",
+        kind: "number",
+        unit: "days",
+        placeholder: "90",
+        docsUrl: `${DOCS}guides/deployment#database-retention`,
+      },
+      {
         key: "DB_RETENTION_DRY_RUN",
         label: "Database retention dry run",
         description:

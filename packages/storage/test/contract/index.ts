@@ -17,6 +17,7 @@ import { memoryContract } from "./memory";
 import { messagingContract } from "./messaging";
 import { modelsContract } from "./models";
 import { oauthContract } from "./oauth";
+import { objectEventsContract } from "./object-events";
 import { pagesContract } from "./pages";
 import { promptTemplatesContract } from "./prompt-templates";
 import { rbacContract } from "./rbac";
@@ -42,6 +43,7 @@ export function runStorageContract(engine: ContractEngine): void {
   extensionsContract(engine);
   agentProfilesContract(engine);
   linksContract(engine);
+  objectEventsContract(engine);
   modelsContract(engine);
   runtimePoolsContract(engine);
   configContract(engine);

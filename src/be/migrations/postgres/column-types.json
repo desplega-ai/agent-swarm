@@ -1147,6 +1147,18 @@
         "reason": "value_type 'string' stores arbitrary non-JSON text"
       }
     },
+    "object_events": {
+      "occurredAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "src/vcs/object-events.ts gives every provider time as toISOString(); no DEFAULT"
+      },
+      "createdAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/object-events.ts insert binds createdAt from src/be/db/object-events.ts new Date().toISOString(); no DEFAULT"
+      }
+    },
     "links": {
       "createdAt": {
         "class": "timestamptz",

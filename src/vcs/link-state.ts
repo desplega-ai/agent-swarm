@@ -397,7 +397,7 @@ export function invalidateVcsLinkState(provider: VcsProvider, repo: string, numb
 }
 
 /** The value at `path` inside a parsed JSON payload. */
-function at(value: unknown, ...path: string[]): unknown {
+export function at(value: unknown, ...path: string[]): unknown {
   return path.reduce<unknown>(
     (node, key) =>
       node && typeof node === "object" ? (node as Record<string, unknown>)[key] : undefined,
