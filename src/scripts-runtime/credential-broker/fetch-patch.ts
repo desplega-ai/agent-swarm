@@ -6,6 +6,7 @@ import {
   RequestBodyTooLargeError,
   replayableBody,
 } from "../../utils/egress-guard";
+import type { ScriptAgentFsDescriptor } from "../executors/types";
 import type { FailedCredentialBinding, ResolvedCredentialBinding } from "./types";
 
 function hostnameForFetchInput(input: string | URL | Request): string | null {
@@ -134,7 +135,10 @@ function assertNoFailedBinding(
 export function patchFetchWithCredentialBroker(
   bindings: ResolvedCredentialBinding[],
   failedBindings: FailedCredentialBinding[] = [],
+  agentFs?: Pick<ScriptAgentFsDescriptor, "apiUrl" | "traceHeaders">,
 ): void {
+  const traceHeaders = Object.entries(agentFs?.traceHeaders ?? {});
+  const traceOrigin = agentFs && traceHeaders.length > 0 ? new URL(agentFs.apiUrl).origin : null;
   // Always install: even with zero resolved bindings (fresh install, identity
   // without the credential) the wrapper must strip unresolved placeholder
   // headers below, or the literal placeholder rides to the provider as a
@@ -176,6 +180,12 @@ export function patchFetchWithCredentialBroker(
         continue;
       }
       newHeaders.set(key, value);
+    }
+    // Only on a request the broker rewrites anyway (it carries the agent-fs key), so
+    // tracing changes nothing else about a script's fetch. Per hop and never copied
+    // into `headers`, so a redirect off agent-fs drops them.
+    if (headersModified && url.origin === traceOrigin && !headers.has("traceparent")) {
+      for (const [name, value] of traceHeaders) newHeaders.set(name, value);
     }
 
     // The caller's URL, still holding its placeholders. Everything handed back to

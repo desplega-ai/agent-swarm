@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { injectTraceContext } from "@/otel";
 import { getApiKey } from "@/utils/api-key";
 import { getScriptApiBaseUrl } from "@/utils/constants";
 import {
@@ -229,11 +230,12 @@ export async function proxySwarmApi<T extends Record<string, unknown>>(args: {
   if (!args.requestInfo.agentId) return toolErr(args.transportError);
 
   const apiKey = getApiKey();
-  const headers: Record<string, string> = {
+  // The API calls itself here, so the trace goes along like any other header.
+  const headers = injectTraceContext({
     Authorization: `Bearer ${apiKey}`,
     "X-Agent-ID": args.requestInfo.agentId,
     "Content-Type": "application/json",
-  };
+  });
   if (args.requestInfo.sourceTaskId) {
     headers["X-Source-Task-Id"] = args.requestInfo.sourceTaskId;
   }

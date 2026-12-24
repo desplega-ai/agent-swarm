@@ -1,3 +1,4 @@
+import { agentFsTraceHeaders } from "../otel";
 import { getApiKey } from "../utils/api-key";
 import { getMcpBaseUrl, getScriptApiBaseUrl } from "../utils/constants";
 import { type EgressPolicy, parseEgressAllowlist } from "../utils/egress-guard";
@@ -143,7 +144,9 @@ async function buildConfigPayload(input: RunScriptInput): Promise<SwarmConfigPay
     failedBindings: input.failedBindings ?? [],
     apiConnections: input.apiConnections ?? [],
     mcpConnections: input.mcpConnections ?? [],
-    ...(input.agentFs ? { agentFs: input.agentFs } : {}),
+    ...(input.agentFs
+      ? { agentFs: { ...input.agentFs, traceHeaders: agentFsTraceHeaders() } }
+      : {}),
     ...(input.dbDialect ? { db: { dialect: input.dbDialect } } : {}),
   };
 }

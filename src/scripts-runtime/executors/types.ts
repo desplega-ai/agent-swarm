@@ -23,6 +23,8 @@ export type ScriptAgentFsDescriptor = {
    * one origin when it is a private address.
    */
   operatorOrigin?: string;
+  /** W3C trace context of the run, sent on its requests to the origin of `apiUrl` only. */
+  traceHeaders?: Record<string, string>;
 };
 
 /** The invoking agent, or the saved script that made a nested call. */

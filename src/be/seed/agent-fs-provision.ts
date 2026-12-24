@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { agentFsFetch } from "../../fs/agent-fs-fetch";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import {
   deleteSwarmConfigByKey,
@@ -678,7 +679,7 @@ export async function agentFsRequest<T = unknown>(
   const headers = new Headers(options.headers);
   if (options.body !== undefined) headers.set("content-type", "application/json");
 
-  const response = await fetchImpl(`${apiUrl}${path}`, {
+  const response = await agentFsFetch(fetchImpl, `${apiUrl}${path}`, {
     method: options.method ?? "GET",
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
