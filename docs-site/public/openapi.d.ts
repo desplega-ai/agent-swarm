@@ -15657,7 +15657,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Receive agent-fs file.changed events that keep primitive objects in sync */
+        /** Receive agent-fs file and comment events: they keep primitive objects in sync and tell which task wrote a file */
         post: {
             parameters: {
                 query?: never;

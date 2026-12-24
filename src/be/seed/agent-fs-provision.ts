@@ -791,6 +791,13 @@ async function resolveAgentEmail(agentId: string): Promise<string> {
   return `${agentId}@${domain}`;
 }
 
+/** Whether `email` is the agent-fs user that the swarm registers for this agent. */
+export async function isAgentFsUserOf(agentId: string, email: string): Promise<boolean> {
+  // recoveryAgentEmail adds the suffix when the plain address is taken.
+  const plain = email.toLowerCase().replace(/\+recovery-[0-9a-f-]+(?=@[^@]*$)/, "");
+  return plain === (await resolveAgentEmail(agentId)).toLowerCase();
+}
+
 function recoveryAgentEmail(email: string): string {
   const separator = email.lastIndexOf("@");
   const localPart = separator === -1 ? email : email.slice(0, separator);
