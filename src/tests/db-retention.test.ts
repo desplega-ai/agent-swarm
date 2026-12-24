@@ -51,6 +51,13 @@ async function insertRow(table: AgeTable["table"], id: string, createdAt: string
     ]);
     return;
   }
+  if (table === "object_events") {
+    await client.run(
+      "INSERT INTO object_events (id, kind, ref, verb, occurredAt, source, dedupKey, createdAt) VALUES (?, 'issue', 'r', 'opened', ?, 'webhook', ?, ?)",
+      [id, createdAt, id, createdAt],
+    );
+    return;
+  }
   await client.run(
     "INSERT INTO events (id, category, event, source, createdAt) VALUES (?, 'test', 'retention.test', 'test', ?)",
     [id, createdAt],
@@ -137,7 +144,7 @@ afterEach(async () => {
 });
 
 describe("DB retention", () => {
-  test("keeps the closed allowlist limited to the seven approved tables", () => {
+  test("keeps the closed allowlist limited to the eight approved tables", () => {
     expect(DB_RETENTION_TABLES.map((table) => table.table)).toEqual([
       "session_logs",
       "agent_log",
@@ -146,6 +153,7 @@ describe("DB retention", () => {
       "script_runs",
       "workflow_runs",
       "session_tokens",
+      "object_events",
     ]);
     expect([...DB_RETENTION_ENV_KEYS]).toEqual(RETENTION_KEYS);
   });
@@ -332,9 +340,10 @@ describe("DB retention", () => {
     process.env.SESSION_LOG_RETENTION_DAYS = "1";
     process.env.AGENT_LOG_RETENTION_DAYS = "1";
     process.env.EVENTS_RETENTION_DAYS = "1";
+    process.env.OBJECT_EVENTS_RETENTION_DAYS = "1";
 
     const firstCounts: Partial<Record<string, number>> = {};
-    for (let tick = 0; tick < 6; tick++) {
+    for (let tick = 0; tick < 2 * AGE_TABLES.length; tick++) {
       await runDbRetentionTick({ now: NOW });
       const order = _getLastSweepOrderForTests();
       const first = order[0]!;

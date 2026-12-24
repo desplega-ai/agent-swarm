@@ -180,7 +180,7 @@ RUN if ! gh extension install github/gh-stack; then \
 # install.cjs copies its platform binary over the bin/claude.exe placeholder.
 # The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
 # root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
-ARG CLAUDE_CODE_VERSION=2.1.357
+ARG CLAUDE_CODE_VERSION=2.1.358
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -749,10 +749,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.6.3
-ARG AGY_BUILD=6436761342181376
-ARG AGY_SHA512_AMD64=f54007ef7aaafea36535459780c4450f86bf37c402503a87d880363645400eab63fda19fcf2deb55e451bbf901968ece1590e648a91e43be3ac072314ce1104f
-ARG AGY_SHA512_ARM64=2dfabab22d081f94d9b6abfddd2a06dc2afacbd64fc13889d128f644c1cdc1742db510351c38925a12d1f5da2c7c9bab5ce88f938df62517d8205e4e25b741a6
+ARG AGY_VERSION=1.6.4
+ARG AGY_BUILD=4620199824064512
+ARG AGY_SHA512_AMD64=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
+ARG AGY_SHA512_ARM64=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -793,9 +793,9 @@ RUN case "$TARGETARCH" in \
 # release's PyInstaller bundle (binary plus _internal/), verified against the
 # pinned SHA-512, under /opt with a symlink on PATH. Bump VIBE_VERSION and both
 # pins together.
-ARG VIBE_VERSION=3.2.8
-ARG VIBE_SHA512_AMD64=3ed1bddd2d5874d5ee00dd79a6fd5f66947287e820b92c1554035b5f1dc329710001793f8a2497dd82d49b4c32373fff4af1d8e98c64ebd26da7dcf44469ef2d
-ARG VIBE_SHA512_ARM64=d5465c73b2e6f8950af981adc4a9d5ac500af6c7a41e732ae18bfad1c2dd5fc9509dedb30cbfa6b6ceeb5e6798e0530ef25ab43cb02ae28e942e139437f55489
+ARG VIBE_VERSION=3.2.9
+ARG VIBE_SHA512_AMD64=619ea9a75a613fb7f6abe999d910b440763cadd99cee206ce888079de9e67877b2311290c4020dde3665975bb4502ee5df49e97b42bcd86b39870130248c4ffe
+ARG VIBE_SHA512_ARM64=42d8151998276b7e7f9a81a85208820ece4c3025a9343ae2276ce2d2b05dbd1f06296e2ecdeced230d6e2e2dd14c02727a23c043f721eaee3cba463442cd2141
 RUN case "$TARGETARCH" in \
       amd64) vibe_arch=x86_64; vibe_sha512="$VIBE_SHA512_AMD64" ;; \
       arm64) vibe_arch=aarch64; vibe_sha512="$VIBE_SHA512_ARM64" ;; \
@@ -923,9 +923,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1798027261-ge3be1b
-ARG AMP_SHA512_AMD64=35e73c7fbd193fab1093806bdac16a40a37d591b36356a7dfec3d17505cadaceecba2fdfd8da9bc818f8718f2787b13bc1200128693c5ef2ef463eefcc8794be
-ARG AMP_SHA512_ARM64=2a85eaa5ca9ec5f53074a2c502a4e7847e6bda2261ff48412285b6f86a773570995a5eff3d18d31959ef845ee6691f393e523e19eb3404043eab2601e958615b
+ARG AMP_VERSION=0.0.1798041645-g10a51e
+ARG AMP_SHA512_AMD64=be353fc31571ae354e4fd3261ef53bc3ef2ba43fcbb1ad794726e395ec713100d3bf3e57f291bf81fcbaa036d106554606f3f5298ee1f22c60592d249bc0af22
+ARG AMP_SHA512_ARM64=219ce43cf7c2e091e7ef1e676239822f5e3793b542beb392ce4226841243a21a3cf5cf3de3015a53a1ad7970a9f7a02fbd4dbbcf6b8df74d5e43133bc254afd3
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \

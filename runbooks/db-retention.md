@@ -13,6 +13,7 @@ A new install starts with retention on. On the boot that creates the database, t
 | `CONTEXT_VERSIONS_KEEP_LATEST` | 100 | Profile versions beyond the newest 100 per agent and field |
 | `WORKFLOW_RUNS_RETENTION_DAYS` | 30 | Terminal workflow run trees finished more than 30 days ago, with their steps and unreferenced snapshots |
 | `SESSION_TOKENS_RETENTION_DAYS` | 7 | Session tokens revoked or expired more than 7 days ago |
+| `OBJECT_EVENTS_RETENTION_DAYS` | 90 | Events of PRs and issues older than 90 days |
 
 The same boot also stores `WORKTREE_REAPER_MODE=on`, which is not a retention key (see [worktree-reaper.md](./worktree-reaper.md)).
 
@@ -36,6 +37,7 @@ Database retention permanently deletes rows. Unsetting a retention key stops fut
 - `script_runs` deletion removes finished script runs: their stored source, args, output and error, plus their `script_run_journal` rows. Old run links and `get-script-run` return 404, list totals shrink, and audit scripts that read `script_runs` directly see only the kept window.
 - `workflow_runs` deletion removes terminal run history, steps, approvals and wait states. Old run links return 404, history totals shrink, and expired runs cannot be retried. Tasks survive with their run/step links cleared. Human-free classification updates in bounded batches; usage reports can lag until the reclassification queue drains. Accepted trigger keys still replay their original run ID; they never execute again, even when that ID now returns 404.
 - `session_tokens` deletion removes dead credentials: tokens revoked or expired before the window. Auth already rejects them, and no read lists them. A request with a deleted token gets the same 401 as before. Revoking a deleted token through `DELETE /api/sessions/tokens/{tokenId}` returns 403 instead of 204.
+- `object_events` has a second rule that needs no key: rows 7 to 21 days old are deleted when no row in `links` names their PR or issue. It runs on every swarm, before the sweeps below, and not in a dry run. A deleted event does not come back: the provider sends a delivery once.
 
 ## Scope and safety boundary
 
@@ -50,6 +52,7 @@ The server sweeps only this closed code-reviewed list:
 | `script_runs` | age, finished runs only | `SCRIPT_RUNS_RETENTION_DAYS` | Finished script runs and their journal |
 | `workflow_runs` | age, expired terminal trees | `WORKFLOW_RUNS_RETENTION_DAYS` | Terminal runs, steps, approvals, waits and their unreferenced definition snapshots |
 | `session_tokens` | days since revoked or expired | `SESSION_TOKENS_RETENTION_DAYS` | Revoked and expired session tokens |
+| `object_events` | age | `OBJECT_EVENTS_RETENTION_DAYS` | What happened to PRs and issues |
 
 Table and column names never come from configuration. An operator can set a retention value only. An unset key disables that table's sweep.
 

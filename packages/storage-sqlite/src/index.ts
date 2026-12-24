@@ -4,6 +4,7 @@ import {
   type Capabilities,
   type DbClient,
   LinksRepository,
+  ObjectEventsRepository,
   type MemoryReadExecutor,
   SqlExecutor,
   type Storage,
@@ -122,6 +123,7 @@ export function createSqliteStorage(client: DbClient, options: SqliteStorageOpti
       promptTemplates: new SqlitePromptTemplatesRepository(executor),
       agentProfiles: new AgentProfilesRepository(executor),
       links: new LinksRepository(executor),
+      objectEvents: new ObjectEventsRepository(executor),
     },
     transaction: <T>(fn: () => Promise<T>, opts?: TransactionOptions) =>
       client.transaction(() => fn(), opts),

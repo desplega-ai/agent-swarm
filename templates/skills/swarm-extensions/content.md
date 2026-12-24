@@ -111,6 +111,8 @@ A manifest can name a Markdown prompt file: `"setup": { "task": "prompts/setup.m
 
 Write the prompt for the Lead: what to draft, that a person must approve it with `request-human-input` (the person who enabled the extension with a user token and has a linked chat account gets the link; otherwise share the returned URL), and then which schedule to turn on with `update-schedule` (`params`, `enabled: true`). A schedule with `placeholders` stays off until then.
 
+Make a repeat run work. When it can skip a step, name the API field that proves the step is done, and read it over HTTP: the text of a list tool can leave fields out. When setup stops early (for example, a key is missing) and no approval request is open, end the task as `failed`: a completed setup cannot run again.
+
 To prepare something in code first, add `"setup": { "script": { "name": "<name>-prepare", "args": {} } }`, alone or beside `task`. It names a script of `assets.scripts`. It runs once, in the background, before the task, as the extension: only its runtime grants (grant them before the enable), no secrets unless the extension moved from the legacy mode, at most 60 seconds. If it fails, there is no task, and `setupScript.error` and a `lifecycle.setup-script` run log entry say why. Enabling again retries. A crash can run it twice, so make it safe to repeat.
 
 ### Catalog template reference (promotion only)

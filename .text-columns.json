@@ -1555,6 +1555,18 @@
       "exempt": "identifier"
     }
   },
+  "object_events": {
+    "id": { "exempt": "identifier" },
+    "kind": { "exempt": "enum or fixed-format value" },
+    "ref": "scrubbed",
+    "verb": { "exempt": "enum or fixed-format value" },
+    "actor": "scrubbed",
+    "occurredAt": { "exempt": "timestamp" },
+    "source": { "exempt": "enum or fixed-format value" },
+    "data": "scrubbed",
+    "dedupKey": "scrubbed",
+    "createdAt": { "exempt": "timestamp" }
+  },
   "links": {
     "id": { "exempt": "identifier" },
     "fromKind": { "exempt": "enum or fixed-format value" },

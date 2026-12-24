@@ -296,6 +296,81 @@ async function reading(
   );
 }
 
+/** A limited unread page must leave the rest of the channel available to the next read. */
+async function unreadPages(
+  ctx: ScenarioContext,
+  reader: McpConnection,
+  poster: McpConnection,
+  readerId: string,
+) {
+  const channel = `core-dm-${ctx.nonce}`;
+  const ids: unknown[] = [];
+  for (const content of ["please review", "second", "third"]) {
+    // Give each page a distinct read timestamp.
+    if (ids.length) await Bun.sleep(2);
+    const post = await expectToolOk(poster, "post-message", {
+      channel,
+      content,
+      mentions: ids.length ? [] : [readerId],
+    });
+    ids.push(asRecord(post.data.posted).id);
+  }
+  const page = { channel, unreadOnly: true, limit: 1 };
+  const peek = await expectToolOk(reader, "read-messages", { ...page, markAsRead: false });
+  expect(peek.data.unreadCount === 3, "Peeking consumed unread messages");
+
+  const digest = await expectToolOk(reader, "read-messages", { unreadOnly: true, limit: 1 });
+  const dm = asRecords(digest.data, "messages").filter((m) => ids.includes(m.id));
+  expect(
+    dm.length === 1 && dm[0]?.id === ids[0],
+    `Digest skipped the oldest mention: ${dm[0]?.content}`,
+  );
+  const second = await expectToolOk(reader, "read-messages", page);
+  expect(second.message.includes("1 more unread"), "Missing unread count for the channel");
+  expect(
+    asRecords(second.data, "messages")[0]?.id === ids[1] && second.data.unreadCount === 1,
+    "A limited channel read skipped the second message or consumed the third",
+  );
+  const third = await expectToolOk(reader, "read-messages", page);
+  expect(
+    asRecords(third.data, "messages")[0]?.id === ids[2] && third.data.unreadCount === 0,
+    "The last page should drain the channel",
+  );
+
+  // A reply between pages must not acknowledge the mention that woke the reader.
+  for (let i = 1; i <= 20; i++) {
+    await expectToolOk(poster, "post-message", { channel, content: `chatter ${i}` });
+  }
+  await Bun.sleep(2);
+  const mention = await expectToolOk(poster, "post-message", {
+    channel,
+    content: "please follow up",
+    mentions: [readerId],
+  });
+  const backlog = await expectToolOk(reader, "read-messages", { unreadOnly: true });
+  const firstPage = asRecords(backlog.data, "messages").filter(
+    (m) => m.channelId === asRecord(mention.data.posted).channelId,
+  );
+  expect(
+    firstPage.length === 20 && firstPage[19]?.content === "chatter 20",
+    "Expected the first 20 posts",
+  );
+  await expectToolOk(reader, "post-message", { channel, content: "checking now" });
+  const followUp = await expectToolOk(reader, "read-messages", { channel, unreadOnly: true });
+  const remaining = asRecords(followUp.data, "messages");
+  expect(
+    remaining.length === 1 && remaining[0]?.id === asRecord(mention.data.posted).id,
+    `Reply skipped a pending mention or returned the reader's own post: ${JSON.stringify(remaining)}`,
+  );
+  expect(followUp.data.unreadCount === 0, "The second page should drain the channel");
+  const pending =
+    Number(backlog.data.totalUnreadCount) - asRecords(backlog.data, "messages").length;
+  expect(
+    pending >= 1 && backlog.message.includes(`${pending} more unread`),
+    "Missing unread count for the digest",
+  );
+}
+
 /** delete-channel is lead only and protects #general. */
 async function deletion(
   ctx: ScenarioContext,
@@ -341,6 +416,7 @@ export const coreMessaging: Scenario = {
             await inboxSummary(ctx, readerId, posterId, name);
             await mentionTrigger(ctx, readerId, channelId);
             await reading(ctx, reader, poster, readerId, name, channelId);
+            await unreadPages(ctx, reader, poster, readerId);
             await deletion(ctx, reader, lead, name, channelId);
           });
         });

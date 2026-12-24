@@ -11,8 +11,9 @@ A link says that two things belong together: `task made page`, `customer about P
 | Attach a file, a page or a URL with `attachments` | `task attached` |
 | Name a source with `citations` | `task cites` |
 | Name a PR, an issue or a dashboard address in `output` | `task mentions` |
+| Get a task whose text names one of these, or the id of a page | `task mentions` |
 
-Do not repeat these. When you complete a task, the result of `store-progress` lists them under `linked`.
+Do not repeat these, with one exception: when your work is about a thing that the request names, say so with `about`. When you complete a task, the result of `store-progress` lists them under `linked`.
 
 ## Say what your work is about
 

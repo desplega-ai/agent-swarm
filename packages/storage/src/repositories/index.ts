@@ -15,6 +15,7 @@ export * from "./memory";
 export * from "./messaging";
 export * from "./models";
 export * from "./oauth";
+export * from "./object-events";
 export * from "./pages";
 export * from "./prompt-templates";
 export * from "./rbac";

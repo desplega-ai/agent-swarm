@@ -81,3 +81,4 @@ automation_savings_links # system-written savings rollup links between jobs, no 
 import_items             # importer ownership map, system-written at boot (294)
 import_pending_assignments # importer-written assignments awaiting agent registration (294)
 agent_history            # append-only delete/restore history; actor_ref names the actor, triggers forbid updates (334)
+object_events            # provider events, written by verified webhooks; actor is a name at the provider (475)

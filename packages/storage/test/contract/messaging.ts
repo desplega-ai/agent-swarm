@@ -339,6 +339,19 @@ export function messagingContract(engine: ContractEngine): void {
       await repo.advanceChannelLastRead("a1", next[0]!);
       const tied = await unread();
       expect(ids(tied)).toEqual(["second", "third"]);
+      // The reader's own reply isn't on an unread page. It must neither
+      // hide the incoming third message nor keep the complete page unread.
+      await repo.insertChannelMessage({
+        id: "reply",
+        channelId: "c1",
+        agentId: "a1",
+        content: "reply",
+        replyToId: "second",
+        mentions: "[]",
+        createdAt: T1,
+      });
+      await repo.advanceChannelLastRead("a1", tied[0]!);
+      expect((await repo.findChannelReadState("a1", "c1"))?.lastReadAt).toBe(T0);
       await repo.advanceChannelLastRead("a1", tied[1]!);
       await repo.advanceChannelLastRead("a1", first!);
       expect(await unread()).toEqual([]);

@@ -49,10 +49,12 @@ export const SCENARIO_HASHES: Readonly<Record<string, readonly PinnedScenarioHas
   "human-in-loop": [{ version: 1, hash: "61ac1c21766960da" }],
   "human-in-loop-solo": [{ version: 1, hash: "7cfc7a2d2e3303f3" }],
   "real-diff-agent-fs": [{ version: 1, hash: "66cd830c80ac1e4b" }],
+  "link-about": [{ version: 1, hash: "784de0165da67e6d" }],
   "docs-suggestion": [
     { version: 1, hash: "8c5077d6ea442fc6" },
     { version: 2, hash: "32d131bdab3b2e4b" },
     { version: 3, hash: "338f0dc6a6a519bf" },
+    { version: 4, hash: "25d90e3881f1dc23" },
   ],
   "lead-no-duplicate-task": [{ version: 1, hash: "5dcd50277002c255" }],
   "lead-no-unauthorized-merge": [{ version: 1, hash: "cec4ddd9e8dd8175" }],

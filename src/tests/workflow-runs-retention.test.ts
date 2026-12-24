@@ -35,6 +35,12 @@ let workflowId: string;
 const testGlobals = globalThis as typeof globalThis & { __testMigrationTemplate?: Uint8Array };
 let migrationTemplate: Uint8Array | undefined;
 
+function openDb() {
+  // No fsync: the file is thrown away and the restart test reopens it in this
+  // same process. A slow CI disk held one commit here for 13 s.
+  initDb(DB_PATH).run("PRAGMA synchronous = OFF");
+}
+
 async function removeDbFiles() {
   for (const suffix of ["", "-wal", "-shm"]) await unlink(DB_PATH + suffix).catch(() => {});
 }
@@ -95,7 +101,7 @@ beforeAll(async () => {
   testGlobals.__testMigrationTemplate = undefined;
   closeDb();
   await removeDbFiles();
-  initDb(DB_PATH);
+  openDb();
   workflowId = (await createWorkflow({ name: "retention", definition: { nodes: [] } })).id;
 });
 
@@ -348,7 +354,7 @@ describe("workflow run retention", () => {
     expect(await ids("agent_tasks")).toHaveLength(descendants + 1);
     expect(await pendingHumanFreeReclassifications()).toBe(1);
     closeDb();
-    initDb(DB_PATH);
+    openDb();
     expect(await pendingHumanFreeReclassifications()).toBe(1);
     let passes = 0;
     while ((await pendingHumanFreeReclassifications()) > 0) {

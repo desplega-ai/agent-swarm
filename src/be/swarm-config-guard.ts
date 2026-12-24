@@ -956,6 +956,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("WORKTREE_REAPER_MODE", ["off", "dry-run", "on"]),
   ...boundedIntegerValidators(["WORKTREE_TTL_HOURS"], 1, 2160),
   ...boundedIntegerValidators(["WORKTREE_SWEEP_INTERVAL_MINUTES"], 5, 1440),
+  ...boundedIntegerValidators(["VCS_LINK_POLL_MINUTES"], 0, 1440),
   ...boundedIntegerValidators(
     ["CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS"],
     CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS_BOUNDS.min,
@@ -969,6 +970,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
       "SCRIPT_RUNS_RETENTION_DAYS",
       "WORKFLOW_RUNS_RETENTION_DAYS",
       "SESSION_TOKENS_RETENTION_DAYS",
+      "OBJECT_EVENTS_RETENTION_DAYS",
       // A kept-version count, not days. The floor of 1 is what guarantees the
       // sweep never deletes the newest version of any (agentId, field).
       "CONTEXT_VERSIONS_KEEP_LATEST",

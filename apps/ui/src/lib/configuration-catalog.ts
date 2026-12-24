@@ -1117,6 +1117,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}guides/deployment#database-retention`,
       },
       {
+        key: "OBJECT_EVENTS_RETENTION_DAYS",
+        label: "Pull request and issue event retention",
+        description:
+          "Delete what happened to pull requests and issues (opened, approved, merged) more than this many days ago. New installs start at 90 days; reset to turn this sweep off. Existing installs: off until set. Events of things that nothing in the swarm links to are always deleted after 7 days.",
+        kind: "number",
+        unit: "days",
+        placeholder: "90",
+        docsUrl: `${DOCS}guides/deployment#database-retention`,
+      },
+      {
         key: "DB_RETENTION_DRY_RUN",
         label: "Database retention dry run",
         description:
@@ -1513,6 +1523,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         kind: "string",
         defaultValue: "white_check_mark",
         docsUrl: `${DOCS}integrations/slack`,
+      },
+      {
+        key: "VCS_LINK_POLL_MINUTES",
+        label: "Pull request check interval",
+        description:
+          "How often the swarm asks GitHub, GitLab, Bitbucket or Azure DevOps about the pull requests its tasks work on, to learn that one opened, merged, closed or finished its checks. Repositories whose webhooks already send check results are read once per pull request at most. At most 50 pull requests per run. 0 turns it off.",
+        kind: "number",
+        unit: "min",
+        defaultValue: "15",
+        docsUrl: `${DOCS}integrations/github`,
       },
       {
         key: "GITHUB_DISABLE",

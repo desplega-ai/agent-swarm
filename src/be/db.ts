@@ -266,7 +266,7 @@ import {
   getLatestContextVersion,
 } from "./db/context-versions";
 import { decodeKvRow, encodeKvValue, type KvRow } from "./db/kv";
-import { linkTaskAttachment, linkTaskVcs } from "./db/links";
+import { linkTaskAttachment, linkTaskRequest, linkTaskVcs } from "./db/links";
 import { clearAgentModelProfileOnOverrideChange } from "./db/model-profiles";
 import { pageFilter } from "./db/page-search";
 import { parsePageThemeTokens } from "./db/page-theme-tokens";
@@ -1048,7 +1048,7 @@ export async function updateTaskVcs(
       new Date().toISOString(),
     );
     if (updated) {
-      await linkTaskVcs(taskId, vcs.vcsUrl);
+      await linkTaskVcs(taskId, vcs.vcsUrl, updated.parentTaskId);
       await reconcileTaskPullRequestAttachments(taskId, updated.agentId, [
         updated.output,
         vcs.vcsProvider === "github" ? vcs.vcsUrl : null,
@@ -2470,7 +2470,8 @@ export async function createTaskExtended(
         sourceScriptRunId: options?.workflowRunId ? null : (provenance?.sourceScriptRunId ?? null),
       });
       if (!inserted) throw new Error("Failed to create task");
-      await linkTaskVcs(id, inserted.vcsUrl);
+      await linkTaskVcs(id, inserted.vcsUrl, inserted.parentTaskId);
+      await linkTaskRequest(id, inserted.source, inserted.task);
 
       if (routingDecisionSnapshot) {
         try {
@@ -3614,6 +3615,8 @@ export async function updateReadState(
   await messaging.setChannelLastRead(agentId, channelId, new Date().toISOString());
 }
 
+export { acknowledgeOwnPost } from "./db/messaging";
+
 export async function getLastReadAt(agentId: string, channelId: string): Promise<string | null> {
   const result = await getStorage().repos.messaging.findChannelReadState(agentId, channelId);
   return result?.lastReadAt ?? null;
@@ -3626,7 +3629,10 @@ export async function getUnreadMessages(
   const lastReadAt = await getLastReadAt(agentId, channelId);
 
   const rows = await getStorage().repos.messaging.listChannelMessagesSince(channelId, lastReadAt);
-  return rows.map((row) => rowToChannelMessage(row, row.agentName ?? undefined));
+  // Replies can be newer than the read mark while another agent's messages are pending.
+  return rows
+    .filter((row) => row.agentId !== agentId)
+    .map((row) => rowToChannelMessage(row, row.agentName ?? undefined));
 }
 
 export async function getMentionsForAgent(

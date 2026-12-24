@@ -79,6 +79,14 @@ export function isExtensionAgentId(agentId: string | null | undefined): boolean 
 }
 
 /**
+ * Whether an extension makes this tool call. A script that a legacy extension runs calls as the
+ * extension's `ext:` agent with origin `script-sdk`, so the origin alone does not tell.
+ */
+export function isExtensionCaller(info: { callOrigin: string; agentId?: string }): boolean {
+  return info.callOrigin === "extension" || isExtensionAgentId(info.agentId);
+}
+
+/**
  * Per-process secret that authenticates extension-originated loopback calls. Only the
  * in-process `ctx.swarm` SDK holds it; the bridge grants `callOrigin: "extension"` solely
  * when the request presents it, so an agent header alone can never claim that origin.
