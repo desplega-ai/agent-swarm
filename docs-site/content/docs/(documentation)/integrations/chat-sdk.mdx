@@ -404,6 +404,31 @@ The command acts on the chat it is typed in: a Telegram private chat or group, a
 
 Each platform learns the list in its own way. Telegram: the adapter calls `setMyCommands` at every start. Slack: the app manifest (or the **Slash Commands** page) lists the commands. Discord: a one-time application-command registration plus the **Interactions Endpoint URL**. The platform steps above show each one.
 
+## Approval buttons
+
+An [approval request](/docs/playbooks/patterns/hitl-gates) can post its card to Telegram, Discord or Teams. A workflow's `human-in-the-loop` node and `POST /api/approval-requests` take the channel in `notifications`:
+
+| `channel` | `target` |
+|---|---|
+| `telegram` | A chat id, or `telegram:<chat>[:<topic>]` |
+| `discord` | `discord:<server id>:<channel id>[:<thread id>]` |
+| `teams` | The `teams:...` thread id of the conversation. The bot learns it from a message there. |
+
+The `target` is the thread id that `chat-post` takes. The author of the request or the workflow needs the `integration.chat.post` permission, which only the Lead has by default. An agent's `request-human-input` in a chat task posts its card in that chat, and only the person who asked for the task can answer it there.
+
+- One `approval`, `boolean` or short `single-select` question gets answer buttons and an **Open in UI** link. Any other card has the link only.
+- **Deny** rejects at once, without a reason.
+- A click counts when the person's account on that platform is linked to a swarm user who may answer. Anyone else gets a private refusal, and nothing changes. On Telegram and Discord the refusal is a direct message, so a person who blocks those sees nothing.
+- The card shows the outcome after any answer, including one on the dashboard.
+
+Discord needs no **Interactions Endpoint URL** for the buttons: the clicks arrive over the Gateway. If you set one for slash commands, Discord sends the clicks there instead, and they still work.
+
+To try it with no Discord or Teams account, run this in the repository and open the printed URL. It sends a card to a fake channel, and you press the buttons as an approver or as someone else:
+
+```bash
+bun scripts/dev/chat-approval.ts discord   # or: teams
+```
+
 ## Tools
 
 Agents get these tools when the channel is on (capability `chat-sdk`). The parameters are in `MCP.md` in the repository.

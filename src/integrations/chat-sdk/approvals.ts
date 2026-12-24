@@ -12,10 +12,12 @@ import {
 import { getApprovalRequestById, getTaskById, updateApprovalRequestNotifications } from "@/be/db";
 import { answerApprovalFromChat } from "@/http/approval-chat-answer";
 import { chatThreadOfContextKey } from "@/tasks/context-key";
+import { scrubSecrets } from "@/utils/secret-scrubber";
 import {
   type ApprovalQuestionLike,
   inlineApprovalChoices,
   inlineApprovalQuestion,
+  isChatApprovalChannel,
 } from "@/workflows/approval-inline";
 import {
   type ApprovalNotificationChannel,
@@ -33,9 +35,20 @@ import { getChatInstance } from "./runtime";
 export const CHAT_APPROVAL_ACTION_PREFIX = "ha:";
 
 /**
+ * Discord refuses a whole card over its embed title, embed description or
+ * button label limit. A cut text is complete on the dashboard page. Scrubbed
+ * first, so the cut cannot leave half a secret.
+ */
+function clip(text: string, max: 80 | 256 | 4096): string {
+  const clean = scrubSecrets(text);
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
+/**
  * The pending approval card. A simple request gets answer buttons; choices
- * that need typed text (a text answer) stay on the dashboard, since Telegram
- * has no modals. Deny on Telegram rejects without a reason.
+ * that need typed text (a text answer) stay on the dashboard, since these
+ * cards open no form. Deny rejects without a reason.
  */
 export function buildChatApprovalCard(input: {
   requestId: string;
@@ -51,7 +64,7 @@ export function buildChatApprovalCard(input: {
         .map((choice) =>
           Button({
             id: `${CHAT_APPROVAL_ACTION_PREFIX}${choice.choice}`,
-            label: choice.label,
+            label: clip(choice.label, 80),
             value: input.requestId,
             ...(choice.style ? { style: choice.style } : {}),
           }),
@@ -59,9 +72,11 @@ export function buildChatApprovalCard(input: {
     : [];
   const lines = input.questions.map((q) => `• ${(q.label ?? "").replace(/\s+/g, " ").trim()}`);
   return Card({
-    title: `Approval required: ${input.title}`,
+    title: clip(`Approval required: ${input.title}`, 256),
     children: [
-      CardText([...lines, ...(input.timeoutText ? [input.timeoutText] : [])].join("\n")),
+      CardText(
+        clip([...lines, ...(input.timeoutText ? [input.timeoutText] : [])].join("\n"), 4096),
+      ),
       Actions([...buttons, LinkButton({ url: input.approvalUrl, label: "Open in UI" })]),
     ],
   });
@@ -70,7 +85,7 @@ export function buildChatApprovalCard(input: {
 /** The resolved card: the outcome line and a dashboard link, no answer buttons. */
 export function buildResolvedChatApprovalCard(outcome: string, approvalUrl: string): CardElement {
   return Card({
-    title: outcome,
+    title: clip(outcome, 256),
     children: [Actions([LinkButton({ url: approvalUrl, label: "View" })])],
   });
 }
@@ -84,7 +99,8 @@ async function handleApprovalAction(event: ActionEvent): Promise<void> {
   // A resolve edits the card through the resolve hook; nothing else to say.
   if (outcome.kind === "resolved" || !event.thread) return;
   try {
-    // Telegram has no ephemeral messages: the refusal goes to the clicker's DM, never the group.
+    // Telegram and Discord have no ephemeral messages here: the refusal goes to the clicker's DM.
+    // Teams shows it to the clicker only. The group never sees it.
     await event.thread.postEphemeral(event.user, outcome.message, { fallbackToDM: true });
   } catch (error) {
     console.warn(`[chat-sdk] Approval button reply not sent: ${errorMessage(error)}`);
@@ -101,7 +117,7 @@ export function registerChatApprovalActions(chat: Chat): void {
 }
 
 /**
- * Post the approval card of an agent's `request-human-input` into the Telegram
+ * Post the approval card of an agent's `request-human-input` into the chat
  * thread its task came from. Only that tool emits `approval.created`; a request
  * that already has notification channels (workflow HITL, `POST
  * /api/approval-requests`) posted its own cards and is left alone.
@@ -110,14 +126,13 @@ export async function postApprovalToOriginThread(data: unknown): Promise<void> {
   const { requestId, sourceTaskId } = data as { requestId?: string; sourceTaskId?: string };
   if (!requestId || !sourceTaskId) return;
   const target = chatThreadOfContextKey((await getTaskById(sourceTaskId))?.contextKey);
-  // shortcut: Telegram only, as `dispatchApprovalNotifications` and the resolve edit support only it; add adapters there first.
-  if (target?.adapter !== "telegram" || !getChatInstance("telegram")) return;
+  if (!target || !isChatApprovalChannel(target.adapter) || !getChatInstance(target.adapter)) return;
   const request = await getApprovalRequestById(requestId);
   if (request?.status !== "pending" || request.notificationChannels?.length) return;
   // Anyone in the group can click, so only the task's requester may answer here.
   // The marker is stored before the card exists, so no click can beat it.
   const card: ApprovalNotificationChannel = {
-    channel: "telegram",
+    channel: target.adapter,
     target: target.threadId,
     answerer: "requester",
   };
