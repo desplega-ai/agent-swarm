@@ -1436,7 +1436,9 @@ test("a session, a page and the details open next to the item, and the item keep
     context.waitForEvent("page"),
     related.getByRole("link", { name: "e2e public page" }).click({ modifiers: ["ControlOrMeta"] }),
   ]);
-  await expect(other).toHaveURL(new RegExp(`/pages/${seed!.pages.public.id}`));
+  // Not toHaveURL: Chromium can leave out the commit of a tab from a Ctrl+click, and toHaveURL then
+  // waits for it until it times out. https://github.com/microsoft/playwright/issues/42142
+  await other.waitForURL(new RegExp(`/pages/${seed!.pages.public.id}`), { waitUntil: "commit" });
   await other.close();
 
   // The panel keeps its width and its tabs after a reload.
