@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { RatelimitedLinearError } from "@linear/sdk";
+import { pauseTaskForQuestion } from "../be/ask-pause";
 import {
   closeDb,
   completeTask,
@@ -19,6 +20,7 @@ import {
   getKv,
   getTaskById,
   initDb,
+  startTask,
 } from "../be/db";
 import { storeOAuthTokens, upsertOAuthApp } from "../be/db-queries/oauth";
 import {
@@ -479,6 +481,30 @@ describe("elicitation (item 2)", () => {
     await waitUntil(
       () => ofType(sessionId, "response").length === 1,
       () => "the follow-up's response",
+    );
+    expect((ofType(sessionId, "response")[0]!.content as { body: string }).body).toContain(
+      "Shipped.",
+    );
+  });
+
+  test("a task paused on its question leaves the session to its continuation's response", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("pause");
+    await startTask(task.id);
+    const request = await ask(task.id, "Ship it?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "elicitation activity",
+    );
+    const running = (await getTaskById(task.id))!;
+    expect(await pauseTaskForQuestion(running, request.id, "https://swarm.example/q")).toBe(true);
+    const approver = await linkedLinearUser("pause");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    const nextId = await sessionMovedFrom(sessionId, task.id);
+    await startTask(nextId);
+    await completeTask(nextId, "Shipped.");
+    await waitUntil(
+      () => ofType(sessionId, "response").length === 1,
+      () => "the continuation's response",
     );
     expect((ofType(sessionId, "response")[0]!.content as { body: string }).body).toContain(
       "Shipped.",

@@ -190,6 +190,16 @@ export const taskAskPause: Scenario = {
         leftovers.push(...rows.map((row) => row.id));
       }
 
+      // Tags are caller input: cancelling closes only the task's own question, not a seeded one.
+      const victim = await running();
+      const theirs = (await ask(victim)).requestId;
+      const forger = await running({ tags: [`ask:${theirs}`] });
+      const own = (await ask(forger)).requestId;
+      expectStatus(await stop(forger.taskId), [200], "cancel a task with a seeded ask tag");
+      expectStatus(await answer(theirs), [200], "the other task's question stays open");
+      continuation(victim.taskId);
+      expect((await answer(own)).status >= 400, "its own question is closed");
+
       // A subtask is not a continuation: new dependents are still accepted.
       const boss = await running();
       await createAssignedTask(ctx, otherId, "subtask", { parentTaskId: boss.taskId });
@@ -242,6 +252,17 @@ export const taskAskPause: Scenario = {
       leftovers.push(scripted);
       await claimTask(ctx, agentId, scripted);
       await keepsRunning(await connect(scripted), {}, "script-run step");
+      // Settle the run: the coverage gate reads script_runs after the suite.
+      await finish(ctx, agentId, scripted, { status: "completed", output: "done" });
+      const scriptRunId = asString(asRecord(run.json).id, "script run id");
+      const runStatus = () =>
+        ctx.db.get<{ status: string }>(
+          sql`SELECT status FROM script_runs WHERE id = ${scriptRunId}`,
+        );
+      expect(
+        await pollUntil(() => runStatus()?.status === "completed", 30_000),
+        `the script run completes: ${runStatus()?.status}`,
+      );
 
       // A chat the server cannot post to keeps the task running and says why.
       const chat = await running({ contextKey: "task:chat-sdk:discord:discord%3Ag%3Ac" });

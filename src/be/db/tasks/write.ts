@@ -67,7 +67,7 @@ type TaskWriteDependencies = {
     harnessVersion?: string;
   };
   promotePendingSteeringForTask: (taskId: string, reason: string) => Promise<unknown>;
-  closeQuestion: (requestId: string, reason: string) => Promise<unknown>;
+  closeQuestion: (requestId: string, taskId: string, reason: string) => Promise<unknown>;
   cascadeFailDependents: (
     parentId: string,
     parentStatus: string,
@@ -743,8 +743,10 @@ export async function cancelTask(
         // Orders this against the answer, which locks the same row: one of the two wins.
         await tasksRepo().lockTask(id);
         const cancelled = await finish();
-        const tag = oldTask.tags.find((t) => t.startsWith("ask:"));
-        if (cancelled && tag) await dependencies.closeQuestion(tag.slice(4), cancelReason);
+        for (const tag of cancelled ? oldTask.tags : []) {
+          if (tag.startsWith("ask:"))
+            await dependencies.closeQuestion(tag.slice(4), id, cancelReason);
+        }
         return cancelled;
       })
     : await finish();
