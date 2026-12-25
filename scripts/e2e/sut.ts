@@ -86,9 +86,17 @@ export function minimalEnv(): Record<string, string> {
 const reserved = new Set<number>();
 let portSlice = { from: 20_000, size: 10_000 };
 
-/** Shards of one runner run side by side: each picks its ports from its own thousand. */
-export function usePortSlice(shard: number): void {
-  portSlice = { from: 20_000 + ((shard - 1) % 10) * 1_000, size: 1_000 };
+/**
+ * Every shard of a run gets its own part of 20000-29999. CI gives one runner shards that
+ * are not consecutive (3, 8, 13, 18 of 20), so a slice must be unique across the whole run.
+ */
+export function portSliceFor(shard: number, total: number): { from: number; size: number } {
+  const size = Math.floor(10_000 / total);
+  return { from: 20_000 + (shard - 1) * size, size };
+}
+
+export function usePortSlice(shard: number, total: number): void {
+  portSlice = portSliceFor(shard, total);
 }
 
 export async function reservedPort(): Promise<number> {
