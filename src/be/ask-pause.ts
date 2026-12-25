@@ -5,7 +5,6 @@
  */
 import {
   getAgentById,
-  getChildTasks,
   getResolvedConfig,
   supersedeTask,
   updateAgentStatusFromCapacity,
@@ -70,13 +69,6 @@ export async function pauseTaskForQuestion(
     if (task.agentId) await updateAgentStatusFromCapacity(task.agentId);
     return true;
   });
-}
-
-/** The resume task of a task, if one was already created. */
-export async function findContinuationTask(taskId: string): Promise<AgentTask | undefined> {
-  return (await getChildTasks(taskId)).find(
-    (child) => child.source === "system" && child.taskType === "resume",
-  );
 }
 
 /** Post the question into the task's Slack thread. Returns why it could not. */

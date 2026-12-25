@@ -486,6 +486,7 @@ export {
   enqueueChatRelay,
   findActiveTasksByVcs,
   findCompletedTasksInThread,
+  findContinuationTask,
   findExistingLinearTrackerContextWork,
   findRecentCancelledTaskInThread,
   findRecentFailedTaskInThread,

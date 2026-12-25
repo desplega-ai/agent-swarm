@@ -187,7 +187,7 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
               ? askPauseBlocker(asker)
               : null;
       // Posted first: a task must not pause on a question its thread never got.
-      if (asker?.slackThreadTs && !blocker) {
+      if (asker?.slackChannelId && asker.slackThreadTs && !blocker) {
         blocker = await postAskNotice(asker, effectiveTitle, url);
       }
       // One transaction: an answer or timeout never sees the request without the pause.

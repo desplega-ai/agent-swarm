@@ -1,5 +1,4 @@
 import { formatConfigResult } from "../be/approval-config-question";
-import { findContinuationTask } from "../be/ask-pause";
 import {
   type ApprovalRequest,
   type ApprovalVote,
@@ -8,6 +7,7 @@ import {
   completeApprovalCancellationNotificationClaim,
   createTaskExtended,
   enqueueChatRelay,
+  findContinuationTask,
   getAllUsers,
   getApprovalRequestById,
   getTaskById,

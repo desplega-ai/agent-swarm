@@ -1,6 +1,6 @@
 import { TaskDependencyValidationError } from "../../../tasks/errors";
-import { findContinuationTask } from "../../ask-pause";
 import { getStorage } from "../../storage";
+import { findContinuationTask } from "./read";
 
 function parseDependsOn(raw: string | null | undefined): string[] {
   if (!raw || raw === "[]") return [];

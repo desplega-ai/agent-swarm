@@ -954,7 +954,7 @@ export async function buildResumeContextPreamble(
   const answers = chain
     .slice(0, -1)
     .filter((c) => c.tags?.includes("reason:awaiting_human"))
-    .map((c) => c.task.split(ANSWER_TRAILER)[0]!.trim())
+    .map((c) => c.task.slice(0, c.task.lastIndexOf(ANSWER_TRAILER)).trim())
     .reverse();
   const descSection = [original.task, ...(answers.length ? ["### Answers So Far"] : []), ...answers]
     .filter(Boolean)
