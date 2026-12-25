@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { hasTime } from "./inbox-item";
 import { Shelves, type ShelvesProps } from "./inbox-shelves";
 import { SourceMark, SourceTile, sourceLabel } from "./inbox-source";
+import { useInboxPlainText } from "./use-inbox-text";
 
 export const LANES: { id: NonNullable<InboxItem["lane"]>; label: string }[] = [
   { id: "blocking", label: "Waiting on you" },
@@ -157,9 +158,9 @@ export function Stepper({
 }
 
 /** A result is Markdown. In one line of a row, its marks are noise. */
-function plainText(markdown: string | null) {
+function plainText(markdown: string) {
   return markdown
-    ?.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/gm, "")
     .replace(/[*`]+/g, "");
 }
@@ -182,6 +183,7 @@ function QueueRow({
   onPick: () => void;
 }) {
   const source = sourceLabel(item.source);
+  const readable = useInboxPlainText();
   return (
     <button
       type="button"
@@ -215,7 +217,7 @@ function QueueRow({
         >
           <span className="flex flex-col gap-1 overflow-hidden">
             {/* A row without a reason keeps the same height. */}
-            <span className="h-[1.375rem] truncate pt-0.5">{plainText(item.why)}</span>
+            <span className="h-[1.375rem] truncate pt-0.5">{plainText(readable(item.why))}</span>
             <span className="truncate pb-0.5 text-xs text-muted-foreground">
               {item.agent ? `${item.agent.name} in ${source}` : source}
             </span>

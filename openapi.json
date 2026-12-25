@@ -5022,6 +5022,78 @@
             ],
             "description": "One or two lines: a question, a reason, the start of a result, or a step"
           },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "task",
+                    "memory",
+                    "github",
+                    "slack",
+                    "agent-fs",
+                    "page",
+                    "script-run",
+                    "url"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "quote": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "general": {
+                  "type": "boolean"
+                },
+                "verifies": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resolvedUrl": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "verified": {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "unchecked"
+                  ]
+                }
+              },
+              "required": [
+                "index",
+                "kind",
+                "ref",
+                "resolvedUrl",
+                "verified"
+              ]
+            },
+            "description": "What the `[citation:N]` markers in `why` cite. Only there when it cites something."
+          },
           "agent": {
             "type": [
               "object",

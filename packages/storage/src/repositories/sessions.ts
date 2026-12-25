@@ -434,6 +434,8 @@ export type SessionNewestTaskRow = {
   progress: string | null;
   /** The newest output of the whole chain, without follow-ups of the system. */
   output: string | null;
+  /** The task that wrote `output`: its citations belong to that text. */
+  outputTaskId: string | null;
 };
 
 export type SessionPageShareRow = {
@@ -1437,23 +1439,25 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
   abstract listSessionPageMembers(rootIds: readonly string[]): Promise<SessionPageMemberRow[]>;
 
   listSessionNewestTasks(rootIds: readonly string[]): Promise<SessionNewestTaskRow[]> {
-    const text = (column: string) =>
-      sql`NULLIF(trim(substr(t.${sqlIdent(column)}, 1, ${SESSION_TEXT_CHARS})), '')`;
+    const text = (column: SqlQuery) =>
+      sql`NULLIF(trim(substr(${column}, 1, ${SESSION_TEXT_CHARS})), '')`;
     const newestFirst = sql`t."lastUpdatedAt" DESC, t."createdAt" DESC, t.id DESC`;
     const members = sql`session_members m ${this.sessionPageJoin()} agent_tasks t ON t.id = m."taskId"`;
     return this.db.query<SessionNewestTaskRow>(sql`
       SELECT newest.root_id, newest.id, newest."agentId", newest."failureReason", newest.progress,
-        (SELECT ${text("output")} FROM ${members}
-          WHERE m."rootId" = newest.root_id AND ${text("output")} IS NOT NULL
-            AND NOT (t.source = 'system' AND COALESCE(t."taskType", '') = 'follow-up')
-          ORDER BY ${newestFirst} LIMIT 1) AS output
+        ${text(sql`answered.output`)} AS output, answered.id AS "outputTaskId"
       FROM (
         SELECT m."rootId" AS root_id, t.id, t."agentId",
-          ${text("failureReason")} AS "failureReason", ${text("progress")} AS progress,
+          ${text(sql`t."failureReason"`)} AS "failureReason", ${text(sql`t.progress`)} AS progress,
           ROW_NUMBER() OVER (PARTITION BY m."rootId" ORDER BY ${newestFirst}) AS ordinal
         FROM ${members}
         WHERE m."rootId" IN (${sqlList(rootIds)})
       ) newest
+      LEFT JOIN agent_tasks answered ON answered.id = (
+        SELECT t.id FROM ${members}
+        WHERE m."rootId" = newest.root_id AND ${text(sql`t.output`)} IS NOT NULL
+          AND NOT (t.source = 'system' AND COALESCE(t."taskType", '') = 'follow-up')
+        ORDER BY ${newestFirst} LIMIT 1)
       WHERE newest.ordinal = 1`);
   }
 

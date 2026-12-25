@@ -6,6 +6,7 @@ import {
   claimTask,
   createAssignedTask,
   createUser,
+  expectToolOk,
   registerWorker,
   retireAgent,
 } from "./core-helpers";
@@ -63,6 +64,16 @@ export const inboxSessions: Scenario = {
         [200],
         `finish ${labels.get(id)}`,
       );
+    };
+    /** Finishes a task as an agent does, which can leave out the output. */
+    const finishCiting = async (id: string, end: Record<string, unknown>) => {
+      await claimTask(ctx, workerId, id);
+      const mcp = await ctx.connectMcp(workerId, { headers: { "X-Source-Task-Id": id } });
+      try {
+        await expectToolOk(mcp, "store-progress", { taskId: id, ...end });
+      } finally {
+        await mcp.close();
+      }
     };
     const read = async (user: string, shelf = "queue", apiKey?: string) => {
       const headers = apiKey ? {} : asUser(user);
@@ -218,6 +229,59 @@ export const inboxSessions: Scenario = {
         again?.lane === "review" && again.why === "The second report",
         `the result of the follow-up: ${JSON.stringify(again)}`,
       );
+
+      // An item has the sources that its text cites, of the task that wrote the text.
+      const web = (index: number, name: string) => ({
+        index,
+        kind: "url",
+        ref: `https://example.com/${name}`,
+        label: name,
+      });
+      const cites = async (id: string) => {
+        const item = await itemOf(userA, id);
+        const found = item && "citations" in item ? asRecords(item, "citations") : [];
+        return { why: item?.why, labels: found.map(({ label }) => label).join() };
+      };
+      const cited = await task("cited", userA);
+      const long = `Runs [citation:1]. ${"x".repeat(360)} [citation:2] and [citation:4]`;
+      await finishCiting(cited, {
+        status: "completed",
+        output: long,
+        citations: [
+          web(1, "plan"),
+          web(2, "log"),
+          { ...web(3, "all"), general: true },
+          web(4, "late"),
+        ],
+      });
+      const start = await cites(cited);
+      expect(
+        start.labels === "plan,log" && start.why === `${long.slice(0, 400)}…`,
+        `the sources of a result: ${JSON.stringify(start)}`,
+      );
+      const silent = await task("cited, then silent", userA, undefined, {
+        parentTaskId: cited,
+        routingReason: "continuity",
+      });
+      const other = [{ ...web(1, "other"), general: true }];
+      await finishCiting(silent, { status: "completed", citations: other });
+      expect(
+        Bun.deepEquals(await cites(cited), start),
+        `the sources after a task without an output: ${JSON.stringify(await cites(cited))}`,
+      );
+      const broken = await task("cited, then failed", userA, undefined, {
+        parentTaskId: cited,
+        routingReason: "continuity",
+      });
+      const failureReason = "No access [citation:1]";
+      await finishCiting(broken, { status: "failed", failureReason, citations: other });
+      const reason = await cites(cited);
+      expect(
+        reason.labels === "" && reason.why === failureReason,
+        `a reason has no sources: ${JSON.stringify(reason)}`,
+      );
+      expect(!("citations" in again), "a result without a marker has sources");
+      await mark(userA, [{ itemType: "to_read", itemId: cited }], { status: "done" });
 
       // Later in the Inbox is Later in Sessions, until its time comes.
       const later = { status: "snoozed", snoozeUntil: TOMORROW };
