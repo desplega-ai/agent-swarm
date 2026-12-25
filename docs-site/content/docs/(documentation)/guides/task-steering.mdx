@@ -146,14 +146,14 @@ Every accepted message has its own audit record:
 
 ```text
 pending -> delivered -> handled
-   |
-   +-> promoted
+   |           |
+   +-----------+-> promoted
    |
    +-> cancelled
 ```
 
 - `pending`: stored and waiting for the worker to deliver it.
-- `delivered`: the provider accepted it. `deliveredMode` records what the adapter actually used.
+- `delivered`: the provider accepted it. `deliveredMode` records what the adapter actually used. On Mistral Vibe the session claims the message this way just before it hands it to the model; if the model never receives it, the message moves on to `promoted`.
 - `handled`: the agent acknowledged the message with `accept-steer` after incorporating it.
 - `promoted`: live delivery was unavailable, the task stopped before delivery, or the provider rejected the message. `promotedTaskId` links to the durable follow-up task.
 - `cancelled`: pending delivery was cancelled before a provider accepted it.

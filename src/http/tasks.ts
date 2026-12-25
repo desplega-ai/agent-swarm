@@ -2692,14 +2692,6 @@ export async function handleTasks(
       jsonError(res, STEERING_MOVED_ERROR, 409);
       return true;
     }
-    if (message.status !== "pending") {
-      markSteeringUndeliverableRoute.respond(res, 200, {
-        message,
-        promotedTaskId: message.promotedTaskId,
-      });
-      return true;
-    }
-
     try {
       markSteeringUndeliverableRoute.respond(
         res,

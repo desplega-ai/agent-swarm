@@ -38,8 +38,7 @@ export function checkVibeCredentials(env: Record<string, string | undefined>): C
  * connectors (the swarm's MCP servers are the session's tools), no telemetry
  * or Sentry crash reports, and the worker's Claude skills. Without the explicit
  * `false`, a remote Vibe rollout can move the session to its target runtime,
- * whose updates carry other message ids: a steer would reach the model and still
- * count as undelivered.
+ * whose transcript steering cannot read: every steer would count as undelivered.
  */
 export function buildVibeConfigToml(home: string | undefined): string {
   const lines = [
@@ -97,6 +96,7 @@ export class VibeAdapter implements ProviderAdapter {
     // `systemPrompt`, so the swarm prompt goes in the user-level AGENTS.md,
     // which Vibe appends to its own prompt (up to 1 MiB).
     const vibeHome = await mkdtemp(join(tmpdir(), "swarm-vibe-"));
+    let inbox: VibeSteeringInbox | undefined;
     try {
       await Bun.write(join(vibeHome, "config.toml"), buildVibeConfigToml(env.HOME), {
         mode: 0o600,
@@ -104,7 +104,7 @@ export class VibeAdapter implements ProviderAdapter {
       if (config.systemPrompt?.trim()) {
         await Bun.write(join(vibeHome, "AGENTS.md"), config.systemPrompt, { mode: 0o600 });
       }
-      const inbox = await VibeSteeringInbox.prepare(vibeHome, env);
+      inbox = await VibeSteeringInbox.install(vibeHome, env);
       const acp = new ACPAdapter({
         providerName: "vibe",
         target: { ...vibeTargetProfile, steer: inbox.steer },
@@ -114,11 +114,12 @@ export class VibeAdapter implements ProviderAdapter {
         env: { ...config.env, MISTRAL_API_KEY: apiKey, VIBE_HOME: vibeHome },
       });
       void session.waitForCompletion().finally(() => {
-        inbox.close();
+        inbox?.close();
         return removeVibeHome(vibeHome);
       });
       return session;
     } catch (error) {
+      inbox?.close();
       await removeVibeHome(vibeHome);
       throw error;
     }

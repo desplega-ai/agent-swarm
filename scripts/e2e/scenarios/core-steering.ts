@@ -423,6 +423,36 @@ async function workerCallbacks(ctx: ScenarioContext) {
     "undeliverable for an unknown message",
   );
 
+  // A session claimed a message and could not hand it to the model: naming its task, the worker
+  // gives it back, and it becomes one follow-up. Without the task the row stays claimed.
+  const claimed = asString(
+    (await steer(ctx, taskId, { message: `claimed ${ctx.nonce}` })).steeringMessageId,
+    "steeringMessageId",
+  );
+  await ctx.api("POST", `/api/steering-messages/${claimed}/delivered`, {
+    agentId,
+    body: { mode: "queue", taskId },
+  });
+  await ctx.api("POST", `/api/steering-messages/${claimed}/undeliverable`, {
+    agentId,
+    body: { reason: "no task named" },
+  });
+  expect(steerRow(ctx, claimed).status === "delivered", "a claimed message was promoted");
+  response = await ctx.api("POST", `/api/steering-messages/${claimed}/undeliverable`, {
+    agentId,
+    body: { reason: "the model never got it", taskId },
+  });
+  expectStatus(response, [200], "give a claimed message back");
+  const givenBackId = String(asRecord(response.json).promotedTaskId);
+  const givenBack = steerRow(ctx, claimed);
+  expect(
+    givenBack.status === "promoted" &&
+      givenBack.promoted_task_id === givenBackId &&
+      givenBack.delivered_mode === null,
+    `a message given back: ${JSON.stringify(givenBack)}`,
+  );
+  await cancelQuietly(ctx, givenBackId);
+
   // The queue now holds only the third message.
   response = await ctx.api("GET", "/api/steering-messages", { agentId });
   pending = asRecords(response.json, "messages").map((m) => m.id);
@@ -436,8 +466,21 @@ async function workerCallbacks(ctx: ScenarioContext) {
     "Steering did not resume the task",
   );
 
+  // A task that ends after the claim leaves the message with the session that has it.
+  const held = asString(
+    (await steer(ctx, taskId, { message: `held ${ctx.nonce}` })).steeringMessageId,
+    "steeringMessageId",
+  );
+  await ctx.api("POST", `/api/steering-messages/${held}/delivered`, {
+    agentId,
+    body: { mode: "queue", taskId },
+  });
   await cancelQuietly(ctx, promotedId);
   await cancelQuietly(ctx, taskId);
+  expect(
+    steerRow(ctx, held).status === "delivered" && !steerRow(ctx, held).promoted_task_id,
+    `the task's end took a claimed message: ${JSON.stringify(steerRow(ctx, held))}`,
+  );
 }
 
 /** steer-task and accept-steer between a task creator, its worker and a lead. */

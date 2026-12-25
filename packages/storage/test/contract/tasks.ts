@@ -1724,12 +1724,22 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.markSteeringHandled("m2", null)).toBeNull();
       expect((await repo.markSteeringHandled("m1", "ok"))?.handled_note).toBe("ok");
       await seedTask(storage, { id: "t2" });
-      expect((await repo.markSteeringPromoted("m2", "t2"))?.promoted_task_id).toBe("t2");
+      expect(await repo.markSteeringPromoted("m2", "t2", "delivered")).toBeNull();
+      expect((await repo.markSteeringPromoted("m2", "t2", "pending"))?.promoted_task_id).toBe("t2");
       expect(ids(await repo.listSteeringMessages("t"))).toEqual(["m1", "m2", "m3"]);
       expect(ids(await repo.listSteeringMessages("t", "pending"))).toEqual(["m3"]);
       expect(await repo.hasPendingSteering("t")).toBe(true);
       expect(await repo.cancelPendingSteering("t")).toBe(1);
       expect(await repo.hasPendingSteering("t")).toBe(false);
+      await repo.insertSteeringMessage({ ...base, id: "m4", created_by_kind: "system" });
+      await repo.markSteeringDelivered("m4", "steer", null);
+      expect(await repo.markSteeringPromoted("m4", "t2", "pending")).toBeNull();
+      const givenBack = await repo.markSteeringPromoted("m4", "t2", "delivered");
+      expect([givenBack?.status, givenBack?.delivered_mode, givenBack?.delivered_at]).toEqual([
+        "promoted",
+        null,
+        null,
+      ]);
     });
 
     test("routing snapshot: candidates skip leads, worker statuses count open tasks", async () => {

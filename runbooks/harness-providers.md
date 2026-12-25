@@ -551,27 +551,27 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
     promoted when the session ends. A swarm task is one turn.
   - A subagent never takes a message: `match = "main"` keeps the hooks off
     subagents, and the script also exits on a `parent_session_id`.
-  - **Delivered** needs evidence the model received the message. The hook names
-    the messages it took in its `system_message`, which Vibe shows as a hook
-    notice only after it parsed the `deny`. The message counts once model output
-    (text, reasoning or a tool call; not Vibe's own warnings or its compaction
-    entry) follows that notice. A message the hook never took, a hook that fails or
-    times out (Vibe keeps the response), and a turn that ends after the notice
-    with no more model output all settle undeliverable when the session ends, and
-    the runner promotes them to a follow-up task. vibe-acp sends no
-    `user_message_chunk` for a hook's message, so that is not usable evidence.
+  - **Claim.** The hook takes nothing by itself. It asks the worker over
+    `worker.sock` in the inbox, and the worker first claims each message with
+    `POST /api/steering-messages/{id}/delivered`. The API moves the row from
+    `pending` to `delivered` or promotes it when the task ends, never both, so a
+    message goes either to this session or to a follow-up task. A refused message
+    is dropped from the inbox. When the API does not answer within 3 seconds, the
+    message stays there for the next hook run.
+  - **Delivered** needs proof that the model received the message. A `deny` is
+    none: when another `post_llm` or `post_agent` hook has spent the 3 retries,
+    Vibe shows our notice, drops the text and acts on the response it has. Vibe's
+    transcript (`transcript_path` in the hook payload) records the text as retry
+    feedback only when it makes the retry, before it calls the model again. The
+    next hook run, which follows the next model response, looks for the text in
+    what the transcript gained since the delivery. Found: delivered. Not found, or
+    the session ended first: undeliverable. The API then promotes the claimed row,
+    because the callback names the row's task. The ACP stream is not usable
+    evidence: vibe-acp sends no `user_message_chunk` for a hook's message, and a
+    response Vibe kept can call `run_typescript` without a `tool_call` update.
   - `config.toml` sets `experimental_target_runtime = false`. Vibe can otherwise
-    turn its target runtime on by remote rollout, and that runtime sends other
-    message ids, so a delivered message would be promoted too.
-  - Known limit: another `post_llm` or `post_agent` hook that denies spends the
-    same 3 retries, and Vibe then shows our notice but drops the text. If the
-    response it kept calls a tool, that call reads as model output and the
-    message is reported delivered. A repository's `.vibe/hooks.toml` cannot cause
-    this: a fresh `VIBE_HOME` trusts no folder, so Vibe does not load it. Only a
-    managed hook installed in the worker image can.
-  - Known limit: a message still waiting when the agent's `store-progress`
-    completes the task is promoted by the API, and the hook may still hand it to
-    the model before the session ends.
+    turn its target runtime on by remote rollout, and its transcript is not the
+    one measured, so a delivered message would be promoted too.
   - A broken or slow hook never fails the task: the hooks are not `strict`, so a
     failure or the 5 second timeout leaves the response as it was. A session
     whose hook cannot be installed (no `bun`) refuses steering instead.

@@ -36,7 +36,7 @@ A message sent to a running vibe task reaches the model during that task. vibe-a
 - After each model response, the hook hands every waiting message to Vibe as one user message. Vibe **discards the response the model just gave**: its text stays in the session log and the task's output, but its tool calls never run, and the model answers the message instead. Vibe's token usage leaves out the discarded response.
 - When the turn is about to end, the hook does the same and the turn continues.
 
-Vibe allows 3 such deliveries per turn, and a swarm task is one turn. A message that arrives after the third, while the session is ending, or close to Vibe's limit of 1000 model calls per turn becomes a follow-up task. A message counts as delivered only once the model answers after it; anything else becomes a follow-up task too. A failing or slow hook (5 second limit) never fails the task. Only `steer` is supported, like fx. The hook runs with the `bun` both worker images ship.
+Vibe allows 3 such deliveries per turn, and a swarm task is one turn. A message that arrives after the third, while the session is ending, or close to Vibe's limit of 1000 model calls per turn becomes a follow-up task. A message counts as delivered only once Vibe's transcript shows that the model received it and the model has answered; anything else becomes a follow-up task too. A message never reaches both the running session and a follow-up task. A failing or slow hook (5 second limit) never fails the task. Only `steer` is supported, like fx. The hook runs with the `bun` both worker images ship.
 
 ## Limits
 

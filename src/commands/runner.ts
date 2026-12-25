@@ -97,6 +97,7 @@ import {
   type RequestCompositionToolLoading,
   resolveTaskModelSelection,
   type SteeringMessage,
+  type SteerMode,
 } from "../types.ts";
 import { isApiDrainingResponse } from "../utils/api-drain.ts";
 import { getApiKey } from "../utils/api-key.ts";
@@ -798,6 +799,33 @@ async function pollAndStartSteeringDispatches(
   );
 }
 
+/** `SteerDelivery.claim`: `pending` -> `delivered`. Repeating a claim the session holds succeeds. */
+async function claimSteeringMessage(
+  config: ApiConfig,
+  taskId: string,
+  messageId: string,
+  mode: SteerMode,
+  fetchImpl: typeof fetch,
+): Promise<boolean> {
+  const response = await fetchImpl(
+    `${config.apiUrl}/api/steering-messages/${encodeURIComponent(messageId)}/delivered`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "X-Agent-ID": config.agentId,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ mode, taskId }),
+      signal: AbortSignal.timeout(3_000), // A harness hook may wait for this, 5 seconds at most.
+    },
+  );
+  if (response.status === 409) return false;
+  if (!response.ok) throw new Error(`Steering claim failed (HTTP ${response.status})`);
+  const { message } = (await response.json()) as { message?: SteeringMessage };
+  return message?.status === "delivered";
+}
+
 async function dispatchSteeringMessage(
   config: ApiConfig,
   taskId: string,
@@ -816,6 +844,7 @@ async function dispatchSteeringMessage(
         ? await session.deliverSteering({
             mode: message.mode,
             text: text ?? message.body,
+            claim: (mode) => claimSteeringMessage(config, taskId, message.id, mode, fetchImpl),
           })
         : {
             delivered: false,

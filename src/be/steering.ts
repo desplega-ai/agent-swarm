@@ -268,8 +268,11 @@ export async function promotePendingSteeringForTask(
 /**
  * Promote a worker-rejected steering message exactly once.
  *
- * Non-pending rows are returned unchanged so retries are safe. A successfully
- * promoted row always includes `promotedTaskId`.
+ * A worker callback names its task (`expectedTaskId`) and may also give back a
+ * `delivered` message that never reached the model. The terminal sweep names
+ * none, so it never takes a message a session has claimed. Other rows are
+ * returned unchanged so retries are safe. A successfully promoted row always
+ * includes `promotedTaskId`.
  */
 export async function markSteeringUndeliverable(
   id: string,
@@ -290,7 +293,8 @@ export async function markSteeringUndeliverable(
     if (expectedTaskId && message.taskId !== expectedTaskId) {
       throw new SteeringRequestError(STEERING_MOVED_ERROR, 409);
     }
-    if (message.status !== "pending") {
+    const from = message.status;
+    if (from !== "pending" && !(from === "delivered" && expectedTaskId)) {
       return {
         message,
         promotedTaskId: message.promotedTaskId,
@@ -303,7 +307,7 @@ export async function markSteeringUndeliverable(
     }
 
     const promotedTask = await promoteSteeringToTask(task, message);
-    const promotedMessage = await markSteeringPromoted(message.id, promotedTask.id);
+    const promotedMessage = await markSteeringPromoted(message.id, promotedTask.id, from);
     if (!promotedMessage) {
       throw new SteeringRequestError("Failed to promote steering message", 500);
     }
