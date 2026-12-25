@@ -405,10 +405,12 @@ test("a pending mutation with no write in flight keeps a page change client-side
   await page.goto(`/tasks/${source.id}`);
   await focusTab(page);
   await expect(page.getByRole("button", { name: UPDATE_LABEL })).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry", exact: true }).first();
+  await expect(retry).toBeVisible();
   await markDocument(page);
 
   armed = true;
-  await page.getByRole("button", { name: "Retry", exact: true }).first().click();
+  await retry.click();
   await arrived.opened;
   await page.getByRole("link", { name: "Schedules" }).first().click();
   await expect(page).toHaveURL(/\/schedules$/);
