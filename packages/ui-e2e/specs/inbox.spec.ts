@@ -425,6 +425,9 @@ test("a person answers what waits, one at a time, until nothing needs them", asy
     // Its story is here too: an item that left has none.
     const line = page.getByRole("list", { name: "Timeline" }).filter({ has: agent });
     await expect(line.getByText("Agent continues")).toBeVisible();
+    // Between a read of the list and the read of the story, the story of the agent would be a 404.
+    await page.waitForResponse(/\/api\/inbox\?shelf=queue/);
+    await page.waitForResponse(/\/api\/inbox\/items\/agent\//);
     await api.put(`/api/agents/${agentId}/credential-status`, { ready: true });
     await expect(card(page, second)).toBeVisible(NEXT_POLL);
 
@@ -1408,6 +1411,32 @@ test.describe("with a finger", () => {
     expect(undo!.y + undo!.height).toBeLessThanOrEqual(place!.y);
     await receipt(page, "Marked done").getByRole("button", { name: "Undo" }).tap();
     await expect(card(page, "Write the long report")).toBeVisible();
+
+    // The keyboard of a phone makes the visible part of the page smaller, and can move it.
+    await expect(answers).toHaveCount(1);
+    await answers.getByRole("link", { name: "Ask for a change" }).tap();
+    const panel = page.getByRole("dialog", { name: "Side panel" });
+    const edges = [
+      panel.getByRole("button", { name: "Close the panel" }),
+      panel.getByRole("textbox", { name: "Follow up" }),
+    ];
+    for (const edge of edges) await expect(edge).toBeVisible();
+    const keyboard = (box: { offsetTop: number; height: number }) =>
+      page.evaluate((to) => {
+        for (const [key, value] of Object.entries(to))
+          Object.defineProperty(window.visualViewport, key, { value, configurable: true });
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      }, box);
+    await keyboard({ offsetTop: 90, height: 340 });
+    await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 90, height: 340 });
+    for (const edge of edges) {
+      // A control in the middle of an odd height sits on half a pixel.
+      const box = (await edge.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(89);
+      expect(box.y + box.height).toBeLessThanOrEqual(90 + 341);
+    }
+    await keyboard({ offsetTop: 0, height: 664 });
+    await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 0, height: 664 });
 
     // Another page zooms as before.
     await page.goto("/tasks");
