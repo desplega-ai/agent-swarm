@@ -25,6 +25,7 @@ import {
   REASONING_EFFORT_LEVELS,
   type ReasoningEffortLevel,
   reasoningLevelsFor,
+  vibeEffortLevels,
 } from "@desplega/model-catalog";
 import { runtimeCatalogModel, runtimeCatalogSection } from "../utils/runtime-model-catalog";
 
@@ -43,7 +44,8 @@ export type ReasoningHarness =
   | "amp"
   | "grok"
   | "fx"
-  | "antigravity";
+  | "antigravity"
+  | "vibe";
 
 export interface ReasoningCapability {
   supported: boolean;
@@ -73,6 +75,7 @@ export type ReasoningEffortApplication =
   | { kind: "grok-effort"; reasoningEffort: ReasoningEffort }
   | { kind: "fx-effort"; reasoningEffort: ReasoningEffort }
   | { kind: "antigravity-effort"; reasoningEffort: ReasoningEffort }
+  | { kind: "vibe-effort"; reasoningEffort: ReasoningEffort }
   | { kind: "noop" };
 
 // --- Capability lookup --------------------------------------------------------
@@ -145,6 +148,10 @@ export function reasoningCapability(harness: ReasoningHarness, model: string): R
       if (known.length === 0) return { supported: false, levels: [], default: null };
       return { supported: true, levels: known, default: pickDefault(known) };
     }
+  }
+  if (harness === "vibe") {
+    const levels = vibeEffortLevels(model);
+    return { supported: levels.length > 0, levels, default: pickDefault(levels) };
   }
   const entry = lookupModel(harness, model);
   const levels = entry ? reasoningLevelsFor(harness, entry.id, entry.facts) : [];
@@ -273,6 +280,10 @@ export function applyReasoningEffort(
       // `agy --effort` takes `low|medium|high|xhigh|max` as-is; see
       // `src/providers/antigravity-adapter.ts`.
       return { kind: "antigravity-effort", reasoningEffort: level };
+    case "vibe":
+      // Vibe's `thinking` config option takes the normalized names, `off`
+      // included; see `vibeTargetProfile`.
+      return { kind: "vibe-effort", reasoningEffort: level };
     default: {
       const _exhaustive: never = harness;
       return _exhaustive;
@@ -291,6 +302,7 @@ const REASONING_HARNESSES: ReadonlySet<string> = new Set<ReasoningHarness>([
   "grok",
   "fx",
   "antigravity",
+  "vibe",
 ]);
 
 /**

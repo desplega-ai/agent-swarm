@@ -37,6 +37,7 @@ import {
   needsLoopbackProxy,
   startMcpLoopbackProxy,
 } from "./mcp-loopback-proxy";
+import type { ReasoningEffort } from "./reasoning-effort";
 import type {
   CostData,
   ProviderAdapter,
@@ -220,6 +221,8 @@ interface AcpSessionExtras {
   harnessVariantMeta?: Record<string, unknown>;
   /** Loopback MCP forwarders this session owns; stopped when it finishes. */
   proxies: McpLoopbackProxy[];
+  /** The effort the agent confirmed. Absent for a target that does not report one. */
+  appliedReasoningEffort?: ReasoningEffort | null;
 }
 
 class ACPSession implements ProviderSession {
@@ -451,7 +454,10 @@ class ACPSession implements ProviderSession {
   private finish(result: ProviderResult): void {
     if (this.completed) return;
     this.completed = true;
-    this.completionResolve(result);
+    const effort = this.extras?.appliedReasoningEffort;
+    this.completionResolve(
+      effort === undefined ? result : { ...result, appliedReasoningEffort: effort },
+    );
     void stopProxies(this.extras?.proxies ?? []);
     // Revoke the ephemeral token now that the session is done. Best-effort:
     // the token expires on its own, so a failure here is not critical.
@@ -610,6 +616,7 @@ export class ACPAdapter implements ProviderAdapter {
         sessionId = newSession.sessionId;
         advertisedOptions = newSession.configOptions ?? [];
       }
+      const configured = target.configuredOptions(config);
       const configOptions = await applyConfiguredOptions(
         {
           setSessionConfigOption: (params) =>
@@ -617,7 +624,8 @@ export class ACPAdapter implements ProviderAdapter {
         },
         sessionId,
         advertisedOptions,
-        target.configuredOptions(config),
+        configured,
+        target.reasoningEffortOption,
       );
       const agentVersion = initResult.agentInfo?.version?.trim();
       session = new ACPSession(
@@ -637,6 +645,16 @@ export class ACPAdapter implements ProviderAdapter {
           initResult,
           ...(agentVersion ? { harnessVariantMeta: { version: scrubSecrets(agentVersion) } } : {}),
           proxies,
+          ...(target.reasoningEffortOption
+            ? {
+                appliedReasoningEffort: confirmedEffort(
+                  configOptions,
+                  target.reasoningEffortOption,
+                  // Unset when the capability check dropped the level.
+                  target.reasoningEffortOption in configured ? config.reasoningEffort : undefined,
+                ),
+              }
+            : {}),
         },
       );
       for (const event of preSessionEvents) session.emitFromAcp(event);
@@ -679,6 +697,8 @@ export async function applyConfiguredOptions(
   sessionId: string,
   advertised: SessionConfigOption[],
   configured: Record<string, string | boolean>,
+  /** An option sent only when the agent lists the value (the current model's effort levels). */
+  listedOnlyOption?: string,
 ): Promise<SessionConfigOption[]> {
   let current = advertised;
   for (const [configId, value] of Object.entries(configured)) {
@@ -701,6 +721,12 @@ export async function applyConfiguredOptions(
       );
       continue;
     }
+    if (configId === listedOnlyOption && !selectValues(option).includes(value)) {
+      console.warn(
+        `\x1b[33m[acp]\x1b[0m Config option "${configId}" does not list "${value}"; using target fallback`,
+      );
+      continue;
+    }
     try {
       const response =
         typeof value === "boolean"
@@ -719,6 +745,25 @@ export async function applyConfiguredOptions(
     }
   }
   return current;
+}
+
+function selectValues(option: SessionConfigOption): unknown[] {
+  if (option.type !== "select") return [];
+  return option.options.flatMap((entry) =>
+    "group" in entry ? entry.options.map(({ value }) => value) : [entry.value],
+  );
+}
+
+/** `requested` when the agent's `optionId` select now holds it, else null (the agent's own default runs). */
+function confirmedEffort(
+  options: SessionConfigOption[],
+  optionId: string,
+  requested: ReasoningEffort | undefined,
+): ReasoningEffort | null {
+  const option = options.find((entry) => entry.id === optionId);
+  return requested && option?.type === "select" && option.currentValue === requested
+    ? requested
+    : null;
 }
 
 /** The current value of an agent's `model` select (ACP category `model`), if it advertises one. */
