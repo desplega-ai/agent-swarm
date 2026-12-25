@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
-import { basename } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import {
   createMigratedPostgresDatabase,
   createPostgresDatabase,
@@ -81,10 +82,84 @@ export function minimalEnv(): Record<string, string> {
 // can take it first. For the API port that is silent: /health then hits the other server,
 // and every request lands on it. Below the range (Linux starts at 32768, macOS at 49152)
 // only an explicit bind can.
-// shortcut: probes loopback only, so two runs sharing a host can still race unless each takes
-// its own slice (usePortSlice); upgrade to a lock.
+// Cross-process lockfiles in tmpdir() close the TOCTOU window between probing a port and
+// the SUT binding it seconds later, including across concurrent Playwright workers and
+// parallel CI shards on a shared runner.
 const reserved = new Set<number>();
+const portLockPaths = new Set<string>();
+let exitCleanupRegistered = false;
 let portSlice = { from: 20_000, size: 10_000 };
+
+function portLockPath(port: number): string {
+  return join(tmpdir(), `agent-swarm-e2e-port-${port}.lock`);
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+function registerPortLockCleanup(): void {
+  if (exitCleanupRegistered) return;
+  exitCleanupRegistered = true;
+  process.once("exit", () => {
+    for (const path of portLockPaths) {
+      try {
+        unlinkSync(path);
+      } catch {}
+    }
+    portLockPaths.clear();
+  });
+}
+
+/**
+ * Atomically claim a cross-process lockfile for `port`. Returns the lock path on success,
+ * or `null` if another live process currently holds it. Reclaims locks left by dead PIDs.
+ */
+export function tryClaimPortLock(port: number): string | null {
+  const path = portLockPath(port);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(path, "wx");
+      try {
+        writeSync(fd, `${process.pid}\n`);
+      } finally {
+        closeSync(fd);
+      }
+      portLockPaths.add(path);
+      registerPortLockCleanup();
+      return path;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+      try {
+        const raw = readFileSync(path, "utf8").trim();
+        const pid = Number.parseInt(raw, 10);
+        if (Number.isInteger(pid) && pid > 0) {
+          if (isPidAlive(pid)) return null;
+        } else {
+          // Empty or partial file: give a racing writer 2s before treating it as stale.
+          const ageMs = Date.now() - statSync(path).mtimeMs;
+          if (ageMs < 2_000) return null;
+        }
+        unlinkSync(path);
+      } catch {
+        // Another process removed or replaced the lock; retry once.
+      }
+    }
+  }
+  return null;
+}
+
+export function releasePortLock(path: string): void {
+  portLockPaths.delete(path);
+  try {
+    unlinkSync(path);
+  } catch {}
+}
 
 /**
  * Every shard of a run gets its own part of 20000-29999. CI gives one runner shards that
@@ -103,6 +178,8 @@ export async function reservedPort(): Promise<number> {
   for (let attempt = 0; attempt < 50; attempt++) {
     const port = portSlice.from + Math.floor(Math.random() * portSlice.size);
     if (reserved.has(port)) continue;
+    const lockPath = tryClaimPortLock(port);
+    if (!lockPath) continue;
     const free = await new Promise<boolean>((resolve) => {
       const server = createServer();
       server.once("error", () => resolve(false));
@@ -112,6 +189,7 @@ export async function reservedPort(): Promise<number> {
       reserved.add(port);
       return port;
     }
+    releasePortLock(lockPath);
   }
   throw new Error(`Failed to find a free reserved TCP port from ${portSlice.from}`);
 }
