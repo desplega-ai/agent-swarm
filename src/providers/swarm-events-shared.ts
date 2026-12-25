@@ -43,6 +43,7 @@
 import { ACTIVITY_THROTTLE_MS, HEARTBEAT_THROTTLE_MS } from "../hooks/hook-throttle";
 import { checkToolLoop } from "../hooks/tool-loop-detection";
 import { getContextWindowSize } from "../utils/context-window";
+import { isAskTool } from "../utils/task-close";
 import type { ProviderEvent } from "./types";
 
 /** Throttle windows (ms) keyed by action name. Exported for unit assertions. */
@@ -245,7 +246,9 @@ export function createSwarmEventHandler(
           break;
         }
         case "tool_start": {
-          if (shouldRun("cancellation", CANCELLATION_THROTTLE_MS)) {
+          // Not on the ask itself: this event runs beside the call, so the check
+          // can see the pause it makes and cut the turn before its result.
+          if (!isAskTool(event.toolName) && shouldRun("cancellation", CANCELLATION_THROTTLE_MS)) {
             checkCancelled();
           }
           if (!event.argsPending) checkLoop(event.toolName, event.args);

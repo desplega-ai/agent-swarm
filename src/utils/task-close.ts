@@ -9,6 +9,8 @@ export const TASK_PAUSED_MARKER = "Your task is now paused, waiting on a person.
 
 const ASK_TOOL = /request[-_]human[-_]input$/;
 
+export const isAskTool = (toolName: string): boolean => ASK_TOOL.test(toolName);
+
 /**
  * False for a `request-human-input` result that left the task running. Read
  * from the result: the server decides whether the ask pauses. Other tools pass.
