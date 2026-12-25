@@ -47,7 +47,7 @@ export function scrubJsonValue(value: unknown): ScrubbedText {
   const raw = JSON.stringify(value);
   const scrubbed = scrubSecrets(raw);
   if (scrubbed === raw || !breaksJsonValidity(raw, scrubbed)) return scrubbed;
-  // Every string leaf went through scrubSecrets; the brand holds.
+  // scrubObject scrubs every string leaf; the brand holds.
   return JSON.stringify(scrubObject(value)) as ScrubbedText;
 }
 
