@@ -28,7 +28,11 @@ import { chatThreadOfContextKey } from "../tasks/context-key";
 import { TERMINAL_TASK_STATUSES } from "../types";
 import { getAppUrl } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import type { ApprovalQuestionLike } from "./approval-inline";
+import {
+  type ApprovalQuestionLike,
+  type ChatApprovalChannel,
+  isChatApprovalChannel,
+} from "./approval-inline";
 
 /** Slack Block Kit caps a section block's text at 3000 characters. */
 const SLACK_SECTION_TEXT_LIMIT = 3000;
@@ -78,7 +82,7 @@ function formatTimeout(seconds: number): string {
 }
 
 export interface ApprovalNotificationChannel {
-  channel: "slack" | "email" | "telegram";
+  channel: "slack" | "email" | ChatApprovalChannel;
   target: string;
   /**
    * Only the source task's requester may answer from this card's chat. Set on
@@ -106,9 +110,9 @@ export interface ApprovalNotificationsDb {
 
 /**
  * Post the "Approval Required" card for each notification channel and store
- * the Slack `messageTs` on the request. Used by the workflow HITL executor and
- * by `POST /api/approval-requests`, which checks the caller may post to Slack.
- * Callers fire and forget: a Slack failure is logged and never fails the
+ * its message ids on the request. Used by the workflow HITL executor and
+ * by `POST /api/approval-requests`, which both check the author may post there.
+ * Callers fire and forget: a failed post is logged and never fails the
  * request. Email is not supported yet and is skipped.
  */
 export async function dispatchApprovalNotifications(
@@ -137,16 +141,17 @@ export async function dispatchApprovalNotifications(
       continue;
     }
 
-    if (notification.channel === "telegram") {
+    if (isChatApprovalChannel(notification.channel)) {
       try {
         const { postChatMessage } = await import("../integrations/chat-sdk/outbound");
         const { buildChatApprovalCard } = await import("../integrations/chat-sdk/approvals");
-        // A bare chat id is the chat's main thread; `telegram:<chat>:<topic>` names a forum topic.
-        const threadId = notification.target.startsWith("telegram:")
-          ? notification.target
-          : `telegram:${notification.target}`;
+        // A bare Telegram chat id is the chat's main thread; `telegram:<chat>:<topic>` names a forum topic.
+        const threadId =
+          notification.channel !== "telegram" || notification.target.startsWith("telegram:")
+            ? notification.target
+            : `telegram:${notification.target}`;
         const posted = await postChatMessage({
-          adapter: "telegram",
+          adapter: notification.channel,
           threadId,
           text: [],
           card: buildChatApprovalCard({
@@ -167,7 +172,7 @@ export async function dispatchApprovalNotifications(
         }
       } catch (err) {
         console.error(
-          `[HITL] Failed to send Telegram notification to ${notification.target}:`,
+          `[HITL] Failed to send ${notification.channel} notification to ${notification.target}:`,
           scrubSecrets(err instanceof Error ? err.message : String(err)),
         );
       }
@@ -402,7 +407,7 @@ type ApprovalSlackEntry = {
   target: string;
   messageTs?: string;
   channelId?: string;
-  /** Chat SDK cards (Telegram): the thread and message the card was posted as. */
+  /** Chat SDK cards: the thread and message the card was posted as. */
   threadId?: string;
   messageId?: string;
 };
@@ -545,7 +550,7 @@ export async function updateResolvedApprovalCards(
 }
 
 /**
- * Edit each resolved request's Chat SDK card (Telegram) in place, under the
+ * Edit each resolved request's Chat SDK card in place, under the
  * same one-claim-per-card rule as the Slack cards. Never throws.
  */
 async function updateResolvedChatApprovalCards(
@@ -553,7 +558,7 @@ async function updateResolvedChatApprovalCards(
 ): Promise<void> {
   for (const approval of approvals) {
     const cards = ((approval.notificationChannels ?? []) as ApprovalSlackEntry[]).filter(
-      (n) => n.channel === "telegram" && n.threadId && n.messageId,
+      (n) => isChatApprovalChannel(n.channel) && n.threadId && n.messageId,
     );
     for (const card of cards) {
       const key = `card:${card.threadId}:${card.messageId}`;

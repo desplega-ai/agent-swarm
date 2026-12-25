@@ -122,9 +122,12 @@ function drain(stream: ReadableStream<Uint8Array>, writer: Bun.FileSink) {
   })();
 }
 
+/** Replaces the Chat SDK edges no URL override reaches (Teams tokens, the Discord Gateway). */
+const PRELOAD = ["--preload", "./src/tests/fixtures/chat-sdk/e2e-preload.ts"];
+
 /** One lcov directory and bunfig per API process, so a restart never overwrites a boot's lcov. */
 async function coverageCommand(sut: Sut) {
-  if (!sut.coverageDir) return ["run", "src/http.ts"];
+  if (!sut.coverageDir) return ["run", ...PRELOAD, "src/http.ts"];
   const name = `${basename(sut.logPaths[0]!, ".log")}-${sut.logPaths.length}`;
   const configPath = `/tmp/${name}.toml`;
   sut.tempPaths.push(configPath);
@@ -140,7 +143,7 @@ async function coverageCommand(sut: Sut) {
       "",
     ].join("\n"),
   );
-  return [`--config=${configPath}`, "test", "./scripts/e2e/coverage-sut.ts"];
+  return [`--config=${configPath}`, "test", ...PRELOAD, "./scripts/e2e/coverage-sut.ts"];
 }
 
 function spawnSutProcess(logPath: string, env: Record<string, string>, command: string[]) {
@@ -288,6 +291,9 @@ export async function startSut(
   const chatSdkSlackPort = await reservedPort();
   // Chat SDK Rocket.Chat posts to a mock bound here by platform-chat-sdk-rocketchat.
   const chatSdkRocketchatPort = await reservedPort();
+  // Chat SDK Discord and Teams post to the fakes bound here by chat-approval-buttons.
+  const chatSdkDiscordPort = await reservedPort();
+  const chatSdkTeamsPort = await reservedPort();
   const apiKey = randomBytes(16).toString("hex");
   const dbPath = `/tmp/e2e-${stamp}.sqlite`;
   const databaseUrl =
@@ -345,7 +351,11 @@ export async function startSut(
       telegram: `http://127.0.0.1:${chatSdkPort}`,
       slack: `http://127.0.0.1:${chatSdkSlackPort}/api/`,
       rocketchat: `http://127.0.0.1:${chatSdkRocketchatPort}`,
+      discord: `http://127.0.0.1:${chatSdkDiscordPort}/api/v10`,
+      teams: `http://127.0.0.1:${chatSdkTeamsPort}/`,
     }),
+    // The bearer a scenario sends as Microsoft on the Teams webhook (e2e-preload.ts).
+    CHAT_SDK_E2E_WEBHOOK_TOKEN: randomBytes(24).toString("hex"),
     AGENT_FS_LOCAL_DIR: fsDir,
     SECRETS_ENCRYPTION_KEY_FILE: secretsPath,
     ...slackEnv,

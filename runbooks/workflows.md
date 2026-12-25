@@ -266,6 +266,10 @@ Who may answer (`POST /api/approval-requests/{id}/respond`, permission `approval
   when no users are listed). Until then the request stays `pending` and each answer is kept in
   `approvals`. A responder answers once.
 
+Chat cards (`notifications` with `telegram`, `discord` or `teams`): setup, targets and who may
+click are in the [Chat SDK guide](../docs-site/content/docs/(documentation)/integrations/chat-sdk.mdx).
+Try them without an account: `bun scripts/dev/chat-approval.ts discord` (or `teams`).
+
 Rendering limits:
 
 - The dashboard approval page lists every question as its own card. No cap beyond the 100-question

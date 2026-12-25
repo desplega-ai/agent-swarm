@@ -39,6 +39,7 @@ import type { User } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { cancelApprovalRequest } from "../workflows/approval-cancel";
+import { CHAT_APPROVAL_CHANNELS, isChatApprovalChannel } from "../workflows/approval-inline";
 import {
   createApprovalFollowUpTask,
   dispatchApprovalNotifications,
@@ -118,13 +119,13 @@ const ApproversSchema = z.object({
 export type ApproversShape = z.infer<typeof ApproversSchema>;
 
 const NotificationChannelSchema = z.object({
-  channel: z.enum(["slack", "email", "telegram"]),
+  channel: z.enum(["slack", "email", ...CHAT_APPROVAL_CHANNELS]),
   target: z.string(),
   // Added post-creation by workflows/executors/human-in-the-loop.ts once the
   // notification message is sent (see `updateApprovalRequestNotifications`).
   messageTs: z.string().optional(),
-  threadId: z.string().optional().describe("Telegram: the Chat SDK thread the card was posted in."),
-  messageId: z.string().optional().describe("Telegram: the card's message id."),
+  threadId: z.string().optional().describe("Chat SDK channels: the thread the card was posted in."),
+  messageId: z.string().optional().describe("Chat SDK channels: the card's message id."),
 });
 type NotificationChannelShape = z.infer<typeof NotificationChannelSchema>;
 
@@ -453,13 +454,13 @@ const createRoute = route({
     notifications: z
       .array(
         z.object({
-          channel: z.enum(["slack", "email", "telegram"]),
+          channel: z.enum(["slack", "email", ...CHAT_APPROVAL_CHANNELS]),
           target: z.string(),
         }),
       )
       .optional()
       .describe(
-        "Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped.",
+        "Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. `telegram` takes a chat id or a `telegram:<chat>[:<topic>]` thread id; `discord` and `teams` take the Chat SDK thread id `chat-post` takes, for example `discord:<guild>:<channel>`. These cards also get answer buttons for a simple request. Slack targets need a caller with `integration.slack.post` and the Chat SDK channels one with `integration.chat.post`: by default a lead agent (403 otherwise). Email is not supported yet and is skipped.",
       ),
   }),
   responses: {
@@ -471,12 +472,12 @@ const createRoute = route({
       }),
     },
     400: { description: "Validation error" },
-    403: { description: "Slack notifications require a lead agent" },
+    403: { description: "Caller may not post to a requested Slack or Chat SDK channel" },
   },
   auth: { apiKey: true },
   rbac: {
     ungated:
-      "agents raise approval requests for their task (session posture checks it); the Slack-notification branch gates integration.slack.post in the handler",
+      "agents raise approval requests for their task (session posture checks it); the notification branches gate integration.slack.post and integration.chat.post in the handler",
   },
 });
 
@@ -1002,10 +1003,10 @@ export async function handleApprovalRequests(
         return true;
       }
     }
-    if (parsed.body.notifications?.some((notification) => notification.channel === "telegram")) {
+    if (parsed.body.notifications?.some(({ channel }) => isChatApprovalChannel(channel))) {
       const { principal } = await approvalCallerPrincipal(req);
       if (!can({ principal, verb: "integration.chat.post", source: "http" }).allow) {
-        jsonError(res, TELEGRAM_NOTIFICATION_REFUSED, 403);
+        jsonError(res, CHAT_NOTIFICATION_REFUSED, 403);
         return true;
       }
     }
@@ -1107,8 +1108,8 @@ export async function handleApprovalRequests(
   return false;
 }
 
-const TELEGRAM_NOTIFICATION_REFUSED =
-  "Telegram notifications require lead privileges (integration.chat.post). Create the request without them, or ask the lead to post the link.";
+const CHAT_NOTIFICATION_REFUSED =
+  "Chat notifications require lead privileges (integration.chat.post). Create the request without them, or ask the lead to post the link.";
 
 const SLACK_NOTIFICATION_REFUSED =
   "Slack notifications require lead privileges (integration.slack.post). Create the request without them, or ask the lead to post the link.";
