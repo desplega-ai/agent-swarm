@@ -728,6 +728,8 @@ export const workflowApprovals: Scenario = {
           { id: "note", type: "text", label: "Note", required: false },
         ],
         timeoutSeconds: 3600,
+        // task-ask-pause covers the pause; this block keeps one task for several asks.
+        blocking: false,
       });
       const askedId = asString(asked.structured.requestId, "tool request id");
       expect(
@@ -823,6 +825,7 @@ export const workflowApprovals: Scenario = {
       const followUpFor = await callToolOk(connection, "request-human-input", {
         title: `Follow-up ${marker}`,
         questions: [{ id: "ok", type: "boolean", label: "OK?" }],
+        blocking: false,
       });
       const followUpId = asString(followUpFor.structured.requestId, "follow-up request id");
       await respondApproval(ctx, followUpId, { ok: true });

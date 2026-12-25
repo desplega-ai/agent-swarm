@@ -1403,6 +1403,9 @@ export async function createResumeFollowUp(args: {
     source: "system",
     taskType: "resume",
     tags,
+    // An answered question has no other continuation: a live task on the same
+    // Linear issue must not swallow it.
+    ...(args.reason === "awaiting_human" ? { bypassTrackerContextDedup: true } : {}),
     priority,
     parentTaskId: parent.id,
     // Same work, new session: the creator's onCompleted/onFailed must still

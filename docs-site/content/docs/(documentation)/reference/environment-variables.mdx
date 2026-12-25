@@ -142,6 +142,7 @@ Complete reference for all environment variables used by Agent Swarm.
 | `RUNTIME_PROVISION_CONCURRENCY` | `8` | Maximum runtimes the supervisor provisions at once |
 | `RUNTIME_WORKER_API_URL` | - | API origin that pool workers use to reach the swarm, when it differs from the public API URL |
 | `RUNTIME_DOCKER_HOST` | - | Docker socket seeded into the built-in controller, even when Docker is offline. Falls back to `DOCKER_HOST`, then `unix:///var/run/docker.sock` |
+| `ASK_STOP_RESUME` | `true` (on) | Asking a person with `request-human-input` pauses the task until the question closes. Set to `false` in swarm config, globally or for one agent, to keep the task running. See [asking a person](/docs/concepts/task-lifecycle#asking-a-person) |
 | `APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS` | `7` | Days a pending approval request with no explicit timeout waits before the heartbeat cancels it. A request that gates a running or waiting workflow run cancels that run too. Set to `0` to disable |
 | `MODEL_LATEST_SOAK_DAYS` | `2` | Days a newly released model must age before a `latest:<provider>/<target>@stable` model-tier alias can resolve to it. `0` disables the soak. `@any` aliases ignore it |
 | `MODEL_AUTO_UPGRADE` | `true` | Set to `false` or `0` to freeze each `latest:` model-tier alias at its last recorded resolution (an alias never resolved before still resolves once). See [Model tiers](https://github.com/desplega-ai/agent-swarm/blob/main/runbooks/model-tiers.md) |

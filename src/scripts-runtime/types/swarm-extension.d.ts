@@ -226,6 +226,7 @@ declare module "swarm-extension" {
       | "crash_recovery"
       | "provider_fallback"
       | "workflow_retry"
+      | "awaiting_human"
       | undefined;
     failureReason?: string | undefined;
     output?: string | undefined;

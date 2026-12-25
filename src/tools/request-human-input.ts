@@ -11,7 +11,12 @@ import {
   pauseTaskForQuestion,
 } from "@/be/ask-pause";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { createApprovalRequest, getAgentCurrentTask, getTaskById } from "@/be/db";
+import {
+  createApprovalRequest,
+  getActiveTaskCount,
+  getAgentCurrentTask,
+  getTaskById,
+} from "@/be/db";
 import { getStorage } from "@/be/storage";
 import { extensionActorId } from "@/extensions/principal";
 import { setupApprovalNotifications } from "@/extensions/setup-task";
@@ -169,8 +174,17 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       const effectiveTitle = extension ? extensionApprovalTitle(extension, title) : title;
       const appUrl = getAppUrl();
       const url = `${appUrl}/approval-requests/${id}`;
+      // Without the header the source task is a guess, which only one active task makes safe.
+      const guessed =
+        !!asker && !requestInfo.sourceTaskId && (await getActiveTaskCount(asker.agentId!)) > 1;
       const blocker =
-        blocking === false ? "you passed blocking: false" : asker ? askPauseBlocker(asker) : null;
+        blocking === false
+          ? "you passed blocking: false"
+          : guessed
+            ? "the call does not say which of your tasks is asking"
+            : asker
+              ? askPauseBlocker(asker)
+              : null;
       // One transaction: an answer or timeout never sees the request without the pause.
       let paused = false;
       const auditUserId = extension

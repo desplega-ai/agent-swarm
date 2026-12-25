@@ -48,9 +48,27 @@ A terminal task also carries `statusKind`, which says why it ended. It refines `
 | `completed` | `agent` (`store-progress`), `runner` (the runner wrapper finished it after the session ended), `deferred` (`defer-task`) |
 | `cancelled` | `user` (dashboard, Slack, chat, tracker stop), `agent` (`cancel-task`), `workflow` (the run or step was cancelled), `external` (the tracker issue was deleted or cancelled), `system` (heartbeat housekeeping) |
 | `skipped` | `agent`, `runner` |
-| `superseded` | the resume reason (`graceful_shutdown`, `context_limits`, `manual_supersede`, `crash_recovery`, `provider_fallback`), or `workflow_retry` |
+| `superseded` | the resume reason (`graceful_shutdown`, `context_limits`, `manual_supersede`, `crash_recovery`, `provider_fallback`), `awaiting_human` ([asking a person](#asking-a-person)), or `workflow_retry` |
 
 Filter by kind with `get-tasks` `statusKind` or `GET /api/tasks?status=failed&statusKind=error`. The valid kinds live in `TASK_STATUS_KINDS` in `src/types.ts`. A new kind is one entry there and needs no migration.
+
+## Asking a person
+
+When an agent calls `request-human-input` from its own task, the task pauses. It ends as `superseded` with kind `awaiting_human`, its output links the question, and the agent's session stops.
+
+The answer, a timeout or a cancellation creates one `resume` task for the same agent. It gets the original instructions in full, the outcome of the question and a summary of the work so far, in a fresh session.
+
+While the question is open, the paused task refuses result writes, `force: true` included. Tasks that depend on it stay blocked, and move to the continuation when it is created.
+
+The task keeps running, and the answer arrives as a `hitl-follow-up` task, in these cases:
+
+- The call passes `blocking: false`.
+- The swarm config key `ASK_STOP_RESUME` is `false`. It is on by default and can be set globally or for one agent.
+- The task is a workflow step, an extension setup task, or has an `outputSchema`.
+
+With `ASK_STOP_RESUME` on, the tool result says whether the task paused.
+
+[`defer-task`](/docs/reference/mcp-tools#defer-task) is different: it completes the task, so dependent tasks start before the wake-up task runs.
 
 ## Task Creation
 
