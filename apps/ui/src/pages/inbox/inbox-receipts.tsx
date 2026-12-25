@@ -10,6 +10,7 @@ import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { Receipt } from "./use-inbox-actions";
 
 const RECEIPT_MS = 5_000;
@@ -26,7 +27,7 @@ export function Receipts({
   onShow: (item: InboxItem) => void;
 }) {
   return (
-    <output className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-80">
+    <output className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-96">
       <AnimatePresence initial={false}>
         {receipts.map((receipt) => (
           <Line
@@ -54,6 +55,7 @@ function Line({
   onShow: (item: InboxItem) => void;
 }) {
   const reduced = useReducedMotion();
+  const title = (waits?.item ?? back)?.title;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a line closes 5 seconds after it came, whatever renders in between
   useEffect(() => {
     const timer = setTimeout(onClose, RECEIPT_MS);
@@ -74,7 +76,11 @@ function Line({
             className="size-4 shrink-0"
           />
         ) : null}
-        <span className="min-w-0 flex-1 font-medium text-pretty wrap-anywhere">{text}</span>
+        {/* What you did, and to which thing. One line each: a long answer covers no question. */}
+        <span className="min-w-0 flex-1 text-pretty wrap-anywhere">
+          <span className={cn("block font-medium", title && "truncate")}>{text}</span>{" "}
+          <span className="block truncate text-xs text-muted-foreground empty:hidden">{title}</span>
+        </span>
         {waits ? (
           <Button
             size="xs"

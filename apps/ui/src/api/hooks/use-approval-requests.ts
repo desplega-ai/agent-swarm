@@ -102,5 +102,6 @@ export function useCancelApprovalRequest() {
       queryClient.invalidateQueries({ queryKey: ["approval-requests"] });
       queryClient.invalidateQueries({ queryKey: ["approval-request"] });
     },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ["inbox"] }),
   });
 }

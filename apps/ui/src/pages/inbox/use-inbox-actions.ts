@@ -118,7 +118,7 @@ export function useInboxActions(userId: string) {
         const queue = await readQueue(queryClient, userId);
         if (queue.some(({ id }) => id === item.id)) {
           comeBack(item, reason);
-          show({ text: `Back in the queue: ${item.title}`, tone: "error", back: item });
+          show({ text: "Back in the queue", tone: "error", back: item });
         } else {
           unhide(item);
           show({ text: (item.approval && (await whyLeft(item.approval.id))) || reason });
@@ -135,7 +135,11 @@ export function useInboxActions(userId: string) {
         setHidden((before) => new Set(before).add(item.id));
         show({ text, tone: "done", waits: { item, send } });
       }) satisfies Act as Act,
-      say: (text: string, tone?: Receipt["tone"]) => show({ text, tone }),
+      say: (text: string, tone?: Receipt["tone"]) => {
+        // A key that is pressed again says the same: one line is enough, and its time starts again.
+        close(lines.current.find((line) => line.text === text));
+        show({ text, tone });
+      },
       close,
       /** Takes the last answer back, and returns its item. */
       undo: () => {

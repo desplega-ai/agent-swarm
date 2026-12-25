@@ -1,6 +1,17 @@
 /** The header of the inbox: the filter, then Prev, the queue, and Next around the exact center. */
 
-import { ChevronDown, ChevronLeft, ChevronRight, PanelRight, Plus } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  type LucideIcon,
+  MessageCircleQuestion,
+  PanelRight,
+  Plus,
+  TriangleAlert,
+  Users,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
@@ -9,6 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { plainText } from "@/lib/inbox-text";
 import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { hasTime } from "./inbox-item";
@@ -16,11 +28,12 @@ import { Shelves, type ShelvesProps } from "./inbox-shelves";
 import { SourceMark, SourceTile, sourceLabel } from "./inbox-source";
 import { useInboxPlainText } from "./use-inbox-text";
 
-export const LANES: { id: NonNullable<InboxItem["lane"]>; label: string }[] = [
-  { id: "blocking", label: "Waiting on you" },
-  { id: "problem", label: "Problems" },
-  { id: "review", label: "To review" },
-  { id: "outside", label: "From people" },
+/** What an item asks for: the same names and icons in the filter, the list and the details. */
+export const LANES: { id: NonNullable<InboxItem["lane"]>; label: string; icon: LucideIcon }[] = [
+  { id: "blocking", label: "Waiting on you", icon: MessageCircleQuestion },
+  { id: "problem", label: "Problems", icon: TriangleAlert },
+  { id: "review", label: "To review", icon: Eye },
+  { id: "outside", label: "From people", icon: Users },
 ];
 
 /** The bar at the top. It keeps its height while the items load. */
@@ -157,14 +170,6 @@ export function Stepper({
   );
 }
 
-/** A result is Markdown. In one line of a row, its marks are noise. */
-function plainText(markdown: string) {
-  return markdown
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/gm, "")
-    .replace(/[*`]+/g, "");
-}
-
 /**
  * A row that opens a little under the pointer: the context, and who asks. Every row opens by the
  * same height. If not, the rows below the closing one would slide away from the pointer.
@@ -245,13 +250,14 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
       <ChevronDown />
     </Button>
   );
-  const lanes = LANES.map((lane) => {
-    const rows = items.filter((item) => item.lane === lane.id);
+  const lanes = LANES.map(({ id, label, icon: Icon }) => {
+    const rows = items.filter((item) => item.lane === id);
     if (rows.length === 0) return null;
     return (
-      <section key={lane.id} aria-label={lane.label} className="pb-2">
-        <h3 className="px-2.5 py-1.5 text-xs text-muted-foreground">
-          {lane.label} <span className="tabular-nums">{rows.length}</span>
+      <section key={id} aria-label={label} className="pb-2">
+        <h3 className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground">
+          <Icon aria-hidden className="size-3.5" />
+          {label} <span className="tabular-nums">{rows.length}</span>
         </h3>
         {rows.map((item) => (
           <QueueRow

@@ -214,12 +214,16 @@ function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
         ?.focus({ preventScroll: true });
   }, [focus]);
 
-  const onKeyDown = ({ key }: KeyboardEvent) => {
+  const onKeyDown = (event: KeyboardEvent) => {
+    const { key } = event;
     const all = [...(root.current?.querySelectorAll<HTMLElement>("[role=tab]") ?? [])];
     const at = all.indexOf(document.activeElement as HTMLElement);
     if (at < 0) return;
-    if (key === "Delete" || key === "Backspace") panel.closeTab(mine, tabs[at] ?? active);
-    else if (key === "ArrowRight") all[(at + 1) % all.length]?.focus();
+    if (key === "Delete" || key === "Backspace") {
+      // On the page, Backspace is Discard.
+      event.preventDefault();
+      panel.closeTab(mine, tabs[at] ?? active);
+    } else if (key === "ArrowRight") all[(at + 1) % all.length]?.focus();
     else if (key === "ArrowLeft") all.at(at - 1)?.focus();
   };
   return (
@@ -375,7 +379,7 @@ function Session({
   onFollowedUp,
 }: {
   rootId: string;
-  /** "Ask for a change": the composer takes the focus. */
+  /** Reply: the composer takes the focus. */
   focus: PanelFocus | null;
   /** The composer of a phone. */
   bar: boolean;

@@ -14,11 +14,19 @@ import { optionValues, QuestionField } from "@/components/shared/questions/quest
 import { SubmitBar } from "@/components/shared/questions/submit-bar";
 import type { StatusTone } from "@/components/shared/status-icon";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { answerHint, answerProgress, isAnswered } from "@/lib/approval-format";
+import { type AnswerProgress, answerHint, answerProgress, isAnswered } from "@/lib/approval-format";
 import { type DetailShortcut, isTypingTarget, matchDetailShortcut } from "@/lib/approval-shortcuts";
 import { cn } from "@/lib/utils";
 
 export type QuestionFlowValues = Record<string, unknown>;
+
+/** What a host needs to draw the bar with the button that sends. */
+export interface QuestionFlowBar {
+  values: QuestionFlowValues;
+  progress: AnswerProgress;
+  /** While an answer is missing, this goes to its question. */
+  submit: () => void;
+}
 
 /** SubmitBar hides Discard for any request that is not pending. */
 const NO_DISCARD: Pick<ApprovalRequest, "status" | "workflowRunId"> = {
@@ -64,6 +72,8 @@ export function QuestionFlow({
   submitLabel,
   embedded = false,
   alwaysListens = false,
+  renderQuestion,
+  renderBar,
 }: {
   questions: ApprovalQuestion[];
   /** Pre-filled answers (for example a website from the email domain). Read on mount. */
@@ -93,6 +103,13 @@ export function QuestionFlow({
    * keys that move (J, K, arrows, Space, O) stay with the page then.
    */
   alwaysListens?: boolean;
+  /**
+   * Draws the text of a question in place of its label, its description and its marks. Null when
+   * the host shows it already. A screen reader then hears "Your answer" as the name of the answers.
+   */
+  renderQuestion?: (question: ApprovalQuestion) => ReactNode;
+  /** Draws the bar in place of the `SubmitBar`. */
+  renderBar?: (bar: QuestionFlowBar) => ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
   const finePointer = useFinePointer();
@@ -291,7 +308,7 @@ export function QuestionFlow({
     const label = answered
       ? "Answered"
       : (hint ?? (question.required ? "Needs an answer" : "Optional"));
-    const hintText = showKeys ? keyHintFor(question) : null;
+    const hintText = showKeys && !renderQuestion ? keyHintFor(question) : null;
     return (
       <QuestionCard
         key={question.id}
@@ -313,15 +330,17 @@ export function QuestionFlow({
         hint={hint}
         keyHint={hintText ? <KeyHint className="px-1.5">{hintText}</KeyHint> : null}
         onActivate={() => setActiveIndex(index)}
+        text={renderQuestion?.(question)}
       >
         <QuestionField
-          question={question}
+          question={renderQuestion ? { ...question, label: "Your answer" } : question}
           value={response}
           onChange={(value) => answer(index, value, false)}
           disabled={submitting}
           cursor={focused ? (cursors[question.id] ?? -1) : -1}
           pickRef={pickers.refFor(question.id)}
-          showKeys={showKeys}
+          // The bar of the host shows the key that sends a text.
+          showKeys={showKeys && !(renderBar && question.type === "text")}
           onSubmitShortcut={handleSubmit}
         />
       </QuestionCard>
@@ -396,17 +415,21 @@ export function QuestionFlow({
                 {questionsView}
                 {footer}
               </FadeIn>
-              <SubmitBar
-                request={NO_DISCARD}
-                progress={progress}
-                submitting={submitting}
-                discarding={false}
-                error={error}
-                onSubmit={handleSubmit}
-                onDiscard={() => {}}
-                label={submitLabel}
-                embedded={embedded}
-              />
+              {renderBar ? (
+                renderBar({ values: responses, progress, submit: handleSubmit })
+              ) : (
+                <SubmitBar
+                  request={NO_DISCARD}
+                  progress={progress}
+                  submitting={submitting}
+                  discarding={false}
+                  error={error}
+                  onSubmit={handleSubmit}
+                  onDiscard={() => {}}
+                  label={submitLabel}
+                  embedded={embedded}
+                />
+              )}
             </>
           )}
         </motion.div>

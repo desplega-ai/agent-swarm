@@ -54,12 +54,15 @@ export function formatWakeShort(at: string, now: Date): string {
   return monthDay(d);
 }
 
-/** A wake time in a sentence: "in a minute", "at 18:00", "on Thu at 09:00", "on Oct 28 at 09:00". */
+/** A wake time in a sentence: "in a minute", "at 18:00", "tomorrow at 09:00", "on Thu at 09:00". */
 export function wakePhrase(at: string, now: Date): string {
   const d = new Date(at);
   const ms = d.getTime() - now.getTime();
   if (ms < 90_000) return "in a minute";
   if (sameDay(d, now)) return `at ${hhmm(d)}`;
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (sameDay(d, tomorrow)) return `tomorrow at ${hhmm(d)}`;
   if (ms < 6 * 86_400_000) return `on ${DAYS[d.getDay()]} at ${hhmm(d)}`;
   return `on ${monthDay(d)} at ${hhmm(d)}`;
 }

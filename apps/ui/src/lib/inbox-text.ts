@@ -31,6 +31,32 @@ export function inboxMarkdown(
   return drawn.replace(SPACE_BEFORE_MARK, "\u00a0").trim();
 }
 
+/** A result is Markdown. In one line of a row, its marks are noise. */
+export function plainText(markdown: string) {
+  return markdown
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/[*`]+/g, "");
+}
+
+const sentencesOf = (markdown: string) =>
+  plainText(markdown)
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => sentence.trim().replace(/[.:]$/, ""))
+    .filter(Boolean);
+
+/** The reason has each sentence of the question, alone or after a heading such as "What happened:". */
+export function saysTheSame(reason: string, question: string): boolean {
+  const said = sentencesOf(reason);
+  return sentencesOf(question).every((asked) =>
+    said.some((sentence) => sentence === asked || sentence.endsWith(`: ${asked}`)),
+  );
+}
+
+/** A short question can be bold. A long one, or one with a link, is a text to read. */
+export const isShortQuestion = (question: string) =>
+  question.length <= 120 && !/https?:\/\/|\]\(|\n/.test(question.trim());
+
 /** The same text for a place that draws no links: it has no markers. */
 export function inboxPlainText(text: string, personOf: SlackPersonLookup): string {
   const unmarked = stripInvalidTaskCitations(withoutCutToken(text), []);
