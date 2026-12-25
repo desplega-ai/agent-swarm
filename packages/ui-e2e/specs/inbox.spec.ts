@@ -1436,7 +1436,7 @@ test("a session, a page and the details open next to the item, and the item keep
     context.waitForEvent("page"),
     related.getByRole("link", { name: "e2e public page" }).click({ modifiers: ["ControlOrMeta"] }),
   ]);
-  await expect(other).toHaveURL(new RegExp(`/pages/${seed!.pages.public.id}`));
+  await other.waitForURL(new RegExp(`/pages/${seed!.pages.public.id}`), { waitUntil: "commit" });
   await other.close();
 
   // The panel keeps its width and its tabs after a reload.
@@ -1831,7 +1831,7 @@ test("a role that does not see Sessions and Pages gets no tab for them", async (
     page.context().waitForEvent("page"),
     card(page, title).getByRole("paragraph").getByRole("link").click(),
   ]);
-  await expect(other).toHaveURL(new RegExp(path));
+  await other.waitForURL(new RegExp(path), { waitUntil: "commit" });
   await other.close();
   await expect(sidePanel(page).getByRole("tab")).toHaveText(["Details"]);
   await card(page, title).getByRole("link", { name: "Open session" }).click();
