@@ -44,7 +44,7 @@ Two tsconfigs cover the two runtimes: `tsconfig.json` (Node, `specs`, `fixtures`
 ## Boot handshake
 
 1. The `swarm` worker fixture spawns `bun boot/sut.ts --sut-env APP_URL=<E2E_UI_URL>`.
-2. The child starts the API on a free port with a temp SQLite file, runs the seed, and writes `<db>.seed.json`.
+2. The child starts the API on a free port from the worker's own range, with a temp SQLite file, runs the seed, and writes `<db>.seed.json`.
 3. The child prints one JSON line: `{ apiUrl, apiKey, dbPath, manifestPath }`. Nothing else goes to stdout.
 4. The fixture reads the manifest and serves tests. When the worker ends it closes the child's stdin. EOF, SIGTERM, or SIGINT stop the API and delete the temp files.
 
