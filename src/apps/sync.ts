@@ -339,8 +339,8 @@ async function pullFromScript(args: {
 
 /**
  * A pull of a package script that its extension runs (`appScriptBinding`). The pass never waits
- * for a run slot: a scheduled sync runs in the scheduler's serial poller, which every schedule
- * shares, so a full extension fails the pass at once, with an error that starts with
+ * for a run slot: a scheduled sync holds one of the scheduler's few fire slots, which every
+ * schedule shares, so a full extension fails the pass at once, with an error that starts with
  * `too_many_runs`. The run is recorded with the extension as its actor, as a scheduled run is.
  */
 async function pullAsExtension(
