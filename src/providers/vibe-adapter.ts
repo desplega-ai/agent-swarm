@@ -12,7 +12,7 @@ import type {
   ProviderSessionConfig,
   ProviderTraits,
 } from "./types";
-import { VibeSteeringInbox } from "./vibe-steering";
+import { VibeSteering } from "./vibe-steering";
 
 /**
  * Mistral Vibe (`vibe-acp`) on the swarm's ACP client, built like the grok
@@ -96,7 +96,7 @@ export class VibeAdapter implements ProviderAdapter {
     // `systemPrompt`, so the swarm prompt goes in the user-level AGENTS.md,
     // which Vibe appends to its own prompt (up to 1 MiB).
     const vibeHome = await mkdtemp(join(tmpdir(), "swarm-vibe-"));
-    let inbox: VibeSteeringInbox | undefined;
+    let steering: VibeSteering | undefined;
     try {
       await Bun.write(join(vibeHome, "config.toml"), buildVibeConfigToml(env.HOME), {
         mode: 0o600,
@@ -104,22 +104,22 @@ export class VibeAdapter implements ProviderAdapter {
       if (config.systemPrompt?.trim()) {
         await Bun.write(join(vibeHome, "AGENTS.md"), config.systemPrompt, { mode: 0o600 });
       }
-      inbox = await VibeSteeringInbox.install(vibeHome, env);
+      steering = await VibeSteering.install(vibeHome, env);
       const acp = new ACPAdapter({
         providerName: "vibe",
-        target: { ...vibeTargetProfile, steer: inbox.steer },
+        target: { ...vibeTargetProfile, steer: steering.steer },
       });
       const session = await acp.createSession({
         ...config,
         env: { ...config.env, MISTRAL_API_KEY: apiKey, VIBE_HOME: vibeHome },
       });
       void session.waitForCompletion().finally(() => {
-        inbox?.close();
+        steering?.close();
         return removeVibeHome(vibeHome);
       });
       return session;
     } catch (error) {
-      inbox?.close();
+      steering?.close();
       await removeVibeHome(vibeHome);
       throw error;
     }

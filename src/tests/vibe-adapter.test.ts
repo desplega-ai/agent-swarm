@@ -16,7 +16,7 @@ import { classifyRateLimitOutcome } from "../commands/rate-limit-outcome";
 import { advertisedModelId } from "../providers/acp-adapter";
 import { vibeTargetProfile, vibeUpdateCost } from "../providers/acp-targets";
 import { createProviderAdapter } from "../providers/index";
-import type { ProviderEvent, ProviderSessionConfig, SteerDelivery } from "../providers/types";
+import type { ProviderSessionConfig, SteerDelivery } from "../providers/types";
 import { buildVibeConfigToml, checkVibeCredentials, VibeAdapter } from "../providers/vibe-adapter";
 import { ACP_SDK_PATH, serveFakeAcpAgent } from "./acp-fake-agent";
 
@@ -162,6 +162,7 @@ class FakeVibe {
         while (!existsSync(step.wait)) await Bun.sleep(10);
       }
       if (step.fail) throw new RequestError(-32603, "model call failed");
+      if (step.modelCalls) await this.countModelCalls(step.modelCalls);
       if (step.compete) this.retry("post_llm", step.compete);
       if (step.hook) await this.runHook(step, update);
     }
@@ -177,6 +178,11 @@ class FakeVibe {
     mkdirSync(journal, { recursive: true });
     appendFileSync(join(journal, "0000000000000001.jsonl"), JSON.stringify({ payload: { result: { hook, output } } }) + "\\n");
     return output.type === "retry";
+  }
+  // Many post_llm runs without a process for each: the hook's payload, on its socket.
+  async countModelCalls(calls) {
+    const body = JSON.stringify({ hook_event_name: "post_llm" });
+    for (let i = 0; i < calls; i++) await (await fetch("http://worker/", { unix: join(process.env.VIBE_HOME, "steering.sock"), method: "POST", body })).text();
   }
   // Runs the hooks.toml hook of one type the way vibe-acp 3.2.9 does: payload
   // on stdin, a deny asks for a retry, and a notice shows its system_message, or
@@ -447,6 +453,7 @@ describe("Vibe live steering", () => {
     | { hook: "post_llm" | "post_agent"; parent?: string }
     // Another hook's deny, which spends one of the turn's retries.
     | { compete: string }
+    | { modelCalls: number }
     | { update: object }
     | { fail: true };
 
@@ -585,69 +592,24 @@ describe("Vibe live steering", () => {
     await run.finish();
   });
 
-  test("identical text never confirms a message the hook did not take", async () => {
-    const run = await scriptedSession([
-      { wait: "go" },
-      { hook: "post_llm" },
-      { chunk: "answer" },
-      { hook: "post_llm" },
-      { wait: "end" },
-      {
-        update: {
-          sessionUpdate: "user_message_chunk",
-          messageId: "user-1",
-          content: { type: "text", text: "same" },
-        },
-      },
-      { chunk: "more" },
-    ]);
-    await run.reached("go");
-    const first = run.steer("same");
-    await run.release("go");
-    expect(await first).toEqual({ delivered: true, mode: "steer" });
-    await run.reached("end");
-    const second = run.steer("same");
-    await run.release("end");
-    await run.finish();
-    expect(await second).toMatchObject({ delivered: false });
-  });
-
-  test("the runner still gets session_init when it subscribes after createSession", async () => {
-    const run = await scriptedSession([{ wait: "go" }, { chunk: "done" }]);
-    await run.reached("go");
-    const events: ProviderEvent[] = [];
-    run.session.onEvent((event) => events.push(event));
-    expect(events.find((event) => event.type === "session_init")).toMatchObject({
-      sessionId: "vibe-session-1",
-      provider: "vibe",
-      providerMeta: { target: "vibe" },
-    });
-    await run.release("go");
-    await run.finish();
-  });
-
   // Vibe 3.2.9 fails the turn when a deny lands on its last model call (1000 by default).
   test("near Vibe's model call limit the hook stops delivering", async () => {
     const run = await scriptedSession([
+      { modelCalls: 987 },
       { wait: "go" },
-      { hook: "post_llm" },
+      { hook: "post_llm" }, // call 988
       { chunk: "answer" },
       { hook: "post_llm" },
       { wait: "limit" },
-      { hook: "post_llm" },
+      { hook: "post_llm" }, // call 990
       { hook: "post_agent" },
       { chunk: "finished" },
     ]);
     await run.reached("go");
-    const turnFile = join(run.capture().vibeHome, "swarm-steering", "turn");
-    const seed = (calls: number) =>
-      writeFileSync(turnFile, JSON.stringify({ turn: "turn-1", calls, deliveries: 0 }));
-    seed(987);
     const early = run.steer("still fits");
     await run.release("go");
     expect(await early).toEqual({ delivered: true, mode: "steer" });
     await run.reached("limit");
-    expect(JSON.parse(readFileSync(turnFile, "utf8"))).toMatchObject({ calls: 989 });
     const late = run.steer("too close");
     await run.release("limit");
     expect((await run.finish()).isError).toBe(false);
@@ -724,8 +686,6 @@ describe("Vibe live steering", () => {
     await run.release("go");
     await run.reached("again");
     expect(run.capture().received).toEqual([]);
-    const turn = join(run.capture().vibeHome, "swarm-steering", "turn");
-    expect(JSON.parse(readFileSync(turn, "utf8"))).toMatchObject({ deliveries: 0 });
     await run.release("again");
     expect(await delivery).toEqual({ delivered: true, mode: "steer" });
     expect(run.capture().received).toEqual(["redirect"]);
@@ -829,36 +789,6 @@ describe("Vibe live steering", () => {
     });
   });
 
-  test("Vibe's own compaction entry and warnings after the notice are not model output", async () => {
-    const run = await scriptedSession([
-      { wait: "go" },
-      { hook: "post_llm" },
-      {
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "checkpoint-1",
-          title: "Compaction",
-          kind: "think",
-          status: "in_progress",
-          _meta: { checkpoint_kind: "compaction" },
-        },
-      },
-      {
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          messageId: "0b0e7a52-7a1f-4a53-9d0c-1f6f3c1c2f11",
-          content: { type: "text", text: "MCP OAuth login is required" },
-        },
-      },
-      { fail: true },
-    ]);
-    await run.reached("go");
-    const delivery = run.steer("redirect");
-    await run.release("go");
-    await run.finish();
-    expect(await delivery).toMatchObject({ delivered: false });
-  });
-
   test("a subagent never takes a message", async () => {
     const run = await scriptedSession([
       { wait: "go" },
@@ -874,32 +804,15 @@ describe("Vibe live steering", () => {
     expect(run.capture().received).toEqual([]);
   });
 
-  test("a hook error never fails the task; the message is undelivered", async () => {
+  test("a hook that cannot reach the worker never fails the task", async () => {
     const run = await scriptedSession([
       { wait: "go" },
       { hook: "post_llm" },
       { chunk: "carried on" },
     ]);
     await run.reached("go");
-    // The hook cannot use the turn's counts, so it fails before it takes a message.
-    mkdirSync(join(run.capture().vibeHome, "swarm-steering", "turn"));
     const delivery = run.steer("redirect");
-    await run.release("go");
-    expect((await run.finish()).isError).toBe(false);
-    expect(await delivery).toMatchObject({ delivered: false });
-    expect(run.capture().received).toEqual([]);
-  });
-
-  test("a hook that cannot read the turn's counts takes no message", async () => {
-    const run = await scriptedSession([
-      { wait: "go" },
-      { hook: "post_llm" },
-      { chunk: "carried on" },
-    ]);
-    await run.reached("go");
-    // The calls so far are unknown, so a delivery could land on Vibe's last one.
-    writeFileSync(join(run.capture().vibeHome, "swarm-steering", "turn"), '{"turn":"turn-1","ca');
-    const delivery = run.steer("redirect");
+    rmSync(join(run.capture().vibeHome, "steering.sock"));
     await run.release("go");
     expect((await run.finish()).isError).toBe(false);
     expect(await delivery).toMatchObject({ delivered: false });

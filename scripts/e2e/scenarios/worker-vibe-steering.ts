@@ -1,4 +1,4 @@
-import { closeSync, openSync, readdirSync } from "node:fs";
+import { closeSync, openSync } from "node:fs";
 import { sql } from "../db";
 import { workerCommand } from "../harness";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
@@ -42,7 +42,7 @@ async function runHook(type) {
 }
 async function turn() {
   chunk("agent_message_chunk", "assistant-1", "draft");
-  writeFileSync("vibe-home", home);
+  writeFileSync("started", "");
   await file("go");
   writeFileSync("received", await runHook("post_llm"));
   chunk("agent_message_chunk", "assistant-2", "answer");
@@ -125,28 +125,30 @@ export const workerVibeSteering: Scenario = {
       ctx.db.get<SteerRow>(
         sql`SELECT status, delivered_mode, promoted_task_id FROM task_steering_messages WHERE id = ${id}`,
       );
-    /** Waits for the session in `cwd`, then returns a wait for `count` messages in its inbox. */
-    const sessionInbox = async (cwd: string) => {
-      const homeFile = Bun.file(`${cwd}/vibe-home`);
-      expect(await pollUntil(() => homeFile.exists(), 60_000), "the vibe session did not start");
-      const inbox = `${(await homeFile.text()).trim()}/swarm-steering`;
-      return (count: number) =>
-        pollUntil(
-          async () => readdirSync(inbox).filter((name) => name.endsWith(".json")).length === count,
-          30_000,
-        );
-    };
+    /** Waits until the worker's sessions have taken `count` messages in all. */
+    const taken = (count: number) =>
+      pollUntil(
+        async () =>
+          (await Bun.file(log).text()).split("A steering message waits for the next hook run")
+            .length > count,
+        30_000,
+      );
+    const started = async (cwd: string) =>
+      expect(
+        await pollUntil(() => Bun.file(`${cwd}/started`).exists(), 60_000),
+        "the vibe session did not start",
+      );
     let taskId = "";
     let promoted = "";
     let doneId = "";
     let doneFollowUp = "";
     try {
       taskId = await createAssignedTask(ctx, agentId, `vibe steering ${ctx.nonce}`, { dir });
-      const waiting = await sessionInbox(dir);
+      await started(dir);
 
       const first = await steer(taskId, `first ${ctx.nonce}`);
       const second = await steer(taskId, `second ${ctx.nonce}`);
-      expect(await waiting(2), "the messages did not reach the session's inbox");
+      expect(await taken(2), "the messages did not reach the session");
       expect(row(first)?.status === "pending", "a waiting message already counts as delivered");
       await Bun.write(`${dir}/go`, "");
       const delivered = await pollUntil(
@@ -163,7 +165,7 @@ export const workerVibeSteering: Scenario = {
       );
 
       const late = await steer(taskId, `late ${ctx.nonce}`);
-      expect(await waiting(1), "the late message did not reach the session's inbox");
+      expect(await taken(3), "the late message did not reach the session");
       await Bun.write(`${dir}/end`, "");
       const settled = await pollUntil(async () => {
         promoted = row(late)?.promoted_task_id ?? "";
@@ -182,13 +184,13 @@ export const workerVibeSteering: Scenario = {
       await cancelQuietly(ctx, promoted);
       await Bun.write(`${doneDir}/go`, "");
       doneId = await createAssignedTask(ctx, agentId, `vibe done ${ctx.nonce}`, { dir: doneDir });
-      const doneWaiting = await sessionInbox(doneDir);
+      await started(doneDir);
       expect(
         await pollUntil(() => Bun.file(`${doneDir}/received`).exists(), 30_000),
         "the first hook run did not finish",
       );
       const last = await steer(doneId, `last ${ctx.nonce}`);
-      expect(await doneWaiting(1), "the last message did not reach the session's inbox");
+      expect(await taken(4), "the last message did not reach the session");
       await withMcp(ctx, agentId, (mcp) =>
         expectToolOk(mcp, "store-progress", {
           taskId: doneId,

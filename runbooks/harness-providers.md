@@ -529,57 +529,35 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
 
 - **Steering.** `steerModes: ["steer"]`, measured against vibe-acp 3.2.9
   (`src/providers/vibe-steering.ts`). vibe-acp refuses a second `session/prompt`
-  while a turn runs (-31010), so the message goes through Vibe's hooks. Each
-  `VIBE_HOME` gets a `hooks.toml` with a `post_llm` and a `post_agent` hook,
-  both `match = "main"`, a private inbox directory and the hook script. The
-  command is `bun --no-env-file --no-install --config=/dev/null <script> <inbox>`;
-  both worker images ship `/usr/local/bin/bun`, so it runs in the full and the
-  slim image.
-  - `post_llm` fires after each model response. Its `deny` with the messages as
-    `reason` makes Vibe **discard that response**: its text has already streamed
-    into the session log and the task's output text, but its tool calls never
-    run, and Vibe calls the model again with the messages as a user message.
-    Vibe's usage leaves out the tokens of the discarded response, so the task's
-    token counts and cost are low by one response per delivery.
-  - `post_agent` fires as the turn ends. Its `deny` discards that last response
-    in the same way, tokens included, and the turn continues.
-  - A `post_tool` hook cannot carry a message: Vibe calls swarm MCP tools inside
-    `run_typescript`, and the hook's text is lost for those calls.
-  - Messages waiting together go in one delivery, in arrival order. The two
-    hooks share Vibe's 3 retries per turn, and a fourth `deny` is silently
-    dropped, so the hook stops after 3 deliveries; a later message waits and is
-    promoted when the session ends. A swarm task is one turn.
-  - A subagent never takes a message: `match = "main"` keeps the hooks off
-    subagents, and the script also exits on a `parent_session_id`.
-  - **Claim.** The hook takes nothing by itself. It asks the worker over
-    `worker.sock` in the inbox, and the worker first claims each message with
-    `POST /api/steering-messages/{id}/delivered`. The API moves the row from
-    `pending` to `delivered` or promotes it when the task ends, never both, so a
-    message goes either to this session or to a follow-up task. A refused message
-    is dropped from the inbox. When the API does not answer within 3 seconds, the
-    message stays there for the next hook run.
-  - **Delivered** needs proof that the model received the message. A `deny` is
-    none: when another `post_llm` or `post_agent` hook has spent the 3 retries,
-    Vibe shows our notice, drops the text and acts on the response it has. Vibe's
-    transcript (`transcript_path` in the hook payload) records the text as retry
-    feedback only when it makes the retry, before it calls the model again. The
-    next hook run, which follows the next model response, looks for the text in
-    what the transcript gained since the delivery. Found: delivered. Not found, or
-    the session ended first: undeliverable. The API then promotes the claimed row,
-    because the callback names the row's task. The ACP stream is not usable
-    evidence: vibe-acp sends no `user_message_chunk` for a hook's message, and a
-    response Vibe kept can call `run_typescript` without a `tool_call` update.
-  - `config.toml` sets `experimental_target_runtime = false`. Vibe can otherwise
-    turn its target runtime on by remote rollout, and its transcript is not the
-    one measured, so a delivered message would be promoted too.
-  - A broken or slow hook never fails the task: the hooks are not `strict`, so a
-    failure or the 5 second timeout leaves the response as it was. A session
-    whose hook cannot be installed (no `bun`) refuses steering instead.
-  - A `deny` on the last model call a turn has fails the turn. Vibe allows 1000
-    calls when the client sets no `max_turns`, and the swarm sets none, so the
-    hook counts the calls and stops delivering from call 990; a later message is
-    promoted. A hook that cannot read or save its counts delivers nothing. If the
-    adapter ever sets `max_turns`, `VIBE_STEER_CALL_LIMIT` must follow it.
+  while a turn runs (-31010), so messages go through Vibe's hooks. `hooks.toml`
+  in `VIBE_HOME` installs a `post_llm` and a `post_agent` hook on the main agent.
+  Each is one `curl` that posts the hook payload to the worker over
+  `steering.sock` and prints the worker's answer. Both worker images ship `curl`.
+  - **Effect.** A `deny` with the messages as `reason` makes Vibe discard the
+    response it just got, tool calls included, and call the model again with the
+    messages as one user message. The discarded text has already streamed into the
+    task's output. Its tokens are missing from Vibe's usage, so cost runs low by
+    one response per delivery.
+  - **Limits.** The two hooks share 3 retries per turn, and a task is one turn. A
+    `deny` on the last of a turn's 1000 model calls fails the turn, so delivery
+    stops at call 990. If the adapter ever sets `max_turns`, `MODEL_CALL_LIMIT`
+    must follow it. Later messages are promoted when the session ends.
+  - **Claim.** The worker first claims a message with
+    `POST /api/steering-messages/{id}/delivered`. The API either gives the row to
+    the claim or promotes it when the task ends, never both. A claim that gets no
+    answer in 3 seconds is tried again on the next hook run.
+  - **Proof.** Vibe silently drops a `deny` when another hook has spent the
+    retries. Its transcript (`transcript_path`) records the text only for a retry
+    it makes, so the next hook run looks there. No proof, or the session ended
+    first: undeliverable, and the API promotes the claimed row. The ACP stream
+    shows neither the message nor every tool call, so it proves nothing.
+  - **Local runtime only.** `experimental_target_runtime = false` in `config.toml`
+    stops a remote Vibe rollout from switching to a runtime whose transcript
+    differs. Check the transcript format again when `VIBE_VERSION` changes.
+  - **Failure.** The hooks are not `strict`: a failed or slow hook (5 seconds)
+    leaves the response as it was. Without `curl` the session refuses steering.
+  - A `post_tool` hook does not work: Vibe calls swarm MCP tools inside
+    `run_typescript`, where the hook's text is lost.
 - **Resume.** None: `canResume` false.
 
 ## Cursor (`cursor`)
