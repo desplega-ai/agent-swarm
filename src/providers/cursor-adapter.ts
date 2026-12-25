@@ -22,7 +22,7 @@ import { parseEnvFlag } from "../utils/env-flag";
 import { fetchInstalledMcpServers } from "../utils/mcp-server-fetcher";
 import { swarmRuntimeInstanceId } from "../utils/multi-runtime";
 import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
-import { isTaskClosingCall } from "../utils/task-close";
+import { askLeftTaskRunning, isTaskClosingCall } from "../utils/task-close";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
 import { applyReasoningEffort, type ReasoningEffort } from "./reasoning-effort";
 import type {
@@ -257,6 +257,7 @@ function closedOwnTask(update: DeltaUpdate, taskId: string): boolean {
   return (
     cursorToolName("mcp", args).startsWith(`mcp__${CURSOR_MCP_SERVER_NAME}__`) &&
     isTaskClosingCall(args.toolName, args.args, taskId) &&
+    !askLeftTaskRunning(args.toolName, result) &&
     result?.status === "success" &&
     !result.value.isError
   );

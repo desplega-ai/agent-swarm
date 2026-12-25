@@ -1151,10 +1151,14 @@ export interface TasksRepository {
     since: string,
     readableBy?: { userId: string | null },
   ): Promise<TaskRow[]>;
-  /** Ids of `listRecentlyCancelledTasks`, same filter and order, without the row bodies. */
+  /**
+   * Ids of `listRecentlyCancelledTasks`, without the row bodies, plus the tasks
+   * paused on a question since before `pausedBefore`: their sessions must end.
+   */
   listRecentlyCancelledTaskIds(
     agentId: string,
     since: string,
+    pausedBefore: string,
     readableBy?: { userId: string | null },
   ): Promise<string[]>;
   /** Ids of the direct children, in no particular order. */
@@ -1707,7 +1711,7 @@ export interface TasksRepository {
   findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
   lockTasksForDependencyCheck(
     taskIds: readonly string[],
-  ): Promise<Array<{ id: string; status: string; dependsOn: string }>>;
+  ): Promise<Array<{ id: string; status: string; statusKind: string | null; dependsOn: string }>>;
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null>;
   /** Records the claim-time model resolution of a task. */
   setTaskModelResolution(
@@ -1956,6 +1960,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         WHERE t.status = 'superseded'
           AND t."workflowRunStepId" IS NULL
           AND t."failureReason" IS DISTINCT FROM ${workflowReason}
+          AND t."statusKind" IS DISTINCT FROM 'awaiting_human'
           AND t."finishedAt" < ${finishedBefore}
           AND t."finishedAt" > ${finishedAfter}
           AND NOT EXISTS (
@@ -2751,13 +2756,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
     agentId: string,
     since: string,
     readableBy?: { userId: string | null },
+    ended: SqlQuery = sql`status = 'cancelled'`,
   ): SqlQuery {
     const readable = readableBy
       ? sql` AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`
       : EMPTY;
     return sql`
         WHERE "agentId" = ${agentId}
-        AND status = 'cancelled'
+        AND ${ended}
         AND "finishedAt" > ${since}${readable}
         ORDER BY "finishedAt" DESC`;
   }
@@ -2775,10 +2781,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
   async listRecentlyCancelledTaskIds(
     agentId: string,
     since: string,
+    pausedBefore: string,
     readableBy?: { userId: string | null },
   ): Promise<string[]> {
+    const ended = sql`(status = 'cancelled' OR (status = 'superseded'
+      AND "statusKind" = 'awaiting_human' AND "finishedAt" < ${pausedBefore}))`;
     const rows = await this.db.query<{ id: string }>(
-      sql`SELECT id FROM agent_tasks${this.recentlyCancelledWhere(agentId, since, readableBy)}`,
+      sql`SELECT id FROM agent_tasks${this.recentlyCancelledWhere(agentId, since, readableBy, ended)}`,
     );
     return rows.map((row) => row.id);
   }
@@ -4299,11 +4308,16 @@ export abstract class BaseTasksRepository implements TasksRepository {
    */
   async lockTasksForDependencyCheck(
     taskIds: readonly string[],
-  ): Promise<Array<{ id: string; status: string; dependsOn: string }>> {
+  ): Promise<Array<{ id: string; status: string; statusKind: string | null; dependsOn: string }>> {
     const sorted = [...new Set(taskIds)].sort();
     if (sorted.length === 0) return [];
-    return this.db.query<{ id: string; status: string; dependsOn: string }>(sql`
-      SELECT id, status, "dependsOn"
+    return this.db.query<{
+      id: string;
+      status: string;
+      statusKind: string | null;
+      dependsOn: string;
+    }>(sql`
+      SELECT id, status, "statusKind", "dependsOn"
         FROM agent_tasks
        WHERE id IN (${sqlList(sorted)})
        ORDER BY id ASC

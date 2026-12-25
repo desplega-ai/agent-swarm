@@ -1,7 +1,9 @@
 import { formatConfigResult } from "../be/approval-config-question";
+import { findContinuationTask, isPausedOnQuestion } from "../be/ask-pause";
 import {
   type ApprovalRequest,
   type ApprovalVote,
+  backfillSupersedeTaskResumeTaskId,
   claimApprovalCancellationNotification,
   completeApprovalCancellationNotificationClaim,
   createTaskExtended,
@@ -14,6 +16,7 @@ import {
   updateApprovalRequestNotifications,
 } from "../be/db";
 import { approvalCancellationNotificationKey } from "../be/db/approvals";
+import { getStorage } from "../be/storage";
 import { extensionCreatorOf } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import { getSlackApp } from "../slack/app";
@@ -25,7 +28,8 @@ import {
   isBlockExternalEnabled,
 } from "../slack/external-channel";
 import { chatThreadOfContextKey } from "../tasks/context-key";
-import { TERMINAL_TASK_STATUSES } from "../types";
+import { createResumeFollowUp } from "../tasks/worker-follow-up";
+import { type AgentTask, TERMINAL_TASK_STATUSES } from "../types";
 import { getAppUrl } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { ApprovalQuestionLike } from "./approval-inline";
@@ -604,13 +608,18 @@ function unescapeSlackMrkdwn(text: string): string {
 export async function createApprovalFollowUpTask(
   request: ApprovalRequest,
   templateEventType: "hitl.follow_up" | "hitl.timeout",
+  { pausedOnly = false } = {},
 ): Promise<boolean> {
   if (request.workflowRunId || !request.sourceTaskId) return false;
   const sourceTask = await getTaskById(request.sourceTaskId);
   if (!sourceTask) return false;
+  // A task that paused on this request resumes on any outcome, exactly once.
+  const paused = isPausedOnQuestion(sourceTask, request.id);
+  if (!paused && pausedOnly) return false;
   // Timeouts only: the first sweep after deploy would otherwise create one task per finished backlog row.
   // A human answer still gets a follow-up after the source task finishes, as before.
   if (
+    !paused &&
     templateEventType === "hitl.timeout" &&
     (TERMINAL_TASK_STATUSES as readonly string[]).includes(sourceTask.status)
   ) {
@@ -635,34 +644,36 @@ export async function createApprovalFollowUpTask(
           reason: request.resolutionReason ?? "",
         });
 
-  const followUp = await createTaskExtended(taskText, {
-    agentId: sourceTask.agentId,
-    routingReason: sourceTask.agentId ? "continuity" : undefined,
-    routingSource: sourceTask.agentId ? "engine_default" : undefined,
-    parentTaskId: request.sourceTaskId,
-    // The follow-up continues an extension's task, so it stays the extension's task.
-    creatorAgentId: extensionCreatorOf(sourceTask.creatorAgentId),
-    source: "system",
-    taskType: "hitl-follow-up",
-    tags: ["hitl", "follow-up"],
-    // The follow-up continues the source task, which is often still live (it asked and is
-    // waiting). On a Linear tracker key that live parent would otherwise refuse its own
-    // continuation. One follow-up per request: only the call that moved the request out of
-    // `pending` (a compare-and-set in resolveApprovalRequest / respond) gets here.
-    bypassTrackerContextDedup: true,
-    // Explicit Slack metadata — parentTaskId auto-inherits too,
-    // but being explicit ensures the follow-up task always gets
-    // the right thread context even if inheritance logic changes.
-    slackChannelId: sourceTask.slackChannelId ?? undefined,
-    slackThreadTs: sourceTask.slackThreadTs ?? undefined,
-    slackUserId: sourceTask.slackUserId ?? undefined,
-  });
+  const followUp = paused
+    ? await createContinuation(sourceTask.id, taskText)
+    : await createTaskExtended(taskText, {
+        agentId: sourceTask.agentId,
+        routingReason: sourceTask.agentId ? "continuity" : undefined,
+        routingSource: sourceTask.agentId ? "engine_default" : undefined,
+        parentTaskId: request.sourceTaskId,
+        // The follow-up continues an extension's task, so it stays the extension's task.
+        creatorAgentId: extensionCreatorOf(sourceTask.creatorAgentId),
+        source: "system",
+        taskType: "hitl-follow-up",
+        tags: ["hitl", "follow-up"],
+        // The follow-up continues the source task, which is often still live (it asked and is
+        // waiting). On a Linear tracker key that live parent would otherwise refuse its own
+        // continuation. One follow-up per request: only the call that moved the request out of
+        // `pending` (a compare-and-set in resolveApprovalRequest / respond) gets here.
+        bypassTrackerContextDedup: true,
+        // Explicit Slack metadata — parentTaskId auto-inherits too,
+        // but being explicit ensures the follow-up task always gets
+        // the right thread context even if inheritance logic changes.
+        slackChannelId: sourceTask.slackChannelId ?? undefined,
+        slackThreadTs: sourceTask.slackThreadTs ?? undefined,
+        slackUserId: sourceTask.slackUserId ?? undefined,
+      });
   // On a Chat SDK thread the relay posts this task's answer once it ends, as Slack posts it in
   // its thread: the card edit only says who clicked, not what the agent did next. The relay
   // triggers only cover `follow-up`, and new rules go in code (decision D9), so enqueue here.
   // shortcut: the relay gives up 24h after this row is created, so a follow-up that stays
   // queued over a day is not posted; enqueue on the terminal transition if that bites.
-  if (chatThreadOfContextKey(followUp.contextKey)) {
+  if (followUp && chatThreadOfContextKey(followUp.contextKey)) {
     try {
       await enqueueChatRelay(followUp.id);
     } catch (error) {
@@ -672,6 +683,26 @@ export async function createApprovalFollowUpTask(
     }
   }
   return true;
+}
+
+/**
+ * The one resume task of a task paused on a question, with the dependents moved
+ * onto it. Null when it already exists: the row lock makes a racing answer,
+ * timeout or cancellation wait, then find it.
+ */
+async function createContinuation(pausedTaskId: string, answer: string): Promise<AgentTask | null> {
+  return await getStorage().transaction(async () => {
+    await getStorage().repos.tasks.lockTask(pausedTaskId);
+    if (await findContinuationTask(pausedTaskId)) return null;
+    const result = await createResumeFollowUp({
+      parentId: pausedTaskId,
+      reason: "awaiting_human",
+      answer,
+    });
+    if (result.kind !== "created") return null;
+    await backfillSupersedeTaskResumeTaskId(pausedTaskId, result.task.id);
+    return result.task;
+  });
 }
 
 function formatResponses(

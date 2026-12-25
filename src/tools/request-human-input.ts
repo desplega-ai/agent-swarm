@@ -4,8 +4,15 @@ import {
   ConfigQuestionSettingsSchema,
   normalizeApprovalQuestions,
 } from "@/be/approval-config-question";
+import {
+  askPauseBlocker,
+  isAskStopResumeOn,
+  isPausedOnQuestion,
+  pauseTaskForQuestion,
+} from "@/be/ask-pause";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { createApprovalRequest, getAgentCurrentTask } from "@/be/db";
+import { createApprovalRequest, getAgentCurrentTask, getTaskById } from "@/be/db";
+import { getStorage } from "@/be/storage";
 import { extensionActorId } from "@/extensions/principal";
 import { setupApprovalNotifications } from "@/extensions/setup-task";
 import { extensionApprovalTitle } from "@/tools/extension-scope";
@@ -17,6 +24,7 @@ import {
   toolOk,
 } from "@/tools/utils";
 import { getAppUrl } from "@/utils/constants";
+import { TASK_PAUSED_MARKER } from "@/utils/task-close";
 import { dispatchApprovalNotifications } from "@/workflows/approval-notifications";
 import { workflowEventBus } from "@/workflows/event-bus";
 
@@ -69,7 +77,7 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       title: "Request human input",
       annotations: { destructiveHint: false },
       description:
-        "Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. " +
+        "Ask a person: creates an approval request and returns the request id and URL. From your own task this pauses the task (see blocking): the result says so, and you stop working. The answer arrives in a continuation task. " +
         "Supports multiple question types: approval (yes/no), text, single-select, " +
         "multi-select, boolean, and config. Returns the request ID and URL for the human to respond. " +
         "config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. " +
@@ -86,6 +94,12 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
           .describe(
             "Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7).",
           ),
+        blocking: z
+          .boolean()
+          .optional()
+          .describe(
+            "Default true: asking pauses your task, your session ends, and a continuation task starts with the answer, a timeout or a cancellation. Pass false for a question you can work past. Workflow steps, extension setup tasks and tasks with an outputSchema never pause.",
+          ),
         detached: z
           .boolean()
           .optional()
@@ -97,9 +111,10 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         yourAgentId: z.string().optional(),
         requestId: z.string().optional(),
         url: z.string().optional(),
+        taskPaused: z.boolean().optional(),
       }),
     },
-    async ({ title, questions, timeoutSeconds, detached }, requestInfo) => {
+    async ({ title, questions, timeoutSeconds, blocking, detached }, requestInfo) => {
       const extension = requestExtension(requestInfo);
       if (extension) {
         if (questions.some((q) => q.type === "config")) {
@@ -135,19 +150,49 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         return toolErr(normalized.error, { data: { yourAgentId: requestInfo.agentId } });
       }
 
+      // Pause only the caller's own task, and only with ASK_STOP_RESUME on.
+      const source = sourceTaskId ? await getTaskById(sourceTaskId) : null;
+      const asker =
+        source &&
+        source.agentId === requestInfo.agentId &&
+        (await isAskStopResumeOn(source.agentId!))
+          ? source
+          : null;
+      if (asker && isPausedOnQuestion(asker)) {
+        return toolErr(
+          `Task ${asker.id} is already paused on an earlier question. Ask every question in one call. Stop working on this task.`,
+          { data: { yourAgentId: requestInfo.agentId } },
+        );
+      }
+
       const id = crypto.randomUUID();
       const effectiveTitle = extension ? extensionApprovalTitle(extension, title) : title;
-      const request = await createApprovalRequest({
-        id,
-        title: effectiveTitle,
-        questions: normalized.questions,
-        approvers,
-        sourceTaskId: sourceTaskId ?? undefined,
-        timeoutSeconds,
-        createdByAgentId: extension ? extensionActorId(extension) : undefined,
-        createdBy: extension
-          ? undefined
-          : ((await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined),
+      const appUrl = getAppUrl();
+      const url = `${appUrl}/approval-requests/${id}`;
+      const blocker =
+        blocking === false ? "you passed blocking: false" : asker ? askPauseBlocker(asker) : null;
+      // One transaction: an answer or timeout never sees the request without the pause.
+      let paused = false;
+      const auditUserId = extension
+        ? undefined
+        : ((await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined);
+      const createRequest = () =>
+        createApprovalRequest({
+          id,
+          title: effectiveTitle,
+          questions: normalized.questions,
+          approvers,
+          sourceTaskId: sourceTaskId ?? undefined,
+          timeoutSeconds,
+          createdByAgentId: extension ? extensionActorId(extension) : undefined,
+          createdBy: auditUserId,
+        });
+      const request = await getStorage().transaction(async () => {
+        const created = await createRequest();
+        if (asker && !blocker && created.status === "pending") {
+          paused = await pauseTaskForQuestion(asker, created.id, url);
+        }
+        return created;
       });
 
       // Channels that can ask the question where the task came from (Linear's
@@ -173,12 +218,15 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         });
       }
 
-      const appUrl = getAppUrl();
-      const url = `${appUrl}/approval-requests/${request.id}`;
-
-      return toolOk(`Created approval request "${id}". Human can respond at: ${url}`, {
-        data: { yourAgentId: requestInfo.agentId, requestId: request.id, url },
-      });
+      const data = { yourAgentId: requestInfo.agentId, requestId: request.id, url };
+      const message = `Created approval request "${id}". Human can respond at: ${url}`;
+      if (!asker) return toolOk(message, { data });
+      return toolOk(
+        paused
+          ? `${message} ${TASK_PAUSED_MARKER} Stop now: a continuation task starts with the answer.`
+          : `${message} Your task is still running: ${blocker ?? "it ended while you asked"}. Keep working.`,
+        { data: { ...data, taskPaused: paused } },
+      );
     },
   );
 };

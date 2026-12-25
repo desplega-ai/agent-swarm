@@ -1221,13 +1221,22 @@ export async function getRecentlyCancelledTasksForAgent(
   return rows.map(rowToAgentTask);
 }
 
-/** IDs of `getRecentlyCancelledTasksForAgent`, for callers that need nothing else. */
+/**
+ * IDs of `getRecentlyCancelledTasksForAgent`, plus tasks paused on a question.
+ * The 10 s leave a session that ends itself on the tool result the time to.
+ */
 export async function getRecentlyCancelledTaskIdsForAgent(
   agentId: string,
   readableBy?: { userId: string | null },
 ): Promise<string[]> {
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-  return tasksRepo().listRecentlyCancelledTaskIds(agentId, fiveMinutesAgo, readableBy);
+  const tenSecondsAgo = new Date(Date.now() - 10 * 1000).toISOString();
+  return tasksRepo().listRecentlyCancelledTaskIds(
+    agentId,
+    fiveMinutesAgo,
+    tenSecondsAgo,
+    readableBy,
+  );
 }
 
 export async function deleteTask(id: string): Promise<boolean> {

@@ -67,6 +67,7 @@ export interface TaskContextForPreamble {
   output?: string;
   progress?: string;
   status?: string;
+  statusKind?: string;
   taskType?: string;
   parentTaskId?: string;
   agentId?: string;
@@ -104,6 +105,7 @@ async function fetchTaskContextForPreamble(
       output: data.output,
       progress: data.progress,
       status: data.status,
+      statusKind: data.statusKind,
       taskType: data.taskType,
       parentTaskId: data.parentTaskId,
       agentId: data.agentId,
@@ -892,11 +894,15 @@ export async function buildResumeContextPreamble(
   // Only the newest attempt's session was cut; an earlier attempt's open call
   // was already the previous resume's to check.
   const interruptedSession = logsBatches.find((batch) => batch.length > 0) ?? [];
-  const interrupted = findInterruptedToolCall(
-    [...interruptedSession]
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .slice(-CONTEXT_PREAMBLE_RESUME_SESSION_LOG_LIMIT),
-  );
+  // A pause for a question ended the session on its own, so nothing was cut.
+  const answered = parent.statusKind === "awaiting_human";
+  const interrupted = answered
+    ? null
+    : findInterruptedToolCall(
+        [...interruptedSession]
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .slice(-CONTEXT_PREAMBLE_RESUME_SESSION_LOG_LIMIT),
+      );
   const interruptedLine = interrupted
     ? scrubSecrets(
         `Interrupted: ${interrupted} may have landed. Check its effect before calling it again.`,
@@ -905,11 +911,21 @@ export async function buildResumeContextPreamble(
 
   const header = [
     "\n---",
-    "## Resuming Interrupted Task",
-    "",
-    "This task is a fresh-session continuation of an interrupted task (graceful",
-    "shutdown / context-limit / operator action). The block below summarizes the",
-    "original task, what was done so far, and the artifacts in flight.",
+    ...(answered
+      ? [
+          "## Continuing After a Question",
+          "",
+          "This task is a fresh-session continuation of a task that paused to ask a",
+          "person. The block below has the original task, what was done so far, and",
+          "the artifacts in flight.",
+        ]
+      : [
+          "## Resuming Interrupted Task",
+          "",
+          "This task is a fresh-session continuation of an interrupted task (graceful",
+          "shutdown / context-limit / operator action). The block below summarizes the",
+          "original task, what was done so far, and the artifacts in flight.",
+        ]),
     "",
     "**Do not redo work already completed below — extend it.**",
     "",
@@ -1012,8 +1028,12 @@ export async function buildResumeContextPreamble(
 
   // Final hard cap — should rarely trip given the per-section budgets above,
   // but provides a safety net for very long descriptions.
-  if (preamble.length > CONTEXT_PREAMBLE_RESUME_MAX_CHARS) {
-    preamble = `${preamble.slice(0, CONTEXT_PREAMBLE_RESUME_MAX_CHARS)}\n\n[resume preamble truncated to ${CONTEXT_PREAMBLE_RESUME_MAX_TOKENS}-token budget]\n\n---\n`;
+  // After a question the continuation gets the whole brief, over any budget.
+  const maxChars =
+    CONTEXT_PREAMBLE_RESUME_MAX_CHARS +
+    (answered ? Math.max(0, descSection.length - descBudget) : 0);
+  if (preamble.length > maxChars) {
+    preamble = `${preamble.slice(0, maxChars)}\n\n[resume preamble truncated to ${CONTEXT_PREAMBLE_RESUME_MAX_TOKENS}-token budget]\n\n---\n`;
   }
 
   return preamble;

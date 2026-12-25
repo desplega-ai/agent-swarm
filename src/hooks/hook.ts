@@ -25,7 +25,7 @@ import {
   WORKSPACE_DIR,
 } from "../utils/profile-paths";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { isTaskClosingCall, swarmToolSucceeded } from "../utils/task-close";
+import { askLeftTaskRunning, isTaskClosingCall, swarmToolSucceeded } from "../utils/task-close";
 import { contextBoundNoteThreshold, injectClaimedContextBoundNote } from "./context-bound-note";
 import { ACTIVITY_THROTTLE_MS, claimHookThrottle, HEARTBEAT_THROTTLE_MS } from "./hook-throttle";
 import {
@@ -231,6 +231,7 @@ function closedOwnTask(msg: HookMessage, ownTaskId: string | undefined): boolean
   return (
     !msg.agent_id &&
     isTaskClosingCall(msg.tool_name, msg.tool_input, ownTaskId) &&
+    !askLeftTaskRunning(msg.tool_name, msg.tool_response) &&
     swarmToolSucceeded(msg.tool_response, ownTaskId)
   );
 }

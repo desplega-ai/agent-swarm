@@ -4,9 +4,24 @@
  * the model turn that follows only restates the stored output.
  */
 
+/** In the `request-human-input` result only when the call paused the caller's task. */
+export const TASK_PAUSED_MARKER = "Your task is now paused, waiting on a person.";
+
+const ASK_TOOL = /request[-_]human[-_]input$/;
+
 /**
- * True for a call that closes `ownTaskId` when it succeeds: `store-progress`
- * with status completed or failed, or `defer-task`. Harnesses name MCP tools
+ * False for a `request-human-input` result that left the task running. Read
+ * from the result: the server decides whether the ask pauses. Other tools pass.
+ */
+export function askLeftTaskRunning(toolName: string | undefined, result: unknown): boolean {
+  if (!toolName || !ASK_TOOL.test(toolName)) return false;
+  return !JSON.stringify(result ?? "").includes(TASK_PAUSED_MARKER);
+}
+
+/**
+ * True for a call that can close `ownTaskId` when it succeeds: `store-progress`
+ * with status completed or failed, `defer-task`, or `request-human-input`
+ * (check `askLeftTaskRunning` on its result). Harnesses name MCP tools
  * differently (`mcp__agent-swarm__store-progress`, `mcp__agent_swarm__store_progress`,
  * `store-progress`), so the match is on the end of the name, hyphen or underscore.
  * `store-progress` takes `taskId` as optional and defaults to the session's task,
@@ -20,7 +35,7 @@ export function isTaskClosingCall(
   if (!ownTaskId || !toolName || typeof args !== "object" || args === null) return false;
   const input = args as { taskId?: unknown; status?: unknown };
   if (input.taskId !== undefined && input.taskId !== ownTaskId) return false;
-  if (/defer[-_]task$/.test(toolName)) return true;
+  if (/defer[-_]task$/.test(toolName) || ASK_TOOL.test(toolName)) return true;
   return (
     /store[-_]progress$/.test(toolName) &&
     (input.status === "completed" || input.status === "failed")

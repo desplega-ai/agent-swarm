@@ -28,8 +28,8 @@ export function approvalRequestAutoCancellationDays(): number {
 /**
  * Cancel every pending request with no explicit expiresAt that is older than
  * APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS. A request that gates a live
- * workflow run cancels that run too. Creates no follow-up task and emits no
- * workflow event.
+ * workflow run cancels that run too. Creates a follow-up task only for a task
+ * paused on the request, and emits no workflow event.
  */
 export async function autoCancelStaleApprovalRequests(
   now = new Date(),

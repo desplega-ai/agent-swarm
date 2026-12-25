@@ -13,6 +13,7 @@ import {
   teardownAzureDevOpsOutbound,
 } from "../azure-devops";
 import { AGENT_TOUCH_MIN_INTERVAL_MS } from "../be/api-drain";
+import { isPausedOnQuestion } from "../be/ask-pause";
 import {
   getAgentById,
   getAgentHeader,
@@ -827,7 +828,9 @@ export async function handleCore(
       }
       // Check if specific task is cancelled
       const task = await getTaskById(taskId);
-      if (task && task.status === "cancelled") {
+      // A task paused on a question: block the next tool call of a session that
+      // did not end on the tool result.
+      if (task && (task.status === "cancelled" || isPausedOnQuestion(task))) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -835,7 +838,9 @@ export async function handleCore(
               {
                 id: task.id,
                 task: task.task,
-                failureReason: task.failureReason,
+                failureReason: isPausedOnQuestion(task)
+                  ? "The task paused to ask a person. A continuation task gets the answer. Stop now."
+                  : task.failureReason,
               },
             ],
           }),

@@ -69,7 +69,12 @@ export async function validateTaskDependencies(
     if (!depRow) {
       throw new TaskDependencyValidationError(`Dependency task "${depId}" not found.`);
     }
-    if (UNUSABLE_DEPENDENCY_STATUSES.has(depRow.status)) {
+    // A task paused on a question is superseded but not replaced yet: the
+    // dependent waits, and moves to the continuation with the others.
+    if (
+      UNUSABLE_DEPENDENCY_STATUSES.has(depRow.status) &&
+      (depRow.statusKind !== "awaiting_human" || (await tasks.listChildTaskIds(depId)).length > 0)
+    ) {
       throw new TaskDependencyValidationError(`Cannot depend on ${depRow.status} task "${depId}".`);
     }
     adjacency.set(depId, parseDependsOn(depRow.dependsOn));

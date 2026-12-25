@@ -411,6 +411,7 @@ export const TASK_STATUS_KINDS = {
     "crash_recovery",
     "provider_fallback",
     "workflow_retry",
+    "awaiting_human",
   ],
 } as const satisfies Record<TerminalTaskStatus, readonly string[]>;
 
@@ -436,6 +437,7 @@ export const TaskStatusKindSchema = z.enum([
   "crash_recovery",
   "provider_fallback",
   "workflow_retry",
+  "awaiting_human",
 ]);
 type TaskStatusKindSchemaMatchesRegistry = [TaskStatusKind] extends [
   z.infer<typeof TaskStatusKindSchema>,

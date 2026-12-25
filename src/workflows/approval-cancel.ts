@@ -136,6 +136,7 @@ export async function cancelApprovalRequestAndRun(
       resolvedBy: data.resolvedBy,
     });
     if (!request) return null;
+    await createApprovalFollowUpTask(request, "hitl.follow_up", { pausedOnly: true });
 
     // The request is cancelled first so it keeps this reason; the run cancel
     // then skips it because it is no longer pending. The run's child tree is
