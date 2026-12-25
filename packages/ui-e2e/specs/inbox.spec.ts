@@ -1436,6 +1436,8 @@ test("a session, a page and the details open next to the item, and the item keep
     context.waitForEvent("page"),
     related.getByRole("link", { name: "e2e public page" }).click({ modifiers: ["ControlOrMeta"] }),
   ]);
+  // Not toHaveURL: Chromium can leave out the commit of a tab from a Ctrl+click, and toHaveURL then
+  // waits for it until it times out. https://github.com/microsoft/playwright/issues/42142
   await other.waitForURL(new RegExp(`/pages/${seed!.pages.public.id}`), { waitUntil: "commit" });
   await other.close();
 
@@ -1831,7 +1833,7 @@ test("a role that does not see Sessions and Pages gets no tab for them", async (
     page.context().waitForEvent("page"),
     card(page, title).getByRole("paragraph").getByRole("link").click(),
   ]);
-  await other.waitForURL(new RegExp(path), { waitUntil: "commit" });
+  await expect(other).toHaveURL(new RegExp(path));
   await other.close();
   await expect(sidePanel(page).getByRole("tab")).toHaveText(["Details"]);
   await card(page, title).getByRole("link", { name: "Open session" }).click();
