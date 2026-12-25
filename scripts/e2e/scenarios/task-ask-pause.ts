@@ -2,7 +2,7 @@
 // timeout or a cancellation starts one continuation, the paused task takes no more writes,
 // and blocking:false, ASK_STOP_RESUME and workflow or outputSchema tasks keep it running.
 import { sql } from "../db";
-import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
+import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { McpConnection } from "../mcp";
 import type { Scenario, ScenarioContext } from "../run";
 import {
@@ -80,8 +80,10 @@ export const taskAskPause: Scenario = {
       return asked;
     };
     const stoppedSessions = async (taskId: string) =>
-      asRecord((await ctx.api("GET", `/cancelled-tasks?taskId=${taskId}`, { agentId })).json)
-        .cancelled;
+      asRecords(
+        (await ctx.api("GET", `/cancelled-tasks?taskId=${taskId}`, { agentId })).json,
+        "cancelled",
+      );
     const setSwitch = async (value: string, scopeId?: string) => {
       const saved = await ctx.api("PUT", "/api/config", {
         body: {
@@ -117,10 +119,7 @@ export const taskAskPause: Scenario = {
           String(paused.output).includes(`/approval-requests/${asked.requestId}`),
         `asking pauses the task: ${JSON.stringify([paused.status, paused.statusKind, asked.text])}`,
       );
-      expect(
-        JSON.stringify(await stoppedSessions(asker.taskId)) !== "[]",
-        "its session is stopped",
-      );
+      expect((await stoppedSessions(asker.taskId)).length === 1, "its session is stopped");
       await expectToolError(
         asker.conn,
         "request-human-input",
