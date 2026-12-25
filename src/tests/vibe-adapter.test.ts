@@ -744,8 +744,24 @@ describe("Vibe live steering", () => {
       { chunk: "carried on" },
     ]);
     await run.reached("go");
-    // The hook cannot save the turn's counts, so it fails before it takes a message.
+    // The hook cannot use the turn's counts, so it fails before it takes a message.
     mkdirSync(join(run.capture().vibeHome, "swarm-steering", "turn"));
+    const delivery = run.steer("redirect");
+    await run.release("go");
+    expect((await run.finish()).isError).toBe(false);
+    expect(await delivery).toMatchObject({ delivered: false });
+    expect(run.capture().received).toEqual([]);
+  });
+
+  test("a hook that cannot read the turn's counts takes no message", async () => {
+    const run = await scriptedSession([
+      { wait: "go" },
+      { hook: "post_llm" },
+      { chunk: "carried on" },
+    ]);
+    await run.reached("go");
+    // The calls so far are unknown, so a delivery could land on Vibe's last one.
+    writeFileSync(join(run.capture().vibeHome, "swarm-steering", "turn"), '{"turn":"turn-1","ca');
     const delivery = run.steer("redirect");
     await run.release("go");
     expect((await run.finish()).isError).toBe(false);

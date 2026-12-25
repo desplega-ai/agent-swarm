@@ -916,7 +916,7 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   antigravity: ["queue"],
   // vibe-acp refuses a second `session/prompt` mid-turn, so a message rides a
   // post_llm / post_agent hook `deny`, which discards the pending response
-  // (vibe-acp 3.2.9 probe, 2026-12-24). No queue: steer only, like fx.
+  // (vibe-acp 3.2.9 probe, 2026-12-24).
   vibe: ["steer"],
 };
 

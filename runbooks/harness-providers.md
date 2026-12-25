@@ -539,9 +539,8 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
     `reason` makes Vibe **discard that response**: its text has already streamed
     into the session log and the task's output text, but its tool calls never
     run, and Vibe calls the model again with the messages as a user message.
-    Vibe's usage leaves out the tokens of
-    the discarded response, so the task's token counts and cost are low by one
-    response per delivery.
+    Vibe's usage leaves out the tokens of the discarded response, so the task's
+    token counts and cost are low by one response per delivery.
   - `post_agent` fires as the turn ends. Its `deny` discards that last response
     in the same way, tokens included, and the turn continues.
   - A `post_tool` hook cannot carry a message: Vibe calls swarm MCP tools inside
@@ -576,8 +575,8 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
   - A `deny` on the last model call a turn has fails the turn. Vibe allows 1000
     calls when the client sets no `max_turns`, and the swarm sets none, so the
     hook counts the calls and stops delivering from call 990; a later message is
-    promoted. If the adapter ever sets `max_turns`, `VIBE_STEER_CALL_LIMIT` must
-    follow it.
+    promoted. A hook that cannot read or save its counts delivers nothing. If the
+    adapter ever sets `max_turns`, `VIBE_STEER_CALL_LIMIT` must follow it.
 - **Resume.** None: `canResume` false.
 
 ## Cursor (`cursor`)
