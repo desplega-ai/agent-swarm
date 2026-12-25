@@ -17,9 +17,10 @@ import {
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { useIsPhone } from "@/hooks/use-mobile";
 
-/** The height of the fade. A tall item starts right under it. */
-const EDGE = 44;
+/** The height of the fade. A tall item starts right under it. A phone has less room to give. */
+const EDGE = { phone: 16, wide: 44 };
 const MOVE_MS = 340;
 
 const StageFocus = createContext<(part: HTMLElement | null) => void>(() => {});
@@ -48,6 +49,7 @@ export function CenterStage({
   const start = useRef(0);
   const frame = useRef<number | null>(null);
   const [away, setAway] = useState<"up" | "down" | null>(null);
+  const edge = EDGE[useIsPhone() ? "phone" : "wide"];
 
   /**
    * Sets the free space around the content. Returns the scroll position that
@@ -61,11 +63,11 @@ export function CenterStage({
     const box = item.getBoundingClientRect();
     const all = content.getBoundingClientRect();
     const above = box.top - all.top;
-    const fits = box.height <= room - EDGE * 2;
-    const center = fits ? (room - box.height) / 2 : EDGE;
+    const fits = box.height <= room - edge * 2;
+    const center = fits ? (room - box.height) / 2 : edge;
     // Room to bring the item to its place, also when little stands around it.
-    const before = Math.max(EDGE, center - above);
-    const after = Math.max(EDGE, room - center - (all.bottom - box.top));
+    const before = Math.max(edge, center - above);
+    const after = Math.max(edge, room - center - (all.bottom - box.top));
     top.current.style.height = `${before}px`;
     bottom.current.style.height = `${after}px`;
     start.current = before + above;
@@ -76,13 +78,13 @@ export function CenterStage({
     const typing = inside && focus.matches('input, textarea, [contenteditable="true"]');
     return {
       y: part?.isConnected
-        ? Math.max(center, box.top - part.getBoundingClientRect().top + EDGE)
+        ? Math.max(center, box.top - part.getBoundingClientRect().top + edge)
         : center,
       focus: inside && (typing || !fits) ? focus : null,
       now: box.top - view.getBoundingClientRect().top,
       scrollFor: (to: number) => before + above - to,
     };
-  }, [target]);
+  }, [target, edge]);
 
   const stop = useCallback(() => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -131,7 +133,7 @@ export function CenterStage({
       if (at.focus) {
         // Do not move the page under someone who answers. Only keep the whole control in view.
         const box = at.focus.getBoundingClientRect();
-        const under = box.bottom - (view.getBoundingClientRect().bottom - EDGE);
+        const under = box.bottom - (view.getBoundingClientRect().bottom - edge);
         if (under > 0) view.scrollTop += under;
         return;
       }
@@ -158,7 +160,7 @@ export function CenterStage({
       observer.disconnect();
       view.removeEventListener("focusout", left);
     };
-  }, [measure, target, glide, stop]);
+  }, [measure, target, glide, stop, edge]);
 
   useEffect(() => {
     const [view, item] = [scroller.current, target.current];
@@ -189,7 +191,7 @@ export function CenterStage({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scroller}
-        className="min-h-0 flex-1 scroll-py-11 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
+        className="min-h-0 flex-1 scroll-py-11 overflow-y-auto overscroll-contain [--fade:2.5rem] [mask-image:linear-gradient(to_bottom,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] max-md:scroll-py-4 max-md:[--fade:0.75rem] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
       >
         <div ref={top} aria-hidden />
         <div ref={body}>

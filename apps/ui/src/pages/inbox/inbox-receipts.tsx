@@ -1,4 +1,7 @@
-/** Short lines at the bottom right that say what happened. The last answer has Undo for 5 seconds. */
+/**
+ * Short lines at the bottom right that say what happened. The last answer has Undo for 5 seconds.
+ * On a phone they stand over the answer buttons.
+ */
 
 import { Undo2 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -23,7 +26,7 @@ export function Receipts({
   onShow: (item: InboxItem) => void;
 }) {
   return (
-    <output className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 max-md:left-4 md:w-80">
+    <output className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-80">
       <AnimatePresence initial={false}>
         {receipts.map((receipt) => (
           <Line

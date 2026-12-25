@@ -352,7 +352,15 @@ body {
   background: var(--color-background);
   color: var(--color-foreground);
   font-family: var(--font-sans);
-  min-height: 100vh;
+  /* Not `100vh`: on a phone that is the height without the browser's bars, so the page could
+   * scroll by the height of the bars, and the app header went under the status bar. */
+  min-height: 100dvh;
+}
+
+/* `usePhoneApp`: a finger does not pull the page past its end, and a tap leaves no grey box. */
+.phone-app {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Clickable = pointer, enforced globally. Tailwind v4's preflight leaves

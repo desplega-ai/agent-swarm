@@ -37,9 +37,9 @@ export function FirstLoad() {
       <InboxHeader>
         <Skeleton className="h-5 w-16" />
       </InboxHeader>
-      <div className="m-auto w-full max-w-[47.5rem] px-4 md:px-6">
+      <div className="m-auto w-full max-w-[47.5rem] px-3 md:px-6">
         <output className="sr-only">Loading the inbox</output>
-        <div aria-hidden className="ml-10 flex flex-col gap-4 rounded-xl border bg-card p-5">
+        <div aria-hidden className="flex flex-col gap-4 rounded-xl border bg-card p-5 md:ml-10">
           <Skeleton className="h-6 w-24" />
           <Skeleton className="h-8 w-3/4" />
           <Skeleton className="h-5 w-full" />
