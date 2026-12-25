@@ -208,6 +208,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         ],
         {
           cwd: packageRoot,
+          // With TEST_PARALLEL_INDEX, which Playwright sets: the worker's own API port range.
+          env: { ...process.env, UI_E2E_WORKERS: String(workerInfo.config.workers) },
           stdio: ["pipe", "pipe", "pipe"],
         },
       );
