@@ -122,10 +122,10 @@ RUN mkdir -p scripts-runtime script-workflows-runtime && \
 
 # Compile the API to a standalone binary. src/api-entry.ts boots the HTTP server
 # (src/http.ts), or runs `db-copy` without the API when the first argument is `db-copy`.
-# The quickjs executor's worker thread and the sheet engine's worker are separate entrypoints inside the binary.
+# The quickjs executor, sheet engine and script typecheck workers are separate entrypoints inside the binary.
 # (The SQLite memory search read worker starts from a Blob URL and needs none.)
 RUN bun build ./src/api-entry.ts ./src/scripts-runtime/executors/quickjs-worker.ts \
-      ./src/be/primitives/sheets/engine-worker.ts \
+      ./src/be/primitives/sheets/engine-worker.ts ./src/be/scripts/typecheck-worker.ts \
       --compile --compile-exec-argv='--expose-gc' --outfile ./agent-swarm-api
 
 # Stage 2: Minimal runtime image
