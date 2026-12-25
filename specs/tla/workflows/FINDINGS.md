@@ -2051,3 +2051,29 @@ their verdicts and distinct-state counts from the #4404 / #4406 table above, inc
 `Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
 re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
 `test.failing`.
+
+## Sync with #4525, #4538, #4543, #4548 and #4557 (`main` @ `9b2c6eb06c`)
+
+#4543, #4548 and #4557 build a new inbox page. It reads failed workflow runs and pending approvals,
+and stores "Done" and "Later" in `inbox_item_state`. Its Retry button creates a new task through
+`POST /api/tasks`, without a workflow step, so it is not a `U2` user retry. #4557 also tells open
+inboxes to reload: `publishInboxChanged` runs after commit, sets a one-second timer and publishes an
+event without data. It is called where an approval is created, voted on or resolved, and from a new
+`task.*` and run-finished listener on the workflow event bus. That listener does not await and writes
+no row, so the resume listeners (`E1`, `E2`) see the same events in the same order.
+
+#4525 changes which channel messages count as unread and writes only `channel_read_state`. #4538
+changes who counts as trusted when `linkTaskVcs` writes its `links` row. The check runs inside the
+savepoint of the task INSERT transaction, which stays one atomic action. None of the five writes a
+run, a step or a task status, moves a guard or changes an ordering, so the `.tla` and `.cfg` files
+are unchanged. ACTIONS.md re-pins every `db.ts` line (+1 in `createTaskExtended`, +6 past
+`getUnreadMessages`, +7 past `createApprovalRequest`); the cited code is byte-identical.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run with BFS (the #4167 sync stopped it after 87 minutes). A random simulation of it, stopped after
+four minutes (`-simulate -depth 120`, 469,781 short traces, 5,359,017 states checked), found no
+violation. That is not a verdict. The same 13 workflow test files: 207 pass / 0 fail / 0
+`test.failing`.
