@@ -89,11 +89,19 @@ describe("Mistral Vibe picker", () => {
       id: "mistral-large-4-0",
       label: "Mistral Large 4",
       requiredKey: "MISTRAL_API_KEY",
-      reasoningLevels: [],
+      reasoningLevels: ["low", "medium", "high"],
     });
     expect(group.models.find((m) => m.id === "mistral-5-0-flash")?.label).toBe(
       "Mistral 5 Flash (Preview)",
     );
+    // The picker's rows and the effort control read the same levels.
+    for (const model of group.models) {
+      expect(effortLevelsFor("vibe", model.id)).toEqual([...(model.reasoningLevels ?? [])]);
+    }
+    expect(effortLevelsFor("vibe", "devstral-2")).toEqual([]);
+    // Large 4 has medium, Medium 3.5 does not: the switch resets to Auto.
+    expect(effortAfterChange("medium", "vibe", "mistral-medium-latest")).toBe("");
+    expect(effortAfterChange("high", "vibe", "mistral-medium-latest")).toBe("high");
     expect(modelGroupsForHarness("vibe", [], {})[0].enabled).toBe(false);
   });
 });

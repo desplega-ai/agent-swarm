@@ -18,6 +18,7 @@ import {
   type HarnessCatalogModel,
   normalizeAntigravityModel,
   normalizeGrokModel,
+  VIBE_MODELS,
 } from "./harness-models.ts";
 
 /** Closed, normalized enum. `minimal` stays out of scope; GPT-5.6 Codex adds `max`. */
@@ -36,6 +37,7 @@ export const REASONING_HARNESSES = [
   "grok",
   "fx",
   "antigravity",
+  "vibe",
 ] as const;
 export type ReasoningHarnessName = (typeof REASONING_HARNESSES)[number];
 
@@ -107,6 +109,16 @@ export function antigravityKnownEffortLevels(model: string): ReasoningEffortLeve
   const id = antigravityBaseModelId(normalizeAntigravityModel(model)).toLowerCase();
   const entry = ANTIGRAVITY_MODELS.find((m) => m.id === id);
   return entry ? [...entry.reasoningLevels] : null;
+}
+
+/**
+ * The effort levels Vibe's `thinking` option takes for `model`. Empty for an id
+ * outside {@link VIBE_MODELS}: Vibe names its models itself, so no catalog
+ * section answers for them.
+ */
+export function vibeEffortLevels(model: string): ReasoningEffortLevel[] {
+  const id = model.trim();
+  return [...(VIBE_MODELS.find((m) => m.id === id)?.reasoningLevels ?? [])];
 }
 
 /** Direct DeepSeek API ids carry no vendor slash; OpenRouter ids always do. */
@@ -287,6 +299,7 @@ export function reasoningLevelsForModel(
   catalog: ReasoningCatalog | null | undefined,
 ): ReasoningEffortLevel[] {
   if (!model || !isReasoningHarness(harness)) return [];
+  if (harness === "vibe") return vibeEffortLevels(model);
   let providerId: string;
   let catalogId: string;
   if (harness === "claude") {

@@ -105,10 +105,15 @@ const capture = {
   options: {},
 };
 const save = () => writeFileSync("capture.json", JSON.stringify(capture));
-// vibe-acp 3.2.7 advertises these two selects (plus \`thinking\`) on session/new.
-const CONFIG_OPTIONS = [
+// vibe-acp 3.2.9 advertises these selects on session/new; \`thinking\` lists the current
+// model's own levels, and a model pick resets it to that model's default.
+const LEVELS = { "mistral-large-4-0": ["low", "medium", "high"], "mistral-medium-latest": ["off", "high"], "devstral-2": ["high"], "zai-glm-5-3": ["high"] };
+let model = "mistral-large-4-0";
+let thinking = "high";
+const configOptions = () => [
   { id: "mode", name: "Session Mode", type: "select", currentValue: "accept-edits", options: [{ value: "accept-edits", name: "Accept Edits" }, { value: "auto-approve", name: "Auto Approve" }] },
-  { id: "model", name: "Model", category: "model", type: "select", currentValue: "mistral-large-4-0", options: [{ value: "mistral-large-4-0", name: "Mistral Large 4" }, { value: "devstral-2", name: "Devstral 2" }] },
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: model, options: Object.keys(LEVELS).map((value) => ({ value, name: value })) },
+  { id: "thinking", name: "Thinking", category: "thought_level", type: "select", currentValue: thinking, options: LEVELS[model].map((value) => ({ value, name: value })) },
 ];
 class FakeVibe {
   constructor(connection) { this.connection = connection; }
@@ -130,13 +135,18 @@ class FakeVibe {
     if (${JSON.stringify(mode)} === "no-session") throw new RequestError(-32000, "no session");
     return {
       sessionId: "vibe-session-1",
-      configOptions: CONFIG_OPTIONS,
+      configOptions: configOptions(),
     };
   }
   async setSessionConfigOption(params) {
     capture.options[params.configId] = params.value;
     save();
-    return { configOptions: CONFIG_OPTIONS };
+    if (params.configId === "model") {
+      model = params.value;
+      thinking = "high";
+    }
+    if (params.configId === "thinking") thinking = params.value;
+    return { configOptions: configOptions() };
   }
   async prompt(params) {
     if (${JSON.stringify(mode)} === "out-of-allowance") {
@@ -240,6 +250,42 @@ describe("VibeAdapter", () => {
       // The per-session home is removed once the session ends, read-only dirs included.
       await waitFor(() => !existsSync(capture.vibeHome));
       expect(statSync(linkedDir).mode & 0o777).toBe(0o500);
+    } finally {
+      server.close();
+    }
+  });
+
+  test.each([
+    // The level goes to Vibe and comes back as the one that applied.
+    ["mistral-medium-latest", "off", { thinking: "off" }, "off"],
+    ["mistral-large-4-0", "medium", { thinking: "medium" }, "medium"],
+    // Large 4 has no max, a custom id has no known levels, no pick keeps Vibe's default.
+    ["mistral-large-4-0", "max", {}, null],
+    ["devstral-2", "high", {}, null],
+    ["mistral-large-4-0", undefined, {}, null],
+    // The fake's GLM 5.3 lists only high: a level the live model dropped is not sent.
+    ["zai-glm-5-3", "low", {}, null],
+  ] as const)("effort on %s: %s", async (model, reasoningEffort, sent, applied) => {
+    const { server, apiUrl } = await startTokenStub();
+    try {
+      const config = baseConfig({
+        apiUrl,
+        model,
+        reasoningEffort,
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: makeTempDir(),
+          VIBE_BINARY: writeFakeVibe(makeTempDir(), "ok"),
+          MISTRAL_API_KEY: "mistral-test-key",
+        },
+      });
+      const session = await new VibeAdapter().createSession(config);
+      const result = await session.waitForCompletion();
+      expect(result.appliedReasoningEffort).toBe(applied);
+      const capture = JSON.parse(readFileSync(join(config.cwd, "capture.json"), "utf8"));
+      expect(capture.options).toEqual({ mode: "auto-approve", model, ...sent });
+      // `thinking` after `model`: the model pick resets the level.
+      expect(Object.keys(capture.options).slice(0, 2)).toEqual(["mode", "model"]);
     } finally {
       server.close();
     }

@@ -72,6 +72,12 @@ export interface AcpTargetProfile {
   command(config: ProviderSessionConfig): string[];
   env(config: ProviderSessionConfig): Record<string, string>;
   configuredOptions(config: ProviderSessionConfig): Record<string, string | boolean>;
+  /**
+   * The config option `configuredOptions` puts the reasoning effort in. It is
+   * sent only when the agent lists the level for the current model, and the
+   * result reports the level the agent confirmed.
+   */
+  readonly reasoningEffortOption?: string;
   writeSystemPromptArtifact(config: ProviderSessionConfig): Promise<void>;
   /** Removes what writeSystemPromptArtifact wrote. Called once the session ends or fails to start. */
   cleanupSystemPromptArtifact?(config: ProviderSessionConfig): Promise<void>;
@@ -821,12 +827,17 @@ export const vibeTargetProfile: AcpTargetProfile = {
     return env;
   },
   configuredOptions(config) {
+    const model = config.model.trim();
+    const effort = applyReasoningEffort("vibe", model, config.reasoningEffort);
     // `auto-approve` runs tools without a permission round trip, like grok's --always-approve.
+    // `thinking` goes after `model`: each model has its own levels, and picking one resets it.
     return {
       mode: "auto-approve",
-      ...(config.model.trim() ? { model: config.model.trim() } : {}),
+      ...(model ? { model } : {}),
+      ...(effort.kind === "vibe-effort" ? { thinking: effort.reasoningEffort } : {}),
     };
   },
+  reasoningEffortOption: "thinking",
   // The vibe adapter writes the system prompt to $VIBE_HOME/AGENTS.md.
   async writeSystemPromptArtifact() {},
   updateCost: vibeUpdateCost,
