@@ -1,6 +1,6 @@
-// request-human-input pauses the asking task (issue 4552): dependents wait, the answer, a
-// timeout or a cancellation starts one continuation, the paused task takes no more writes,
-// and blocking:false, ASK_STOP_RESUME and workflow or outputSchema tasks keep it running.
+// request-human-input pauses the asking task (issue 4552): dependents wait, the answer, a timeout or
+// a cancellation starts one continuation. A Slack thread gets the question, a paused task cancels, and
+// blocking:false, ASK_STOP_RESUME, workflow, script-run, outputSchema and unposted chats keep it on.
 import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { McpConnection } from "../mcp";
@@ -15,6 +15,7 @@ import {
   registerWorker,
   retireAgent,
 } from "./core-helpers";
+import { claim, findSlackTask, finish, registerLead, ask as slackAsk } from "./slack-helpers";
 import { createWorkflow, triggerWorkflow } from "./workflow-helpers";
 
 const PAUSED = "Your task is now paused, waiting on a person.";
@@ -35,10 +36,11 @@ export const taskAskPause: Scenario = {
     const otherId = await registerWorker(ctx, "ask-dependent", { maxTasks: 4 });
     const open: McpConnection[] = [];
     const leftovers: string[] = [];
+    const leadId = await registerLead(ctx, "ask-lead");
     const configs: string[] = [];
 
-    const connect = async (taskId: string): Promise<Asker> => {
-      const conn = await ctx.connectMcp(agentId, { headers: { "X-Source-Task-ID": taskId } });
+    const connect = async (taskId: string, as = agentId): Promise<Asker> => {
+      const conn = await ctx.connectMcp(as, { headers: { "X-Source-Task-ID": taskId } });
       open.push(conn);
       return { taskId, conn };
     };
@@ -60,9 +62,9 @@ export const taskAskPause: Scenario = {
         text: outcome.text,
       };
     };
-    const answer = (requestId: string) =>
+    const answer = (requestId: string, color = "blue") =>
       ctx.api("POST", `/api/approval-requests/${requestId}/respond`, {
-        body: { responses: { color: "blue" } },
+        body: { responses: { color } },
       });
     const continuation = (taskId: string) => {
       const rows = children(ctx, taskId);
@@ -84,18 +86,15 @@ export const taskAskPause: Scenario = {
         (await ctx.api("GET", `/cancelled-tasks?taskId=${taskId}`, { agentId })).json,
         "cancelled",
       );
-    const setSwitch = async (value: string, scopeId?: string) => {
+    const setSwitch = async (value: string, scopeId?: string, key = "ASK_STOP_RESUME") => {
       const saved = await ctx.api("PUT", "/api/config", {
-        body: {
-          scope: scopeId ? "agent" : "global",
-          scopeId,
-          key: "ASK_STOP_RESUME",
-          value,
-        },
+        body: { scope: scopeId ? "agent" : "global", scopeId, key, value },
       });
-      expectStatus(saved, [200], `set ASK_STOP_RESUME=${value}`);
+      expectStatus(saved, [200], `set ${key}=${value}`);
       configs.push(asString(asRecord(saved.json).id, "config id"));
     };
+    const stop = (taskId: string) => ctx.api("POST", `/api/tasks/${taskId}/cancel`);
+    const status = async (taskId: string) => (await readTask(ctx, taskId)).status;
 
     try {
       // Default: the task pauses, and its dependents wait for the continuation.
@@ -166,13 +165,118 @@ export const taskAskPause: Scenario = {
       expectStatus(await cancel((await ask(dropped)).requestId), [200], "cancel");
       continuation(dropped.taskId);
 
-      // Racing answer and cancel: still one.
+      // A paused task cancels: the question closes, dependents fail, no late continuation.
+      const stopped = await running();
+      const waiting = await createAssignedTask(ctx, otherId, "after stopped", {
+        dependsOn: [stopped.taskId],
+      });
+      const open1 = (await ask(stopped)).requestId;
+      expectStatus(await stop(stopped.taskId), [200], "cancel a paused task");
+      expect((await status(waiting)) === "failed", "its dependent settles");
+      expect((await answer(open1)).status >= 400, "its question is closed");
+      expect(children(ctx, stopped.taskId).length === 0, "no continuation");
+      const byTool = await running();
+      await ask(byTool);
+      open.push(await ctx.connectMcp(leadId));
+      await expectToolOk(open.at(-1)!, "cancel-task", { taskId: byTool.taskId });
+      expect((await status(byTool.taskId)) === "cancelled", "cancel-task cancels a paused task");
       for (let round = 0; round < 3; round++) {
         const raced = await running();
         const { requestId } = await ask(raced);
-        await Promise.all([answer(requestId), cancel(requestId)]);
-        continuation(raced.taskId);
+        await Promise.all([answer(requestId), stop(raced.taskId)]);
+        const cancelled = (await status(raced.taskId)) === "cancelled";
+        const rows = children(ctx, raced.taskId);
+        expect(rows.length === (cancelled ? 0 : 1), `one outcome: ${JSON.stringify(rows)}`);
+        leftovers.push(...rows.map((row) => row.id));
       }
+
+      // A subtask is not a continuation: new dependents are still accepted.
+      const boss = await running();
+      await createAssignedTask(ctx, otherId, "subtask", { parentTaskId: boss.taskId });
+      await ask(boss);
+      leftovers.push(await createAssignedTask(ctx, otherId, "after", { dependsOn: [boss.taskId] }));
+
+      // Two questions in a row: the second continuation has both answers, a crash too.
+      const brief = `${"Read this carefully. ".repeat(900)}LAST RULE: end with -OVER.`;
+      const twice = await running({ task: brief });
+      const reply = async (taskId: string, text: string) => {
+        const { requestId } = await ask(await connect(taskId));
+        await answer(requestId, `${text.repeat(2000)}END-${text}`);
+        const next = continuation(taskId);
+        await claimTask(ctx, agentId, next);
+        return next;
+      };
+      const second = await reply(await reply(twice.taskId, "uno "), "dos ");
+      const crashed = await ctx.api("POST", `/api/tasks/${second}/supersede`, {
+        agentId,
+        body: { reason: "graceful_shutdown" },
+      });
+      // Loaded by path: a static import would pull the server sources into e2e:tsc.
+      const preambleModule: string = "../../../src/commands/context-preamble";
+      const { buildResumeContextPreamble } = await import(preambleModule);
+      for (const parent of [second, String(asRecord(crashed.json).resumeTaskId)]) {
+        const preamble = await buildResumeContextPreamble(ctx.baseUrl, ctx.apiKey, parent);
+        const prompt = `${preamble}${(await readTask(ctx, parent)).task}`;
+        for (const part of ["END-uno", "END-dos", brief]) {
+          expect(prompt.includes(part), `${part.slice(-20)} is missing after ${parent}`);
+        }
+      }
+
+      // A script-run step keeps running, so its run does not fail.
+      const run = await ctx.api("POST", "/api/script-runs", {
+        agentId,
+        body: {
+          source: `export default async function (a: any, ctx: any) {
+  return await ctx.step.agentTask("work", { task: "Ask", agentId: a.agentId });
+}`,
+          args: { agentId },
+        },
+      });
+      expectStatus(run, [201], "launch the script run");
+      const stepOfRun = () =>
+        ctx.db.get<{ id: string }>(
+          sql`SELECT id FROM agent_tasks WHERE "taskType" = 'script-run-step' AND status = 'pending'`,
+        );
+      expect(await pollUntil(() => !!stepOfRun(), 15_000), "the script run has a step task");
+      const scripted = stepOfRun()!.id;
+      leftovers.push(scripted);
+      await claimTask(ctx, agentId, scripted);
+      await keepsRunning(await connect(scripted), {}, "script-run step");
+
+      // A chat the server cannot post to keeps the task running and says why.
+      const chat = await running({ contextKey: "task:chat-sdk:discord:discord%3Ag%3Ac" });
+      const chatAsk = await keepsRunning(chat, {}, "discord");
+      expect(chatAsk.text.includes("discord chat"), chatAsk.text);
+
+      // A Slack thread gets the question and reads as waiting, then as done.
+      await setSwitch("true", undefined, "SLACK_RENDER_V2");
+      const v2On = () =>
+        !!ctx.db.get(sql`SELECT 1 FROM slack_render_v2_state WHERE activated_at IS NOT NULL`);
+      expect(await pollUntil(v2On, 15_000), "render v2 never activated");
+      const message = await slackAsk(ctx, "pick a color");
+      const slackTask = String((await findSlackTask(ctx, message.ts)).id);
+      await claim(ctx, leadId, slackTask);
+      const { requestId } = await ask(await connect(slackTask, leadId));
+      const thread = () =>
+        ctx.slack
+          .messages("general")
+          .filter((entry) => entry.thread_ts === message.ts)
+          .map((entry) => String(entry.text))
+          .join("\n");
+      const reads = async (...needles: string[]) =>
+        expect(
+          await pollUntil(() => needles.every((needle) => thread().includes(needle)), 30_000),
+          `thread never read ${needles.join(" + ")}: ${thread()}`,
+        );
+      await reads(`/approval-requests/${requestId}|`, "🧵 ⏸️ waiting on a person");
+      const root = ctx.slack.messages("general").find((entry) => entry.ts === message.ts);
+      const names = JSON.stringify(root?.reactions?.map((reaction) => reaction.name));
+      expect(names === '["eyes"]', `still unanswered: ${names}`);
+      expectStatus(await answer(requestId), [200], "answer from Slack");
+      const resumedAsk = continuation(slackTask);
+      await claim(ctx, leadId, resumedAsk);
+      await finish(ctx, leadId, resumedAsk, { status: "completed", output: "Painted it blue." });
+      await reads("Painted it blue.", "done —");
 
       // What keeps the task running.
       await keepsRunning(await running(), { blocking: false }, "blocking:false");
@@ -219,6 +323,7 @@ export const taskAskPause: Scenario = {
       for (const id of leftovers) await cancelQuietly(ctx, id);
       await retireAgent(ctx, agentId);
       await retireAgent(ctx, otherId);
+      await retireAgent(ctx, leadId);
     }
   },
 };

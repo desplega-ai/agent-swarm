@@ -237,6 +237,11 @@ export type TaskStatsRow = {
 /** Statuses after which a task never runs again (the SQL twin of `TERMINAL_TASK_STATUSES`). */
 const TERMINAL = sql`('completed', 'failed', 'cancelled', 'superseded', 'skipped')`;
 
+/** Paused on a question, and no continuation took the work yet. */
+const PAUSED_UNANSWERED = sql`status = 'superseded' AND "statusKind" = 'awaiting_human'
+  AND NOT EXISTS (SELECT 1 FROM agent_tasks c WHERE c."parentTaskId" = agent_tasks.id
+    AND c.source = 'system' AND c."taskType" = 'resume')`;
+
 /**
  * Whether the session with the root task `r` is hidden from the user: it has another owner, is not
  * a schedule run, and no active share names the user or everyone.
@@ -538,6 +543,8 @@ export type TaskFinish = {
   failureReason?: string;
   /** Compare-and-swap on the observed `lastUpdatedAt`. */
   expectedLastUpdatedAt?: string;
+  /** Finish a task paused on a question that has no continuation yet. */
+  fromPause?: boolean;
 };
 
 /** Optional guards of a pool assignment, re-checked in the write itself. */
@@ -2589,7 +2596,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
     const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET status = ${f.status}, "statusKind" = ${f.statusKind}${reason},
         "finishedAt" = ${f.finishedAt}, "lastUpdatedAt" = ${nowIso}
-      WHERE id = ${id} AND status NOT IN ${TERMINAL}${cas} RETURNING *`);
+      WHERE id = ${id} AND ${f.fromPause ? PAUSED_UNANSWERED : sql`status NOT IN ${TERMINAL}`}${cas}
+      RETURNING *`);
     this.onTaskTransition(before, row);
     return row;
   }

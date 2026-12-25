@@ -13,7 +13,6 @@ import {
   teardownAzureDevOpsOutbound,
 } from "../azure-devops";
 import { AGENT_TOUCH_MIN_INTERVAL_MS } from "../be/api-drain";
-import { isPausedOnQuestion } from "../be/ask-pause";
 import {
   getAgentById,
   getAgentHeader,
@@ -56,7 +55,7 @@ import { runDetached } from "../otel";
 import { can, decideAdmission, isRbacEnabled } from "../rbac";
 import { startSlackApp, stopSlackAppUnderLifecycleLock } from "../slack";
 import { runSlackLifecycleExclusive } from "../slack/lifecycle-lock";
-import type { AgentStatus } from "../types";
+import { type AgentStatus, isPausedOnQuestion } from "../types";
 import { isMultiRuntimeEnabled } from "../utils/multi-runtime";
 import {
   authUserId,
@@ -828,8 +827,7 @@ export async function handleCore(
       }
       // Check if specific task is cancelled
       const task = await getTaskById(taskId);
-      // A task paused on a question: block the next tool call of a session that
-      // did not end on the tool result.
+      // A paused task also blocks the next tool call of a session that did not end itself.
       if (task && (task.status === "cancelled" || isPausedOnQuestion(task))) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(

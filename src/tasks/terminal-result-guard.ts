@@ -1,7 +1,7 @@
-import { findContinuationTask, isPausedOnQuestion } from "../be/ask-pause";
+import { findContinuationTask } from "../be/ask-pause";
 import { overwriteTerminalTaskResultText } from "../be/db";
 import type { AgentTask } from "../types";
-import { isTerminalTaskStatus } from "../types";
+import { isPausedOnQuestion, isTerminalTaskStatus } from "../types";
 import { isEffectiveOutputSchema } from "../utils/output-schema";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { validateJsonSchema } from "../workflows/json-schema-validator";

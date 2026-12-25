@@ -39,6 +39,7 @@ import { isSlackRenderV2Enabled } from "../slack/render-v2";
 import {
   type Agent,
   type AgentTask,
+  ANSWER_TRAILER,
   type CreateTaskOptions,
   CreateTaskOptionsSchema,
   type FallbackHop,
@@ -1315,7 +1316,7 @@ export async function createResumeFollowUp(args: {
   const answeredDescription = [
     args.answer,
     "",
-    `This task continues task ${parent.id}, which paused to ask this question. The question is closed: do not ask it again. Finish the original instructions, prepended to this prompt, and report on this task's ID.`,
+    `${ANSWER_TRAILER}${parent.id}, which paused to ask this question. The question is closed: do not ask it again. Finish the original instructions, prepended to this prompt, and report on this task's ID.`,
   ];
   const interruptedDescription = [
     "Resume interrupted task.",

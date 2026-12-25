@@ -1,3 +1,4 @@
+import { findContinuationTask } from "../be/ask-pause";
 import {
   getAgentById,
   getChildTasks,
@@ -12,7 +13,7 @@ import {
 } from "../be/db";
 import { bindLoopPath } from "../be/event-loop-lag";
 import { runDetached } from "../otel";
-import type { AgentTask } from "../types";
+import { type AgentTask, isPausedOnQuestion } from "../types";
 import { finalizeTerminalSlackReactions } from "./ack";
 import { getSlackApp } from "./app";
 import type { TreeNode } from "./blocks";
@@ -115,6 +116,10 @@ export async function registerTreeMessage(
 // Backward-compatible alias — handlers.ts imports registerTaskMessage
 export const registerTaskMessage = registerTreeMessage;
 
+async function isUnanswered(task: AgentTask): Promise<boolean> {
+  return isPausedOnQuestion(task) && !(await findContinuationTask(task.id));
+}
+
 /**
  * Build TreeNode[] for a tree's root tasks and their children.
  * Used by the tree rendering loop (Phase 5) to construct the data for buildTreeBlocks().
@@ -186,6 +191,7 @@ export async function buildTreeNodes(tree: TreeMessageState): Promise<TreeNode[]
           failureReason: child.failureReason ?? undefined,
           attachments: childAttachments,
           steered: childSteered,
+          awaitingPerson: await isUnanswered(child),
           children: [],
         });
 
@@ -209,6 +215,7 @@ export async function buildTreeNodes(tree: TreeMessageState): Promise<TreeNode[]
       failureReason: task.failureReason ?? undefined,
       attachments: rootAttachments,
       steered: rootSteered,
+      awaitingPerson: await isUnanswered(task),
       children: childNodes,
     });
   }
@@ -256,9 +263,8 @@ export const _postInitialDMTreeMessage = postInitialDMTreeMessage;
  */
 function isTreeFullyTerminal(nodes: TreeNode[]): boolean {
   for (const node of nodes) {
-    if (node.status === "pending" || node.status === "in_progress") return false;
-    for (const child of node.children) {
-      if (child.status === "pending" || child.status === "in_progress") return false;
+    for (const n of [node, ...node.children]) {
+      if (n.status === "pending" || n.status === "in_progress" || n.awaitingPerson) return false;
     }
   }
   return true;

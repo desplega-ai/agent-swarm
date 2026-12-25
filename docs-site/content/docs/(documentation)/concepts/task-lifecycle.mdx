@@ -54,17 +54,17 @@ Filter by kind with `get-tasks` `statusKind` or `GET /api/tasks?status=failed&st
 
 ## Asking a person
 
-When an agent calls `request-human-input` from its own task, the task pauses. It ends as `superseded` with kind `awaiting_human`, its output links the question, and the agent's session stops.
+When an agent calls `request-human-input` from its own task, the task pauses. It ends as `superseded` with kind `awaiting_human`, its output links the question, and the agent's session stops. A task from a Slack thread gets the question link posted there.
 
 The answer, a timeout or a cancellation creates one `resume` task for the same agent. It gets the original instructions in full, the outcome of the question and a summary of the work so far, in a fresh session.
 
-While the question is open, the paused task refuses result writes, `force: true` included. Tasks that depend on it stay blocked, and move to the continuation when it is created.
+While the question is open, the paused task refuses result writes, `force: true` included. Tasks that depend on it stay blocked, and move to the continuation when it is created. Cancelling the paused task closes the question and starts no continuation.
 
 The task keeps running, and the answer arrives as a `hitl-follow-up` task, in these cases:
 
 - The call passes `blocking: false`.
 - The swarm config key `ASK_STOP_RESUME` is `false`. It is on by default and can be set globally or for one agent.
-- The task is a workflow step, an extension setup task, or has an `outputSchema`.
+- The task is a workflow or script-run step, an extension setup task, has an `outputSchema`, or came from a chat the server cannot post to (Discord, Teams).
 
 With `ASK_STOP_RESUME` on, the tool result says whether the task paused.
 

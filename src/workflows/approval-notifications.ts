@@ -1,5 +1,5 @@
 import { formatConfigResult } from "../be/approval-config-question";
-import { findContinuationTask, isPausedOnQuestion } from "../be/ask-pause";
+import { findContinuationTask } from "../be/ask-pause";
 import {
   type ApprovalRequest,
   type ApprovalVote,
@@ -29,7 +29,7 @@ import {
 } from "../slack/external-channel";
 import { chatThreadOfContextKey } from "../tasks/context-key";
 import { createResumeFollowUp } from "../tasks/worker-follow-up";
-import { type AgentTask, TERMINAL_TASK_STATUSES } from "../types";
+import { type AgentTask, askPauseTag, isPausedOnQuestion, TERMINAL_TASK_STATUSES } from "../types";
 import { getAppUrl } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { ApprovalQuestionLike } from "./approval-inline";
@@ -615,7 +615,8 @@ export async function createApprovalFollowUpTask(
   if (!sourceTask) return false;
   // A task that paused on this request resumes on any outcome, exactly once.
   const paused = isPausedOnQuestion(sourceTask, request.id);
-  if (!paused && pausedOnly) return false;
+  // Paused on it and no longer: a person cancelled the task, so nothing follows.
+  if (!paused && (pausedOnly || sourceTask.tags.includes(askPauseTag(request.id)))) return false;
   // Timeouts only: the first sweep after deploy would otherwise create one task per finished backlog row.
   // A human answer still gets a follow-up after the source task finishes, as before.
   if (
@@ -693,6 +694,8 @@ export async function createApprovalFollowUpTask(
 async function createContinuation(pausedTaskId: string, answer: string): Promise<AgentTask | null> {
   return await getStorage().transaction(async () => {
     await getStorage().repos.tasks.lockTask(pausedTaskId);
+    const paused = await getTaskById(pausedTaskId);
+    if (!paused || !isPausedOnQuestion(paused)) return null;
     if (await findContinuationTask(pausedTaskId)) return null;
     const result = await createResumeFollowUp({
       parentId: pausedTaskId,

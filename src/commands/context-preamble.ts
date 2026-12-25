@@ -12,7 +12,7 @@
  */
 
 import { renderSessionTurnsPreamble } from "../prompts/session-turns";
-import type { TaskAttachment } from "../types";
+import { ANSWER_TRAILER, type TaskAttachment } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { isSteeringEnabled } from "../utils/steering-enabled";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
@@ -68,6 +68,7 @@ export interface TaskContextForPreamble {
   progress?: string;
   status?: string;
   statusKind?: string;
+  tags?: string[];
   taskType?: string;
   parentTaskId?: string;
   agentId?: string;
@@ -106,6 +107,7 @@ async function fetchTaskContextForPreamble(
       progress: data.progress,
       status: data.status,
       statusKind: data.statusKind,
+      tags: data.tags,
       taskType: data.taskType,
       parentTaskId: data.parentTaskId,
       agentId: data.agentId,
@@ -948,7 +950,15 @@ export async function buildResumeContextPreamble(
   // 40% — full description (never truncated). Pulled from the ORIGINAL
   // (non-resume) ancestor so cascading resumes don't read each other's
   // synthetic "Resume interrupted task..." preamble bodies (PR #594 review).
-  const descSection = original.task;
+  // An answer is written only on the continuation it started, so carry them all.
+  const answers = chain
+    .slice(0, -1)
+    .filter((c) => c.tags?.includes("reason:awaiting_human"))
+    .map((c) => c.task.split(ANSWER_TRAILER)[0]!.trim())
+    .reverse();
+  const descSection = [original.task, ...(answers.length ? ["### Answers So Far"] : []), ...answers]
+    .filter(Boolean)
+    .join("\n\n");
 
   // 35% — session-log summary (tool-call lines)
   const summaryLines: string[] = [];
@@ -1028,10 +1038,10 @@ export async function buildResumeContextPreamble(
 
   // Final hard cap — should rarely trip given the per-section budgets above,
   // but provides a safety net for very long descriptions.
-  // After a question the continuation gets the whole brief, over any budget.
+  // After a question the continuation gets the brief and answers, over any budget.
   const maxChars =
     CONTEXT_PREAMBLE_RESUME_MAX_CHARS +
-    (answered ? Math.max(0, descSection.length - descBudget) : 0);
+    (answered || answers.length ? Math.max(0, descSection.length - descBudget) : 0);
   if (preamble.length > maxChars) {
     preamble = `${preamble.slice(0, maxChars)}\n\n[resume preamble truncated to ${CONTEXT_PREAMBLE_RESUME_MAX_TOKENS}-token budget]\n\n---\n`;
   }

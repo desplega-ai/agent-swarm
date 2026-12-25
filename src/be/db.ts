@@ -579,6 +579,7 @@ configureTaskWriteDependencies({
   taskContextForTelemetry: (...args) => taskContextForTelemetry(...args),
   promotePendingSteeringForTask: (...args) => promotePendingSteeringForTask(...args),
   cascadeFailDependents: (...args) => cascadeFailDependents(...args),
+  closeQuestion: (id, reason) => cancelApprovalRequestById(id, { reason, resolvedBy: null }),
 });
 
 configureSessionMoveDependencies({

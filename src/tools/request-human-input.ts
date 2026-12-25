@@ -7,8 +7,8 @@ import {
 import {
   askPauseBlocker,
   isAskStopResumeOn,
-  isPausedOnQuestion,
   pauseTaskForQuestion,
+  postAskNotice,
 } from "@/be/ask-pause";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import {
@@ -28,6 +28,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
+import { isPausedOnQuestion } from "@/types";
 import { getAppUrl } from "@/utils/constants";
 import { TASK_PAUSED_MARKER } from "@/utils/task-close";
 import { dispatchApprovalNotifications } from "@/workflows/approval-notifications";
@@ -87,7 +88,7 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         "multi-select, boolean, and config. Returns the request ID and URL for the human to respond. " +
         "config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. " +
         "The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). " +
-        "No Slack message is sent; share the URL yourself. One exception: from an extension setup task, the person who enabled the extension gets the link.",
+        "When a task from a Slack thread pauses, the server posts the question link there. Otherwise no Slack message is sent; share the URL yourself. One exception: from an extension setup task, the person who enabled the extension gets the link.",
       inputSchema: z.object({
         title: z.string().min(1).describe("Title of the approval request"),
         questions: z.array(QuestionSchema).min(1).describe("Questions to ask the human"),
@@ -103,7 +104,7 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
           .boolean()
           .optional()
           .describe(
-            "Default true: asking pauses your task, your session ends, and a continuation task starts with the answer, a timeout or a cancellation. Pass false for a question you can work past. Workflow steps, extension setup tasks and tasks with an outputSchema never pause.",
+            "Default true: asking pauses your task, your session ends, and a continuation task starts with the answer, a timeout or a cancellation. Pass false for a question you can work past. Workflow steps, script-run steps, extension setup tasks, tasks with an outputSchema and chat tasks the server cannot post to never pause.",
           ),
         detached: z
           .boolean()
@@ -177,7 +178,7 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       // Without the header the source task is a guess, which only one active task makes safe.
       const guessed =
         !!asker && !requestInfo.sourceTaskId && (await getActiveTaskCount(asker.agentId!)) > 1;
-      const blocker =
+      let blocker =
         blocking === false
           ? "you passed blocking: false"
           : guessed
@@ -185,6 +186,10 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
             : asker
               ? askPauseBlocker(asker)
               : null;
+      // Posted first: a task must not pause on a question its thread never got.
+      if (asker?.slackThreadTs && !blocker) {
+        blocker = await postAskNotice(asker, effectiveTitle, url);
+      }
       // One transaction: an answer or timeout never sees the request without the pause.
       const auditUserId = extension
         ? undefined

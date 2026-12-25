@@ -728,7 +728,6 @@ export const workflowApprovals: Scenario = {
           { id: "note", type: "text", label: "Note", required: false },
         ],
         timeoutSeconds: 3600,
-        // task-ask-pause covers the pause; this block keeps one task for several asks.
         blocking: false,
       });
       const askedId = asString(asked.structured.requestId, "tool request id");

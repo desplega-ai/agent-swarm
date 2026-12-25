@@ -36,7 +36,7 @@ import { resolveTemplate } from "../prompts/resolver";
 import { azureDevOpsWorkItemContextKey } from "../tasks/context-key";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import type { TrackerSync } from "../tracker/types";
-import { isTerminalTaskStatus } from "../types";
+import { isCancellableTask, isTerminalTaskStatus } from "../types";
 import { workflowEventBus } from "../workflows/event-bus";
 import { resolveAzureDevOpsBotIdentity } from "./api";
 import {
@@ -680,7 +680,7 @@ export async function handleWorkItemDeleted(event: WorkItemDeletedEvent): Promis
 
     const task =
       sync.swarmId && !sync.swarmId.startsWith("pending:") ? await getTaskById(sync.swarmId) : null;
-    if (task && !isTerminalTaskStatus(task.status)) {
+    if (task && isCancellableTask(task)) {
       await cancelTask(task.id, DELETED_REASON, { statusKind: "external" });
       console.log(`[AzureDevOps] Cancelled task ${task.id} (work item #${item.id} deleted)`);
     }

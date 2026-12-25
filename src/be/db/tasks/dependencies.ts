@@ -1,4 +1,5 @@
 import { TaskDependencyValidationError } from "../../../tasks/errors";
+import { findContinuationTask } from "../../ask-pause";
 import { getStorage } from "../../storage";
 
 function parseDependsOn(raw: string | null | undefined): string[] {
@@ -73,7 +74,7 @@ export async function validateTaskDependencies(
     // dependent waits, and moves to the continuation with the others.
     if (
       UNUSABLE_DEPENDENCY_STATUSES.has(depRow.status) &&
-      (depRow.statusKind !== "awaiting_human" || (await tasks.listChildTaskIds(depId)).length > 0)
+      (depRow.statusKind !== "awaiting_human" || !!(await findContinuationTask(depId)))
     ) {
       throw new TaskDependencyValidationError(`Cannot depend on ${depRow.status} task "${depId}".`);
     }

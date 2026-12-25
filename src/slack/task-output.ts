@@ -1,4 +1,4 @@
-import type { AgentTask } from "../types";
+import { type AgentTask, isPausedOnQuestion } from "../types";
 
 /**
  * Legacy deferral output, written before `defer-task` started storing the
@@ -94,4 +94,22 @@ export function isAwaitingWake(
       wake.status === "cancelled" ||
       wake.status === "skipped",
   );
+}
+
+/** The resume tasks an answer, timeout or cancellation of the question started. */
+export function askContinuations<T extends Pick<AgentTask, "parentTaskId" | "taskType">>(
+  task: Pick<AgentTask, "id" | "status" | "statusKind" | "tags">,
+  threadTasks: readonly T[],
+): T[] {
+  if (!isPausedOnQuestion(task)) return [];
+  return threadTasks.filter(
+    (candidate) => candidate.parentTaskId === task.id && candidate.taskType === "resume",
+  );
+}
+
+export function isAwaitingPerson(
+  task: Pick<AgentTask, "id" | "status" | "statusKind" | "tags">,
+  threadTasks: readonly Pick<AgentTask, "parentTaskId" | "taskType">[],
+): boolean {
+  return isPausedOnQuestion(task) && askContinuations(task, threadTasks).length === 0;
 }

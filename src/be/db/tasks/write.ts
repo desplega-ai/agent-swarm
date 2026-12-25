@@ -16,6 +16,8 @@ import type {
   TaskStatusKindFor,
 } from "../../../types";
 import {
+  isCancellableTask,
+  isPausedOnQuestion,
   isTaskStatusKindFor,
   isTerminalTaskStatus,
   SUPERSEDED_WORKFLOW_TASK_REASON,
@@ -65,6 +67,7 @@ type TaskWriteDependencies = {
     harnessVersion?: string;
   };
   promotePendingSteeringForTask: (taskId: string, reason: string) => Promise<unknown>;
+  closeQuestion: (requestId: string, reason: string) => Promise<unknown>;
   cascadeFailDependents: (
     parentId: string,
     parentStatus: string,
@@ -717,21 +720,34 @@ export async function cancelTask(
   const oldTask = await getTaskById(id);
   if (!oldTask) return null;
 
-  // Only cancel tasks that are not already in a terminal state
-  if (isTerminalTaskStatus(oldTask.status)) {
+  // Only cancel live tasks, or ones still waiting on a person's answer
+  if (!isCancellableTask(oldTask)) {
     return null;
   }
+  const fromPause = isPausedOnQuestion(oldTask);
 
   const finishedAt = new Date().toISOString();
   const cancelReason = scrubSecrets(reason ?? "Cancelled by user");
   // Status predicate re-checks the idempotency guard atomically (a racing
   // terminal transition can land during the await above).
-  const row = await tasksRepo().finishTask(id, {
-    status: "cancelled",
-    statusKind: options.statusKind ?? null,
-    failureReason: cancelReason,
-    finishedAt,
-  });
+  const finish = () =>
+    tasksRepo().finishTask(id, {
+      status: "cancelled",
+      statusKind: options.statusKind ?? null,
+      failureReason: cancelReason,
+      finishedAt,
+      fromPause,
+    });
+  const row = fromPause
+    ? await getStorage().transaction(async () => {
+        // Orders this against the answer, which locks the same row: one of the two wins.
+        await tasksRepo().lockTask(id);
+        const cancelled = await finish();
+        const tag = oldTask.tags.find((t) => t.startsWith("ask:"));
+        if (cancelled && tag) await dependencies.closeQuestion(tag.slice(4), cancelReason);
+        return cancelled;
+      })
+    : await finish();
 
   if (row && oldTask) {
     const recipients = new Set([row.agentId, row.offeredTo]);

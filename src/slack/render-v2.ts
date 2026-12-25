@@ -53,7 +53,7 @@ import { getTaskCitations } from "../be/task-citations";
 import { getTaskUiSpec } from "../be/task-ui-spec";
 import { runDetached, withSpan } from "../otel";
 import { slackContextKey } from "../tasks/context-key";
-import type { AgentTask } from "../types";
+import { type AgentTask, isPausedOnQuestion } from "../types";
 import { taskUiSpecSlackBlocks } from "../ui-spec/slack";
 import { ensure } from "../utils/business-use";
 import { isEnvFlagEnabled } from "../utils/env-flag";
@@ -111,7 +111,7 @@ import {
   type StatusBudget,
 } from "./session-status";
 import { getSlackOutputAttachments } from "./task-attachments";
-import { isAwaitingWake, isDeferredTask, slackTaskOutput } from "./task-output";
+import { isAwaitingPerson, isAwaitingWake, isDeferredTask, slackTaskOutput } from "./task-output";
 import {
   assertSlackTreeCurrent,
   canPresentSlackTree,
@@ -455,6 +455,7 @@ async function taskStateGlyph(
   threadTasks: readonly AgentTask[] = [],
 ): Promise<string> {
   if (isAwaitingWake(task, threadTasks)) return "⏳";
+  if (isAwaitingPerson(task, threadTasks)) return "⏸️";
   switch (task.status) {
     case "backlog":
     case "unassigned":
@@ -656,6 +657,8 @@ function threadHeaderText(tasks: AgentTask[], now: Date, duration: string): stri
     return `🧵 🔄 working — ${duration}`;
   // A parked deferral is stored `completed`, but the ask is not answered yet.
   if (tasks.some((task) => isAwaitingWake(task, tasks))) return `🧵 ⏳ waiting — ${duration}`;
+  if (tasks.some((task) => isAwaitingPerson(task, tasks)))
+    return `🧵 ⏸️ waiting on a person — ${duration}`;
   if (endedByCancel(tasks)) return `🧵 🚫 stopped — ${duration}`;
   const hasFailure = tasks.some((task) => task.status === "failed");
   return hasFailure
@@ -2899,7 +2902,8 @@ async function processSlackThread(
       (task) =>
         task.source === "slack" &&
         task.createdAt >= activatedAt &&
-        !["backlog", "unassigned", "superseded"].includes(task.status),
+        (isPausedOnQuestion(task) ||
+          !["backlog", "unassigned", "superseded"].includes(task.status)),
     )
   ) {
     return "closed";

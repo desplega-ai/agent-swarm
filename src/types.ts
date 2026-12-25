@@ -379,6 +379,26 @@ export function isTerminalTaskStatus(status: string): status is TerminalTaskStat
   return (TERMINAL_TASK_STATUSES as readonly string[]).includes(status);
 }
 
+export const askPauseTag = (requestId: string) => `ask:${requestId}`;
+
+/** A task `request-human-input` ended (`superseded` + `awaiting_human`). */
+export function isPausedOnQuestion(
+  task: { status: string; statusKind?: string; tags?: string[] },
+  requestId?: string,
+): boolean {
+  return (
+    task.status === "superseded" &&
+    task.statusKind === "awaiting_human" &&
+    (requestId === undefined || !!task.tags?.includes(askPauseTag(requestId)))
+  );
+}
+
+export function isCancellableTask(task: { status: AgentTaskStatus; statusKind?: string }): boolean {
+  return !isTerminalTaskStatus(task.status) || isPausedOnQuestion(task);
+}
+
+export const ANSWER_TRAILER = "This task continues task "; // opens the text under an answer
+
 /**
  * Why a task reached its terminal status, stored in `agent_tasks.statusKind`.
  * It refines `status` and never replaces it: every reader of `status` keeps

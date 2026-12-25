@@ -32,7 +32,12 @@ import {
   createTaskWithSiblingAwareness,
   prepareTaskWithSiblingAwareness,
 } from "../tasks/sibling-awareness";
-import { type AgentTask, type CreateTaskOptions, isTerminalTaskStatus } from "../types";
+import {
+  type AgentTask,
+  type CreateTaskOptions,
+  isCancellableTask,
+  isTerminalTaskStatus,
+} from "../types";
 import { getAppUrl } from "../utils/constants";
 import {
   type ApprovalQuestionLike,
@@ -1113,7 +1118,7 @@ export async function handleIssueUpdate(
   // Map status to swarm actions
   if (swarmStatus === "cancelled") {
     const task = await getTaskById(sync.swarmId);
-    if (task && !isTerminalTaskStatus(task.status)) {
+    if (task && isCancellableTask(task)) {
       await cancelTask(sync.swarmId, `Linear issue cancelled`, { statusKind: "external" });
       console.log(
         `[Linear Sync] Cancelled task ${sync.swarmId} (Linear issue ${data.identifier ?? issueId} cancelled)`,
@@ -1151,7 +1156,7 @@ export async function handleIssueDelete(event: Record<string, unknown>): Promise
   if (!sync) return;
 
   const task = await getTaskById(sync.swarmId);
-  if (task && !isTerminalTaskStatus(task.status)) {
+  if (task && isCancellableTask(task)) {
     await cancelTask(sync.swarmId, "Linear issue deleted", { statusKind: "external" });
     console.log(`[Linear Sync] Cancelled task ${sync.swarmId} (Linear issue ${issueId} deleted)`);
   }
@@ -1273,7 +1278,7 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
     const existing = await getTrackerSyncByExternalId("linear", "task", issueId);
     if (existing) {
       const existingTask = await getTaskById(existing.swarmId);
-      if (existingTask && !isTerminalTaskStatus(existingTask.status)) {
+      if (existingTask && isCancellableTask(existingTask)) {
         await cancelTask(existing.swarmId, "Stopped by user from Linear", {
           statusKind: "user",
         });
