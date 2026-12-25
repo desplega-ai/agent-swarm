@@ -1956,7 +1956,7 @@ Extract the structured data from the progress updates above${providerOutput ? " 
 
     const schemaJson = JSON.stringify(taskData.outputSchema);
     const result =
-      await Bun.$`claude -p ${extractionPrompt} --json-schema ${schemaJson} --output-format json --model sonnet`
+      await Bun.$`claude -p ${extractionPrompt} --json-schema ${schemaJson} --output-format json --model sonnet --strict-mcp-config`
         .json()
         .catch(() => null);
 
