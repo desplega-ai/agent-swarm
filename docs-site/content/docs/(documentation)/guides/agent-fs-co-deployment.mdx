@@ -28,7 +28,7 @@ curl -s \
 
 That lets workers fetch task files in one call without discovering the underlying storage provider, org, or drive first.
 
-The first-class agent-fs integration has two deliberate v1 limits:
+The first-class agent-fs integration has these v1 limits:
 
 | Limit | Value |
 |---|---|
@@ -175,7 +175,7 @@ Older deployments could implicitly assume hosted `live.agent-fs.dev` behavior. T
 For production, back up both systems:
 
 - Agent Swarm SQLite database and `SECRETS_ENCRYPTION_KEY`
-- agent-fs SQLite database plus its S3/MinIO bucket
+- agent-fs `/data` volume (its SQLite database, the `.secrets-key` file that encrypts webhook signing secrets and, with local storage, the files), plus its S3/MinIO bucket if you use one
 
 ## Verify
 
