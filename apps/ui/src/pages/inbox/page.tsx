@@ -13,14 +13,17 @@ import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useElementWidth } from "@/hooks/use-element-width";
 import { useInboxRealtime } from "@/hooks/use-inbox-realtime";
+import { useIsPhone } from "@/hooks/use-mobile";
+import { usePhoneApp } from "@/hooks/use-phone-app";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { composerDraftStorageKey, composerDrafts } from "@/lib/composer-drafts";
 import { type LinkPreviewTarget, linkPreviewOpenHref } from "@/lib/link-preview";
 import { useCan } from "@/lib/use-can";
+import { cn } from "@/lib/utils";
 import { FirstLoad, Gone, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
 import { ALL, type Filter, InboxFilter, matches, NoMatch } from "./inbox-filter";
 import { DetailsButton, InboxHeader, NewTaskButton, Stepper } from "./inbox-header";
-import { Item, type ItemProps, sessionOf } from "./inbox-item";
+import { Item, ItemAnswer, type ItemProps, sessionOf } from "./inbox-item";
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
 import { SidePanel, useTabRules } from "./inbox-panel";
 import { Receipts } from "./inbox-receipts";
@@ -39,7 +42,7 @@ export default function InboxPage() {
   return (
     <FeatureFlagRoute flag="NEW_INBOX">
       {/* Full bleed: the header reaches the edges of the page. */}
-      <div className="-mx-4 -mb-4 flex min-h-0 flex-1 flex-col border-t md:-mx-6 md:-mb-6">
+      <div className="-mx-4 -mb-4 flex min-h-0 flex-1 flex-col md:-mx-6 md:-mb-6 md:border-t">
         <div className="@container/bar relative flex min-h-0 flex-1 flex-col">
           <InboxOfPerson />
         </div>
@@ -49,6 +52,7 @@ export default function InboxPage() {
 }
 
 function InboxOfPerson() {
+  usePhoneApp();
   const { state, userId } = useCurrentUser();
   /** The address is for the person who opened it, and not for the next one who is picked here. */
   const opened = useRef(false);
@@ -345,41 +349,57 @@ function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   const card = useRef<HTMLElement | null>(null);
   /** The question and its answer. What comes under them does not move them. */
   const question = useRef<HTMLDivElement | null>(null);
+  const bar = useIsPhone() && !item.approval;
   useEffect(() => {
-    // The focus is on the item that leaves, on its Undo, or on the page around it: a keyboard and
-    // a screen reader go on from here.
+    // The focus is on the item that leaves, on its answer or its Undo, or on the page around it: a
+    // keyboard and a screen reader go on from here.
     const focused = document.activeElement;
-    if (focused?.contains(card.current) || focused?.closest("article, output, [data-no-match]"))
+    const leaves = "article, output, [data-inbox-answer], [data-no-match]";
+    if (focused?.contains(card.current) || focused?.closest(leaves))
       card.current?.focus({ preventScroll: true });
   }, []);
   // The line shows a thing with events already.
   const told = new Set(story?.events.map(({ thing }) => `${thing.kind}:${thing.ref}`));
   const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));
   return (
-    <CenterStage target={question} label={item.title}>
-      <div className="@container/item mx-auto w-full max-w-[47.5rem] px-4 md:px-6">
-        <Timeline item={item} story={story}>
-          <article
-            ref={card}
-            data-inbox-card=""
-            tabIndex={-1}
-            aria-label={item.title}
-            className="relative rounded-xl border border-primary/40 bg-card shadow-md outline-none"
-          >
-            {/* The same light as on a question that waits for you. */}
-            <BorderBeam />
-            {/* Ties the card to its mark on the line. */}
-            <span aria-hidden className="absolute top-[31px] -left-4 h-0.5 w-4 bg-primary/40" />
-            <div ref={question} className="group/item flex flex-col gap-5 p-5">
-              <Item {...props} />
-            </div>
-            <AnimatedReveal open={things.length > 0}>
-              <RelatedThings things={things} />
-            </AnimatedReveal>
-          </article>
-        </Timeline>
-      </div>
-    </CenterStage>
+    <>
+      <CenterStage target={question} label={item.title}>
+        <div className="@container/item mx-auto w-full max-w-[47.5rem] px-3 md:px-6">
+          <Timeline item={item} story={story}>
+            <article
+              ref={card}
+              data-inbox-card=""
+              tabIndex={-1}
+              aria-label={item.title}
+              className="relative rounded-xl border border-primary/40 bg-card shadow-md outline-none"
+            >
+              {/* The same light as on a question that waits for you. */}
+              <BorderBeam />
+              {/* Ties the card to its mark on the line. */}
+              <span
+                aria-hidden
+                className="absolute top-[31px] -left-4 h-0.5 w-4 bg-primary/40 max-md:hidden"
+              />
+              <div
+                ref={question}
+                className="group/item flex flex-col gap-5 p-5 max-md:gap-4 max-md:p-4"
+              >
+                <Item item={item} userId={userId} act={props.act} />
+                {bar ? null : <ItemAnswer {...props} bar={false} />}
+              </div>
+              <AnimatedReveal
+                open={things.length > 0}
+                // The band of the answer is not between them.
+                className={cn(bar && "border-t")}
+              >
+                <RelatedThings things={things} />
+              </AnimatedReveal>
+            </article>
+          </Timeline>
+        </div>
+      </CenterStage>
+      {bar ? <ItemAnswer {...props} bar /> : null}
+    </>
   );
 }
 

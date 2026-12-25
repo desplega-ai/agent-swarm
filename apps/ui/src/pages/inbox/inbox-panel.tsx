@@ -40,6 +40,7 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
+import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
 import { isTypingTarget, OPEN_OVERLAY } from "@/lib/approval-shortcuts";
 import {
   assetTabId,
@@ -115,6 +116,7 @@ export function SidePanel({
 }: PanelProps & { open: boolean; frame: number }) {
   const { inline, close, giveBack } = props.panel;
   const id = useId();
+  const keyboard = useKeyboardViewport();
   // On its way out, the panel still shows the item it had.
   const item = useRef(props.item);
   if (open) item.current = props.item;
@@ -178,7 +180,10 @@ export function SidePanel({
             event.preventDefault();
             giveBack();
           }}
-          className="w-full gap-0 p-0 pb-[env(safe-area-inset-bottom)] sm:max-w-md"
+          // Its tabs and its composer both stay in view over the keyboard. `after:`: its fill goes on
+          // under the bar that iOS puts over the keys.
+          style={keyboard ? { ...keyboard, bottom: "auto" } : undefined}
+          className="w-full gap-0 border-l-0 p-0 pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-screen after:bg-background sm:max-w-md sm:border-l"
         >
           <SheetTitle className="sr-only">Side panel</SheetTitle>
           {body}

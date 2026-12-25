@@ -242,6 +242,9 @@ async function searchEntry(page: Page) {
 
 const card = (page: Page, title: string) => page.getByRole("article", { name: title });
 
+/** On a phone, the buttons of an answer stand under the card, at the bottom of the screen. */
+const phoneAnswers = (page: Page) => page.getByRole("region", { name: "Your answer" });
+
 /** Holds the story of an item back until `send`. */
 async function holdStory(page: Page) {
   let send = () => {};
@@ -422,6 +425,9 @@ test("a person answers what waits, one at a time, until nothing needs them", asy
     // Its story is here too: an item that left has none.
     const line = page.getByRole("list", { name: "Timeline" }).filter({ has: agent });
     await expect(line.getByText("Agent continues")).toBeVisible();
+    // Between a read of the list and the read of the story, the story of the agent would be a 404.
+    await page.waitForResponse(/\/api\/inbox\?shelf=queue/);
+    await page.waitForResponse(/\/api\/inbox\/items\/agent\//);
     await api.put(`/api/agents/${agentId}/credential-status`, { ready: true });
     await expect(card(page, second)).toBeVisible(NEXT_POLL);
 
@@ -827,7 +833,7 @@ test("what a person says brings a Done item back, without a reload", async ({
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expectBigControls(page);
-    await item.getByRole("button", { name: "Done" }).click();
+    await phoneAnswers(page).getByRole("button", { name: "Done" }).click();
     await expect(empty).toBeVisible();
     await clean.assertClean();
   } finally {
@@ -902,7 +908,7 @@ test("a workflow that failed is a problem until it is Done", async ({ page, api,
   await expect(item).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectBigControls(page);
-  await item.getByRole("button", { name: "Done" }).click();
+  await phoneAnswers(page).getByRole("button", { name: "Done" }).click();
   await expect(item).toHaveCount(0);
   await expect(receipt(page, "Marked done")).toBeVisible();
   await clean.assertClean();
@@ -1360,6 +1366,85 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   await undo.click();
   await expect(result).toBeVisible();
   await sessions.close();
+});
+
+test.describe("with a finger", () => {
+  test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+
+  test("the page holds still, and the answers keep one place at the bottom", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.finished("Write the short report");
+    await sessions.answered("Write the long report", "One more line of the result.\n\n".repeat(12));
+    await page.goto("/inbox");
+    const viewport = page.locator('meta[name="viewport"]');
+    await expect(viewport).toHaveAttribute("content", /maximum-scale=1, user-scalable=no$/);
+    // Safari zooms with this event.
+    const pinch = () =>
+      page.evaluate(() => document.dispatchEvent(new Event("gesturestart", { cancelable: true })));
+    expect(await pinch()).toBe(false);
+
+    const answers = phoneAnswers(page);
+    const good = answers.getByRole("button", { name: "Looks good" });
+    await expect(card(page, "Write the long report")).toBeVisible();
+    await expect(answers).toHaveCount(1);
+    const place = await good.boundingBox();
+    // The item is taller than the screen, and its answers are in view.
+    expect(place!.y + place!.height).toBeLessThanOrEqual(664);
+    await expectBigControls(page);
+
+    await good.tap();
+    await expect(card(page, "Write the short report")).toBeVisible();
+    await expect(answers).toHaveCount(1);
+    expect(await good.boundingBox()).toEqual(place);
+    // A screen reader goes on with the item that came.
+    await expect(card(page, "Write the short report")).toBeFocused();
+    // The line with Undo does not cover the answers.
+    const undo = await receipt(page, "Marked done")
+      .getByRole("button", { name: "Undo" })
+      .boundingBox();
+    expect(undo!.y + undo!.height).toBeLessThanOrEqual(place!.y);
+    await receipt(page, "Marked done").getByRole("button", { name: "Undo" }).tap();
+    await expect(card(page, "Write the long report")).toBeVisible();
+
+    // The keyboard of a phone makes the visible part of the page smaller, and can move it.
+    await expect(answers).toHaveCount(1);
+    await answers.getByRole("link", { name: "Ask for a change" }).tap();
+    const panel = page.getByRole("dialog", { name: "Side panel" });
+    const edges = [
+      panel.getByRole("button", { name: "Close the panel" }),
+      panel.getByRole("textbox", { name: "Follow up" }),
+    ];
+    for (const edge of edges) await expect(edge).toBeVisible();
+    const keyboard = (box: { offsetTop: number; height: number }) =>
+      page.evaluate((to) => {
+        for (const [key, value] of Object.entries(to))
+          Object.defineProperty(window.visualViewport, key, { value, configurable: true });
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      }, box);
+    await keyboard({ offsetTop: 90, height: 340 });
+    await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 90, height: 340 });
+    for (const edge of edges) {
+      // A control in the middle of an odd height sits on half a pixel.
+      const box = (await edge.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(89);
+      expect(box.y + box.height).toBeLessThanOrEqual(90 + 341);
+    }
+    await keyboard({ offsetTop: 0, height: 664 });
+    await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 0, height: 664 });
+
+    // Another page zooms as before.
+    await page.goto("/tasks");
+    await expect(page.getByRole("main")).toBeVisible();
+    await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
+    expect(await pinch()).toBe(true);
+    await sessions.close();
+  });
 });
 
 test("a session, a page and the details open next to the item, and the item keeps its place", async ({
@@ -1866,7 +1951,7 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await expect(item.getByRole("link", { name: "Page e2e public page" })).toBeFocused();
 
   // A link in the session opens in the sheet too.
-  await item.getByRole("link", { name: "Open session" }).click();
+  await phoneAnswers(page).getByRole("link", { name: "Open session" }).click();
   const session = sheet.getByRole("tabpanel", { name: "Session" });
   await session.getByRole("link", { name: "e2e public page" }).click();
   await expect(sheet.getByRole("tab", { selected: true })).toHaveText("e2e public page");
@@ -1876,7 +1961,7 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await sheet.getByRole("button", { name: "Close the panel" }).click();
   await expect(sheet).toHaveCount(0);
 
-  await item.getByRole("link", { name: "Ask for a change" }).click();
+  await phoneAnswers(page).getByRole("link", { name: "Ask for a change" }).click();
   await followUp(sheet, "Make it short");
   const created = page.waitForResponse(
     (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),

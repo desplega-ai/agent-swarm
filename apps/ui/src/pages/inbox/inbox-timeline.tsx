@@ -71,6 +71,7 @@ function Row({
   into = "past",
   out = "past",
   drop = 0,
+  wide = false,
   className,
   children,
   ...props
@@ -81,6 +82,8 @@ function Row({
   into?: "past" | "next";
   out?: "past" | "next";
   drop?: number;
+  /** On a phone, the row takes the whole width: the line goes in at its top and out at its bottom. */
+  wide?: boolean;
 } & React.ComponentProps<"li">) {
   const line = (part: "past" | "next") =>
     cn(
@@ -96,7 +99,10 @@ function Row({
         <span aria-hidden className={cn("bottom-0", line(out))} style={{ top: 12 + drop }} />
       )}
       <span
-        className="relative z-[1] flex size-6 shrink-0 items-center justify-center"
+        className={cn(
+          "relative z-[1] flex size-6 shrink-0 items-center justify-center",
+          wide && "max-md:hidden",
+        )}
         style={{ marginTop: drop }}
       >
         {mark}
@@ -394,6 +400,7 @@ export function Timeline({
         aria-current="step"
         mark={NOW_NODE}
         drop={20}
+        wide
         first={stops.length === 0}
         last={next.length === 0}
         out="next"

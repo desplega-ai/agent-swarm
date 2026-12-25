@@ -218,10 +218,18 @@ export function InboxFilter({
             calm ? { duration: 0 } : { type: "spring", stiffness: 560, damping: 42, mass: 0.8 }
           }
           className={cn(
-            "absolute top-0 left-0 z-30 overflow-hidden rounded-lg transition-[background-color,box-shadow] duration-200",
-            open ? "bg-popover shadow-lg ring-1 ring-border" : "bg-accent",
+            "absolute top-0 left-0 z-30 isolate overflow-hidden rounded-lg transition-[background-color,box-shadow] duration-200",
+            open ? "bg-popover shadow-lg ring-1 ring-border" : "md:bg-accent",
           )}
         >
+          {/* On a phone the pill looks smaller than what a finger can hit. */}
+          <span
+            aria-hidden
+            className={cn(
+              "absolute inset-x-0 inset-y-1.5 -z-10 rounded-lg bg-accent transition-opacity md:hidden",
+              open && "opacity-0",
+            )}
+          />
           <motion.div
             initial={false}
             animate={{ padding: open ? PAD : 0 }}
