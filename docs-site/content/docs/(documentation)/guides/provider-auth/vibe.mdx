@@ -27,7 +27,7 @@ The full worker image (`worker-full`) installs `vibe-acp` at `/usr/local/bin/vib
 
 ## Sessions
 
-Each session gets a fresh `VIBE_HOME` with a `config.toml` (update checks, connectors, telemetry, and crash reports off; skills read from `~/.claude/skills`) and an `AGENTS.md` holding the swarm system prompt. The directory is removed when the session ends. The swarm MCP server is passed through `session/new`. Tool calls run in Vibe's `auto-approve` mode. Pick the model on the agent's runtime settings: the picker lists the models Vibe 3.2.9 offers a Vibe CLI key, Preview models included and labelled (Mistral may train on what a Preview model processes). With none picked, Vibe uses its default (Mistral Large 4); `MODEL_OVERRIDE` sets any other Mistral model id. Steering and session resume are not supported.
+Each session gets a fresh `VIBE_HOME` with a `config.toml` (update checks, connectors, telemetry, and crash reports off; skills read from `~/.claude/skills`) and an `AGENTS.md` holding the swarm system prompt. The directory is removed when the session ends. The swarm MCP server is passed through `session/new`. Tool calls run in Vibe's `auto-approve` mode. Pick the model on the agent's runtime settings: the picker lists the models Vibe 3.2.9 offers a Vibe CLI key, Preview models included and labelled (Mistral may train on what a Preview model processes). With none picked, Vibe uses its default (Mistral Large 4); `MODEL_OVERRIDE` sets any other Mistral model id. Session resume is not supported.
 
 ## Reasoning effort
 
@@ -42,6 +42,15 @@ Pick a model on the agent's runtime settings, then a reasoning effort. Each mode
 | DeepSeek V4.1 Flash | `off`, `low`, `high`, `max` |
 
 The swarm sets the level through Vibe's `thinking` option, and Vibe sends it to the model as `reasoning_effort` (`off` as `none`). With **Auto**, Vibe uses the model's default. A custom model id, or no model, takes no effort level. If Vibe stops offering a level, the task runs at the model's default and the agent shows no applied effort.
+
+## Steering
+
+A message sent to a running vibe task reaches the model during that task. vibe-acp takes no second prompt while a turn runs, so the swarm installs two hooks in the session's `VIBE_HOME`, on the main agent only:
+
+- After each model response, the hook hands every waiting message to Vibe as one user message. Vibe **discards the response the model just gave**: its text stays in the session log and the task's output, but its tool calls never run, and the model answers the message instead. Vibe's token usage leaves out the discarded response.
+- When the turn is about to end, the hook does the same and the turn continues.
+
+Vibe allows 3 such deliveries per turn, and a swarm task is one turn. A message that arrives after the third, while the session is ending, or close to Vibe's limit of 1000 model calls per turn becomes a follow-up task. A message counts as delivered only once Vibe's transcript shows that the model received it and the model has answered; anything else becomes a follow-up task too. A message never reaches both the running session and a follow-up task. A failing or slow hook (5 second limit) never fails the task. Only `steer` is supported, like fx. The hooks need `curl`, which both worker images ship.
 
 ## Limits
 

@@ -12,11 +12,13 @@ import type {
   ProviderSessionConfig,
   ProviderTraits,
 } from "./types";
+import { VibeSteering } from "./vibe-steering";
 
 /**
  * Mistral Vibe (`vibe-acp`) on the swarm's ACP client, built like the grok
  * harness: spawn, swarm MCP injection, permissions and events come from
- * {@link ACPAdapter}. This adapter adds the per-session `VIBE_HOME`.
+ * {@link ACPAdapter}. This adapter adds the per-session `VIBE_HOME` and live
+ * steering through Vibe's hooks (see `vibe-steering.ts`).
  *
  * Auth is one pooled `MISTRAL_API_KEY` (`VIBE_AUTH_MECHANISM=api_key`), so a
  * vibe task never receives a key from another provider's pool.
@@ -34,13 +36,16 @@ export function checkVibeCredentials(env: Record<string, string | undefined>): C
 /**
  * `$VIBE_HOME/config.toml` for one swarm session: no update check, no Mistral
  * connectors (the swarm's MCP servers are the session's tools), no telemetry
- * or Sentry crash reports, and the worker's Claude skills.
+ * or Sentry crash reports, and the worker's Claude skills. Without the explicit
+ * `false`, a remote Vibe rollout can move the session to its target runtime,
+ * whose transcript steering cannot read: every steer would count as undelivered.
  */
 export function buildVibeConfigToml(home: string | undefined): string {
   const lines = [
     "enable_update_checks = false",
     "enable_connectors = false",
     "enable_telemetry = false",
+    "experimental_target_runtime = false",
   ];
   if (home) lines.push(`skill_paths = [${JSON.stringify(join(home, ".claude", "skills"))}]`);
   return `${lines.join("\n")}\n`;
@@ -77,10 +82,8 @@ export class VibeAdapter implements ProviderAdapter {
     // `skill_paths` points Vibe at ~/.claude/skills.
     nativeSkillDiscovery: true,
     hasLocalEnvironment: true,
-    steerModes: [],
+    steerModes: ["steer"],
   };
-
-  private readonly acp = new ACPAdapter({ providerName: "vibe", target: vibeTargetProfile });
 
   async createSession(config: ProviderSessionConfig): Promise<ProviderSession> {
     const env = { ...process.env, ...config.env };
@@ -93,6 +96,7 @@ export class VibeAdapter implements ProviderAdapter {
     // `systemPrompt`, so the swarm prompt goes in the user-level AGENTS.md,
     // which Vibe appends to its own prompt (up to 1 MiB).
     const vibeHome = await mkdtemp(join(tmpdir(), "swarm-vibe-"));
+    let steering: VibeSteering | undefined;
     try {
       await Bun.write(join(vibeHome, "config.toml"), buildVibeConfigToml(env.HOME), {
         mode: 0o600,
@@ -100,13 +104,22 @@ export class VibeAdapter implements ProviderAdapter {
       if (config.systemPrompt?.trim()) {
         await Bun.write(join(vibeHome, "AGENTS.md"), config.systemPrompt, { mode: 0o600 });
       }
-      const session = await this.acp.createSession({
+      steering = await VibeSteering.install(vibeHome, env);
+      const acp = new ACPAdapter({
+        providerName: "vibe",
+        target: { ...vibeTargetProfile, steer: steering.steer },
+      });
+      const session = await acp.createSession({
         ...config,
         env: { ...config.env, MISTRAL_API_KEY: apiKey, VIBE_HOME: vibeHome },
       });
-      void session.waitForCompletion().finally(() => removeVibeHome(vibeHome));
+      void session.waitForCompletion().finally(() => {
+        steering?.close();
+        return removeVibeHome(vibeHome);
+      });
       return session;
     } catch (error) {
+      steering?.close();
       await removeVibeHome(vibeHome);
       throw error;
     }

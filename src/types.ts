@@ -914,8 +914,10 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   // `agy --input-format stream-json --output-format stream-json` queues a
   // follow-up user turn on stdin after the running turn emits `result`.
   antigravity: ["queue"],
-  // vibe-acp runs one `session/prompt` turn; no steer surface is measured.
-  vibe: [],
+  // vibe-acp refuses a second `session/prompt` mid-turn, so a message rides a
+  // post_llm / post_agent hook `deny`, which discards the pending response
+  // (vibe-acp 3.2.9 probe, 2026-12-24).
+  vibe: ["steer"],
 };
 
 export type DevinProviderMeta = {

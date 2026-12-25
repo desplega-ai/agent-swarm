@@ -1460,8 +1460,12 @@ export interface TasksRepository {
   ): Promise<TaskSteeringMessageRow | null>;
   /** delivered -> handled. */
   markSteeringHandled(id: string, note: string | null): Promise<TaskSteeringMessageRow | null>;
-  /** pending -> promoted. */
-  markSteeringPromoted(id: string, promotedTaskId: string): Promise<TaskSteeringMessageRow | null>;
+  /** `from` -> promoted. A promoted row keeps no delivery fields. */
+  markSteeringPromoted(
+    id: string,
+    promotedTaskId: string,
+    from: "pending" | "delivered",
+  ): Promise<TaskSteeringMessageRow | null>;
   cancelPendingSteering(taskId: string): Promise<number>;
   hasPendingSteering(taskId: string): Promise<boolean>;
   // ---- agent_tasks: creation, routing snapshot, pool lifecycle ----
@@ -3534,11 +3538,16 @@ export abstract class BaseTasksRepository implements TasksRepository {
       RETURNING *`);
   }
 
-  markSteeringPromoted(id: string, promotedTaskId: string): Promise<TaskSteeringMessageRow | null> {
+  markSteeringPromoted(
+    id: string,
+    promotedTaskId: string,
+    from: "pending" | "delivered",
+  ): Promise<TaskSteeringMessageRow | null> {
     return this.db.get<TaskSteeringMessageRow>(sql`
       UPDATE task_steering_messages
-      SET status = 'promoted', promoted_task_id = ${promotedTaskId}
-      WHERE id = ${id} AND status = 'pending'
+      SET status = 'promoted', promoted_task_id = ${promotedTaskId},
+          delivered_mode = NULL, delivered_at = NULL
+      WHERE id = ${id} AND status = ${from}
       RETURNING *`);
   }
 

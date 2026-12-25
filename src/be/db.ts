@@ -1632,8 +1632,9 @@ export async function markSteeringHandled(
 export async function markSteeringPromoted(
   id: string,
   promotedTaskId: string,
+  from: "pending" | "delivered" = "pending",
 ): Promise<SteeringMessage | null> {
-  const row = await getStorage().repos.tasks.markSteeringPromoted(id, promotedTaskId);
+  const row = await getStorage().repos.tasks.markSteeringPromoted(id, promotedTaskId, from);
   return row ? await getSteeringMessageById(id) : null;
 }
 

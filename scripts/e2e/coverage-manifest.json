@@ -1164,8 +1164,8 @@
       "scenarios": ["task-ui-actions", "task-ui-script-actions", "telegram-ui-spec-buttons"]
     },
     "task-steering": {
-      "description": "Steer outcomes per harness, worker callbacks, accept-steer, promotion of undelivered steering",
-      "scenarios": ["core-steering"]
+      "description": "Steer outcomes per harness, worker callbacks, accept-steer, promotion of undelivered steering; a real worker delivers to a stub vibe-acp through its hook",
+      "scenarios": ["core-steering", "worker-vibe-steering"]
     },
     "teammate-invites": {
       "description": "Invite an email, open the link, exchange the code for a user token, replay is refused",

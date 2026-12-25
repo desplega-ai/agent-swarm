@@ -27,8 +27,9 @@ Not every harness can interrupt. Task responses include `supportedSteerModes`, a
 | Codex | `steer`, `queue` | `steered` (native `turn/steer` on the per-task app-server) |
 | Cursor | `steer`, `queue` | `steered` (`run.steer()` on the in-flight run) |
 | Amp | `queue` | `queued` (appended to the next tool result) |
+| Mistral Vibe | `steer` | `steered` (a hook replaces the model's pending response with the message) |
 
-Claude Code queue delivery additionally depends on a supported stock CLI invocation. See [Harness Providers: Claude queue-steering gate](/docs/guides/harness-providers#claude-queue-steering-gate). Codex steers the active turn through its per-task app-server and starts queued messages after that turn ends; legacy `codex exec` sessions still use hook delivery. See [Harness Providers: Live task steering](/docs/guides/harness-providers#live-task-steering). Amp has no interrupt primitive: a queued message is appended to the next tool result, so the model reads it mid-turn.
+Claude Code queue delivery additionally depends on a supported stock CLI invocation. See [Harness Providers: Claude queue-steering gate](/docs/guides/harness-providers#claude-queue-steering-gate). Codex steers the active turn through its per-task app-server and starts queued messages after that turn ends; legacy `codex exec` sessions still use hook delivery. See [Harness Providers: Live task steering](/docs/guides/harness-providers#live-task-steering). Amp has no interrupt primitive: a queued message is appended to the next tool result, so the model reads it mid-turn. Mistral Vibe delivers through its own hooks: the model's pending response is discarded and the model answers the message instead. See [Mistral Vibe: Steering](/docs/guides/provider-auth/vibe#steering).
 
 Claude SDK redirect stops the active turn before delivering the new instruction.
 It preserves messages already queued, which can run before the redirect.
@@ -145,14 +146,14 @@ Every accepted message has its own audit record:
 
 ```text
 pending -> delivered -> handled
-   |
-   +-> promoted
+   |           |
+   +-----------+-> promoted
    |
    +-> cancelled
 ```
 
 - `pending`: stored and waiting for the worker to deliver it.
-- `delivered`: the provider accepted it. `deliveredMode` records what the adapter actually used.
+- `delivered`: the provider accepted it. `deliveredMode` records what the adapter actually used. On Mistral Vibe the session claims the message this way just before it hands it to the model; if the model never receives it, the message moves on to `promoted`.
 - `handled`: the agent acknowledged the message with `accept-steer` after incorporating it.
 - `promoted`: live delivery was unavailable, the task stopped before delivery, or the provider rejected the message. `promotedTaskId` links to the durable follow-up task.
 - `cancelled`: pending delivery was cancelled before a provider accepted it.
