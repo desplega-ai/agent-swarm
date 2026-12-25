@@ -11660,6 +11660,13 @@ export interface paths {
                             };
                             /** @description True when more needs exist than this answer counts or lists */
                             truncated: boolean;
+                            /** @description True when a read of the queue was cut, or when `limit` cut its list. What people said on older Done work does not count. */
+                            queueTruncated: boolean;
+                            /** @description The workflows that this person muted, the last one first. Their questions stay in the queue and in its count. Mute one with `PATCH /api/inbox-state`, the type `workflow` and the status `dismissed`. The status `open` ends it. */
+                            muted: {
+                                id: string;
+                                name: string | null;
+                            }[];
                         };
                     };
                 };
@@ -11791,7 +11798,7 @@ export interface paths {
                 query: {
                     userId: string;
                     status?: "open" | "snoozed" | "dismissed" | "done";
-                    itemType?: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+                    itemType?: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                 };
                 header?: never;
                 path?: never;
@@ -11847,7 +11854,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+                        itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                         itemId: string;
                         /** @enum {string} */
                         status: "open" | "snoozed" | "dismissed" | "done";
@@ -11934,7 +11941,7 @@ export interface paths {
                         userId: string;
                         items: {
                             /** @enum {string} */
-                            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+                            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                             itemId: string;
                             /** @enum {string} */
                             status: "open" | "snoozed" | "dismissed" | "done";
@@ -37148,9 +37155,32 @@ export interface components {
                 id: string;
                 name: string;
             } | null;
+            /** @description Who asked for it: a workflow, another tool of this person (over MCP), or an agent in the name of this person. Null for all others. A workflow has no name for a person who does not see Workflows. */
+            asker: {
+                /** @enum {string} */
+                kind: "workflow" | "tool" | "agent";
+                id: string | null;
+                name: string | null;
+            } | null;
+            /** @description The start of the first question that waits */
+            question: string | null;
+            /** @description The answers to pick from, when one pick of one person answers all of it */
+            choice: {
+                questionId: string;
+                /** @enum {string} */
+                type: "single-select" | "boolean" | "approval";
+                /** @description Empty for `boolean` and `approval` */
+                options: {
+                    value: string;
+                    label: string;
+                }[];
+            } | null;
+            /** @description When the question ends without an answer. Null when it waits forever. */
+            endsAt: string | null;
             /** @description When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. For something a person said: when they said it. */
             at: string;
             main: components["schemas"]["InboxThing"];
+            about: components["schemas"]["InboxThing"] & unknown;
             approval: {
                 id: string;
                 workflowRunId: string | null;
@@ -37161,7 +37191,7 @@ export interface components {
             /** @description The inbox-state rows that belong to this item */
             marks: {
                 /** @enum {string} */
-                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                 itemId: string;
             }[];
             snoozeUntil: string | null;
@@ -37225,7 +37255,7 @@ export interface components {
             id: string;
             userId: string;
             /** @enum {string} */
-            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
             itemId: string;
             /** @enum {string} */
             status: "open" | "snoozed" | "dismissed" | "done";

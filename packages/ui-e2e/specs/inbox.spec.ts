@@ -1079,8 +1079,8 @@ test("the keys answer the question that is open, and J and K go to the next item
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(reject).toBeChecked();
 
-  // A press on the text around the item: the keys work, and the next item takes the focus.
-  await page.getByText("Agent continues").click();
+  // A press beside the item: the keys work, and the next item takes the focus.
+  await page.locator("main").click({ position: { x: 8, y: 300 } });
   await expect(page.locator("main:focus")).toHaveCount(1);
   await page.keyboard.press("a");
   await expect(approve).toBeChecked();
@@ -1202,7 +1202,7 @@ test("the story of an item comes after it, and the item keeps its place", async 
     const earlier = line.getByRole("button", { name: "1 earlier" });
     await expect(earlier).toBeVisible();
     await expect(line.getByRole("link", { name: second })).toBeVisible();
-    await expect(line.getByText("Closed", { exact: true })).toBeVisible();
+    await expect(line.getByText("Moves to Done")).toBeVisible();
     expect(await topOf(item)).toBeCloseTo(place, 0);
 
     // The history opens over the item, and a stop shows its events. Closed, the item is back.

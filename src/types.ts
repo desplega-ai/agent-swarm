@@ -1640,6 +1640,7 @@ export type IdentityEventType = z.infer<typeof IdentityEventTypeSchema>;
 //                           apps/ui/src/lib/notifications/definitions.ts);
 //                           itemId is the notification definition's key
 //   - workflow_run       — a failed run that is the newest of its workflow
+//   - workflow           : a workflow whose questions the user muted (`dismissed`)
 //
 // Statuses:
 //   - open      — visible in inbox
@@ -1654,6 +1655,7 @@ export const InboxItemTypeSchema = z.enum([
   "to_start_template",
   "notification",
   "workflow_run",
+  "workflow",
 ]);
 export type InboxItemType = z.infer<typeof InboxItemTypeSchema>;
 
