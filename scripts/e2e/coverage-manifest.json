@@ -1196,8 +1196,14 @@
       "scenarios": ["platform-users-access"]
     },
     "workflow-approvals": {
-      "description": "Approval requests over REST and MCP, quorum policies, request-human-input, cancel-approval-request, workflow approval cards, inline Slack and Telegram approval buttons",
-      "scenarios": ["workflow-approvals", "slack-approval-buttons", "telegram-approval-buttons"]
+      "description": "Approval requests over REST and MCP, quorum policies, request-human-input, cancel-approval-request, workflow approval cards, inline Slack, Telegram, Discord and Teams approval buttons",
+      "scenarios": [
+        "workflow-approvals",
+        "slack-approval-buttons",
+        "telegram-approval-buttons",
+        "discord-approval-buttons",
+        "teams-approval-buttons"
+      ]
     },
     "workflow-definitions": {
       "description": "Workflow CRUD, versions, PATCH and node PATCH, trigger validation, executor types, and the config.read.secrets gate on env and secret inputs over HTTP and MCP",
@@ -1241,10 +1247,11 @@
       "scenarios": ["workflow-savings"]
     },
     "workflow-schedules": {
-      "description": "Schedule CRUD over HTTP and MCP, run-now, validation, scheduleId run filtering, and subscriber failures on recurring schedules",
+      "description": "Schedule CRUD over HTTP and MCP, run-now, validation, scheduleId run filtering, subscriber failures on recurring schedules, and a slow workflow target that does not hold the next due schedule",
       "scenarios": [
         "workflow-schedules",
         "workflow-schedule-subscriber-isolation",
+        "workflow-schedule-slow-target",
         "schedule-runs-filtering"
       ]
     },

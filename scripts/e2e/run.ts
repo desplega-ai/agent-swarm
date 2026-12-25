@@ -728,7 +728,7 @@ async function main(): Promise<number> {
     for (const scenario of scenarios) console.log(scenario.name);
     return 0;
   }
-  if (options.shard) usePortSlice(options.shard.index);
+  if (options.shard) usePortSlice(options.shard.index, options.shard.total);
   const shardOf = options.shard
     ? assignShards(
         scenarios,

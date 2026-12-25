@@ -22,6 +22,7 @@ import {
   sessionAccessForRoot,
 } from "../be/session-shares";
 import { getStorage } from "../be/storage";
+import { getTaskCitationsForTasks, TaskCitationSchema } from "../be/task-citations";
 import {
   type ApproversShape,
   approverRoleNames,
@@ -33,6 +34,7 @@ import { isRbacEnabled } from "../rbac";
 import type { DashboardSectionId } from "../rbac/sections";
 import type { RbacPrincipal } from "../rbac/types";
 import { type InboxItemState, InboxItemTypeSchema } from "../types";
+import { citedIndices, type TaskCitation } from "../utils/task-citations";
 import { z } from "../utils/zod-openapi";
 import { ontologyRunReadError } from "../workflows/ontology-access";
 import { groupByMain, objectKey, sourceOfObject } from "./threads";
@@ -86,6 +88,12 @@ export const InboxItemSchema = z
       .string()
       .nullable()
       .describe("One or two lines: a question, a reason, the start of a result, or a step"),
+    citations: z
+      .array(TaskCitationSchema)
+      .optional()
+      .describe(
+        "What the `[citation:N]` markers in `why` cite. Only there when it cites something.",
+      ),
     agent: z.object({ id: z.string(), name: z.string() }).nullable(),
     at: z
       .string()
@@ -504,11 +512,19 @@ async function threadItems(viewer: InboxViewer, threads: Thread[]): Promise<Inbo
     ? await getStorage().repos.sessions.listSessionNewestTasks(roots)
     : [];
   const tasks = new Map(newest.map((task) => [task.root_id, task]));
-  const names = await getAgentNamesByIds(newest.flatMap((task) => task.agentId ?? []));
+  const citing = threads.flatMap(({ lead: { id, row }, text }) => {
+    const { output, outputTaskId } = tasks.get(id) ?? {};
+    const cites = !text && row && showsOutput(row) && citedIndices(output ?? "").size > 0;
+    return (cites && outputTaskId) || [];
+  });
+  const [names, citations] = await Promise.all([
+    getAgentNamesByIds(newest.flatMap((task) => task.agentId ?? [])),
+    getTaskCitationsForTasks(citing),
+  ]);
 
   return threads.map((thread): InboxItem => {
     const { shelf, lane, lead, main, at, text, said } = thread;
-    const item = lead.ask ?? sessionItem(viewer, lead.row!, tasks.get(lead.id), names);
+    const item = lead.ask ?? sessionItem(viewer, lead.row!, tasks.get(lead.id), names, citations);
     const needs = [lead, ...thread.needs.filter((need) => need !== lead)];
     const marks = said ? [] : needs.flatMap((need) => need.ask?.marks ?? [sessionMark(need.id)]);
     // "Back" from the Closed shelf also marks the thing: its sessions alone do not say why.
@@ -547,8 +563,12 @@ function sessionItem(
   row: SessionPageRow,
   task: SessionNewestTaskRow | undefined,
   names: ReadonlyMap<string, string>,
+  citations: ReadonlyMap<string, TaskCitation[]>,
 ): Omit<InboxItem, "seeds" | "marks" | "at"> {
   const root = rowToAgentTaskSummary(row);
+  const why = sessionWhy(row, task) ?? null;
+  const used = citedIndices(why ?? "");
+  const cited = citations.get(task?.outputTaskId ?? "")?.filter(({ index }) => used.has(index));
   const agentName = task?.agentId ? names.get(task.agentId) : undefined;
   const failed = row.__latestStatus === "failed" && !isWorking(row);
   const mayRetry = row.requestedByUserId === viewer.userId || viewer.changesOwnerless;
@@ -557,11 +577,15 @@ function sessionItem(
     id: `task:${row.id}`,
     source: row.source,
     title: root.title?.trim() || root.task,
-    why: sessionWhy(row, task) ?? null,
+    why,
+    ...(cited?.length ? { citations: cited } : {}),
     agent: task?.agentId && agentName ? { id: task.agentId, name: agentName } : null,
     failedTaskId: failed && mayRetry ? (task?.id ?? null) : null,
   };
 }
+
+/** The `why` of the session is its result, and not a step or a reason. */
+const showsOutput = (row: SessionPageRow) => !isWorking(row) && row.__latestStatus !== "failed";
 
 /** The line under the title: the step of a running session, a reason, or the start of the result. */
 function sessionWhy(row: SessionPageRow, task: SessionNewestTaskRow | undefined) {

@@ -1312,6 +1312,8 @@ export interface InboxItem {
   source: string;
   title: string;
   why: string | null;
+  /** What the `[citation:N]` markers in `why` cite. An older API server does not send it. */
+  citations?: TaskCitation[];
   agent: { id: string; name: string } | null;
   /** When the need started, or the last activity of a session or an agent. */
   at: string;

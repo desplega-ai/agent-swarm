@@ -5022,6 +5022,78 @@
             ],
             "description": "One or two lines: a question, a reason, the start of a result, or a step"
           },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "task",
+                    "memory",
+                    "github",
+                    "slack",
+                    "agent-fs",
+                    "page",
+                    "script-run",
+                    "url"
+                  ]
+                },
+                "ref": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "quote": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "general": {
+                  "type": "boolean"
+                },
+                "verifies": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resolvedUrl": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "verified": {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "unchecked"
+                  ]
+                }
+              },
+              "required": [
+                "index",
+                "kind",
+                "ref",
+                "resolvedUrl",
+                "verified"
+              ]
+            },
+            "description": "What the `[citation:N]` markers in `why` cite. Only there when it cites something."
+          },
           "agent": {
             "type": [
               "object",
@@ -12290,7 +12362,9 @@
                           "enum": [
                             "slack",
                             "email",
-                            "telegram"
+                            "telegram",
+                            "discord",
+                            "teams"
                           ]
                         },
                         "target": {
@@ -12302,7 +12376,7 @@
                         "target"
                       ]
                     },
-                    "description": "Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped."
+                    "description": "Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. `telegram` takes a chat id or a `telegram:<chat>[:<topic>]` thread id; `discord` and `teams` take the Chat SDK thread id `chat-post` takes, for example `discord:<guild>:<channel>`. These cards also get answer buttons for a simple request. Slack targets need a caller with `integration.slack.post` and the Chat SDK channels one with `integration.chat.post`: by default a lead agent (403 otherwise). Email is not supported yet and is skipped."
                   }
                 },
                 "required": [
@@ -12680,7 +12754,9 @@
                                 "enum": [
                                   "slack",
                                   "email",
-                                  "telegram"
+                                  "telegram",
+                                  "discord",
+                                  "teams"
                                 ]
                               },
                               "target": {
@@ -12691,11 +12767,11 @@
                               },
                               "threadId": {
                                 "type": "string",
-                                "description": "Telegram: the Chat SDK thread the card was posted in."
+                                "description": "Chat SDK channels: the thread the card was posted in."
                               },
                               "messageId": {
                                 "type": "string",
-                                "description": "Telegram: the card's message id."
+                                "description": "Chat SDK channels: the card's message id."
                               }
                             },
                             "required": [
@@ -12799,7 +12875,7 @@
             }
           },
           "403": {
-            "description": "Slack notifications require a lead agent",
+            "description": "Caller may not post to a requested Slack or Chat SDK channel",
             "content": {
               "application/json": {
                 "schema": {
@@ -13232,7 +13308,9 @@
                                       "enum": [
                                         "slack",
                                         "email",
-                                        "telegram"
+                                        "telegram",
+                                        "discord",
+                                        "teams"
                                       ]
                                     },
                                     "target": {
@@ -13243,11 +13321,11 @@
                                     },
                                     "threadId": {
                                       "type": "string",
-                                      "description": "Telegram: the Chat SDK thread the card was posted in."
+                                      "description": "Chat SDK channels: the thread the card was posted in."
                                     },
                                     "messageId": {
                                       "type": "string",
-                                      "description": "Telegram: the card's message id."
+                                      "description": "Chat SDK channels: the card's message id."
                                     }
                                   },
                                   "required": [
@@ -13855,7 +13933,9 @@
                                 "enum": [
                                   "slack",
                                   "email",
-                                  "telegram"
+                                  "telegram",
+                                  "discord",
+                                  "teams"
                                 ]
                               },
                               "target": {
@@ -13866,11 +13946,11 @@
                               },
                               "threadId": {
                                 "type": "string",
-                                "description": "Telegram: the Chat SDK thread the card was posted in."
+                                "description": "Chat SDK channels: the thread the card was posted in."
                               },
                               "messageId": {
                                 "type": "string",
-                                "description": "Telegram: the card's message id."
+                                "description": "Chat SDK channels: the card's message id."
                               }
                             },
                             "required": [
@@ -14383,7 +14463,9 @@
                                 "enum": [
                                   "slack",
                                   "email",
-                                  "telegram"
+                                  "telegram",
+                                  "discord",
+                                  "teams"
                                 ]
                               },
                               "target": {
@@ -14394,11 +14476,11 @@
                               },
                               "threadId": {
                                 "type": "string",
-                                "description": "Telegram: the Chat SDK thread the card was posted in."
+                                "description": "Chat SDK channels: the thread the card was posted in."
                               },
                               "messageId": {
                                 "type": "string",
-                                "description": "Telegram: the card's message id."
+                                "description": "Chat SDK channels: the card's message id."
                               }
                             },
                             "required": [
@@ -14933,7 +15015,9 @@
                                 "enum": [
                                   "slack",
                                   "email",
-                                  "telegram"
+                                  "telegram",
+                                  "discord",
+                                  "teams"
                                 ]
                               },
                               "target": {
@@ -14944,11 +15028,11 @@
                               },
                               "threadId": {
                                 "type": "string",
-                                "description": "Telegram: the Chat SDK thread the card was posted in."
+                                "description": "Chat SDK channels: the thread the card was posted in."
                               },
                               "messageId": {
                                 "type": "string",
-                                "description": "Telegram: the card's message id."
+                                "description": "Chat SDK channels: the card's message id."
                               }
                             },
                             "required": [

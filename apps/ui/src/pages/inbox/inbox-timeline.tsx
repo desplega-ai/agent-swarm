@@ -11,6 +11,7 @@ import { RelativeTime } from "@/components/shared/relative-time";
 import { cn } from "@/lib/utils";
 import { SourceMark, sourceLabel, ThingLink, ThingText, thingName } from "./inbox-source";
 import { useStageFocus } from "./inbox-stage";
+import { useInboxPlainText } from "./use-inbox-text";
 
 /** Stops that stay open over the item. */
 const SHOWN = 2;
@@ -71,6 +72,7 @@ function Row({
   into = "past",
   out = "past",
   drop = 0,
+  wide = false,
   className,
   children,
   ...props
@@ -81,6 +83,8 @@ function Row({
   into?: "past" | "next";
   out?: "past" | "next";
   drop?: number;
+  /** On a phone, the row takes the whole width: the line goes in at its top and out at its bottom. */
+  wide?: boolean;
 } & React.ComponentProps<"li">) {
   const line = (part: "past" | "next") =>
     cn(
@@ -96,7 +100,10 @@ function Row({
         <span aria-hidden className={cn("bottom-0", line(out))} style={{ top: 12 + drop }} />
       )}
       <span
-        className="relative z-[1] flex size-6 shrink-0 items-center justify-center"
+        className={cn(
+          "relative z-[1] flex size-6 shrink-0 items-center justify-center",
+          wide && "max-md:hidden",
+        )}
         style={{ marginTop: drop }}
       >
         {mark}
@@ -159,7 +166,8 @@ function When({ event, className }: { event: InboxEvent; className?: string }) {
 }
 
 function Detail({ event }: { event: InboxEvent }) {
-  if (!event.detail) return null;
+  const detail = useInboxPlainText()(event.detail);
+  if (!detail) return null;
   return (
     <span
       className={cn(
@@ -167,7 +175,7 @@ function Detail({ event }: { event: InboxEvent }) {
         event.tone === "bad" ? "text-status-error-strong" : "text-muted-foreground",
       )}
     >
-      {event.detail}
+      {detail}
     </span>
   );
 }
@@ -394,6 +402,7 @@ export function Timeline({
         aria-current="step"
         mark={NOW_NODE}
         drop={20}
+        wide
         first={stops.length === 0}
         last={next.length === 0}
         out="next"

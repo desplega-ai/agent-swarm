@@ -126,7 +126,17 @@ export async function defaultSpawnClaudeCli(
     ? "claude-bridge"
     : (process.env.CLAUDE_BINARY ?? "claude").trim();
   const claudeBinaryArgv = (claudeBinaryRaw || "claude").split(/\s+/);
-  const cmd = [...claudeBinaryArgv, "-p", "--model", model, "--output-format", "json"];
+  // --strict-mcp-config with no --mcp-config disables project/user MCP servers
+  // so untrusted transcript text cannot invoke swarm tools during summarization.
+  const cmd = [
+    ...claudeBinaryArgv,
+    "-p",
+    "--model",
+    model,
+    "--output-format",
+    "json",
+    "--strict-mcp-config",
+  ];
   if (jsonSchema) {
     cmd.push("--json-schema", JSON.stringify(jsonSchema));
   }

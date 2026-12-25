@@ -242,6 +242,9 @@ async function searchEntry(page: Page) {
 
 const card = (page: Page, title: string) => page.getByRole("article", { name: title });
 
+/** On a phone, the buttons of an answer stand under the card, at the bottom of the screen. */
+const phoneAnswers = (page: Page) => page.getByRole("region", { name: "Your answer" });
+
 /** Holds the story of an item back until `send`. */
 async function holdStory(page: Page) {
   let send = () => {};
@@ -422,6 +425,9 @@ test("a person answers what waits, one at a time, until nothing needs them", asy
     // Its story is here too: an item that left has none.
     const line = page.getByRole("list", { name: "Timeline" }).filter({ has: agent });
     await expect(line.getByText("Agent continues")).toBeVisible();
+    // Between a read of the list and the read of the story, the story of the agent would be a 404.
+    await page.waitForResponse(/\/api\/inbox\?shelf=queue/);
+    await page.waitForResponse(/\/api\/inbox\/items\/agent\//);
     await api.put(`/api/agents/${agentId}/credential-status`, { ready: true });
     await expect(card(page, second)).toBeVisible(NEXT_POLL);
 
@@ -451,6 +457,8 @@ test("a flag that goes off elsewhere hides the inbox at once", async ({ page, ap
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await route.fallback();
   });
+  // The page that is open still has the flag on, and a live update makes it read once more.
+  await page.goto("about:blank");
   const calls = countInboxCalls(page);
   await page.goto("/inbox");
   await expect(card(page, "Merge it")).toHaveCount(0);
@@ -600,6 +608,73 @@ test("a result waits until the person says Done, and Undo takes that back", asyn
   await expect(item).toBeVisible();
   await clean.assertClean();
   await sessions.close();
+});
+
+test.describe("the sources of a result", () => {
+  // A tap must open the label too.
+  test.use({ hasTouch: true });
+
+  test("are small references and checks, and a marker without one does not show", async ({
+    page,
+    api,
+    seed,
+    swarm,
+    clean,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    const title = `Check the disk ${Date.now()}`;
+    await sessions.answered(
+      title,
+      "No bigger disk is needed. [citation:1] The daily job frees it [citation:2], says <@U0NOBODY> [citation:3].",
+    );
+    // An older server sends the text, and not the sources.
+    await page.goto("/inbox");
+    const item = card(page, title);
+    const text = "No bigger disk is needed. The daily job frees it, says @someone.";
+    await expect(item.getByText(text)).toBeVisible();
+
+    const source = (index: number, label: string, verifies?: string) => {
+      const url = `https://example.com/${index}`;
+      return { index, kind: "url", ref: url, label, resolvedUrl: url, verified: "true", verifies };
+    };
+    await page.route(/\/api\/inbox\?/, async (route) => {
+      const response = await route.fetch({ maxRetries: 2 });
+      const json = await response.json();
+      for (const one of json.items) {
+        if (one.title === title) {
+          one.citations = [source(1, "Disk report"), source(2, "Job log", "the job ran")];
+        }
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    const reference = item.getByRole("link", { name: "Source [1]: Disk report" });
+    await expect(reference).toHaveText("[1]");
+    await expect(reference).toHaveAttribute("href", "https://example.com/1");
+    expect((await reference.boundingBox())!.height).toBeLessThan(24);
+    const check = item.getByRole("link", { name: "Verified: the job ran" });
+    await expect(check).toHaveAttribute("href", "https://example.com/2");
+    await expect(item).not.toContainText(/citation|Sources|<@/);
+
+    // Its name shows under the pointer, and after a tap, which does not leave the page.
+    const label = page.getByRole("tooltip").getByRole("link", { name: "Disk report ↗" });
+    await reference.hover();
+    await expect(label).toBeVisible();
+    await page.mouse.move(0, 0, { steps: 5 });
+    await expect(label).toBeHidden();
+    await reference.tap();
+    await expect(label).toBeVisible();
+    expect(page.context().pages()).toHaveLength(1);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "1 of 1" }).click();
+    const row = page.getByRole("dialog", { name: "What waits for you" }).getByRole("button");
+    await row.filter({ hasText: title }).hover();
+    await expect(row.filter({ hasText: title })).toContainText(text);
+    await clean.assertClean();
+    await sessions.close();
+  });
 });
 
 test("a problem goes to Later, comes back, and starts again", async ({
@@ -825,7 +900,7 @@ test("what a person says brings a Done item back, without a reload", async ({
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expectBigControls(page);
-    await item.getByRole("button", { name: "Done" }).click();
+    await phoneAnswers(page).getByRole("button", { name: "Done" }).click();
     await expect(empty).toBeVisible();
     await clean.assertClean();
   } finally {
@@ -900,7 +975,7 @@ test("a workflow that failed is a problem until it is Done", async ({ page, api,
   await expect(item).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectBigControls(page);
-  await item.getByRole("button", { name: "Done" }).click();
+  await phoneAnswers(page).getByRole("button", { name: "Done" }).click();
   await expect(item).toHaveCount(0);
   await expect(receipt(page, "Marked done")).toBeVisible();
   await clean.assertClean();
@@ -1360,6 +1435,85 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   await sessions.close();
 });
 
+test.describe("with a finger", () => {
+  test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
+
+  test("the page holds still, and the answers keep one place at the bottom", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.finished("Write the short report");
+    await sessions.answered("Write the long report", "One more line of the result.\n\n".repeat(12));
+    await page.goto("/inbox");
+    const viewport = page.locator('meta[name="viewport"]');
+    await expect(viewport).toHaveAttribute("content", /maximum-scale=1, user-scalable=no$/);
+    // Safari zooms with this event.
+    const pinch = () =>
+      page.evaluate(() => document.dispatchEvent(new Event("gesturestart", { cancelable: true })));
+    expect(await pinch()).toBe(false);
+
+    const answers = phoneAnswers(page);
+    const good = answers.getByRole("button", { name: "Looks good" });
+    await expect(card(page, "Write the long report")).toBeVisible();
+    await expect(answers).toHaveCount(1);
+    const place = await good.boundingBox();
+    // The item is taller than the screen, and its answers are in view.
+    expect(place!.y + place!.height).toBeLessThanOrEqual(664);
+    await expectBigControls(page);
+
+    await good.tap();
+    await expect(card(page, "Write the short report")).toBeVisible();
+    await expect(answers).toHaveCount(1);
+    expect(await good.boundingBox()).toEqual(place);
+    // A screen reader goes on with the item that came.
+    await expect(card(page, "Write the short report")).toBeFocused();
+    // The line with Undo does not cover the answers.
+    const undo = await receipt(page, "Marked done")
+      .getByRole("button", { name: "Undo" })
+      .boundingBox();
+    expect(undo!.y + undo!.height).toBeLessThanOrEqual(place!.y);
+    await receipt(page, "Marked done").getByRole("button", { name: "Undo" }).tap();
+    await expect(card(page, "Write the long report")).toBeVisible();
+
+    // The keyboard of a phone makes the visible part of the page smaller, and can move it.
+    await expect(answers).toHaveCount(1);
+    await answers.getByRole("link", { name: "Ask for a change" }).tap();
+    const panel = page.getByRole("dialog", { name: "Side panel" });
+    const edges = [
+      panel.getByRole("button", { name: "Close the panel" }),
+      panel.getByRole("textbox", { name: "Follow up" }),
+    ];
+    for (const edge of edges) await expect(edge).toBeVisible();
+    const keyboard = (box: { offsetTop: number; height: number }) =>
+      page.evaluate((to) => {
+        for (const [key, value] of Object.entries(to))
+          Object.defineProperty(window.visualViewport, key, { value, configurable: true });
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      }, box);
+    await keyboard({ offsetTop: 90, height: 340 });
+    await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 90, height: 340 });
+    for (const edge of edges) {
+      // A control in the middle of an odd height sits on half a pixel.
+      const box = (await edge.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(89);
+      expect(box.y + box.height).toBeLessThanOrEqual(90 + 341);
+    }
+    await keyboard({ offsetTop: 0, height: 664 });
+    await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 0, height: 664 });
+
+    // Another page zooms as before.
+    await page.goto("/tasks");
+    await expect(page.getByRole("main")).toBeVisible();
+    await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
+    expect(await pinch()).toBe(true);
+    await sessions.close();
+  });
+});
+
 test("a session, a page and the details open next to the item, and the item keeps its place", async ({
   page,
   context,
@@ -1434,7 +1588,9 @@ test("a session, a page and the details open next to the item, and the item keep
     context.waitForEvent("page"),
     related.getByRole("link", { name: "e2e public page" }).click({ modifiers: ["ControlOrMeta"] }),
   ]);
-  await expect(other).toHaveURL(new RegExp(`/pages/${seed!.pages.public.id}`));
+  // Not toHaveURL: Chromium can leave out the commit of a tab from a Ctrl+click, and toHaveURL then
+  // waits for it until it times out. https://github.com/microsoft/playwright/issues/42142
+  await other.waitForURL(new RegExp(`/pages/${seed!.pages.public.id}`), { waitUntil: "commit" });
   await other.close();
 
   // The panel keeps its width and its tabs after a reload.
@@ -1485,8 +1641,13 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
   await expect(panel).toHaveCount(0);
 
   // A link in the text of the item, and the same file in the line of things: one tab.
+  // The pointer leaves at once, so the preview of the link never opens.
+  const preview = page.locator('[data-slot="hover-card-content"]');
   await item.getByRole("paragraph").getByRole("link", { name: "plan.md" }).click();
+  await page.mouse.move(0, 0);
   await expect(panel.getByRole("heading", { name: "The plan" })).toBeVisible();
+  await page.waitForTimeout(600);
+  await expect(preview).toHaveCount(0);
   await item.getByRole("list", { name: "Related" }).getByRole("link", { name: "plan.md" }).click();
   await expect(tabs).toHaveText(["Details", "plan.md"]);
 
@@ -1494,6 +1655,8 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
   await panel.getByRole("button", { name: "Open large" }).click();
   const large = page.getByRole("dialog", { name: "plan.md" });
   await expect(large.getByRole("heading", { name: "The plan" })).toBeVisible();
+  // An open preview of the link goes a moment later, and Escape would close that first.
+  await expect(preview).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(large).toHaveCount(0);
   await expect(shown).toHaveText("plan.md");
@@ -1855,7 +2018,7 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await expect(item.getByRole("link", { name: "Page e2e public page" })).toBeFocused();
 
   // A link in the session opens in the sheet too.
-  await item.getByRole("link", { name: "Open session" }).click();
+  await phoneAnswers(page).getByRole("link", { name: "Open session" }).click();
   const session = sheet.getByRole("tabpanel", { name: "Session" });
   await session.getByRole("link", { name: "e2e public page" }).click();
   await expect(sheet.getByRole("tab", { selected: true })).toHaveText("e2e public page");
@@ -1865,7 +2028,7 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await sheet.getByRole("button", { name: "Close the panel" }).click();
   await expect(sheet).toHaveCount(0);
 
-  await item.getByRole("link", { name: "Ask for a change" }).click();
+  await phoneAnswers(page).getByRole("link", { name: "Ask for a change" }).click();
   await followUp(sheet, "Make it short");
   const created = page.waitForResponse(
     (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),

@@ -1189,12 +1189,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -1323,10 +1323,10 @@ export interface paths {
                         sourceTaskId?: string;
                         /** @description Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). */
                         timeoutSeconds?: number;
-                        /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped. */
+                        /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. `telegram` takes a chat id or a `telegram:<chat>[:<topic>]` thread id; `discord` and `teams` take the Chat SDK thread id `chat-post` takes, for example `discord:<guild>:<channel>`. These cards also get answer buttons for a simple request. Slack targets need a caller with `integration.slack.post` and the Chat SDK channels one with `integration.chat.post`: by default a lead agent (403 otherwise). Email is not supported yet and is skipped. */
                         notifications?: {
                             /** @enum {string} */
-                            channel: "slack" | "email" | "telegram";
+                            channel: "slack" | "email" | "telegram" | "discord" | "teams";
                             target: string;
                         }[];
                     };
@@ -1440,12 +1440,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -1478,7 +1478,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Slack notifications require a lead agent */
+                /** @description Caller may not post to a requested Slack or Chat SDK channel */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1624,12 +1624,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -1811,12 +1811,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -2016,12 +2016,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -37130,6 +37130,20 @@ export interface components {
             title: string;
             /** @description One or two lines: a question, a reason, the start of a result, or a step */
             why: string | null;
+            /** @description What the `[citation:N]` markers in `why` cite. Only there when it cites something. */
+            citations?: {
+                index: number;
+                /** @enum {string} */
+                kind: "task" | "memory" | "github" | "slack" | "agent-fs" | "page" | "script-run" | "url";
+                ref: string;
+                label?: string | null;
+                quote?: string | null;
+                general?: boolean;
+                verifies?: string | null;
+                resolvedUrl: string | null;
+                /** @enum {string} */
+                verified: "true" | "false" | "unchecked";
+            }[];
             agent: {
                 id: string;
                 name: string;

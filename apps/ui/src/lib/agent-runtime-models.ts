@@ -18,6 +18,8 @@ import {
   openAICompatibleProviders,
   type ReasoningEffortLevel,
   reasoningLevelsFor,
+  VIBE_MODELS,
+  vibeEffortLevels,
   withRegistryCatalogSections,
 } from "@desplega/model-catalog";
 import type { AcpTarget, ProviderName, SwarmConfig } from "@/api/types";
@@ -210,6 +212,7 @@ export function effortLevelsFor(
   liveCatalog?: LiveModelsCatalog | null,
 ): ReasoningEffortLevel[] {
   if (!modelId || !isReasoningHarness(harness)) return [];
+  if (harness === "vibe") return vibeEffortLevels(modelId);
   let providerId: string;
   let catalogId: string;
   if (harness === "claude") {
@@ -340,23 +343,6 @@ const GROK_API_MODELS = ["grok-4.3", "grok-4.20-0309-reasoning", "grok-4.20-0309
  * `deepseek-official` catalog). dsh rejects other bare ids, so the picker
  * offers only these; anything else goes through OpenRouter or a custom id.
  */
-/**
- * The models vibe-acp 3.2.7 advertises for a Vibe CLI key (its `model` config
- * option on `session/new`, captured 2026-12-21), with Vibe's own names.
- * Preview models are listed: Mistral may train on what they process, which
- * their "(Preview)" label flags. The account's list can hold more, so a custom
- * id still goes through.
- */
-export const VIBE_MODELS = [
-  { id: "mistral-large-4-0", label: "Mistral Large 4" },
-  { id: "mistral-medium-latest", label: "Mistral Medium 3.5" },
-  { id: "mistral-5-0-flash", label: "Mistral 5 Flash (Preview)" },
-  { id: "mistral-5-0-nano", label: "Mistral 5 Nano (Preview)" },
-  { id: "zai-glm-5-3", label: "GLM 5.3 (Mistral Hosted)" },
-  { id: "zai-glm-5-3-flash", label: "GLM 5.3 Flash (Mistral Hosted)" },
-  { id: "deepseek-v4-1-flash-1017", label: "DeepSeek V4.1 Flash (Mistral Hosted)" },
-] as const;
-
 export const DSH_DIRECT_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 
 export const HARNESS_LABEL: Record<ProviderName | string, string> = {
@@ -504,7 +490,7 @@ const FALLBACK_MODEL: Record<LocalHarnessProvider, string> = {
   fx: "openrouter/deepseek/deepseek-v4.1-flash-1214",
   // The antigravity regular-tier default (DEFAULT_MODEL_TIER_MAP.antigravity in src/types.ts).
   antigravity: "gemini-4-carbon",
-  // Vibe's own default on 3.2.7.
+  // Vibe's own default on 3.2.9.
   vibe: "mistral-large-4-0",
   acp: "",
 };
@@ -982,18 +968,18 @@ function grokModelGroups(
   ];
 }
 
-/** Vibe runs every model it lists on MISTRAL_API_KEY; it takes no reasoning effort from the swarm. */
+/** Vibe runs every model it lists on MISTRAL_API_KEY. */
 function vibeModelGroups(
   configs: SwarmConfig[] | undefined,
   envPresence: Record<string, boolean> | undefined,
 ): ModelGroup[] {
-  const models: ModelOption[] = VIBE_MODELS.map(({ id, label }) => ({
+  const models: ModelOption[] = VIBE_MODELS.map(({ id, label, reasoningLevels }) => ({
     id,
     label,
     provider: "Mistral",
     providerId: null,
     requiredKey: "MISTRAL_API_KEY",
-    reasoningLevels: [],
+    reasoningLevels,
   }));
   return [
     {

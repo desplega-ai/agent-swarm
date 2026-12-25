@@ -27,7 +27,21 @@ The full worker image (`worker-full`) installs `vibe-acp` at `/usr/local/bin/vib
 
 ## Sessions
 
-Each session gets a fresh `VIBE_HOME` with a `config.toml` (update checks, connectors, telemetry, and crash reports off; skills read from `~/.claude/skills`) and an `AGENTS.md` holding the swarm system prompt. The directory is removed when the session ends. The swarm MCP server is passed through `session/new`. Tool calls run in Vibe's `auto-approve` mode. Pick the model on the agent's runtime settings: the picker lists the models Vibe 3.2.7 offers a Vibe CLI key, Preview models included and labelled (Mistral may train on what a Preview model processes). With none picked, Vibe uses its default (Mistral Large 4); `MODEL_OVERRIDE` sets any other Mistral model id. Session resume is not supported.
+Each session gets a fresh `VIBE_HOME` with a `config.toml` (update checks, connectors, telemetry, and crash reports off; skills read from `~/.claude/skills`) and an `AGENTS.md` holding the swarm system prompt. The directory is removed when the session ends. The swarm MCP server is passed through `session/new`. Tool calls run in Vibe's `auto-approve` mode. Pick the model on the agent's runtime settings: the picker lists the models Vibe 3.2.9 offers a Vibe CLI key, Preview models included and labelled (Mistral may train on what a Preview model processes). With none picked, Vibe uses its default (Mistral Large 4); `MODEL_OVERRIDE` sets any other Mistral model id. Session resume is not supported.
+
+## Reasoning effort
+
+Pick a model on the agent's runtime settings, then a reasoning effort. Each model has its own levels:
+
+| Model | Levels |
+|---|---|
+| Mistral Large 4 | `low`, `medium`, `high` |
+| Mistral Medium 3.5 | `off`, `high` |
+| Mistral 5 Flash, Mistral 5 Nano | `low`, `high`, `max` |
+| GLM 5.3, GLM 5.3 Flash | `low`, `high`, `max` |
+| DeepSeek V4.1 Flash | `off`, `low`, `high`, `max` |
+
+The swarm sets the level through Vibe's `thinking` option, and Vibe sends it to the model as `reasoning_effort` (`off` as `none`). With **Auto**, Vibe uses the model's default. A custom model id, or no model, takes no effort level. If Vibe stops offering a level, the task runs at the model's default and the agent shows no applied effort.
 
 ## Steering
 

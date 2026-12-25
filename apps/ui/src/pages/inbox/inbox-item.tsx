@@ -1,8 +1,8 @@
 /** The open item: what is asked, why, and the answer. */
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, MessageSquare } from "lucide-react";
 import { useIsPresent } from "motion/react";
-import { type ReactNode, useMemo } from "react";
+import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
@@ -10,11 +10,6 @@ import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useWhoami } from "@/api/hooks/use-whoami";
 import type { ApprovalQuestion, InboxItem, InboxThing } from "@/api/types";
 import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
-import {
-  MARKDOWN_IMAGE_COMPONENTS,
-  MARKDOWN_IMAGE_REHYPE_PLUGINS,
-} from "@/components/shared/markdown-image";
-import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { RelativeTime } from "@/components/shared/relative-time";
@@ -24,7 +19,7 @@ import { useApprovalAnswer } from "@/hooks/use-approval-answer";
 import { hasInlineForm } from "@/lib/approval-inline";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
-import { cn, normalizeNewlines } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { LaterButton } from "./inbox-later";
 import {
   MainLink,
@@ -36,6 +31,7 @@ import {
 } from "./inbox-source";
 import { type Act, markItem } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
+import { useWhyMarkdown } from "./use-inbox-text";
 
 export const TIME_LABEL = {
   blocking: "Asked",
@@ -70,102 +66,115 @@ export interface ItemProps {
   act: Act;
 }
 
-export function Item({ item, userId, draft, error, act }: ItemProps) {
+export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | "act">) {
   const session = sessionOf(item);
-  const place = placeOf(item);
   const { open } = useOpenThing(session);
   useInboxKeys({ o: session && open });
   return (
-    <>
-      <div className="flex flex-col gap-3">
-        <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
-          <SourceTile source={item.source} />
-          {item.main ? (
-            <MainLink main={item.main} />
-          ) : (
-            <SessionLink session={session} className="shrink-0">
-              {sourceLabel(item.source)}
-            </SessionLink>
-          )}
-          <StateLabel
-            state={item.lane === "problem" ? "failed" : item.main?.state}
-            compact={item.main !== null}
-          />
-          {hasTime(item) ? (
-            <SessionLink
-              // Next to the main thing, this is the way to the session.
-              session={item.main ? session : undefined}
-              className={cn(
-                "text-muted-foreground",
-                item.main ? "shrink-0" : "min-w-0 truncate",
-                // On a phone the name of the main thing needs the room. Only a question has no
-                // other button that opens the session.
-                item.main && !item.approval && "max-md:hidden",
-              )}
-            >
-              {/* On a phone the line has room for the time only. */}
-              <span className="max-md:hidden">
-                {item.main || !item.agent ? null : `${item.agent.name}, `}
-                {item.sessionCount > 1 ? `${item.sessionCount} sessions, ` : null}
-              </span>
-              <RelativeTime
-                at={item.at}
-                label={TIME_LABEL[item.lane ?? "blocking"]}
-                focusable={!item.main || !session}
-              />
-            </SessionLink>
-          ) : null}
-          <span className="ml-auto md:pl-2">
-            <LaterButton
-              title={item.title}
-              onLater={(snoozeUntil) =>
-                act(item, `Back ${wakePhrase(snoozeUntil, new Date())}`, () =>
-                  markItem(userId, item, { status: "snoozed", snoozeUntil }),
-                )
-              }
+    <div className="flex flex-col gap-3 max-md:gap-2">
+      <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
+        <SourceTile source={item.source} />
+        {item.main ? (
+          <MainLink main={item.main} />
+        ) : (
+          <SessionLink session={session} className="shrink-0">
+            {sourceLabel(item.source)}
+          </SessionLink>
+        )}
+        <StateLabel
+          state={item.lane === "problem" ? "failed" : item.main?.state}
+          compact={item.main !== null}
+        />
+        {hasTime(item) ? (
+          <SessionLink
+            // Next to the main thing, this is the way to the session.
+            session={item.main ? session : undefined}
+            className={cn(
+              "text-muted-foreground",
+              item.main ? "shrink-0" : "min-w-0 truncate",
+              // On a phone the name of the main thing needs the room. Only a question has no
+              // other button that opens the session.
+              item.main && !item.approval && "max-md:hidden",
+            )}
+          >
+            {/* On a phone the line has room for the time only. */}
+            <span className="max-md:hidden">
+              {item.main || !item.agent ? null : `${item.agent.name}, `}
+              {item.sessionCount > 1 ? `${item.sessionCount} sessions, ` : null}
+            </span>
+            <RelativeTime
+              at={item.at}
+              label={TIME_LABEL[item.lane ?? "blocking"]}
+              focusable={!item.main || !session}
             />
-          </span>
-        </div>
-        <h1 className="text-2xl font-semibold text-balance wrap-anywhere">{item.title}</h1>
-        {/* The line above names the main thing already. */}
-        {item.why && item.why !== item.main?.title ? <Why text={item.why} /> : null}
+          </SessionLink>
+        ) : null}
+        <span className="ml-auto md:pl-2">
+          <LaterButton
+            title={item.title}
+            onLater={(snoozeUntil) =>
+              act(item, `Back ${wakePhrase(snoozeUntil, new Date())}`, () =>
+                markItem(userId, item, { status: "snoozed", snoozeUntil }),
+              )
+            }
+          />
+        </span>
       </div>
-      {/* The frame is the card: inside it, the answer is the band at the bottom. */}
-      <section
-        aria-label="Your answer"
-        // The things around the item come under it: then the bottom of the card is theirs.
-        className="-mx-5 -mb-5 overflow-hidden border-border border-t bg-background/50 text-card-foreground group-last/item:rounded-b-[11px] group-not-last/item:border-b"
-      >
-        {error ? (
-          <p role="alert" className="px-5 pt-3 text-sm text-status-error-strong">
-            {error}
-          </p>
-        ) : null}
-        {item.approval ? (
-          <ApprovalAnswer item={item} approvalId={item.approval.id} draft={draft} act={act} />
-        ) : place ? (
-          <PlaceAnswer item={item} userId={userId} place={place} session={session} act={act} />
-        ) : session ? (
-          <SessionAnswer item={item} userId={userId} session={session} act={act} />
-        ) : item.agent ? (
-          <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
-        ) : null}
-      </section>
-    </>
+      <h1 className="text-2xl font-semibold text-balance wrap-anywhere max-md:text-xl max-md:leading-snug">
+        {item.title}
+      </h1>
+      {/* The line above names the main thing already. */}
+      {item.why && item.why !== item.main?.title ? (
+        <Why text={item.why} citations={item.citations} />
+      ) : null}
+    </div>
   );
 }
 
-const WHY_COMPONENTS = { ...MARKDOWN_IMAGE_COMPONENTS, "swarm-link": SwarmLinkChip };
+/**
+ * The answer is the band at the bottom of the card. On a phone, buttons stand at the bottom of the
+ * screen, always in the same place. A form stays in the card, with its question.
+ */
+export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps & { bar: boolean }) {
+  const session = sessionOf(item);
+  const place = placeOf(item);
+  return (
+    <section
+      aria-label="Your answer"
+      data-inbox-answer=""
+      className={cn(
+        "overflow-hidden border-border border-t",
+        bar
+          ? "shrink-0 bg-background pb-[env(safe-area-inset-bottom)]"
+          : // The things around the item come under it: then the bottom of the card is theirs.
+            "-mx-5 -mb-5 bg-background/50 text-card-foreground group-last/item:rounded-b-[11px] group-not-last/item:border-b max-md:-mx-4 max-md:-mb-4",
+      )}
+    >
+      {error ? (
+        <p role="alert" className="px-5 pt-3 text-sm text-status-error-strong max-md:px-4">
+          {error}
+        </p>
+      ) : null}
+      {item.approval ? (
+        <ApprovalAnswer item={item} approvalId={item.approval.id} draft={draft} act={act} />
+      ) : place ? (
+        <PlaceAnswer item={item} userId={userId} place={place} session={session} act={act} />
+      ) : session ? (
+        <SessionAnswer item={item} userId={userId} session={session} act={act} />
+      ) : item.agent ? (
+        <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
+      ) : null}
+    </section>
+  );
+}
 
 /** Media shows in place. A file or a page of the swarm opens in the side panel. */
-function Why({ text }: { text: string }) {
-  const links = useSwarmLinkPlugins();
-  const plugins = useMemo(() => [...MARKDOWN_IMAGE_REHYPE_PLUGINS, ...links.slice(-1)], [links]);
+function Why({ text, citations }: { text: string; citations: InboxItem["citations"] }) {
+  const markdown = useWhyMarkdown(text, citations);
+  if (!markdown.children) return null;
   return (
     <div className="prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere">
-      <Streamdown components={WHY_COMPONENTS} rehypePlugins={plugins}>
-        {normalizeNewlines(text)}
-      </Streamdown>
+      <Streamdown {...markdown} />
     </div>
   );
 }
@@ -202,8 +211,8 @@ function LinkAnswer({ to, children }: { to: string; children: string }) {
   const navigate = useNavigate();
   useInboxKeys({ a: () => navigate(to) });
   return (
-    <div className="px-5 py-3">
-      <Button asChild size="sm" className="max-md:h-11">
+    <div className={ANSWERS}>
+      <Button asChild size="sm">
         <Link to={to} aria-keyshortcuts="A">
           {children}
           <ArrowRight />
@@ -228,7 +237,9 @@ function placeOf({ lane, main, marks, source }: InboxItem) {
   };
 }
 
-const ANSWERS = "flex flex-wrap items-center gap-2 px-5 py-3 max-md:*:h-11";
+/** On a phone, the buttons share the width. */
+const ANSWERS =
+  "flex items-center gap-2 px-5 py-3 max-md:px-3 max-md:py-2 max-md:*:h-12 max-md:*:flex-1 max-md:*:text-[15px] md:flex-wrap";
 
 function PlaceAnswer({
   item,
@@ -270,9 +281,15 @@ function PlaceAnswer({
 function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessionOf>> }) {
   const { to, onClick } = useOpenThing(session);
   return (
-    <Button asChild size="sm" variant="ghost" className="-mr-2.5 ml-auto">
+    <Button
+      asChild
+      size="sm"
+      variant="ghost"
+      className="-mr-2.5 ml-auto max-md:mr-0 max-md:w-12 max-md:flex-none!"
+    >
       <Link to={to} onClick={onClick} aria-keyshortcuts="O">
-        Open session <KeyHint>O</KeyHint>
+        <MessageSquare aria-hidden className="size-5 md:hidden" />
+        <span className="max-md:sr-only">Open session</span> <KeyHint>O</KeyHint>
       </Link>
     </Button>
   );
@@ -381,7 +398,7 @@ function ApprovalAnswer({
       className={cn(
         "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
         // Its text starts where the title starts.
-        "[&_div.px-4]:px-5 [&_[role=progressbar]+div]:px-5",
+        "[&_[role=progressbar]+div]:px-4 md:[&_div.px-4]:px-5 md:[&_[role=progressbar]+div]:px-5",
         // On a phone, the question tabs and Approve/Reject are 44 px high.
         "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",
       )}

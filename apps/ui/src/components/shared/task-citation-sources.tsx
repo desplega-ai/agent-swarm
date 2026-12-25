@@ -1,10 +1,11 @@
 import { CircleCheck } from "lucide-react";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, type ReactNode, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTapToggle } from "@/lib/json-render/tip";
 import { cn } from "@/lib/utils";
 import {
+  CITED_SOURCE_HREF,
   citationHttpUrl,
   citationVerifies,
   type TaskCitation,
@@ -102,22 +103,30 @@ export function TaskVerifiedChecks({
   );
 }
 
+interface SourceData {
+  index: number;
+  label: string;
+  href: string | null;
+}
+
 interface VerifiedCheckData {
   /** The first proving citation's index. */
   index: number;
   claim: string;
-  sources: { index: number; label: string; href: string | null }[];
+  sources: SourceData[];
 }
+
+const sourceData = (citation: TaskCitation): SourceData => ({
+  index: citation.index,
+  label: citation.label || citation.kind,
+  href: citation.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null,
+});
 
 function checkData(verification: TaskVerification): VerifiedCheckData {
   return {
     index: verification.citations[0]?.index ?? 0,
     claim: verification.claim,
-    sources: verification.citations.map((citation) => ({
-      index: citation.index,
-      label: citation.label || citation.kind,
-      href: citation.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null,
-    })),
+    sources: verification.citations.map(sourceData),
   };
 }
 
@@ -138,17 +147,20 @@ interface HastNode {
  * `verifiedCheckComponents` draws. Add it after Streamdown's own plugins.
  */
 export function rehypeVerifiedChecks() {
-  return (tree: HastNode) => {
-    const walk = (node: HastNode) => {
-      for (const child of node.children ?? []) {
-        const href = child.tagName === "a" ? child.properties?.href : undefined;
-        if (typeof href === "string" && VERIFIED_CHECK_HREF.test(href))
-          child.tagName = "verified-check";
-        else walk(child);
-      }
-    };
-    walk(tree);
-  };
+  return (tree: HastNode) => renameLinks(tree, VERIFIED_CHECK_HREF, "verified-check");
+}
+
+/** The same for the sources of the format `drawn`: `citedSourceComponents` draws a `cited-source`. */
+export function rehypeCitedSources() {
+  return (tree: HastNode) => renameLinks(tree, CITED_SOURCE_HREF, "cited-source");
+}
+
+function renameLinks(node: HastNode, pattern: RegExp, tagName: string) {
+  for (const child of node.children ?? []) {
+    const href = child.tagName === "a" ? child.properties?.href : undefined;
+    if (typeof href === "string" && pattern.test(href)) child.tagName = tagName;
+    else renameLinks(child, pattern, tagName);
+  }
 }
 
 /** Streamdown `components` for `rehypeVerifiedChecks`: the inline check of the claim the link names. */
@@ -164,6 +176,30 @@ export function verifiedCheckComponents(citations: readonly TaskCitation[]) {
   };
 }
 
+/** Streamdown `components` for `rehypeCitedSources`: a small `[N]` that names its source. */
+export function citedSourceComponents(citations: readonly TaskCitation[]) {
+  return {
+    "cited-source": ({ href }: { href?: string }) => {
+      const index = Number(href?.match(CITED_SOURCE_HREF)?.[1]);
+      const citation = citations.find((entry) => entry.index === index);
+      if (!citation) return null;
+      const source = sourceData(citation);
+      return (
+        <CitationMark
+          href={source.href}
+          label={`Source [${index}]: ${source.label}`}
+          className={SOURCE_CLASS}
+          details={<SourceLabel source={source} />}
+        >
+          [{index}]
+        </CitationMark>
+      );
+    },
+  };
+}
+
+const SOURCE_CLASS =
+  "rounded-sm text-meta text-muted-foreground no-underline outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring hit-area [--hit-size:44px]";
 // The row's icon-xs ghost button, in green. Plain elements, not `Button`, so the
 // root test run's stubs of ui primitives cannot drop the link.
 const CHECK_CLASS =
@@ -182,7 +218,6 @@ function VerifiedCheck({
   const [open, setOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const closedByPointerRef = useRef(false);
-  const tap = useTapToggle(open, setOpen, () => true);
   const first = checks[0];
   if (!first) return null;
   const multi = checks.length > 1;
@@ -242,7 +277,34 @@ function VerifiedCheck({
       </Popover>
     );
   }
-  const href = first.sources[0]?.href ?? null;
+  return (
+    <CitationMark
+      href={first.sources[0]?.href ?? null}
+      label={label}
+      className={className}
+      details={details}
+    >
+      {icon}
+    </CitationMark>
+  );
+}
+
+/** A mark that is the link to its one source, or a button without a link. Its tooltip has `details`. */
+function CitationMark({
+  href,
+  label,
+  className,
+  details,
+  children,
+}: {
+  href: string | null;
+  label: string;
+  className: string;
+  details: ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const tap = useTapToggle(open, setOpen, () => true);
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild {...tap}>
@@ -254,11 +316,11 @@ function VerifiedCheck({
             aria-label={label}
             className={className}
           >
-            {icon}
+            {children}
           </a>
         ) : (
           <button type="button" aria-label={label} className={className}>
-            {icon}
+            {children}
           </button>
         )}
       </TooltipTrigger>
@@ -294,23 +356,27 @@ function CheckDetails({
     <>
       {showHeading && <p className="font-medium">Verified</p>}
       <p className="break-words">{check.claim}</p>
-      {check.sources.map((source) =>
-        source.href ? (
-          <a
-            key={source.index}
-            href={source.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-1 block break-words rounded-sm opacity-80 underline underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            {source.label} ↗
-          </a>
-        ) : (
-          <p key={source.index} className="mt-1 break-words opacity-80">
-            {source.label}
-          </p>
-        ),
-      )}
+      {check.sources.map((source) => (
+        <SourceLabel key={source.index} source={source} className="mt-1 opacity-80" />
+      ))}
     </>
+  );
+}
+
+function SourceLabel({ source, className }: { source: SourceData; className?: string }) {
+  if (!source.href) return <p className={cn("break-words", className)}>{source.label}</p>;
+  return (
+    <a
+      href={source.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(
+        "block break-words rounded-sm underline underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
+        className,
+      )}
+    >
+      {/* As text: iOS draws the bare arrow as an emoji. */}
+      {`${source.label} ↗\uFE0E`}
+    </a>
   );
 }
