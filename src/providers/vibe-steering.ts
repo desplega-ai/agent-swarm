@@ -22,6 +22,10 @@ import type { SteerDelivery, SteerDeliveryResult } from "./types";
  * retries. It records the text in its transcript only for a retry it makes. So a
  * message counts as delivered when the next hook run, which follows the next
  * model response, finds it there. Anything else is undelivered and is promoted.
+ *
+ * Vibe's app server has a native `turn/steer` that vibe-acp does not expose. Once
+ * it does, replace this file with it: https://github.com/mistralai/mistral-vibe/issues/1894
+ * and https://github.com/mistralai/mistral-vibe/issues/1542.
  */
 
 /** The retries both hooks share per turn. Vibe silently drops a fourth `deny`. A task is one turn. */
