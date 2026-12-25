@@ -304,7 +304,7 @@ Returns a list of tasks in the swarm with various filters. Sorted by priority (d
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `status` | `draft \| backlog \| unassigned \| offered \| reviewing \| pending \| in_progress \| paused \| completed \| failed \| cancelled \| superseded \| skipped` | No | - | Filter by task status (unassigned, offered, pending, in_progress, completed, failed). |
-| `statusKind` | `agent \| runner \| deferred \| error \| cascade \| external \| user \| workflow \| system \| graceful_shutdown \| context_limits \| manual_supersede \| crash_recovery \| provider_fallback \| workflow_retry` | No | - | Filter by why the task ended. Pair with status, e.g. status 'failed' + statusKind 'error' (crash, rate limit, exit code) vs 'agent' (the agent chose to fail). |
+| `statusKind` | `agent \| runner \| deferred \| error \| cascade \| external \| user \| workflow \| system \| graceful_shutdown \| context_limits \| manual_supersede \| crash_recovery \| provider_fallback \| workflow_retry \| awaiting_human` | No | - | Filter by why the task ended. Pair with status, e.g. status 'failed' + statusKind 'error' (crash, rate limit, exit code) vs 'agent' (the agent chose to fail). |
 | `mineOnly` | `boolean` | No | - | Only return tasks assigned to you. |
 | `unassigned` | `boolean` | No | - | Only return unassigned tasks in the pool. |
 | `offeredToMe` | `boolean` | No | - | Only return tasks offered to you (awaiting accept/reject). |
@@ -1794,13 +1794,14 @@ Send a state and typed questions (noul, choice, score) to a SystemOne decision h
 
 **Request human input**
 
-Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). No Slack message is sent; share the URL yourself. One exception: from an extension setup task, the person who enabled the extension gets the link.
+Ask a person: creates an approval request and returns the request id and URL. From your own task this pauses the task (see blocking): the result says so, and you stop working. The answer arrives in a continuation task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). When a task from a Slack thread pauses, the server posts the question link there. Otherwise no Slack message is sent; share the URL yourself. One exception: from an extension setup task, the person who enabled the extension gets the link.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `title` | `string` | Yes | - | Title of the approval request |
 | `questions` | `array` | Yes | - | Questions to ask the human |
 | `timeoutSeconds` | `number` | No | - | Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). |
+| `blocking` | `boolean` | No | - | Default true: asking pauses your task, your session ends, and a continuation task starts with the answer, a timeout or a cancellation. Pass false for a question you can work past. Workflow steps, script-run steps, extension setup tasks, tasks with an outputSchema and chat tasks the server cannot post to never pause. |
 | `detached` | `boolean` | No | - | Do not attach the request to your current task, so no hitl-follow-up task is created. For scripts that read the request's status themselves. |
 
 ### cancel-approval-request

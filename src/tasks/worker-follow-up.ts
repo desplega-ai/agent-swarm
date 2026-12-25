@@ -39,6 +39,7 @@ import { isSlackRenderV2Enabled } from "../slack/render-v2";
 import {
   type Agent,
   type AgentTask,
+  ANSWER_TRAILER,
   type CreateTaskOptions,
   CreateTaskOptionsSchema,
   type FallbackHop,
@@ -1221,7 +1222,9 @@ export type CreateResumeFollowUpResult =
  */
 export async function createResumeFollowUp(args: {
   parentId: string;
-  reason: ResumeReason;
+  reason: ResumeReason | "awaiting_human";
+  /** With `awaiting_human`: how the question ended. */
+  answer?: string;
   /**
    * With `provider_fallback`: the profile the resume runs and the hop that
    * records why (`nextFallback`).
@@ -1257,10 +1260,10 @@ export async function createResumeFollowUp(args: {
   // A cross-harness group hop goes to the pool: the picked profile only runs
   // on another harness, so claim routes it to an agent of that harness.
   const crossHarness = args.fallback?.hop.crossHarness === true;
+  // An answered question is the same agent's work too: it waits for that agent.
   const fallbackPin =
-    args.reason === "provider_fallback" &&
-    args.fallback !== undefined &&
-    !crossHarness &&
+    ((args.reason === "provider_fallback" && args.fallback !== undefined && !crossHarness) ||
+      args.reason === "awaiting_human") &&
     parent.agentId
       ? parent.agentId
       : undefined;
@@ -1310,7 +1313,12 @@ export async function createResumeFollowUp(args: {
   }
 
   const parentDesc = parent.task.slice(0, 200);
-  const followUpDescription = [
+  const answeredDescription = [
+    args.answer,
+    "",
+    `${ANSWER_TRAILER}${parent.id}, which paused to ask this question. The question is closed: do not ask it again. Finish the original instructions, prepended to this prompt, and report on this task's ID.`,
+  ];
+  const interruptedDescription = [
     "Resume interrupted task.",
     "",
     `Parent task: ${parentDesc}`,
@@ -1320,19 +1328,24 @@ export async function createResumeFollowUp(args: {
     "The full prior context (description, recent tool calls, artifacts) is",
     "prepended to this prompt at dispatch time via the resume context preamble.",
     "Do NOT redo work already completed — extend it.",
-  ].join("\n");
+  ];
+  const followUpDescription = (
+    args.reason === "awaiting_human" ? answeredDescription : interruptedDescription
+  ).join("\n");
 
   const priority = Math.min(100, (parent.priority ?? 50) + 10);
   // A provider fallback (key retry or profile hop) is a deliberate route
   // around a provider error, bounded by `nextFallback`, not a crash: it
   // carries the parent's generation so it never spends the crash-recovery budget.
+  // A question is not a crash either.
   const generation =
-    args.reason === "provider_fallback"
+    args.reason === "provider_fallback" || args.reason === "awaiting_human"
       ? getResumeGeneration(parent)
       : getNextResumeGeneration(parent);
   const tags = [
     "auto-resume",
     `reason:${args.reason}`,
+    ...(args.reason === "awaiting_human" ? ["hitl", "follow-up"] : []),
     ...(generation > 0 ? [`${RESUME_GENERATION_TAG_PREFIX}${generation}`] : []),
   ];
   // Mark a GENUINE same-agent crash pin (crash_recovery that actually pinned to
@@ -1391,6 +1404,9 @@ export async function createResumeFollowUp(args: {
     source: "system",
     taskType: "resume",
     tags,
+    // An answered question has no other continuation: a live task on the same
+    // Linear issue must not swallow it.
+    ...(args.reason === "awaiting_human" ? { bypassTrackerContextDedup: true } : {}),
     priority,
     parentTaskId: parent.id,
     // Same work, new session: the creator's onCompleted/onFailed must still

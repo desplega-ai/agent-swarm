@@ -33,7 +33,7 @@ import { ensureToken, ensureTokenOrThrow } from "../oauth/ensure-token";
 import { resolveTemplate } from "../prompts/resolver";
 import { buildJiraContextKey } from "../tasks/context-key";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
-import { type Agent, isTerminalTaskStatus } from "../types";
+import { type Agent, isCancellableTask, isTerminalTaskStatus } from "../types";
 import { extractMentions, extractText } from "./adf";
 import { getJiraMetadata } from "./metadata";
 // Side-effect import: registers all Jira event templates in the prompt registry
@@ -530,7 +530,7 @@ export async function handleIssueDeleteEvent(event: Record<string, unknown>): Pr
   if (!sync) return;
 
   const task = sync.swarmId ? await getTaskById(sync.swarmId) : null;
-  if (task && !isTerminalTaskStatus(task.status)) {
+  if (task && isCancellableTask(task)) {
     await cancelTask(sync.swarmId, "Jira issue deleted", { statusKind: "external" });
     console.log(
       `[Jira Sync] Cancelled task ${sync.swarmId} (Jira issue ${issue.key ?? issue.id} deleted)`,

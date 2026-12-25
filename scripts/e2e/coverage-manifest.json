@@ -1151,6 +1151,10 @@
       "description": "POST /api/tasks with an Idempotency-Key: a retry and a three-way race on one key return one task, a different body under the key is a 409, unkeyed creates stay separate, a malformed key is a 400",
       "scenarios": ["task-create-idempotency"]
     },
+    "task-ask-pause": {
+      "description": "request-human-input with ASK_STOP_RESUME on pauses the asking task, and an answer, a rejection or a timeout starts one continuation",
+      "scenarios": ["task-ask-pause"]
+    },
     "task-batch-dag-plan": {
       "description": "Atomic batch DAG task creation (POST /api/tasks/batch and create-task-plan MCP tool): strict unknown-key refusal, cycle/duplicate/unknown-ref/failed-dep refusal, all-or-nothing atomicity, topological resolution of symbolic keys, plan-level idempotency replay and 409 conflict, and DAG execution order",
       "scenarios": ["task-batch-dag-plan"]

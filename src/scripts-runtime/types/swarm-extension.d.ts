@@ -218,6 +218,7 @@ declare module "swarm-extension" {
       | "user"
       | "deferred"
       | "external"
+      | "awaiting_human"
       | "runner"
       | "cascade"
       | "graceful_shutdown"

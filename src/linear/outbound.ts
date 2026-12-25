@@ -1,11 +1,11 @@
-import { getTaskById } from "../be/db";
+import { findContinuationTask, getTaskById } from "../be/db";
 import {
   getTrackerSync,
   repointTrackerSyncBySwarmId,
   updateTrackerSync,
 } from "../be/db-queries/tracker";
 import { ensureToken } from "../oauth/ensure-token";
-import { type AgentTask, isTerminalTaskStatus } from "../types";
+import { type AgentTask, isPausedOnQuestion, isTerminalTaskStatus } from "../types";
 import { withUiSpecFallback } from "../ui-spec/fallback";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { workflowEventBus } from "../workflows/event-bus";
@@ -356,6 +356,12 @@ function closeOrHoldSession(
         if (reported.has(other)) continue;
         const task = await getTaskById(other);
         if (!task) continue;
+        // A paused asker reports through its continuation, once that one is in the session.
+        const next = isPausedOnQuestion(task) ? await findContinuationTask(other) : undefined;
+        if (next && taskSessionMap.get(next.id) === sessionId) {
+          reported.add(other);
+          continue;
+        }
         const finished = task.finishedAt ? Date.parse(task.finishedAt) : Number.NaN;
         if (isTerminalTaskStatus(task.status) && !task.deferredAt && finished < subscribedAt) {
           reported.add(other);

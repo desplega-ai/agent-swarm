@@ -486,6 +486,7 @@ export {
   enqueueChatRelay,
   findActiveTasksByVcs,
   findCompletedTasksInThread,
+  findContinuationTask,
   findExistingLinearTrackerContextWork,
   findRecentCancelledTaskInThread,
   findRecentFailedTaskInThread,
@@ -579,6 +580,11 @@ configureTaskWriteDependencies({
   taskContextForTelemetry: (...args) => taskContextForTelemetry(...args),
   promotePendingSteeringForTask: (...args) => promotePendingSteeringForTask(...args),
   cascadeFailDependents: (...args) => cascadeFailDependents(...args),
+  // Tags are caller input: close a question only when the cancelled task asked it.
+  closeQuestion: async (id, taskId, reason) => {
+    if ((await getApprovalRequestById(id))?.sourceTaskId !== taskId) return;
+    await cancelApprovalRequestById(id, { reason, resolvedBy: null });
+  },
 });
 
 configureSessionMoveDependencies({

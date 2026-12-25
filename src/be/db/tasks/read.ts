@@ -471,6 +471,13 @@ export async function getChildTasks(parentTaskId: string): Promise<AgentTask[]> 
   return (await tasksRepo().listChildTasks(parentTaskId)).map(toTask);
 }
 
+/** The resume task of a task, if one was already created. */
+export async function findContinuationTask(taskId: string): Promise<AgentTask | undefined> {
+  return (await getChildTasks(taskId)).find(
+    (child) => child.source === "system" && child.taskType === "resume",
+  );
+}
+
 /** Caps for {@link getTaskLineage}: a fan-out of thousands still answers in one bounded read. */
 export const TASK_LINEAGE_LIMITS = { maxNodes: 500, maxDepth: 30, maxAncestors: 50 } as const;
 

@@ -12,7 +12,7 @@
  */
 
 import { renderSessionTurnsPreamble } from "../prompts/session-turns";
-import type { TaskAttachment } from "../types";
+import { ANSWER_TRAILER, type TaskAttachment } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { isSteeringEnabled } from "../utils/steering-enabled";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
@@ -67,6 +67,8 @@ export interface TaskContextForPreamble {
   output?: string;
   progress?: string;
   status?: string;
+  statusKind?: string;
+  tags?: string[];
   taskType?: string;
   parentTaskId?: string;
   agentId?: string;
@@ -104,6 +106,8 @@ async function fetchTaskContextForPreamble(
       output: data.output,
       progress: data.progress,
       status: data.status,
+      statusKind: data.statusKind,
+      tags: data.tags,
       taskType: data.taskType,
       parentTaskId: data.parentTaskId,
       agentId: data.agentId,
@@ -892,11 +896,15 @@ export async function buildResumeContextPreamble(
   // Only the newest attempt's session was cut; an earlier attempt's open call
   // was already the previous resume's to check.
   const interruptedSession = logsBatches.find((batch) => batch.length > 0) ?? [];
-  const interrupted = findInterruptedToolCall(
-    [...interruptedSession]
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .slice(-CONTEXT_PREAMBLE_RESUME_SESSION_LOG_LIMIT),
-  );
+  // A pause for a question ended the session on its own, so nothing was cut.
+  const answered = parent.statusKind === "awaiting_human";
+  const interrupted = answered
+    ? null
+    : findInterruptedToolCall(
+        [...interruptedSession]
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .slice(-CONTEXT_PREAMBLE_RESUME_SESSION_LOG_LIMIT),
+      );
   const interruptedLine = interrupted
     ? scrubSecrets(
         `Interrupted: ${interrupted} may have landed. Check its effect before calling it again.`,
@@ -905,11 +913,21 @@ export async function buildResumeContextPreamble(
 
   const header = [
     "\n---",
-    "## Resuming Interrupted Task",
-    "",
-    "This task is a fresh-session continuation of an interrupted task (graceful",
-    "shutdown / context-limit / operator action). The block below summarizes the",
-    "original task, what was done so far, and the artifacts in flight.",
+    ...(answered
+      ? [
+          "## Continuing After a Question",
+          "",
+          "This task is a fresh-session continuation of a task that paused to ask a",
+          "person. The block below has the original task, what was done so far, and",
+          "the artifacts in flight.",
+        ]
+      : [
+          "## Resuming Interrupted Task",
+          "",
+          "This task is a fresh-session continuation of an interrupted task (graceful",
+          "shutdown / context-limit / operator action). The block below summarizes the",
+          "original task, what was done so far, and the artifacts in flight.",
+        ]),
     "",
     "**Do not redo work already completed below — extend it.**",
     "",
@@ -932,7 +950,15 @@ export async function buildResumeContextPreamble(
   // 40% — full description (never truncated). Pulled from the ORIGINAL
   // (non-resume) ancestor so cascading resumes don't read each other's
   // synthetic "Resume interrupted task..." preamble bodies (PR #594 review).
-  const descSection = original.task;
+  // An answer is written only on the continuation it started, so carry them all.
+  const answers = chain
+    .slice(0, -1)
+    .filter((c) => c.tags?.includes("reason:awaiting_human"))
+    .map((c) => c.task.slice(0, c.task.lastIndexOf(ANSWER_TRAILER)).trim())
+    .reverse();
+  const descSection = [original.task, ...(answers.length ? ["### Answers So Far"] : []), ...answers]
+    .filter(Boolean)
+    .join("\n\n");
 
   // 35% — session-log summary (tool-call lines)
   const summaryLines: string[] = [];
@@ -1012,8 +1038,12 @@ export async function buildResumeContextPreamble(
 
   // Final hard cap — should rarely trip given the per-section budgets above,
   // but provides a safety net for very long descriptions.
-  if (preamble.length > CONTEXT_PREAMBLE_RESUME_MAX_CHARS) {
-    preamble = `${preamble.slice(0, CONTEXT_PREAMBLE_RESUME_MAX_CHARS)}\n\n[resume preamble truncated to ${CONTEXT_PREAMBLE_RESUME_MAX_TOKENS}-token budget]\n\n---\n`;
+  // After a question the continuation gets the brief and answers, over any budget.
+  const maxChars =
+    CONTEXT_PREAMBLE_RESUME_MAX_CHARS +
+    (answered || answers.length ? Math.max(0, descSection.length - descBudget) : 0);
+  if (preamble.length > maxChars) {
+    preamble = `${preamble.slice(0, maxChars)}\n\n[resume preamble truncated to ${CONTEXT_PREAMBLE_RESUME_MAX_TOKENS}-token budget]\n\n---\n`;
   }
 
   return preamble;

@@ -237,6 +237,11 @@ export type TaskStatsRow = {
 /** Statuses after which a task never runs again (the SQL twin of `TERMINAL_TASK_STATUSES`). */
 const TERMINAL = sql`('completed', 'failed', 'cancelled', 'superseded', 'skipped')`;
 
+/** Paused on a question, and no continuation took the work yet. */
+const PAUSED_UNANSWERED = sql`status = 'superseded' AND "statusKind" = 'awaiting_human'
+  AND NOT EXISTS (SELECT 1 FROM agent_tasks c WHERE c."parentTaskId" = agent_tasks.id
+    AND c.source = 'system' AND c."taskType" = 'resume')`;
+
 /**
  * Whether the session with the root task `r` is hidden from the user: it has another owner, is not
  * a schedule run, and no active share names the user or everyone.
@@ -538,6 +543,8 @@ export type TaskFinish = {
   failureReason?: string;
   /** Compare-and-swap on the observed `lastUpdatedAt`. */
   expectedLastUpdatedAt?: string;
+  /** Finish a task paused on a question that has no continuation yet. */
+  fromPause?: boolean;
 };
 
 /** Optional guards of a pool assignment, re-checked in the write itself. */
@@ -1151,10 +1158,14 @@ export interface TasksRepository {
     since: string,
     readableBy?: { userId: string | null },
   ): Promise<TaskRow[]>;
-  /** Ids of `listRecentlyCancelledTasks`, same filter and order, without the row bodies. */
+  /**
+   * Ids of `listRecentlyCancelledTasks`, without the row bodies, plus the tasks
+   * paused on a question since before `pausedBefore`: their sessions must end.
+   */
   listRecentlyCancelledTaskIds(
     agentId: string,
     since: string,
+    pausedBefore: string,
     readableBy?: { userId: string | null },
   ): Promise<string[]>;
   /** Ids of the direct children, in no particular order. */
@@ -1707,7 +1718,7 @@ export interface TasksRepository {
   findTaskDependenciesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
   lockTasksForDependencyCheck(
     taskIds: readonly string[],
-  ): Promise<Array<{ id: string; status: string; dependsOn: string }>>;
+  ): Promise<Array<{ id: string; status: string; statusKind: string | null; dependsOn: string }>>;
   findTaskParentId(taskId: string): Promise<{ parentTaskId: string | null } | null>;
   /** Records the claim-time model resolution of a task. */
   setTaskModelResolution(
@@ -1956,6 +1967,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         WHERE t.status = 'superseded'
           AND t."workflowRunStepId" IS NULL
           AND t."failureReason" IS DISTINCT FROM ${workflowReason}
+          AND t."statusKind" IS DISTINCT FROM 'awaiting_human'
           AND t."finishedAt" < ${finishedBefore}
           AND t."finishedAt" > ${finishedAfter}
           AND NOT EXISTS (
@@ -2584,7 +2596,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
     const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET status = ${f.status}, "statusKind" = ${f.statusKind}${reason},
         "finishedAt" = ${f.finishedAt}, "lastUpdatedAt" = ${nowIso}
-      WHERE id = ${id} AND status NOT IN ${TERMINAL}${cas} RETURNING *`);
+      WHERE id = ${id} AND ${f.fromPause ? PAUSED_UNANSWERED : sql`status NOT IN ${TERMINAL}`}${cas}
+      RETURNING *`);
     this.onTaskTransition(before, row);
     return row;
   }
@@ -2751,13 +2764,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
     agentId: string,
     since: string,
     readableBy?: { userId: string | null },
+    ended: SqlQuery = sql`status = 'cancelled'`,
   ): SqlQuery {
     const readable = readableBy
       ? sql` AND ${readableSessionSql(readableBy.userId, sql`agent_tasks.id`)}`
       : EMPTY;
     return sql`
         WHERE "agentId" = ${agentId}
-        AND status = 'cancelled'
+        AND ${ended}
         AND "finishedAt" > ${since}${readable}
         ORDER BY "finishedAt" DESC`;
   }
@@ -2775,10 +2789,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
   async listRecentlyCancelledTaskIds(
     agentId: string,
     since: string,
+    pausedBefore: string,
     readableBy?: { userId: string | null },
   ): Promise<string[]> {
+    const ended = sql`(status = 'cancelled' OR (status = 'superseded'
+      AND "statusKind" = 'awaiting_human' AND "finishedAt" < ${pausedBefore}))`;
     const rows = await this.db.query<{ id: string }>(
-      sql`SELECT id FROM agent_tasks${this.recentlyCancelledWhere(agentId, since, readableBy)}`,
+      sql`SELECT id FROM agent_tasks${this.recentlyCancelledWhere(agentId, since, readableBy, ended)}`,
     );
     return rows.map((row) => row.id);
   }
@@ -4299,11 +4316,16 @@ export abstract class BaseTasksRepository implements TasksRepository {
    */
   async lockTasksForDependencyCheck(
     taskIds: readonly string[],
-  ): Promise<Array<{ id: string; status: string; dependsOn: string }>> {
+  ): Promise<Array<{ id: string; status: string; statusKind: string | null; dependsOn: string }>> {
     const sorted = [...new Set(taskIds)].sort();
     if (sorted.length === 0) return [];
-    return this.db.query<{ id: string; status: string; dependsOn: string }>(sql`
-      SELECT id, status, "dependsOn"
+    return this.db.query<{
+      id: string;
+      status: string;
+      statusKind: string | null;
+      dependsOn: string;
+    }>(sql`
+      SELECT id, status, "statusKind", "dependsOn"
         FROM agent_tasks
        WHERE id IN (${sqlList(sorted)})
        ORDER BY id ASC

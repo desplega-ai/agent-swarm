@@ -295,7 +295,8 @@
               "manual_supersede",
               "crash_recovery",
               "provider_fallback",
-              "workflow_retry"
+              "workflow_retry",
+              "awaiting_human"
             ],
             "description": "Why the task reached its terminal status, e.g. `failed` + `agent` (the agent chose to fail) vs `failed` + `error` (rate limit, crash, exit code). Absent while open and on rows finished before the field existed."
           },
@@ -47939,7 +47940,8 @@
                 "manual_supersede",
                 "crash_recovery",
                 "provider_fallback",
-                "workflow_retry"
+                "workflow_retry",
+                "awaiting_human"
               ],
               "description": "Why the task ended, e.g. `status=failed&statusKind=error` (crash, rate limit, exit code) vs `statusKind=agent` (the agent chose to fail). Valid kinds per status: TASK_STATUS_KINDS in src/types.ts."
             },
@@ -48383,7 +48385,8 @@
                                   "manual_supersede",
                                   "crash_recovery",
                                   "provider_fallback",
-                                  "workflow_retry"
+                                  "workflow_retry",
+                                  "awaiting_human"
                                 ],
                                 "description": "Why the task reached its terminal status, e.g. `failed` + `agent` (the agent chose to fail) vs `failed` + `error` (rate limit, crash, exit code). Absent while open and on rows finished before the field existed."
                               },
@@ -50769,7 +50772,8 @@
                               "manual_supersede",
                               "crash_recovery",
                               "provider_fallback",
-                              "workflow_retry"
+                              "workflow_retry",
+                              "awaiting_human"
                             ],
                             "description": "Why the task reached its terminal status, e.g. `failed` + `agent` (the agent chose to fail) vs `failed` + `error` (rate limit, crash, exit code). Absent while open and on rows finished before the field existed."
                           },
@@ -70321,7 +70325,8 @@
                                       "manual_supersede",
                                       "crash_recovery",
                                       "provider_fallback",
-                                      "workflow_retry"
+                                      "workflow_retry",
+                                      "awaiting_human"
                                     ],
                                     "description": "Why the task reached its terminal status, e.g. `failed` + `agent` (the agent chose to fail) vs `failed` + `error` (rate limit, crash, exit code). Absent while open and on rows finished before the field existed."
                                   },

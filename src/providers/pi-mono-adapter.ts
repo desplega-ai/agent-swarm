@@ -76,7 +76,7 @@ import { swarmRuntimeInstanceId } from "../utils/multi-runtime";
 import { DEFAULT_OPENROUTER_BASE_URL, getOpenRouterBaseUrl } from "../utils/openrouter-base-url";
 import { snapshotCatalogRows } from "../utils/runtime-model-catalog";
 import { registerEnvSecrets, scrubObject, scrubSecrets } from "../utils/secret-scrubber";
-import { isTaskClosingCall } from "../utils/task-close";
+import { askLeftTaskRunning, isTaskClosingCall } from "../utils/task-close";
 import { hasCodexOAuthPoolSlots } from "./codex-oauth/env-keys.js";
 import {
   chatgptSubscriptionAuthFailure,
@@ -1523,7 +1523,10 @@ export class PiMonoSession implements ProviderSession {
         break;
       }
       case "tool_execution_end": {
-        const closedOwnTask = this.pendingTaskClose.delete(event.toolCallId) && !event.isError;
+        const closedOwnTask =
+          this.pendingTaskClose.delete(event.toolCallId) &&
+          !event.isError &&
+          !askLeftTaskRunning(event.toolName, event.result);
         if (
           (this.pendingTerminalStoreProgress.delete(event.toolCallId) && !event.isError) ||
           closedOwnTask

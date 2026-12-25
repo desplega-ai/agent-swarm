@@ -117,6 +117,8 @@ import {
   AgentTaskStatusSchema,
   AssetKeySchema,
   type FallbackHop,
+  isCancellableTask,
+  isPausedOnQuestion,
   isTerminalTaskStatus,
   MAX_STEERING_ATTACHMENTS,
   ModelProfileCredentialsSchema,
@@ -2312,7 +2314,7 @@ export async function handleTasks(
       return true;
     }
 
-    if (isTerminalTaskStatus(task.status)) {
+    if (!isCancellableTask(task)) {
       jsonError(res, `Cannot cancel task with status '${task.status}'`, 400);
       return true;
     }
@@ -2341,7 +2343,8 @@ export async function handleTasks(
       statusKind: principal.kind === "agent" ? "agent" : "user",
     });
     if (!cancelledTask) {
-      jsonError(res, "Failed to cancel task", 500);
+      // A paused task refuses only once its question was answered: 400, cancel the continuation.
+      jsonError(res, "Failed to cancel task", isPausedOnQuestion(task) ? 400 : 500);
       return true;
     }
 
@@ -2362,7 +2365,7 @@ export async function handleTasks(
         filter: ({}, ctx) => ctx.deps.length > 0,
         conditions: [{ timeout_ms: 86_400_000 }], // 1 day: task may sit pending for a long time
       });
-    } else {
+    } else if (!isPausedOnQuestion(task)) {
       ensure({
         id: "cancelled_in_progress",
         flow: "task",

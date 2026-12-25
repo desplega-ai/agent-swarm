@@ -794,6 +794,10 @@ export async function answerApprovalRequest(
           { requireActionableWorkflow: true },
         );
         if (!resolved && configWrites.length > 0) throw new ConfigRespondAbort("unavailable");
+        // A paused task has no other wake: its resume commits with the answer.
+        if (resolved) {
+          await createApprovalFollowUpTask(resolved, "hitl.follow_up", { pausedOnly: true });
+        }
         return resolved
           ? { kind: "resolved" as const, request: resolved, configWrites }
           : { kind: "unavailable" as const, configWrites };

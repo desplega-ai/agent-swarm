@@ -74,7 +74,7 @@ import {
 } from "../utils/provider-account-telemetry";
 import { type RuntimeCatalog, runtimeCatalogModel } from "../utils/runtime-model-catalog";
 import { scrubJson, scrubSecrets } from "../utils/secret-scrubber";
-import { isTaskClosingCall, swarmToolSucceeded } from "../utils/task-close";
+import { askLeftTaskRunning, isTaskClosingCall, swarmToolSucceeded } from "../utils/task-close";
 import { recoverLegacyCodexAgentsMd } from "./codex-agents-md";
 import {
   CodexAppServer,
@@ -1537,6 +1537,7 @@ export class CodexSession implements ProviderSession {
             item.type === "mcp_tool_call" &&
             !this.taskClosed &&
             isTaskClosingCall(item.tool, item.arguments, this.config.taskId) &&
+            !askLeftTaskRunning(item.tool, item.result) &&
             swarmToolSucceeded(item.result, this.config.taskId)
           ) {
             this.endTurnAfterTaskClose();

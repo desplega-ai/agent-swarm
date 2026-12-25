@@ -49,7 +49,7 @@ import {
 } from "../utils/profile-paths";
 import { snapshotCatalogRows } from "../utils/runtime-model-catalog";
 import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
-import { isTaskClosingCall } from "../utils/task-close";
+import { askLeftTaskRunning, isTaskClosingCall } from "../utils/task-close";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
 import { OpenRouterBilling } from "./opencode-billing";
 import { type OpencodeNativeSettings, resolveOpencodeNativeConfig } from "./opencode-native-config";
@@ -1208,7 +1208,10 @@ export class OpencodeSession implements ProviderSession {
       return (
         call?.status === "completed" &&
         typeof call.tool === "string" &&
-        isTaskClosingCall(call.tool, call.input, this.swarm.taskId)
+        isTaskClosingCall(call.tool, call.input, this.swarm.taskId) &&
+        // The script's call list has no results, so whether an ask paused is
+        // unknown here: the cancelled-tasks poll ends a paused session.
+        !askLeftTaskRunning(call.tool, undefined)
       );
     });
   }

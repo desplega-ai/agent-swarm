@@ -19,7 +19,7 @@ import type { ApprovalNotificationChannel } from "@/workflows/approval-notificat
 import { extensionCreatorOf } from "./dispatcher";
 import { BLANK_EXTENSION_TASK, extensionTaskText } from "./extension-task";
 
-const SETUP_TAG = "extension-setup";
+export const EXTENSION_SETUP_TAG = "extension-setup";
 
 /**
  * What the first enable of a version with this setup runs and sends. Null: nothing. A `task` of
@@ -87,7 +87,7 @@ export async function createExtensionSetupTask(
         agentId: lead.id,
         creatorAgentId: extensionActorId(extension),
         source: "system",
-        tags: [SETUP_TAG, `extension:${record.name}`],
+        tags: [EXTENSION_SETUP_TAG, `extension:${record.name}`],
         routingReason: "human_pinned",
         routingSource: "engine_default",
         inheritParentRequester: false,
@@ -144,7 +144,7 @@ export async function setupApprovalNotifications(
     if (task?.agentId !== callerAgentId) return [];
     while (
       task &&
-      !(extensionCreatorOf(task.creatorAgentId) && task.tags?.includes(`"${SETUP_TAG}"`))
+      !(extensionCreatorOf(task.creatorAgentId) && task.tags?.includes(`"${EXTENSION_SETUP_TAG}"`))
     ) {
       task = task.parentTaskId ? await tasks.findTaskById(task.parentTaskId) : null;
     }

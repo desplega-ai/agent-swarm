@@ -355,6 +355,8 @@ export interface TreeNode {
   output?: string; // Only used when !slackReplySent on completion
   failureReason?: string; // Always shown on failure
   steered?: boolean;
+  /** Paused on a question nobody answered yet. */
+  awaitingPerson?: boolean;
   /**
    * Pointer-based attachments to surface on the tree-message render. The
    * watcher populates this for completed/terminal nodes so links survive on
@@ -571,12 +573,14 @@ export function isTreeOutputTruncated(text: string): boolean {
  * Render a single node line: icon + bold name + task link + optional duration.
  */
 function renderNodeLine(node: TreeNode): string {
-  const icon =
+  let icon =
     node.status === "completed" ? completedStatusIcon() : (STATUS_ICON[node.status] ?? "•");
+  if (node.awaitingPerson) icon = STATUS_ICON.paused;
   const taskLink = getTaskLink(node.taskId);
   let line = `${iconPrefix(icon)}*${node.agentName}* (${taskLink})`;
   if (node.duration) line += ` · ${node.duration}`;
   if (node.steered) line += " · _steered_";
+  if (node.awaitingPerson) line += " · _waiting on a person_";
   return line;
 }
 
@@ -650,7 +654,9 @@ function renderTree(root: TreeNode): string {
  * Check if any node in the tree is still active (pending or in_progress).
  */
 function isTreeActive(node: TreeNode): boolean {
-  if (node.status === "pending" || node.status === "in_progress") return true;
+  if (node.status === "pending" || node.status === "in_progress" || node.awaitingPerson) {
+    return true;
+  }
   return node.children.some(isTreeActive);
 }
 

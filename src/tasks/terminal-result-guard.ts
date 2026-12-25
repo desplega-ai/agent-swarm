@@ -1,6 +1,6 @@
-import { overwriteTerminalTaskResultText } from "../be/db";
+import { findContinuationTask, overwriteTerminalTaskResultText } from "../be/db";
 import type { AgentTask } from "../types";
-import { isTerminalTaskStatus } from "../types";
+import { isPausedOnQuestion, isTerminalTaskStatus } from "../types";
 import { isEffectiveOutputSchema } from "../utils/output-schema";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { validateJsonSchema } from "../workflows/json-schema-validator";
@@ -70,6 +70,21 @@ export async function guardTerminalTaskResultWrite(
 ): Promise<TerminalResultGuardResult> {
   if (!isTerminalTaskStatus(task.status) || (!write.status && !write.force)) {
     return { handled: false };
+  }
+
+  if (isPausedOnQuestion(task)) {
+    const continuation = await findContinuationTask(task.id);
+    return {
+      handled: true,
+      success: false,
+      message:
+        `Task "${task.id}" is paused waiting on a person and cannot be written, force included. ` +
+        (continuation
+          ? `Task "${continuation.id}" continues it.`
+          : "A continuation task starts when the question is closed.") +
+        " Stop working on this task.",
+      task,
+    };
   }
 
   const scrubbedOutput = write.output !== undefined ? scrubSecrets(write.output) : undefined;

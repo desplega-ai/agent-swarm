@@ -55,7 +55,7 @@ import { runDetached } from "../otel";
 import { can, decideAdmission, isRbacEnabled } from "../rbac";
 import { startSlackApp, stopSlackAppUnderLifecycleLock } from "../slack";
 import { runSlackLifecycleExclusive } from "../slack/lifecycle-lock";
-import type { AgentStatus } from "../types";
+import { type AgentStatus, isPausedOnQuestion } from "../types";
 import { isMultiRuntimeEnabled } from "../utils/multi-runtime";
 import {
   authUserId,
@@ -827,7 +827,8 @@ export async function handleCore(
       }
       // Check if specific task is cancelled
       const task = await getTaskById(taskId);
-      if (task && task.status === "cancelled") {
+      // A paused task also blocks the next tool call of a session that did not end itself.
+      if (task && (task.status === "cancelled" || isPausedOnQuestion(task))) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -835,7 +836,9 @@ export async function handleCore(
               {
                 id: task.id,
                 task: task.task,
-                failureReason: task.failureReason,
+                failureReason: isPausedOnQuestion(task)
+                  ? "The task paused to ask a person. A continuation task gets the answer. Stop now."
+                  : task.failureReason,
               },
             ],
           }),

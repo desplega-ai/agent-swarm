@@ -2,6 +2,7 @@ import type { Chat, SlashCommandEvent } from "chat";
 import {
   cancelTask,
   getAgentById,
+  getInProgressTasksByContextKey,
   getLatestActiveTaskByContextKey,
   getLatestTaskByContextKey,
   getLatestTaskByContextKeyPrefix,
@@ -169,6 +170,15 @@ async function cancelActiveTasks(
       if (!task) break;
       if (task.agentId) await updateAgentStatusFromCapacity(task.agentId);
       cancelled.push(task);
+    }
+    // A task paused on a question is stopped too; other superseded rows refuse.
+    for (const paused of await getInProgressTasksByContextKey(contextKey, ["superseded"])) {
+      if (paused.source !== "chat") continue;
+      if (target.owner && paused.requestedByUserId !== target.owner) continue;
+      const task = await cancelTask(paused.id, `Cancelled from chat by ${requestedBy}`, {
+        statusKind: "user",
+      });
+      if (task) cancelled.push(task);
     }
     // Another user's task may still run in this thread: its indicator stays.
     if (!(await getLatestActiveTaskByContextKey(contextKey, "chat"))) {

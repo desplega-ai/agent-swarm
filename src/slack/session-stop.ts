@@ -6,7 +6,7 @@ import {
   getSlackTasksInThread,
   updateAgentStatusFromCapacity,
 } from "../be/db";
-import { type AgentTask, isTerminalTaskStatus } from "../types";
+import { type AgentTask, isCancellableTask } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { shouldBlockChannel } from "./external-channel";
@@ -41,7 +41,7 @@ function isSlackStopButtonEnabled(): boolean {
 async function openThreadWork(channelId: string, threadTs: string): Promise<AgentTask[]> {
   const threadTasks = await getSlackTasksInThread(channelId, threadTs);
   const seen = new Set(threadTasks.map((task) => task.id));
-  const open = threadTasks.filter((task) => !isTerminalTaskStatus(task.status));
+  const open = threadTasks.filter(isCancellableTask);
   const queue = threadTasks.map((task) => task.id);
   let delegated = 0;
   while (queue.length > 0 && delegated < MAX_DELEGATED_TASKS) {
@@ -49,7 +49,7 @@ async function openThreadWork(channelId: string, threadTs: string): Promise<Agen
       if (seen.has(child.id)) continue;
       seen.add(child.id);
       delegated++;
-      if (!isTerminalTaskStatus(child.status)) open.push(child);
+      if (isCancellableTask(child)) open.push(child);
       queue.push(child.id);
     }
   }

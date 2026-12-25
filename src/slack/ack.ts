@@ -3,7 +3,7 @@ import type { WebClient } from "@slack/web-api";
 import { getLogsByTaskIdChronological, getSlackTasksInThread, getTaskById } from "../be/db";
 import { terminalReactionEvent } from "../integrations/reaction-events";
 import { recordSlackReactionInvalidName } from "../otel";
-import { type AgentTask, isTerminalTaskStatus } from "../types";
+import { type AgentTask, isPausedOnQuestion, isTerminalTaskStatus } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { getSlackApp } from "./app";
 import {
@@ -12,7 +12,13 @@ import {
   SLACK_REACTION_DEFAULTS,
   type SlackReactionEvent,
 } from "./reaction-shortcode";
-import { deferralWakes, isAwaitingWake, isDeferredTask } from "./task-output";
+import {
+  askContinuations,
+  deferralWakes,
+  isAwaitingPerson,
+  isAwaitingWake,
+  isDeferredTask,
+} from "./task-output";
 
 export { reactionName, type SlackReactionEvent } from "./reaction-shortcode";
 
@@ -211,7 +217,10 @@ export function terminalReactionChoice(task: AgentTask): SlackReactionChoice {
  * is its wake-up's, which is also linked, so it does not count either.
  */
 function linkedTasksReactionEvent(linkedTasks: AgentTask[]): SlackReactionEvent {
-  const answered = linkedTasks.filter((task) => task.status !== "skipped" && !isDeferredTask(task));
+  // Nor does a task paused on a question: its continuation is linked and answers.
+  const answered = linkedTasks.filter(
+    (task) => task.status !== "skipped" && !isDeferredTask(task) && !isPausedOnQuestion(task),
+  );
   if (answered.length === 0) return "skipped";
   return answered.every((task) => task.status === "completed") ? "completed" : "failed";
 }
@@ -262,7 +271,11 @@ async function triggerMessageTs(task: AgentTask): Promise<string | undefined> {
 function tasksAnsweringTrigger(threadTasks: AgentTask[], timestamp: string): AgentTask[] {
   const linked = threadTasks.filter((task) => task.slackTriggerMessageTs === timestamp);
   for (let index = 0; index < linked.length; index++) {
-    for (const wake of deferralWakes(linked[index]!, threadTasks)) {
+    const task = linked[index]!;
+    for (const wake of [
+      ...deferralWakes(task, threadTasks),
+      ...askContinuations(task, threadTasks),
+    ]) {
       if (!linked.includes(wake)) linked.push(wake);
     }
   }
@@ -294,7 +307,10 @@ export async function finalizeTerminalSlackReactions(tasks: AgentTask[]): Promis
     if (
       linkedTasks.length === 0 ||
       linkedTasks.some(
-        (task) => !isTerminalTaskStatus(task.status) || isAwaitingWake(task, threadTasks),
+        (task) =>
+          !isTerminalTaskStatus(task.status) ||
+          isAwaitingWake(task, threadTasks) ||
+          isAwaitingPerson(task, threadTasks),
       )
     ) {
       continue;
