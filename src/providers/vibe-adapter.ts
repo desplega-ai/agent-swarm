@@ -36,13 +36,17 @@ export function checkVibeCredentials(env: Record<string, string | undefined>): C
 /**
  * `$VIBE_HOME/config.toml` for one swarm session: no update check, no Mistral
  * connectors (the swarm's MCP servers are the session's tools), no telemetry
- * or Sentry crash reports, and the worker's Claude skills.
+ * or Sentry crash reports, and the worker's Claude skills. Without the explicit
+ * `false`, a remote Vibe rollout can move the session to its target runtime,
+ * whose updates carry other message ids: a steer would reach the model and still
+ * count as undelivered.
  */
 export function buildVibeConfigToml(home: string | undefined): string {
   const lines = [
     "enable_update_checks = false",
     "enable_connectors = false",
     "enable_telemetry = false",
+    "experimental_target_runtime = false",
   ];
   if (home) lines.push(`skill_paths = [${JSON.stringify(join(home, ".claude", "skills"))}]`);
   return `${lines.join("\n")}\n`;

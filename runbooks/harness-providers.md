@@ -560,6 +560,9 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
     with no more model output all settle undeliverable when the session ends, and
     the runner promotes them to a follow-up task. vibe-acp sends no
     `user_message_chunk` for a hook's message, so that is not usable evidence.
+  - `config.toml` sets `experimental_target_runtime = false`. Vibe can otherwise
+    turn its target runtime on by remote rollout, and that runtime sends other
+    message ids, so a delivered message would be promoted too.
   - Known limit: another `post_llm` or `post_agent` hook that denies spends the
     same 3 retries, and Vibe then shows our notice but drops the text. If the
     response it kept calls a tool, that call reads as model output and the

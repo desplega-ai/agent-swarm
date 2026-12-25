@@ -274,6 +274,7 @@ describe("VibeAdapter", () => {
       expect(capture.agentsMd).toBe("You are a swarm worker.");
       expect(capture.configToml).toBe(buildVibeConfigToml(home));
       expect(capture.configToml).toContain("enable_telemetry = false");
+      expect(capture.configToml).toContain("experimental_target_runtime = false");
       expect(capture.configToml).toContain(join(home, ".claude", "skills"));
       expect(capture.options).toEqual({ mode: "auto-approve", model: "devstral-2" });
       // The per-session home is removed once the session ends, read-only dirs included.
