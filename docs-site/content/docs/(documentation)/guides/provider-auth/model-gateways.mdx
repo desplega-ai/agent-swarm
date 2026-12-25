@@ -62,26 +62,15 @@ addresses, are permitted. Userinfo, query strings, fragments and other schemes
 are rejected. All redirects are rejected; normal corporate CA verification
 stays enabled. Only the selected bearer is sent, in a header.
 
-Each new session prepares its limits before host creation. Requests have a
-five-second budget, 1 MiB response ceiling and 10,000-row ceiling. The worker
-process keeps at most 128 selected-alias entries and 128 in-flight requests,
-with single-flight per provider, normalized inference URL, full credential
-identity and exact alias. It retains no raw metadata, headers or model inventory.
-Key rotation or route changes miss the cache. Optional `ttlMs` is a positive
-integer up to 3,600,000; its default is 300,000. Lowering it applies to cached
-observations on the next session. Failure backoff remains 30 seconds.
+Each new session makes one independent metadata request before host creation.
+Requests have a five-second budget, a 1 MiB response ceiling and a 10,000-row
+ceiling. There is no cross-session cache or retry. Concurrent sessions each
+query the gateway, and active sessions keep their original limits.
 
-Transient network, 429 or server failures may reuse last-known-good facts for
-at most 24 hours, marked stale. Interrupted response streams are transient
-failures, not malformed metadata. Access denial (401/403) invalidates every
-cached alias and execution scope on that credential route, suppresses older
-in-flight results and starts a route-wide 30-second backoff. Other credentials
-and routes are unaffected. Malformed metadata, 404/405 and a successful response
-without the alias invalidate that alias's previous facts.
-Metadata failures fall back to valid explicit, catalog or legacy behavior and
-emit a classified warning without response/error bodies. Reduced backend limits
-cannot be learned during an outage: stale use is **not** fail-closed safety.
-Active sessions never refresh or mutate when the TTL expires.
+If metadata is unavailable, access is denied or the alias is missing, the
+worker falls back to explicit policy, catalog limits or the legacy default.
+The warning contains only the failure category and fallback source. During
+an outage, the fallback can exceed the actual gateway limits.
 
 ### Semantics and precedence
 
@@ -111,11 +100,8 @@ facts take precedence over catalog fallback. Partial discovery never borrows
 an unverified output ceiling from the catalog. Without a context fact, the
 legacy fallback remains 200,000 for the harness and telemetry. Context-bound
 notes omit the percentage when only this default is available.
-Existing context-only catalog rows remain supported; this feature changes no
-database schema or inventory publication. Existing catalog output facts now
-survive the catalog/API/runtime projection. When a live catalog row omits input,
-the worker retains the snapshot input limit for the same provider and model.
-Partial gateway results never inherit that input limit.
+The adapter can use the same model's snapshot input and output limits when
+live catalog fields are absent. Private results never update the public catalog.
 
 Before the first prompt, the adapter waits for SDK model activation, verifies
 the selected runtime model and refuses unenforced ceilings. Smaller runtime

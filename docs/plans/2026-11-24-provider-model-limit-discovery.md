@@ -1,15 +1,15 @@
 # Provider Model Limit Discovery Implementation Plan
 
-**Goal:** Discover selected-credential private gateway limits once per route setup
+**Goal:** Discover selected-credential private gateway limits once per session
 and use the same effective limits in new embedded OpenCode sessions and telemetry.
 
 **Architecture:** Resolve metadata after the existing per-task key splice, before
-host creation. Keep sanitized, selected-alias facts in a bounded process cache;
+host creation. Keep sanitized, selected-alias facts for the current session;
 never write discoveries into the shared catalog. Reject explicit ceiling
 conflicts; use conservative input context unless the operator confirms sum
 semantics. Reconcile post-activation SDK limits before prompting.
 
-**Tech stack:** Bun 1.4.4, TypeScript, pinned OpenCode SDK 2.4.1; no new package.
+**Tech stack:** Bun 1.5.0, TypeScript, pinned OpenCode SDK 2.6.7; no new package.
 
 ## Implementation checkpoints
 
@@ -17,14 +17,14 @@ semantics. Reconcile post-activation SDK limits before prompting.
    the baseline. Keep fixtures synthetic and servers offline.
 2. Implement pure exact-alias LiteLLM normalization and effective-limit merge,
    with duplicate deployment coverage and ambiguous-field tests.
-3. Add bounded transport, credential/route/execution-scope isolation,
-   single-flight, TTL/backoff, stale expiry and classified diagnostics.
+3. Add bounded transport, one request per session, selected-key isolation
+   and classified diagnostics.
 4. Apply host limits before creation; wait for asynchronous SDK model/plugin
    activation before checking runtime ceilings. Reject unsafe runtime bounds;
    retain smaller runtime limits in the session and context-bound notes.
-5. Preserve existing public catalog output facts through store/API/runtime;
+5. Use the existing live catalog and snapshot only for local fallback;
    do not add a DB migration or persist discovered metadata.
-6. Add configuration validation/round-trip and catalog wire scenarios, real SDK
+6. Add configuration validation/round-trip, real SDK
    activation proof, runner telemetry retention tests and operator documentation.
 
 ## Verification

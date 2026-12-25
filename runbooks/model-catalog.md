@@ -36,8 +36,8 @@ The watcher script and its verify brief live in the scripts catalog, not in this
 Private gateway limits are **not** catalog rows. Embedded OpenCode can opt into
 credential-scoped LiteLLM discovery with `PROVIDER_MODEL_DISCOVERY`; see
 [gateway setup](../docs-site/content/docs/(documentation)/guides/provider-auth/model-gateways.mdx#model-limit-discovery).
-Workers retain only the selected alias's sanitized limits in a bounded in-process
-cache. They never write discovered inventories, pricing or overlays. Existing
+Workers retain only the selected alias's sanitized limits for the current
+session. They never write discovered inventories, pricing or overlays. Existing
 catalog authorization and model-profile allowlists are unchanged.
 
 - Catalog content: `GET /api/models-catalog`.

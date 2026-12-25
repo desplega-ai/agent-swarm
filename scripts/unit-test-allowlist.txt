@@ -124,7 +124,7 @@ src/tests/scm-sender-trust.test.ts  # one matrix of the mention sender rule acro
 # Worker-only session preparation has no API endpoint: parsers and credential-scoped in-process transport require offline unit coverage.
 src/tests/provider-model-limits.test.ts  # Worker session precedence and token budgeting cannot be exercised by API-only scenarios.
 src/tests/litellm-model-info.test.ts  # Worker metadata parser; synthetic deployment coverage and secret retention checks.
-src/tests/provider-model-discovery.test.ts  # Worker credential isolation, injected clock, cache, transport bounds; no server-side API.
+src/tests/provider-model-discovery.test.ts  # Worker credential isolation, per-session refresh, transport bounds; no server-side API.
 src/tests/provider-model-discovery-integration.test.ts  # Real embedded SDK model activation before prompt; not reachable through the API-only SUT.
 src/tests/reload-config.test.ts  # reads whether the 250 ms debounced reload is still pending right after an explicit one, which is in-process state; over HTTP the second reload shows only as a rare 503 when a Slack delivery lands in it (scripts/e2e/scenarios/slack-http-interactivity.ts)
 src/tests/request-memo.test.ts  # the request-scoped task/agent memo is proven by counting repository reads per scope and by write-invalidation timing across scopes and transactions; the black-box API cannot count the SELECTs one request makes

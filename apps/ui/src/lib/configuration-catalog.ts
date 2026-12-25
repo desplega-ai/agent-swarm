@@ -948,7 +948,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "PROVIDER_MODEL_DISCOVERY",
         label: "Gateway model limit discovery",
         description:
-          "Opt in to credential-scoped LiteLLM limits for new embedded OpenCode sessions. JSON maps provider IDs to mode, exact inference baseURL, optional ttlMs and semantics. Empty object disables discovery. No credentials or discovered inventories belong here.",
+          "Opt in to credential-scoped LiteLLM limits for new embedded OpenCode sessions. JSON maps provider IDs to mode, exact inference baseURL, optional semantics and limits. Empty object disables discovery. No credentials or discovered inventories belong here.",
         kind: "json",
         defaultValue: "{}",
         docsUrl: `${DOCS}guides/provider-auth/model-gateways#model-limit-discovery`,

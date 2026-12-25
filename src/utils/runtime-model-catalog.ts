@@ -24,7 +24,7 @@ export interface RuntimeCatalogModel {
   id?: string;
   name?: string;
   cost?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
-  limit?: { context?: number; input?: number; output?: number };
+  limit?: { context?: number };
   release_date?: string;
   status?: string;
   reasoning?: boolean;
@@ -43,7 +43,7 @@ export type RuntimeCatalog = Record<string, RuntimeCatalogProvider | undefined>;
 const SNAPSHOT = withRegistryCatalogSections(modelsDevSnapshot as RuntimeCatalog);
 
 /**
- * One section's full snapshot rows (modalities, tool calling),
+ * One section's full snapshot rows (output limit, modalities, tool calling),
  * which the slim live catalog drops. Harness config blocks read these.
  */
 export function snapshotCatalogRows(provider: string): Record<string, CatalogChatRow> {
@@ -89,16 +89,10 @@ export function runtimeModelCatalogSource(): "live" | "snapshot" | null {
 export function runtimeCatalogSection(provider: string): Record<string, RuntimeCatalogModel> {
   const cached = mergedSections.get(provider);
   if (cached) return cached;
-  const snapshot = SNAPSHOT[provider]?.models ?? {};
-  const rows = live?.[provider]?.models ?? {};
-  const merged: Record<string, RuntimeCatalogModel> = { ...snapshot, ...rows };
-  for (const [id, model] of Object.entries(rows)) {
-    // The durable catalog has no input column. Preserve only this missing
-    // ceiling for the exact provider/model; live pricing and other facts win.
-    const input = snapshot[id]?.limit?.input;
-    if (input && model.limit?.input == null)
-      merged[id] = { ...model, limit: { ...model.limit, input } };
-  }
+  const merged: Record<string, RuntimeCatalogModel> = {
+    ...(SNAPSHOT[provider]?.models ?? {}),
+    ...(live?.[provider]?.models ?? {}),
+  };
   mergedSections.set(provider, merged);
   return merged;
 }

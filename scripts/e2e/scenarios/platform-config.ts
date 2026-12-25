@@ -151,7 +151,6 @@ export const platformConfig: Scenario = {
         openrouter: {
           mode: "litellm",
           baseURL: "https://gateway.example/gateway/v1",
-          ttlMs: 300000,
         },
       });
       const discoveryRow = await track({
@@ -171,7 +170,7 @@ export const platformConfig: Scenario = {
           openrouter: { mode: "litellm", baseURL: "https://user:pass@gateway.example/v1" },
         }),
         JSON.stringify({
-          openrouter: { mode: "litellm", baseURL: "https://gateway.example/v1", ttlMs: 0 },
+          openrouter: { mode: "litellm", baseURL: "https://gateway.example/v1", ttlMs: 300000 },
         }),
       ]) {
         expectStatus(

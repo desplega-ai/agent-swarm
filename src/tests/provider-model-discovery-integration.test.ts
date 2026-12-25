@@ -12,6 +12,40 @@ import {
   prepareOpencodeModelLimits,
   reconcileOpencodeModelLimits,
 } from "../providers/opencode-model-limits";
+import {
+  resetRuntimeModelCatalogForTests,
+  setRuntimeModelCatalog,
+} from "../utils/runtime-model-catalog";
+
+test("gateway outage uses the local snapshot input with live context without changing the catalog", async () => {
+  const server = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 503 }) });
+  try {
+    const baseURL = `http://127.0.0.1:${server.port}/v1`;
+    const id = "openai/gpt-5";
+    const model = `openrouter/${id}`;
+    const row = { id, limit: { context: 380000 } };
+    setRuntimeModelCatalog({ openrouter: { models: { [id]: row } } });
+    const config: OpencodeConfig = { model };
+    const env = { OPENROUTER_API_KEY: "synthetic-sdk-key", OPENROUTER_BASE_URL: baseURL };
+    const key = applyProviderKeySplice(config, model, env);
+    applyOpenRouterBaseUrlOverride(config, env);
+    const result = await prepareOpencodeModelLimits(
+      config,
+      JSON.stringify({ openrouter: { mode: "litellm", baseURL } }),
+      key,
+    );
+    expect(result?.limits).toMatchObject({
+      input: 272000,
+      output: 128000,
+      context: 380000,
+      source: "catalog",
+    });
+    expect(row.limit).toEqual({ context: 380000 });
+  } finally {
+    resetRuntimeModelCatalogForTests();
+    server.stop(true);
+  }
+});
 
 test("real pinned host preserves separate input/output/context facts before the first prompt", async () => {
   const directory = await mkdtemp(join(tmpdir(), "model-limits-sdk-"));
@@ -53,7 +87,6 @@ test("real pinned host preserves separate input/output/context facts before the 
       applyOpenRouterBaseUrlOverride(config, env);
       const prepared = await prepareOpencodeModelLimits(
         config,
-        { model, agentId: "fixture" },
         JSON.stringify({ openrouter: { mode: "litellm", baseURL, semantics } }),
         key,
       );
@@ -85,7 +118,7 @@ test("real pinned host preserves separate input/output/context facts before the 
         await host.close();
       }
     }
-    expect(calls).toBe(1); // No model/inference call was needed for this proof.
+    expect(calls).toBe(2); // One fresh metadata request per session, no inference.
   } finally {
     server.stop(true);
     await rm(directory, { recursive: true, force: true });

@@ -27,7 +27,7 @@ export function effectiveModelLimits(options: {
   catalog?: ModelLimits;
   semantics?: "conservative" | "input-plus-output";
 }): Readonly<EffectiveModelLimits> {
-  const { explicit, discovered, catalog } = options;
+  const { explicit, discovered, catalog, semantics } = options;
   for (const field of ["input", "output", "context"] as const) {
     if (explicit?.[field] !== undefined && !positiveTokenLimit(explicit[field])) {
       throw new Error("Invalid explicit model limit");
@@ -39,32 +39,21 @@ export function effectiveModelLimits(options: {
   const facts = discovered ?? catalog;
   const input = explicit?.input ?? facts?.input;
   let output = explicit?.output ?? facts?.output;
-  if (
-    explicit?.context &&
-    discovered?.input &&
-    discovered.output &&
-    explicit.context > discovered.input + discovered.output
-  ) {
-    throw new Error("Explicit combined model limit exceeds applicable gateway bounds");
+  if (explicit?.context && discovered?.input && discovered.output) {
+    if (explicit.context > discovered.input + discovered.output)
+      throw new Error("Explicit combined model limit exceeds applicable gateway bounds");
   }
-  let context = explicit?.context ?? discovered?.context;
+  let context = explicit?.context ?? facts?.context;
   let contextBasis: EffectiveModelLimits["contextBasis"] = "explicit";
-  if (!context && !discovered && catalog?.context) {
-    context = catalog.context;
-    contextBasis = "catalog";
-  }
   if (!context && input) {
-    if (options.semantics === "input-plus-output" && output) {
-      context = input + output;
-      contextBasis = "configured-input-plus-output";
-    } else {
-      context = input;
-      contextBasis = "input-conservative";
-    }
-  }
-  if (!context) {
+    const extra = semantics === "input-plus-output" ? (output ?? 0) : 0;
+    context = input + extra;
+    contextBasis = extra ? "configured-input-plus-output" : "input-conservative";
+  } else if (!context) {
     context = catalog?.context ?? 200000;
     contextBasis = catalog?.context ? "catalog" : "fallback";
+  } else if (!explicit?.context && !discovered) {
+    contextBasis = "catalog";
   }
   // Gateway/catalog output is a maximum, not a required generation size. A
   // conservative combined window can be smaller; explicit contradictions still fail.
@@ -76,17 +65,9 @@ export function effectiveModelLimits(options: {
   ) {
     throw new Error("Invalid or contradictory effective model limits");
   }
-  return Object.freeze({
-    ...(input ? { input } : {}),
-    ...(output ? { output } : {}),
-    context,
-    contextBasis,
-    source: discovered
-      ? "litellm-model-info"
-      : explicit
-        ? "operator"
-        : catalog
-          ? "catalog"
-          : "legacy",
-  });
+  let source: EffectiveModelLimits["source"] = "legacy";
+  if (discovered) source = "litellm-model-info";
+  else if (explicit) source = "operator";
+  else if (catalog) source = "catalog";
+  return Object.freeze({ input, output, context, contextBasis, source });
 }

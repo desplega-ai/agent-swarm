@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
 import {
-  createModelDiscovery,
+  discoverProviderModel,
   metadataUrl,
   parseDiscoveryConfig,
 } from "../utils/provider-model-discovery";
+
+function createModelDiscovery({ fetchImpl = fetch }: { fetchImpl?: typeof fetch } = {}) {
+  return (route: Parameters<typeof discoverProviderModel>[0]) =>
+    discoverProviderModel(route, fetchImpl);
+}
 
 const fixture = {
   data: [
@@ -15,11 +20,30 @@ const fixture = {
   ],
 };
 const route = {
-  provider: "openrouter",
   baseURL: "https://gateway.example/gateway/v1",
   key: "synthetic-key",
   modelId: "example-large-chat",
 };
+
+test("each session reads current limits and outages never reuse another session's facts", async () => {
+  let calls = 0;
+  const discover = createModelDiscovery({
+    fetchImpl: (async (_, init) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer synthetic-key");
+      calls++;
+      if (calls === 1) return Response.json(fixture);
+      if (calls === 2)
+        return Response.json({
+          data: [{ model_name: route.modelId, model_info: { max_input_tokens: 32000 } }],
+        });
+      return new Response(null, { status: 503 });
+    }) as typeof fetch,
+  });
+  expect((await discover(route)).limits?.input).toBe(922000);
+  expect((await discover(route)).limits?.input).toBe(32000);
+  expect(await discover(route)).toEqual({ diagnostic: "unavailable" });
+  expect(calls).toBe(3);
+});
 
 test("path contract retains prefix, forbids userinfo/query/unsafe scheme", () => {
   expect(metadataUrl(route.baseURL)).toBe("https://gateway.example/gateway/model/info");
@@ -38,92 +62,32 @@ test("path contract retains prefix, forbids userinfo/query/unsafe scheme", () =>
 test("config is opt-in and strictly bounded", () => {
   expect(parseDiscoveryConfig(undefined)).toEqual({});
   expect(parseDiscoveryConfig("{}")).toEqual({});
+  const valid = {
+    mode: "litellm",
+    baseURL: route.baseURL,
+    limits: { [route.modelId]: { context: 922000 } },
+  };
+  expect(parseDiscoveryConfig(JSON.stringify({ openrouter: valid })).openrouter).toEqual(valid);
+  for (const override of [
+    { baseURL: "https://user:password@example.org/v1" },
+    { limits: { alias: { input: 1.5 } } },
+    { limits: { alias: { output: 0 } } },
+    { limits: { alias: { context: Number.MAX_SAFE_INTEGER + 1 } } },
+    { limits: { alias: { unknown: 1 } } },
+    { limits: Object.fromEntries(Array.from({ length: 257 }, (_, i) => [i, {}])) },
+  ]) {
+    expect(() =>
+      parseDiscoveryConfig(JSON.stringify({ openrouter: { ...valid, ...override } })),
+    ).toThrow("PROVIDER_MODEL_DISCOVERY");
+  }
   for (const config of [
     "[]",
     "null",
     '{"openrouter":{"mode":"auto"}}',
-    JSON.stringify({ openrouter: { mode: "litellm", baseURL: route.baseURL, ttlMs: 0 } }),
+    JSON.stringify({ openrouter: { mode: "litellm", baseURL: route.baseURL, ttlMs: 300000 } }),
   ]) {
     expect(() => parseDiscoveryConfig(config)).toThrow("PROVIDER_MODEL_DISCOVERY");
   }
-});
-test("selected key isolation, rotation, URL identity, TTL, single-flight, sanitized facts only", async () => {
-  let now = 0;
-  let calls = 0;
-  const discover = createModelDiscovery({
-    now: () => now,
-    fetchImpl: (async (_url, init) => {
-      calls++;
-      expect(new Headers(init?.headers).get("authorization")).toMatch(/^Bearer synthetic/);
-      expect(init?.redirect).toBe("error");
-      return Response.json(fixture);
-    }) as typeof fetch,
-  });
-  const [first, second] = await Promise.all([discover(route), discover(route)]);
-  expect(calls).toBe(1);
-  expect(first).toEqual(second);
-  expect(first?.limits).toEqual({ input: 922000, output: 128000 });
-  expect(JSON.stringify(first)).not.toContain("never-retain");
-  await discover({ ...route, key: "synthetic-rotated" });
-  await discover({ ...route, baseURL: "https://gateway.example/other/v1" });
-  expect(calls).toBe(3);
-  now = 300001;
-  await discover(route);
-  expect(calls).toBe(4);
-  expect(await discover({ ...route, key: "a,b" })).toMatchObject({ diagnostic: "invalid-route" });
-  expect(calls).toBe(4);
-});
-test("shortening TTL refreshes successful facts without bypassing failure backoff", async () => {
-  let now = 0;
-  let calls = 0;
-  const discover = createModelDiscovery({
-    now: () => now,
-    fetchImpl: (async () =>
-      ++calls === 1 ? Response.json(fixture) : new Response(null, { status: 503 })) as typeof fetch,
-  });
-  await discover({ ...route, ttlMs: 3600000 });
-  now = 60000;
-  expect((await discover({ ...route, ttlMs: 1000 })).stale).toBe(true);
-  now += 2000;
-  expect((await discover({ ...route, ttlMs: 1000 })).stale).toBe(true);
-  expect(calls).toBe(2);
-});
-
-test("bounded stale on transient failures, negative backoff, stale expiry and denial invalidation", async () => {
-  let now = 0;
-  let status = 200;
-  let calls = 0;
-  const discover = createModelDiscovery({
-    now: () => now,
-    fetchImpl: (async () => {
-      calls++;
-      return status === 200
-        ? Response.json(fixture)
-        : new Response("secret-error-body", { status });
-    }) as typeof fetch,
-  });
-  await discover(route);
-  now = 300001;
-  status = 503;
-  expect(await discover(route)).toMatchObject({
-    stale: true,
-    limits: { input: 922000 },
-    diagnostic: "unavailable",
-  });
-  await discover(route);
-  expect(calls).toBe(2);
-  now += 30001;
-  status = 401;
-  expect(await discover(route)).toMatchObject({ diagnostic: "access-denied" });
-  now += 30001;
-  status = 503;
-  expect((await discover(route)).limits).toBeUndefined();
-  now += 30001;
-  status = 200;
-  await discover(route);
-  now += 86400001;
-  status = 503;
-  expect((await discover(route)).limits).toBeUndefined();
 });
 test("malformed, oversized, denied, unsupported and redirect responses never expose raw bodies", async () => {
   for (const response of [
@@ -149,28 +113,25 @@ test("timeout covers headers and body even for an uncooperative injected fetch",
   expect(await discover({ ...route, timeoutMs: 10 })).toMatchObject({ diagnostic: "unavailable" });
 });
 
-test("body timeout keeps stale facts; changed credential scope and provider cannot share them", async () => {
-  let now = 0;
-  let stalled = false;
-  let calls = 0;
+test("a stalled body times out without session facts", async () => {
   const discover = createModelDiscovery({
-    now: () => now,
-    fetchImpl: (async () => {
-      calls++;
-      return stalled ? new Response(new ReadableStream({ start() {} })) : Response.json(fixture);
-    }) as typeof fetch,
+    fetchImpl: (async () => new Response(new ReadableStream())) as typeof fetch,
   });
-  await discover(route);
-  now = 300001;
-  stalled = true;
-  expect(await discover({ ...route, timeoutMs: 10 })).toMatchObject({
-    stale: true,
-    diagnostic: "unavailable",
+  expect(await discover({ ...route, timeoutMs: 10 })).toEqual({ diagnostic: "unavailable" });
+});
+
+test("concurrent calls isolate selected keys and never retain raw metadata", async () => {
+  const discover = createModelDiscovery({
+    fetchImpl: (async (_, init) =>
+      new Headers(init?.headers).get("authorization") === "Bearer synthetic-key"
+        ? Response.json(fixture)
+        : new Response(null, { status: 403 })) as typeof fetch,
   });
-  stalled = false;
-  await discover({ ...route, scope: "another-agent" });
-  await discover({ ...route, provider: "helmcode" });
-  expect(calls).toBe(4);
+  const [ok, denied] = await Promise.all([discover(route), discover({ ...route, key: "other" })]);
+  expect(ok.limits).toEqual({ input: 922000, output: 128000 });
+  expect(JSON.stringify(ok)).not.toContain("never-retain");
+  expect(denied).toEqual({ diagnostic: "access-denied" });
+  expect(await discover({ ...route, key: "a,b" })).toEqual({ diagnostic: "invalid-route" });
 });
 
 test("real cross-origin redirects never forward the bearer", async () => {
@@ -198,171 +159,16 @@ test("real cross-origin redirects never forward the bearer", async () => {
   }
 });
 
-test("cache and concurrent requests have a fixed process-local bound", async () => {
-  let calls = 0;
-  const discover = createModelDiscovery({
-    fetchImpl: (async () => {
-      calls++;
-      return Response.json(fixture);
-    }) as typeof fetch,
-  });
-  for (let i = 0; i < 129; i++) await discover({ ...route, key: `synthetic-${i}` });
-  await discover({ ...route, key: "synthetic-0" });
-  expect(calls).toBe(130);
-});
-
-test("credential denial invalidates every cached alias and execution scope, but not other credentials or routes", async () => {
-  let now = 0;
-  let denied = false;
-  let calls = 0;
-  const discover = createModelDiscovery({
-    now: () => now,
-    fetchImpl: (async () => {
-      calls++;
-      return denied
-        ? new Response(null, { status: 403 })
-        : Response.json({
-            data: [...fixture.data, { ...fixture.data[0], model_name: "example-other-chat" }],
-          });
-    }) as typeof fetch,
-  });
-  const other = { ...route, modelId: "example-other-chat", scope: "another-agent" };
-  await discover({ ...route, ttlMs: 1 });
-  await discover(other);
-  await discover({ ...other, key: "synthetic-other-key" });
-  await discover({ ...other, baseURL: "https://gateway.example/other/v1" });
-  await discover({ ...other, provider: "helmcode" });
-  now = 2;
-  denied = true;
-  expect(await discover(route)).toEqual({ diagnostic: "access-denied" });
-  expect(await discover(other)).toEqual({ diagnostic: "access-denied" });
-  expect(calls).toBe(6);
-  expect((await discover({ ...other, key: "synthetic-other-key" })).limits).toBeDefined();
-  expect(
-    (await discover({ ...other, baseURL: "https://gateway.example/other/v1" })).limits,
-  ).toBeDefined();
-  expect((await discover({ ...other, provider: "helmcode" })).limits).toBeDefined();
-  now += 30001;
-  expect((await discover(other)).limits).toBeUndefined();
-});
-
-test("a pre-denial in-flight success cannot return limits or repopulate the credential route", async () => {
-  let now = 0;
-  let release!: (response: Response) => void;
-  let calls = 0;
-  const discover = createModelDiscovery({
-    now: () => now,
-    fetchImpl: (() => {
-      calls++;
-      if (calls === 1)
-        return new Promise<Response>((resolve) => {
-          release = resolve;
-        });
-      return Promise.resolve(new Response(null, { status: calls === 2 ? 401 : 503 }));
-    }) as typeof fetch,
-  });
-  const pending = discover(route);
-  const joined = discover(route);
-  const other = { ...route, modelId: "example-other-chat" };
-  expect(await discover(other)).toEqual({ diagnostic: "access-denied" });
-  release(Response.json(fixture));
-  expect(await pending).toEqual({ diagnostic: "access-denied" });
-  expect(await joined).toEqual({ diagnostic: "access-denied" });
-  now = 30001;
-  expect((await discover(route)).limits).toBeUndefined();
-  expect(calls).toBe(3);
-});
-
-test("revoked in-flight limits stay revoked after denial backoff expires and its route entry is evicted", async () => {
-  let now = 0;
-  let release!: (response: Response) => void;
-  let calls = 0;
-  const discover = createModelDiscovery({
-    now: () => now,
-    fetchImpl: (() => {
-      calls++;
-      return calls === 1
-        ? new Promise<Response>((resolve) => {
-            release = resolve;
-          })
-        : Promise.resolve(new Response(null, { status: 403 }));
-    }) as typeof fetch,
-  });
-  const pending = discover(route);
-  const joined = discover(route);
-  await discover({ ...route, modelId: "example-other-chat" });
-  now = 30001;
-  for (let i = 0; i < 129; i++) await discover({ ...route, key: `synthetic-denied-${i}` });
-  release(Response.json(fixture));
-  expect(await pending).toEqual({ diagnostic: "access-denied" });
-  expect(await joined).toEqual({ diagnostic: "access-denied" });
-  expect((await discover(route)).limits).toBeUndefined();
-});
-
-test("denial between inner completion and outer continuations also revokes joined callers", async () => {
-  const order: string[] = [];
-  const resolvers: Array<(response: Response) => void> = [];
-  const discover = createModelDiscovery({
-    fetchImpl: (() =>
-      new Promise<Response>((resolve) => {
-        resolvers.push(resolve);
-      })) as typeof fetch,
-  });
-  const record = (label: string) => (result: unknown) => {
-    order.push(label);
-    return result;
-  };
-  const pending = discover(route).then(record("first"));
-  const joined = discover(route).then(record("joined"));
-  const denial = discover({ ...route, modelId: "example-other-chat" });
-  resolvers[0]?.(Response.json(fixture));
-  // Place the denial after the inner success but before caller continuations.
-  // The order assertion below guards this implementation-specific scheduling.
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-  resolvers[1]?.(
-    new Response(
-      new ReadableStream({
-        cancel() {
-          order.push("denial");
-        },
-      }),
-      { status: 403 },
-    ),
+test("interrupted streams are transient; completed malformed bodies are invalid", async () => {
+  let response = new Response(
+    new ReadableStream({
+      start(c) {
+        c.error(new Error("secret"));
+      },
+    }),
   );
-  expect(await Promise.all([pending, joined, denial])).toEqual(
-    Array(3).fill({ diagnostic: "access-denied" }),
-  );
-  expect(order).toEqual(["denial", "first", "joined"]);
-});
-
-test("stream read failures keep bounded stale facts, while complete malformed bodies invalidate them", async () => {
-  let now = 0;
-  let response = () => Response.json(fixture);
-  const discover = createModelDiscovery({
-    now: () => now,
-    fetchImpl: (async () => response()) as typeof fetch,
-  });
-  await discover(route);
-  now = 300001;
-  response = () =>
-    new Response(
-      new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode('{"data":['));
-        },
-        pull(controller) {
-          controller.error(new Error("synthetic connection reset with secret"));
-        },
-      }),
-    );
-  const stale = await discover(route);
-  expect(stale).toMatchObject({
-    stale: true,
-    diagnostic: "unavailable",
-    limits: { input: 922000 },
-  });
-  expect(JSON.stringify(stale)).not.toContain("secret");
-  now += 30001;
-  response = () => new Response('{"data":[');
+  const discover = createModelDiscovery({ fetchImpl: (async () => response) as typeof fetch });
+  expect(await discover(route)).toEqual({ diagnostic: "unavailable" });
+  response = new Response('{"data":[');
   expect(await discover(route)).toEqual({ diagnostic: "invalid-metadata" });
 });

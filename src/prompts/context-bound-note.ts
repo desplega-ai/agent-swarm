@@ -21,14 +21,10 @@ function contextShare(
     // most once. Sync so in-process sessions render no later than before.
     const { clampContextPercent, getKnownContextWindowSize } =
       require("../utils/context-window.ts") as typeof import("../utils/context-window.ts");
-    const window =
-      reportedWindow && Number.isFinite(reportedWindow) && reportedWindow > 0
-        ? reportedWindow
-        : model
-          ? getKnownContextWindowSize(model)
-          : null;
+    const window = reportedWindow ?? getKnownContextWindowSize(model);
+    if (!window || !Number.isFinite(window)) return "";
     const percent = clampContextPercent(contextTokens, window);
-    if (!window || percent === null) return "";
+    if (percent === null) return "";
     return ` (${Math.round(percent)}% of the ${window.toLocaleString("en-US")}-token window)`;
   } catch {
     return "";

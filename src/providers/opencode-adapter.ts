@@ -1576,7 +1576,6 @@ export class OpencodeAdapter implements ProviderAdapter {
 
     const prepared = await prepareOpencodeModelLimits(
       opencodeConfig,
-      config,
       env.PROVIDER_MODEL_DISCOVERY,
       splicedKey,
     );
