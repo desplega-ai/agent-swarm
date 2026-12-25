@@ -16,6 +16,7 @@ import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { shortRef } from "./inbox-source";
 import { markItem } from "./use-inbox-actions";
+import { useInboxPlainText } from "./use-inbox-text";
 
 const SHELVES = [
   { id: "working", label: "Working" },
@@ -147,13 +148,14 @@ function ShelfList({
 }
 
 function WorkingRow({ item }: { item: InboxItem }) {
+  const readable = useInboxPlainText();
   return (
     <li className="flex items-center gap-2.5 px-3 py-2 text-sm">
       <TaskStatusIcon variant="active" className="size-3.5 shrink-0" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{item.title}</span>
         <span className="truncate text-xs text-muted-foreground">
-          {[item.agent?.name, item.why].filter(Boolean).join(": ") || "Starts soon"}
+          {[item.agent?.name, readable(item.why)].filter(Boolean).join(": ") || "Starts soon"}
         </span>
       </span>
       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">

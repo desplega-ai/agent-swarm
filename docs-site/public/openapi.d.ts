@@ -37130,6 +37130,20 @@ export interface components {
             title: string;
             /** @description One or two lines: a question, a reason, the start of a result, or a step */
             why: string | null;
+            /** @description What the `[citation:N]` markers in `why` cite. Only there when it cites something. */
+            citations?: {
+                index: number;
+                /** @enum {string} */
+                kind: "task" | "memory" | "github" | "slack" | "agent-fs" | "page" | "script-run" | "url";
+                ref: string;
+                label?: string | null;
+                quote?: string | null;
+                general?: boolean;
+                verifies?: string | null;
+                resolvedUrl: string | null;
+                /** @enum {string} */
+                verified: "true" | "false" | "unchecked";
+            }[];
             agent: {
                 id: string;
                 name: string;

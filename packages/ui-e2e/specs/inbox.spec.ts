@@ -610,6 +610,73 @@ test("a result waits until the person says Done, and Undo takes that back", asyn
   await sessions.close();
 });
 
+test.describe("the sources of a result", () => {
+  // A tap must open the label too.
+  test.use({ hasTouch: true });
+
+  test("are small references and checks, and a marker without one does not show", async ({
+    page,
+    api,
+    seed,
+    swarm,
+    clean,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    const title = `Check the disk ${Date.now()}`;
+    await sessions.answered(
+      title,
+      "No bigger disk is needed. [citation:1] The daily job frees it [citation:2], says <@U0NOBODY> [citation:3].",
+    );
+    // An older server sends the text, and not the sources.
+    await page.goto("/inbox");
+    const item = card(page, title);
+    const text = "No bigger disk is needed. The daily job frees it, says @someone.";
+    await expect(item.getByText(text)).toBeVisible();
+
+    const source = (index: number, label: string, verifies?: string) => {
+      const url = `https://example.com/${index}`;
+      return { index, kind: "url", ref: url, label, resolvedUrl: url, verified: "true", verifies };
+    };
+    await page.route(/\/api\/inbox\?/, async (route) => {
+      const response = await route.fetch({ maxRetries: 2 });
+      const json = await response.json();
+      for (const one of json.items) {
+        if (one.title === title) {
+          one.citations = [source(1, "Disk report"), source(2, "Job log", "the job ran")];
+        }
+      }
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    const reference = item.getByRole("link", { name: "Source [1]: Disk report" });
+    await expect(reference).toHaveText("[1]");
+    await expect(reference).toHaveAttribute("href", "https://example.com/1");
+    expect((await reference.boundingBox())!.height).toBeLessThan(24);
+    const check = item.getByRole("link", { name: "Verified: the job ran" });
+    await expect(check).toHaveAttribute("href", "https://example.com/2");
+    await expect(item).not.toContainText(/citation|Sources|<@/);
+
+    // Its name shows under the pointer, and after a tap, which does not leave the page.
+    const label = page.getByRole("tooltip").getByRole("link", { name: "Disk report ↗" });
+    await reference.hover();
+    await expect(label).toBeVisible();
+    await page.mouse.move(0, 0, { steps: 5 });
+    await expect(label).toBeHidden();
+    await reference.tap();
+    await expect(label).toBeVisible();
+    expect(page.context().pages()).toHaveLength(1);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "1 of 1" }).click();
+    const row = page.getByRole("dialog", { name: "What waits for you" }).getByRole("button");
+    await row.filter({ hasText: title }).hover();
+    await expect(row.filter({ hasText: title })).toContainText(text);
+    await clean.assertClean();
+    await sessions.close();
+  });
+});
+
 test("a problem goes to Later, comes back, and starts again", async ({
   page,
   api,

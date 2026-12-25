@@ -11,6 +11,7 @@ import { RelativeTime } from "@/components/shared/relative-time";
 import { cn } from "@/lib/utils";
 import { SourceMark, sourceLabel, ThingLink, ThingText, thingName } from "./inbox-source";
 import { useStageFocus } from "./inbox-stage";
+import { useInboxPlainText } from "./use-inbox-text";
 
 /** Stops that stay open over the item. */
 const SHOWN = 2;
@@ -165,7 +166,8 @@ function When({ event, className }: { event: InboxEvent; className?: string }) {
 }
 
 function Detail({ event }: { event: InboxEvent }) {
-  if (!event.detail) return null;
+  const detail = useInboxPlainText()(event.detail);
+  if (!detail) return null;
   return (
     <span
       className={cn(
@@ -173,7 +175,7 @@ function Detail({ event }: { event: InboxEvent }) {
         event.tone === "bad" ? "text-status-error-strong" : "text-muted-foreground",
       )}
     >
-      {event.detail}
+      {detail}
     </span>
   );
 }

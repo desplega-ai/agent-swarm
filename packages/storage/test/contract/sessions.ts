@@ -1338,6 +1338,7 @@ export function sessionsContract(engine: ContractEngine): void {
           failureReason: null,
           progress: null,
           output: "The result",
+          outputTaskId: "n1",
         },
         {
           root_id: "n3",
@@ -1346,6 +1347,7 @@ export function sessionsContract(engine: ContractEngine): void {
           failureReason: null,
           progress: "Step 2",
           output: null,
+          outputTaskId: null,
         },
       ]);
       await task("n6", "n3", T2, { reason: "y".repeat(900) });

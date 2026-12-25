@@ -2,7 +2,7 @@
 
 import { ArrowRight, MessageSquare } from "lucide-react";
 import { useIsPresent } from "motion/react";
-import { type ReactNode, useMemo } from "react";
+import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
@@ -10,11 +10,6 @@ import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useWhoami } from "@/api/hooks/use-whoami";
 import type { ApprovalQuestion, InboxItem, InboxThing } from "@/api/types";
 import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
-import {
-  MARKDOWN_IMAGE_COMPONENTS,
-  MARKDOWN_IMAGE_REHYPE_PLUGINS,
-} from "@/components/shared/markdown-image";
-import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { RelativeTime } from "@/components/shared/relative-time";
@@ -24,7 +19,7 @@ import { useApprovalAnswer } from "@/hooks/use-approval-answer";
 import { hasInlineForm } from "@/lib/approval-inline";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
-import { cn, normalizeNewlines } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { LaterButton } from "./inbox-later";
 import {
   MainLink,
@@ -36,6 +31,7 @@ import {
 } from "./inbox-source";
 import { type Act, markItem } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
+import { useWhyMarkdown } from "./use-inbox-text";
 
 export const TIME_LABEL = {
   blocking: "Asked",
@@ -128,7 +124,9 @@ export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
         {item.title}
       </h1>
       {/* The line above names the main thing already. */}
-      {item.why && item.why !== item.main?.title ? <Why text={item.why} /> : null}
+      {item.why && item.why !== item.main?.title ? (
+        <Why text={item.why} citations={item.citations} />
+      ) : null}
     </div>
   );
 }
@@ -170,17 +168,13 @@ export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps &
   );
 }
 
-const WHY_COMPONENTS = { ...MARKDOWN_IMAGE_COMPONENTS, "swarm-link": SwarmLinkChip };
-
 /** Media shows in place. A file or a page of the swarm opens in the side panel. */
-function Why({ text }: { text: string }) {
-  const links = useSwarmLinkPlugins();
-  const plugins = useMemo(() => [...MARKDOWN_IMAGE_REHYPE_PLUGINS, ...links.slice(-1)], [links]);
+function Why({ text, citations }: { text: string; citations: InboxItem["citations"] }) {
+  const markdown = useWhyMarkdown(text, citations);
+  if (!markdown.children) return null;
   return (
     <div className="prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere">
-      <Streamdown components={WHY_COMPONENTS} rehypePlugins={plugins}>
-        {normalizeNewlines(text)}
-      </Streamdown>
+      <Streamdown {...markdown} />
     </div>
   );
 }
