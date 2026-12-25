@@ -186,7 +186,6 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
               ? askPauseBlocker(asker)
               : null;
       // One transaction: an answer or timeout never sees the request without the pause.
-      let paused = false;
       const auditUserId = extension
         ? undefined
         : ((await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined);
@@ -201,12 +200,13 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
           createdByAgentId: extension ? extensionActorId(extension) : undefined,
           createdBy: auditUserId,
         });
-      const request = await getStorage().transaction(async () => {
+      const { request, paused } = await getStorage().transaction(async () => {
         const created = await createRequest();
-        if (asker && !blocker && created.status === "pending") {
-          paused = await pauseTaskForQuestion(asker, created.id, url);
-        }
-        return created;
+        const paused =
+          !!asker && !blocker && created.status === "pending"
+            ? await pauseTaskForQuestion(asker, created.id, url)
+            : false;
+        return { request: created, paused };
       });
 
       // Channels that can ask the question where the task came from (Linear's
