@@ -4,6 +4,26 @@ import type { InboxItem } from "@/api/types";
 import { shelfOf } from "./inbox-names";
 import { countOf } from "./inbox-stacks";
 
+/** From Later and Done, a thing goes to the queue again. A question that ended has no marks. */
+export const comesBack = (item: InboxItem) =>
+  ["later", "done"].includes(shelfOf(item)) && item.marks.length > 0;
+
+/**
+ * The things that each act of the list takes. The server ignores Done on a question, and on an agent
+ * without keys. What works now has no act.
+ */
+export function takenBy(items: InboxItem[], mayDiscard: boolean) {
+  const waiting = items.filter((item) => shelfOf(item) === "queue");
+  return {
+    done: waiting.filter(({ lane }) => lane !== "blocking"),
+    later: waiting,
+    discard: waiting.filter(({ approval }) => mayDiscard && approval),
+    back: items.filter(comesBack),
+  };
+}
+export type Taken = ReturnType<typeof takenBy>;
+export type ActName = keyof Taken;
+
 /** Groups things so that one write has at most `limit` marks. */
 export function partsByMarks(items: InboxItem[], limit: number): InboxItem[][] {
   const parts: InboxItem[][] = [];

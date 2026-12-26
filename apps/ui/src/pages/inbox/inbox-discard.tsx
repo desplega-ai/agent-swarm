@@ -1,6 +1,6 @@
 /** Discard: ends a question without an answer. It always asks first, because it stops work of the team. */
 
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useCancelApprovalRequest } from "@/api/hooks/use-approval-requests";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
@@ -17,6 +17,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { cardsOf } from "@/lib/inbox-stacks";
 import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 
@@ -30,12 +31,40 @@ export function DiscardButton({
   act: Act;
   label?: string;
 }) {
+  return (
+    <DiscardCheck items={items} act={act}>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={items.length === 0}
+        aria-keyshortcuts="Backspace"
+        // At the left, its text starts where the question starts.
+        className="max-md:flex-none! md:first:-ml-3"
+      >
+        {label} <KeyHint>Backspace</KeyHint>
+      </Button>
+    </DiscardCheck>
+  );
+}
+
+/** Asks first. Without a button, it is open from the start. */
+export function DiscardCheck({
+  items,
+  act,
+  onKeep,
+  children,
+}: {
+  items: InboxItem[];
+  act: Act;
+  /** Without a button, the focus goes somewhere else. */
+  onKeep?: () => void;
+  children?: ReactNode;
+}) {
   const cancel = useCancelApprovalRequest();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!children);
   const yes = useRef<HTMLButtonElement | null>(null);
   const confirmed = useRef(false);
-  const none = items.length === 0;
-  useInboxKeys({ Backspace: none ? undefined : () => setOpen(true) });
+  useInboxKeys({ Backspace: items.length > 0 ? () => setOpen(true) : undefined });
 
   const discard = () =>
     // The line under it can say "7 pull requests", and those are not discarded.
@@ -56,20 +85,11 @@ export function DiscardButton({
             ? "Nobody can answer it after this, and its workflow run stops."
             : "Nobody can answer it after this. The agent gets no answer.",
         ];
+  // The dialog can cover the row in the list that it is about.
+  const [card, other] = children ? [] : cardsOf(items, []);
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger asChild>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={none}
-          aria-keyshortcuts="Backspace"
-          // At the left, its text starts where the question starts.
-          className="max-md:flex-none! md:first:-ml-3"
-        >
-          {label} <KeyHint>Backspace</KeyHint>
-        </Button>
-      </AlertDialogTrigger>
+      {children ? <AlertDialogTrigger asChild>{children}</AlertDialogTrigger> : null}
       <AlertDialogContent
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -77,14 +97,19 @@ export function DiscardButton({
         }}
         // The item leaves after the dialog closed: only then the next item can take the focus.
         onCloseAutoFocus={(event) => {
-          if (!confirmed.current) return;
-          event.preventDefault();
-          discard();
+          if (confirmed.current || onKeep) event.preventDefault();
+          if (confirmed.current) discard();
+          else onKeep?.();
         }}
       >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{text}</AlertDialogDescription>
+          <AlertDialogDescription>
+            {card && !other ? (
+              <span className="mb-1 block font-medium text-foreground">{card.title}</span>
+            ) : null}
+            {text}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel className="max-md:h-11">Keep</AlertDialogCancel>

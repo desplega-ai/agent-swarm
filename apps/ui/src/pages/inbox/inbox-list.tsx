@@ -14,7 +14,7 @@ import { useHistorySearch, useInbox, useInboxHistory } from "@/api/hooks/use-inb
 import type { InboxItem, InboxTab } from "@/api/types";
 import { useListKeys } from "@/components/sessions-v2/use-list-keys";
 import { EmptyState } from "@/components/shared/empty-state";
-import { KeyHint } from "@/components/shared/questions/keyboard";
+import { KeyHint, ShortcutSheet } from "@/components/shared/questions/keyboard";
 import {
   ResponsiveOverlay,
   ResponsiveOverlayAnchor,
@@ -26,18 +26,24 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useStableHandler } from "@/hooks/use-stable-handler";
-import { dayName, sourceOf } from "@/lib/inbox-names";
+import { useIsPhone } from "@/hooks/use-mobile";
+import { type ActName, takenBy } from "@/lib/inbox-acts";
+import { dayName, shelfOf, sourceOf } from "@/lib/inbox-names";
 import { inOrder, searchTexts } from "@/lib/inbox-search";
 import { type Card, isStack, linesOf, type Stack } from "@/lib/inbox-stacks";
+import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { hasWords, searchWords } from "../../../../../src/utils/search-words";
+import { DiscardCheck } from "./inbox-discard";
 import { InboxFilter } from "./inbox-filter";
 import { LANES, NewTaskButton } from "./inbox-header";
+import { LaterMenu } from "./inbox-later";
 import { InboxRow } from "./inbox-row";
 import { sourceLabel } from "./inbox-source";
+import { DEAF_MS, FAST_MS } from "./inbox-stack";
+import type { Act, Return } from "./use-inbox-actions";
 import { focusItem } from "./use-inbox-focus";
-import { useInboxKeys } from "./use-inbox-keys";
+import { keySheetGroups, useInboxKeys } from "./use-inbox-keys";
 import { useInboxPlainText } from "./use-inbox-text";
 
 export const SHELVES: Record<InboxTab, { label: string; icon: LucideIcon; empty: string }> = {
@@ -87,8 +93,19 @@ export interface ListProps {
   current: Card | undefined;
   /** `text`: the search that found it. */
   onPick: (item: Card, text?: string) => void;
-  /** Rejects when the server does not answer. */
-  onBringBack: (item: InboxItem) => Promise<void>;
+  /** What fails is in the list again. */
+  onBringBack: (items: InboxItem[]) => Promise<void>;
+  act: Act;
+  /** Takes the newest act back. False: there is none. */
+  onUndo: () => unknown;
+  /** E does nothing on a question: a line says why. */
+  onNoDone: () => void;
+  /** Why things came back. */
+  returns: ReadonlyMap<string, Return>;
+  /** What Undo brought back last: the keys go there. */
+  undone: InboxItem[];
+  /** The lines with Undo stand over the list. */
+  receipts: ReactNode;
   /** On a phone, the filter and New task stand here, and not in a header. */
   filter?: ComponentProps<typeof InboxFilter>;
   onNewTask?: () => void;
@@ -126,10 +143,6 @@ export function InboxList({
     picked.current = true;
     list.onPick(item, text);
   };
-  /** It is back in the queue, and opens there. Not when the person closed the list before. */
-  const onBack = useStableHandler((item: InboxItem) => {
-    if (open) onPick(item);
-  });
   return (
     <ResponsiveOverlay open={open} onOpenChange={(next) => list.onStart(next ? { tab } : null)}>
       {children ? <ResponsiveOverlayTrigger asChild>{children}</ResponsiveOverlayTrigger> : null}
@@ -157,7 +170,9 @@ export function InboxList({
           // A press elsewhere took the focus already.
           if (document.activeElement !== document.body) return;
           const { current: from } = opener;
-          if (!picked.current && from instanceof HTMLElement && from.isConnected)
+          // A card can be on its way out: then the next one is there already.
+          const isCard = from?.matches("[data-inbox-card]");
+          if (!picked.current && !isCard && from instanceof HTMLElement && from.isConnected)
             from.focus({ preventScroll: true });
           else focusItem();
         }}
@@ -176,10 +191,6 @@ export function InboxList({
           tree={tree}
           field={field}
           onPick={onPick}
-          onBringBack={async (item) => {
-            await list.onBringBack(item);
-            onBack(item);
-          }}
         />
       </ResponsiveOverlayContent>
     </ResponsiveOverlay>
@@ -229,6 +240,12 @@ function ListBody({
   onStart,
   onPick,
   onBringBack,
+  act,
+  onUndo,
+  onNoDone,
+  returns,
+  undone,
+  receipts,
   filter,
   onNewTask,
 }: ListProps & {
@@ -239,6 +256,9 @@ function ListBody({
   field: RefObject<HTMLInputElement | null>;
 }) {
   const id = useId();
+  const phone = useIsPhone();
+  const mayDiscard = useCan("approval.cancel.any");
+  const mayStart = useCan("task.create.own");
   const readable = useInboxPlainText();
   const scroller = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState(first);
@@ -256,7 +276,9 @@ function ListBody({
     later: useInbox(whoFor("later"), "later"),
     done: searching && hasHistory ? search : history,
   };
-  const isHere = ({ id }: InboxItem) => !hidden.has(id);
+  /** What came back can be on its old shelf a little longer. */
+  const waiting = new Set(queue.flatMap(linesOf).map(({ id }) => id));
+  const isHere = ({ id }: InboxItem) => !hidden.has(id) && !waiting.has(id);
   const thingsOn = (shelf: InboxTab) =>
     shelf === "queue" ? queue.flatMap(linesOf) : (shelves[shelf].data?.items ?? []).filter(isHere);
   const isFound = (item: InboxItem) =>
@@ -311,36 +333,105 @@ function ListBody({
 
   /** Each tab and each search starts at the open item, or at the first row. */
   const list = `${tab}:${text}`;
-  const [moved, setMoved] = useState<{ list: string; id?: string; index: number }>();
+  /** The row of the keys, and all after it: when it leaves, they go on with the next one. */
+  const [moved, setMoved] = useState<{ list: string; places: string[]; index: number }>();
+  /** A search has all shelves: what an act moves to another one is not the same row any more. */
+  const places = rows.map(({ item }) => `${shelfOf(item)} ${item.id}`);
+  const after = moved?.list === list ? moved : undefined;
   /** The keys stay on the first row of a search when the server finds things before it. */
   const [top, setTop] = useState<{ list: string; id?: string }>();
   /** On a phone, the person comes back to the row of an old thing: that one has the mark. */
   const currentId = (tab === first && start?.row) || current?.id;
   const startId = !searching ? currentId : top?.list === list ? top.id : start?.row;
-  const cursor = moved?.list === list ? moved : { id: startId, index: 0 };
+  const found = after
+    ? places.indexOf(after.places.find((place) => places.includes(place)) ?? "")
+    : rows.findIndex(({ item }) => item.id === startId);
   /** The keys drive the list, and not the pointer. */
   const [keys, setKeys] = useState(false);
-  const found = rows.findIndex(({ item }) => item.id === cursor.id);
-  // When the row of the keys leaves, the next one moves up into its place.
-  const at = found < 0 ? Math.min(cursor.index, rows.length - 1) : found;
+  const at = found < 0 ? Math.max(0, Math.min(after?.index ?? 0, rows.length - 1)) : found;
   const row = rows[at];
   if (searching && row && top?.list !== list) setTop({ list, id: row.item.id });
   const idOf = (item: Card) => `${id}${item.id}`;
   const rowId = row && idOf(row.item);
+  const focusTree = () => tree.current?.focus({ preventScroll: true });
+  const startAt = (index: number) => setMoved({ list, index, places: places.slice(index) });
+  const [seen, setSeen] = useState(undone);
+  if (undone !== seen) {
+    setSeen(undone);
+    const ids = new Set(undone.map((item) => item.id));
+    const back = rows.findIndex(({ item }) => linesOf(item).every((line) => ids.has(line.id)));
+    if (back >= 0) {
+      startAt(back);
+      setKeys(!phone);
+    }
+  }
+  /** Until then, Done does not hear a stack that took the place of the row before. */
+  const deafUntil = useRef(0);
   const moveTo = (index: number) => {
-    const next = Math.max(0, Math.min(index, rows.length - 1));
-    tree.current?.focus({ preventScroll: true });
+    focusTree();
     setKeys(true);
-    setMoved({ list, id: rows[next]?.item.id, index: next });
+    startAt(Math.max(0, Math.min(index, rows.length - 1)));
+    deafUntil.current = 0;
   };
-  const rowOf = (card: Card | undefined) => rows.findIndex(({ item }) => item === card);
+  const rowOf = (card: Card) => rows.findIndex(({ item }) => item === card);
   /** Shows the lines of a stack, or hides them. The keys go on from its row. */
   const fold = (card: Card) => {
     const next = new Set(unfolded);
     if (!next.delete(card.id)) next.add(card.id);
     setUnfolded(next);
-    setMoved({ list, id: card.id, index: rowOf(card) });
+    startAt(rowOf(card));
   };
+
+  /** Later asks when, and Discard asks first. */
+  const [ask, setAsk] = useState<{
+    name: ActName;
+    items: InboxItem[];
+    at: { x: number; y: number };
+  }>();
+  const endAsk = () => {
+    setAsk(undefined);
+    focusTree();
+  };
+  const ended = () => {
+    endAsk();
+    // The next key acts on the next row: it must show, also after a click.
+    setKeys(!phone);
+    deafUntil.current = Date.now() + DEAF_MS;
+  };
+  const actNow: Act = (taken, text, answer) => {
+    const ids = new Set(taken.map((item) => item.id));
+    // Undo opens the card again only when all of it left.
+    const leaves = current && linesOf(current).every((line) => ids.has(line.id));
+    act(taken, text, answer, leaves ? current : null);
+    ended();
+    // The page says that nothing waits. A search and the other tabs still have their things.
+    if (tab === "queue" && !searching && [...waiting].every((id) => ids.has(id))) onStart(null);
+  };
+  const run = (name: ActName, items: InboxItem[]) => {
+    const { [name]: taken, later } = takenBy(items, mayDiscard);
+    if (taken.length === 0) {
+      if (name === "done" && later.some(({ approval }) => approval)) onNoDone();
+    } else if (name === "done") actNow(taken, "Done", { status: "done" });
+    else if (name === "back") {
+      void onBringBack(taken);
+      ended();
+    } else {
+      // The menu opens under the row of the keys.
+      const place = rowId ? document.getElementById(rowId) : null;
+      place?.scrollIntoView({ block: "nearest" });
+      const { left = 0, bottom = 0 } = place?.getBoundingClientRect() ?? {};
+      setAsk({ name, items: taken, at: { x: left, y: bottom } });
+    }
+  };
+  /** What a key acts on. */
+  const targets = row ? linesOf(row.item) : [];
+  const runKey = (name: ActName) => {
+    // After a click, no row can have a mark: the first press only shows it.
+    if (!keys && !searching && row?.item.id !== currentId) return moveTo(at);
+    startAt(at);
+    run(name, targets);
+  };
+
   const onKeyDown = useListKeys({
     // From a tab, the first press only goes into the list.
     next: () => moveTo(document.activeElement === tree.current ? at + 1 : at),
@@ -348,6 +439,13 @@ function ListBody({
     first: () => moveTo(0),
     last: () => moveTo(rows.length - 1),
     open: () => row && onPick(row.item),
+    done: () => {
+      const now = Date.now();
+      if (now < deafUntil.current && row && isStack(row.item))
+        deafUntil.current = Math.max(deafUntil.current, now + FAST_MS);
+      else runKey("done");
+    },
+    later: () => runKey(takenBy(targets, mayDiscard).later.length > 0 ? "later" : "back"),
     expand: () => {
       if (!row || !isStack(row.item)) return;
       setKeys(true);
@@ -360,9 +458,13 @@ function ListBody({
       else if (row && unfolded.has(row.item.id)) fold(row.item);
     },
   });
+  const [help, setHelp] = useState(false);
   useInboxKeys(
     {
       q: () => onStart(null),
+      z: onUndo,
+      Backspace: () => runKey("discard"),
+      "?": () => setHelp(true),
       "/": () => {
         field.current?.focus();
         field.current?.select();
@@ -395,7 +497,7 @@ function ListBody({
       tabIndex={-1}
       onKeyDown={onKeyDown}
       data-sheet-tall=""
-      className="min-h-0 flex-1 gap-0 outline-none"
+      className="relative min-h-0 flex-1 gap-0 outline-none"
     >
       <div className="flex h-12 shrink-0 items-center gap-3 border-b px-2 max-md:h-auto max-md:flex-col-reverse max-md:items-stretch max-md:gap-1 max-md:px-3 max-md:pt-1 max-md:pb-1">
         {searching ? (
@@ -477,7 +579,8 @@ function ListBody({
           aria-activedescendant={rowId}
           aria-busy={isLoading || undefined}
           tabIndex={0}
-          data-kb={keys ? "true" : undefined}
+          // A menu or a dialog has the focus, and its row keeps the ring.
+          data-kb={keys || ask ? "true" : undefined}
           onFocus={(event) => event.currentTarget.matches(":focus-visible") && setKeys(true)}
           onBlur={() => setKeys(false)}
           onPointerDown={() => setKeys(false)}
@@ -516,9 +619,15 @@ function ListBody({
                     cursor={item === row?.item}
                     words={words}
                     byRequest={searching && !isFound(item)}
+                    error={linesOf(item)
+                      .map(({ id }) => returns.get(id)?.error)
+                      .find(Boolean)}
                     onPick={() => onPick(item)}
                     onFold={() => fold(item)}
-                    onBringBack={() => onBringBack(item)}
+                    onBringBack={() => {
+                      startAt(rowOf(item));
+                      run("back", linesOf(item));
+                    }}
                   />
                 ))}
               </div>
@@ -562,8 +671,8 @@ function ListBody({
               onClick={() => {
                 history.showMore();
                 // The button moves or goes away: the keys go on from the first row that comes.
-                tree.current?.focus({ preventScroll: true });
-                setMoved({ list, index: rows.length });
+                focusTree();
+                startAt(rows.length);
               }}
             >
               {history.isError ? "Not loaded. Try again" : "Show 50 more"}
@@ -590,6 +699,24 @@ function ListBody({
           ) : null}
         </div>
       </TabsContent>
+      {receipts}
+      {/* Their keys are not for the list. */}
+      <span className="contents" onKeyDown={(event) => event.stopPropagation()}>
+        {ask?.name === "later" ? (
+          <LaterMenu items={ask.items} at={ask.at} act={actNow} onCancel={endAsk} />
+        ) : ask ? (
+          <DiscardCheck items={ask.items} act={actNow} onKeep={endAsk} />
+        ) : null}
+        <ShortcutSheet
+          open={help}
+          onOpenChange={setHelp}
+          groups={keySheetGroups({ start: mayStart, discard: mayDiscard })}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            focusTree();
+          }}
+        />
+      </span>
     </Tabs>
   );
 }

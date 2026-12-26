@@ -28,9 +28,9 @@ import { useInboxPlainText } from "./use-inbox-text";
 /** Lines of a stack of answers at first. Of questions, all show: the person must see each one. */
 export const SHOWN = 5;
 /** So long, a stack that came by itself does not hear Done. */
-const DEAF_MS = 600;
+export const DEAF_MS = 600;
 /** A press that it does not hear, and the next one so soon after it, belong together. */
-const FAST_MS = 300;
+export const FAST_MS = 300;
 
 interface StackProps {
   stack: Stack;

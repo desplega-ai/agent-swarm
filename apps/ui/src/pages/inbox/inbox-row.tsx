@@ -1,7 +1,6 @@
 /** One card as a row of the list: what it is about, its title and reason, its state and its time. */
 
 import { ChevronRight, Undo2 } from "lucide-react";
-import { useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { MatchedTitle, shortAgo } from "@/components/sessions-v2/sidebar/session-row";
 import {
@@ -11,6 +10,7 @@ import {
 } from "@/components/sessions-v2/sidebar/tree-row";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { comesBack } from "@/lib/inbox-acts";
 import {
   endsSoon,
   hasTime,
@@ -58,6 +58,7 @@ export function InboxRow({
   cursor,
   words,
   byRequest,
+  error,
   onPick,
   onFold,
   onBringBack,
@@ -79,22 +80,20 @@ export function InboxRow({
   words: readonly string[];
   /** The words are only in its request, which the row does not show. */
   byRequest: boolean;
+  /** Why the last act did not work. */
+  error: string | undefined;
   onPick: () => void;
   /** Shows the lines of this stack, or hides them. */
   onFold: () => void;
-  /** Rejects when the server does not answer. */
-  onBringBack: () => Promise<void>;
+  onBringBack: () => void;
 }) {
   const shelf = shelfOf(item);
-  const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
   const readable = useInboxPlainText();
-  const hasFailed = state === "failed";
   const { title, reason: told } = textOf(item, stack, readable);
   // The search finds a thing in Done by its number too.
   const number = words.length > 0 && item.ended && item.main && shortRef(item.main);
-  const reason = hasFailed
-    ? "Not brought back. Try again."
-    : [told, number, byRequest && "found in the request"].filter(Boolean).join(", ");
+  const reason =
+    error ?? [told, number, byRequest && "found in the request"].filter(Boolean).join(", ");
   const ends = endsSoon(item, Date.now());
   // In Later, its time is when it comes back, and in Done when it left.
   const at = item.ended?.at ?? item.at;
@@ -142,7 +141,7 @@ export function InboxRow({
           </span>
           <span
             className={cn(
-              shelf === "queue" ? "max-md:line-clamp-2 md:truncate" : "block truncate",
+              shelf === "queue" && !error ? "max-md:line-clamp-2 md:truncate" : "block truncate",
               current && "font-medium",
               reason && "md:max-w-3/5 md:shrink-0",
             )}
@@ -150,17 +149,17 @@ export function InboxRow({
             <MatchedTitle title={title} words={words} patternOf={wordPattern} />
           </span>
           <span
-            role={hasFailed ? "alert" : undefined}
+            role={error ? "alert" : undefined}
             className={cn(
               "block min-w-0 flex-1 truncate [&_mark]:text-foreground",
-              hasFailed ? "text-status-error-strong" : quiet,
+              error ? "text-status-error-strong" : quiet,
             )}
           >
             <MatchedTitle title={reason} words={words} patternOf={wordPattern} />
           </span>
         </span>
       </span>
-      {shelf === "later" || (shelf === "done" && item.marks.length > 0) ? (
+      {comesBack(item) ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -168,10 +167,9 @@ export function InboxRow({
               variant="ghost"
               // The list is one stop for Tab. The open card has the same button.
               tabIndex={-1}
-              aria-disabled={state === "sending"}
               aria-label={`Bring back: ${item.title}`}
               className={cn(
-                "text-muted-foreground aria-disabled:opacity-50 max-md:size-11 max-md:[&_svg]:size-4!",
+                "text-muted-foreground max-md:size-11 max-md:[&_svg]:size-4!",
                 // On a phone, the titles in Done need the room, and the open thing has the button.
                 shelf === "done" && "max-md:hidden",
               )}
@@ -179,12 +177,7 @@ export function InboxRow({
               onClick={(event) => {
                 // The row under it opens its thing.
                 event.stopPropagation();
-                if (state === "sending") return;
-                setState("sending");
-                onBringBack().then(
-                  () => setState("idle"),
-                  () => setState("failed"),
-                );
+                onBringBack();
               }}
             >
               <Undo2 />
