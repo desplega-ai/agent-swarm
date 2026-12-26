@@ -1217,7 +1217,7 @@ test("the list opens at the open item, and the keys go through it to another one
   await isAt(2);
   // It is one stop for Tab.
   await page.keyboard.press("Shift+Tab");
-  await expect(list.getByRole("tab", { name: "Inbox 12" })).toBeFocused();
+  await expect(list.getByRole("textbox", { name: "Search the inbox" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(tree).toBeFocused();
   await page.keyboard.press("q");
@@ -1541,7 +1541,7 @@ test("Bring back leaves the person where they are", async ({ page, api, seed, sw
   await sessions.close();
 });
 
-test("the list stays open when the first thing comes and the last one leaves", async ({
+test("the list and its search stay open when the first thing comes and the last one leaves", async ({
   page,
   api,
   seed,
@@ -1553,24 +1553,117 @@ test("the list stays open when the first thing comes and the last one leaves", a
   await putInLater(swarm, userId, await sessions.finished("Compare the mail services"));
   const report = await sessions.start("Write the report");
   const list = theList(page);
-  const row = list.getByRole("treeitem", { name: "Write the report" });
+  const field = list.getByRole("textbox", { name: "Search the inbox" });
+  const nothing = page.getByRole("heading", { name: "Nothing needs you" });
   await page.goto("/inbox");
   await page.getByRole("button", { name: "1 later" }).click();
+  await page.keyboard.press("/");
+  await page.keyboard.type("re");
+  await expect(list.getByRole("group", { name: /^Working/ })).toContainText("Write the report");
   await sessions.end(report);
-  await list.getByRole("tab", { name: "Inbox 1" }).click(LIVE);
-  await expect(row).toBeVisible();
+  await expect(list.getByRole("group", { name: "Inbox 1" })).toBeVisible(LIVE);
+  await page.keyboard.type("port");
+  await expect(field).toHaveValue("report");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
   await expect(card(page, "Write the report")).toBeFocused();
 
-  await page.keyboard.press("q");
-  await putInLater(swarm, userId, report);
-  await expect(list.getByRole("tab", { name: "Later 2" })).toBeVisible(LIVE);
-  await expect(row).toBeVisible();
-  await expect(list.getByRole("tree")).toBeFocused();
+  await page.keyboard.press("/");
+  await page.keyboard.type("report");
+  await expect(list.getByText("1 match")).toBeVisible();
+  await callAs(swarm, { "X-Swarm-User-Id": userId }, "PATCH", "/api/inbox-state/bulk", {
+    userId,
+    items: [{ itemType: "to_read", itemId: report, status: "done" }],
+  });
+  await expect(list.getByText("0 matches")).toBeVisible(LIVE);
+  await expect(field).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(nothing).toBeVisible();
   await sessions.close();
+});
+
+test("the search finds words in any order on all shelves, and a merge request by its number", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const list = theList(page);
+  const field = list.getByRole("textbox", { name: "Search the inbox" });
+  const rows = list.getByRole("treeitem");
+  try {
+    const mr = await mergeRequest(api, swarm, "Pay by invoice");
+    await sessions.finished("Let a customer pay", mr.vcs);
+    await sessions.finished("Repay the shop");
+    await putInLater(swarm, seed!.user.id, await sessions.finished("Plan the payment page"));
+    await page.goto("/inbox");
+    await expect(card(page, "Repay the shop")).toBeFocused();
+
+    let reads = 0;
+    page.on("request", (request) => {
+      if (/\/api\/inbox\?shelf=(working|later|closed)/.test(request.url())) reads += 1;
+    });
+    await page.keyboard.press("q");
+    await expect(rows).toHaveCount(2);
+    // A shelf loads when its tab or the search needs it.
+    expect(reads).toBe(0);
+    await page.keyboard.press("q");
+    await expect(list).toHaveCount(0);
+
+    await page.keyboard.press("/");
+    await expect(field).toBeFocused();
+    await page.keyboard.type("pay");
+    await expect(list.getByText("2 matches")).toBeVisible();
+    await expect(list.getByRole("tab")).toHaveCount(0);
+    await expect(list.getByRole("group", { name: "Inbox 1" })).toContainText("Let a customer pay");
+    await expect(list.getByRole("group", { name: "Later 1" })).toContainText("Plan the payment");
+    // In the title, and in the start of the result.
+    await expect(rows.first().locator("mark")).toHaveText(["pay", "pay"]);
+
+    await field.fill("page PLAN");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.locator("mark")).toHaveText(["Plan", "page"]);
+    await field.fill(mr.name.replace("shop!", ""));
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("Let a customer pay");
+    // The result of a thing in Later, which its row does not show.
+    await field.fill("result PLAN");
+    await expect(list.getByRole("group", { name: "Later 1" })).toBeVisible();
+    // The name of the agent.
+    await field.fill(`shop ${sessions.name}`);
+    await expect(list.getByText("2 matches")).toBeVisible();
+
+    await field.fill("zebra");
+    await expect(list.getByText("Nothing matches “zebra”.")).toBeVisible();
+    await expect(list.getByText("0 matches")).toBeVisible();
+
+    // Escape clears the search, and then closes the list.
+    await page.keyboard.press("Escape");
+    await expect(field).toHaveValue("");
+    await expect(list.getByRole("tab", { name: "Inbox 2" })).toBeVisible();
+    await expect(list.getByRole("tree", { name: "Inbox" })).toBeFocused();
+    await expect(list.getByRole("treeitem", { selected: true })).toContainText("Repay the shop");
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(card(page, "Repay the shop")).toBeFocused();
+
+    // Enter opens the first match, also from another shelf.
+    await page.keyboard.press("/");
+    await page.keyboard.type("plan");
+    await expect(rows).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(card(page, "Plan the payment page")).toBeFocused();
+    await expect(page.getByRole("button", { name: "Back to 2" })).toBeVisible();
+    await clean.assertClean();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
 });
 
 test("a shelf that does not load says so, and an empty one has no tab", async ({
@@ -1590,6 +1683,9 @@ test("a shelf that does not load says so, and an empty one has no tab", async ({
   await page.keyboard.press("q");
   await list.getByRole("tab", { name: "Later 1" }).click();
   await expect(list.getByText("This list did not load.")).toBeVisible(NEXT_POLL);
+  await list.getByRole("textbox").fill("sale");
+  await expect(list.getByText("Later did not load.")).toBeVisible();
+  await expect(list.getByText(/^Nothing matches/)).toHaveCount(0);
   await page.unroute(/\/api\/inbox\?shelf=later/);
   await list.getByRole("button", { name: "Try again" }).click();
   await expect(list.getByRole("treeitem", { name: "Plan the sale" })).toBeVisible();

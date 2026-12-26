@@ -325,12 +325,12 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     if (!isInPanel(document.activeElement)) focusItem();
   };
   const [next, before] = [move(1), move(-1)];
-  const openList = () => {
+  const openList = (search = false) => {
     const counts = inbox.data?.counts;
     // The empty page has a button for each shelf with things, and the list opens there.
     const tab = empty ? (["working", "later", "closed"] as const).find((id) => counts?.[id]) : view;
     if (!tab) return false;
-    setList({ tab, overEmpty: empty });
+    setList({ tab, search, overEmpty: empty });
   };
   const scrolls = () => {
     const focused = document.activeElement;
@@ -347,7 +347,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     n: mayStart ? startTask : undefined,
     c: mayStart ? startTask : undefined,
     d: toggleDetails,
-    q: openList,
+    q: () => openList(),
+    "/": () => openList(true),
     // The feedback card, and a panel with the focus, close with their own Escape.
     Escape: isOld
       ? () =>
@@ -377,6 +378,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     start: list,
     onStart: (start) => setList(start && { ...start, overEmpty: empty }),
     items: waiting,
+    queue,
     truncated,
     counts: data.counts,
     hidden,
