@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { OpenCard } from "./inbox-card";
 import { DiscardButton } from "./inbox-discard";
 import { ANSWERS, AnswerBand, AnswerBar, answerText, DoneButton, FORM, Item } from "./inbox-item";
+import { InBar } from "./inbox-phone-bar";
 import { StateMark } from "./inbox-source";
 import { useStageFocus } from "./inbox-stage";
 import type { Act, Return } from "./use-inbox-actions";
@@ -52,7 +53,6 @@ interface StackProps {
 /** Many things with one answer. No answer is picked, so a second press by mistake does nothing. */
 export function OpenStack({ isEarly, act, ...props }: StackProps) {
   const { stack, checks, onOpen } = props;
-  const bar = useIsPhone();
   const checked = stack.lines.filter(({ id }) => checks.get(id));
   useInboxKeys({
     Enter: ({ target }) => {
@@ -61,6 +61,15 @@ export function OpenStack({ isEarly, act, ...props }: StackProps) {
       onOpen();
     },
   });
+  const phone = useIsPhone();
+  const band = useRef<HTMLElement | null>(null);
+  const [sticks, setSticks] = useState(true);
+  // On a phone, the lines keep half of the screen: many answers stand under them.
+  useLayoutEffect(() => {
+    const height = band.current?.offsetHeight ?? 0;
+    const stage = band.current?.closest("[data-inbox-stage]")?.clientHeight ?? 0;
+    setSticks(!phone || (height > 0 && stage - height >= window.innerHeight / 2));
+  }, [phone]);
   const step = stack.choice ? `${stack.asker?.name ?? "Workflow"} continues` : "They move to Done";
   return (
     <OpenCard
@@ -73,9 +82,8 @@ export function OpenStack({ isEarly, act, ...props }: StackProps) {
         sessions: [],
         next: [step],
       }}
-      bar={bar}
       answer={
-        <AnswerBand bar={bar} sticks>
+        <AnswerBand ref={band} sticks={sticks}>
           {stack.choice ? (
             <Answers choice={stack.choice} checked={checked} act={act} />
           ) : (
@@ -140,7 +148,7 @@ function StackLines({
       onFocus={() => setStop(at)}
       onClick={() => onCheck(some, on !== true)}
       // The band with the answers covers the lower edge.
-      className="flex min-h-9 shrink-0 cursor-pointer items-center rounded-md text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset max-md:min-h-11 md:scroll-mb-32"
+      className="flex min-h-9 shrink-0 cursor-pointer items-center rounded-md text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset scroll-mb-32 max-md:min-h-11"
     >
       <span className="flex w-9 justify-center max-md:w-11">
         <span
@@ -295,7 +303,7 @@ function DoneAnswer({
     else act(...args);
   };
   return (
-    <div className={ANSWERS}>
+    <InBar className={ANSWERS}>
       <DoneButton
         items={checked}
         act={done}
@@ -306,7 +314,7 @@ function DoneAnswer({
       <Button size="sm" variant="ghost" aria-keyshortcuts="Enter" onClick={onOpen}>
         One by one <KeyHint>↵</KeyHint>
       </Button>
-    </div>
+    </InBar>
   );
 }
 

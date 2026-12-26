@@ -38,7 +38,7 @@ export const matches = (item: Card, filter: Filter) =>
   sourceOf(item) === filter ||
   (!isStack(item) && stackIdOf(item) === filter);
 
-const labelOf = (filter: Filter) =>
+export const labelOf = (filter: Filter) =>
   filter === ALL ? "All" : (laneOf(filter)?.label ?? sourceLabel(filter));
 
 interface Option {
@@ -212,6 +212,8 @@ export function InboxFilter({
       }}
       className="flex shrink-0 items-center gap-1 text-sm"
     >
+      {/* On a phone, a tap beside the open filter only closes it, and opens no row of the list. */}
+      {open ? <span aria-hidden className="fixed inset-0 z-20 md:hidden" onClick={close} /> : null}
       <span className="relative h-8 shrink-0 max-md:h-11">
         {/* Keeps the place of the pill, and gives its width. */}
         <span
@@ -248,6 +250,8 @@ export function InboxFilter({
           className={cn(
             "absolute top-0 left-0 z-30 isolate overflow-hidden rounded-lg transition-[background-color,box-shadow] duration-200",
             open ? "bg-popover shadow-lg ring-1 ring-border" : "md:bg-accent",
+            // It must end inside the sheet of the list.
+            open && "max-md:max-h-[calc(92dvh-8rem)] max-md:overflow-y-auto",
           )}
         >
           {/* On a phone the pill looks smaller than what a finger can hit. */}
@@ -326,7 +330,7 @@ export function InboxFilter({
               transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
               aria-label={`Previous filter: ${before.label}, ${before.count}${plus}`}
               onClick={() => pick(before.id)}
-              className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 @max-3xl/bar:hidden"
+              className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 max-md:hidden @max-3xl/bar:hidden"
             >
               {before.icon}
               <span className="tabular-nums">
@@ -364,6 +368,7 @@ export function NoMatch({
       <p className="text-[15px]">
         {count} other {count === 1 ? "thing needs" : "things need"} you.
       </p>
+      {/* Not in the bar of a phone: the next press on Done must not land on it. */}
       <Button size="sm" variant="outline" className="max-md:h-11" onClick={onClear}>
         Show all
       </Button>

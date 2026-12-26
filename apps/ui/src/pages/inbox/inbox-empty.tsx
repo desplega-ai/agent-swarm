@@ -5,10 +5,12 @@ import { UserSwitcher } from "@/components/identity/user-switcher";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIsPhone } from "@/hooks/use-mobile";
 import { useCan } from "@/lib/use-can";
 import { InboxHeader } from "./inbox-header";
 import { InboxList, type ListProps, shelvesOf } from "./inbox-list";
 import { NewTask } from "./inbox-new-task";
+import { PhoneBar } from "./inbox-phone-bar";
 import { useTakesFocus } from "./use-inbox-focus";
 
 /** Nothing waits, in the exact middle of the page: start something, or look what works. */
@@ -47,11 +49,11 @@ export function Zero({ onStarted, ...list }: ListProps & { onStarted: () => void
 }
 
 export function FirstLoad() {
+  const phone = useIsPhone();
+  const counter = <Skeleton className="mx-2.5 h-5 w-16" />;
   return (
     <>
-      <InboxHeader>
-        <Skeleton className="h-5 w-16" />
-      </InboxHeader>
+      {phone ? null : <InboxHeader>{counter}</InboxHeader>}
       <div className="m-auto w-full max-w-[47.5rem] px-3 md:px-6">
         <output className="sr-only">Loading the inbox</output>
         <div aria-hidden className="flex flex-col gap-4 rounded-xl border bg-card p-5 md:ml-10">
@@ -61,6 +63,7 @@ export function FirstLoad() {
           <Skeleton className="h-28 w-full" />
         </div>
       </div>
+      {phone ? <PhoneBar counter={counter} /> : null}
     </>
   );
 }

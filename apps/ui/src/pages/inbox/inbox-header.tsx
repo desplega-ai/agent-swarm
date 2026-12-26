@@ -1,4 +1,7 @@
-/** The header of the inbox: the filter, then Prev, the queue, and Next around the exact center. */
+/**
+ * The header of the inbox: the filter, then Prev, the queue, and Next around the exact center. A
+ * phone has its parts in the bar at the bottom, and in the list.
+ */
 
 import {
   ArrowLeft,
@@ -6,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  ListFilter,
   type LucideIcon,
   MessageCircleQuestion,
   PanelRight,
@@ -19,7 +23,7 @@ import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { shortName } from "@/lib/inbox-names";
-import { type Card, isStack, linesOf } from "@/lib/inbox-stacks";
+import { type Card, isStack, linesOf, type Stack } from "@/lib/inbox-stacks";
 import { cn } from "@/lib/utils";
 import { ItemMark } from "./inbox-source";
 
@@ -43,7 +47,7 @@ export function InboxHeader({
   right,
 }: Partial<Record<"left" | "prev" | "children" | "next" | "right", ReactNode>>) {
   return (
-    <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 border-b px-2 md:px-4">
+    <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 border-b px-4">
       <div className="flex min-w-0 items-center gap-2">
         {left}
         {prev}
@@ -145,29 +149,35 @@ export function Counter({
   index,
   cards,
   plus,
-  icon: Icon,
+  filter,
+  icon,
   ...props
 }: {
   index: number;
   cards: Card[];
   /** "+" when more things wait than the page has. */
   plus: string;
+  /** The name of a filter that is on, when nothing else on the page says it. */
+  filter?: string;
   icon: LucideIcon | undefined;
 } & ComponentProps<typeof Button>) {
   const text = `${index + 1} of ${cards.length}${plus}`;
   const things = cards.flatMap(linesOf).length;
+  const Icon = filter ? ListFilter : icon;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
           size="sm"
           variant="ghost"
-          aria-label={`${text}, open the list`}
+          aria-label={`${text}${filter ? `, ${filter}` : ""}, open the list`}
           aria-keyshortcuts="Q"
           className="max-md:h-11"
           {...props}
         >
-          {Icon ? <Icon aria-hidden className="text-muted-foreground" /> : null}
+          {Icon ? (
+            <Icon aria-hidden className={filter ? "text-primary" : "text-muted-foreground"} />
+          ) : null}
           <span className="tabular-nums">{text}</span>
           <ChevronDown />
         </Button>
@@ -178,6 +188,21 @@ export function Counter({
         </TooltipContent>
       ) : null}
     </Tooltip>
+  );
+}
+
+/** On a phone, the way from one by one to the stack. The pill of the header is not there. */
+export function BackToStack({ stack, onClick }: { stack: Stack; onClick: () => void }) {
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      aria-label={`Back to ${stack.title} ${stack.lines.length}`}
+      className="size-11"
+      onClick={onClick}
+    >
+      <ArrowLeft />
+    </Button>
   );
 }
 

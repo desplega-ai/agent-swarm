@@ -1,8 +1,8 @@
 /** The inbox: what waits for you, one thing at a time. */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { type ContextType, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, useReducedMotion } from "motion/react";
+import { type ComponentProps, type ContextType, useEffect, useMemo, useRef, useState } from "react";
 import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import {
   findInboxItem,
@@ -41,9 +41,10 @@ import { type LinkPreviewTarget, linkPreviewOpenHref } from "@/lib/link-preview"
 import { useCan } from "@/lib/use-can";
 import { OpenCard } from "./inbox-card";
 import { FirstLoad, Gone, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
-import { ALL, type Filter, InboxFilter, matches, NoMatch } from "./inbox-filter";
+import { ALL, type Filter, InboxFilter, labelOf, matches, NoMatch } from "./inbox-filter";
 import {
   BackToQueue,
+  BackToStack,
   Counter,
   DetailsButton,
   InboxHeader,
@@ -55,6 +56,7 @@ import { Item, ItemAnswer, type ItemProps, sessionOf } from "./inbox-item";
 import { InboxList, type ListProps, type ListStart, SHELVES } from "./inbox-list";
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
 import { SidePanel, useTabRules } from "./inbox-panel";
+import { InboxFrame, PhoneBar, StagePart } from "./inbox-phone-bar";
 import { Receipts } from "./inbox-receipts";
 import { OpenThing } from "./inbox-source";
 import { OpenStack, SHOWN } from "./inbox-stack";
@@ -73,12 +75,11 @@ const HOLD_MS = 250;
 export default function InboxPage() {
   return (
     <FeatureFlagRoute flag="NEW_INBOX">
-      {/* Full bleed: the header reaches the edges of the page. */}
-      <div className="-mx-4 -mb-4 flex min-h-0 flex-1 flex-col md:-mx-6 md:-mb-6 md:border-t">
+      <InboxFrame>
         <div className="@container/bar relative flex min-h-0 flex-1 flex-col">
           <InboxOfPerson />
         </div>
-      </div>
+      </InboxFrame>
     </FeatureFlagRoute>
   );
 }
@@ -108,6 +109,8 @@ interface Pick {
   from?: string;
 }
 const FIRST: Pick = { seeds: [], index: 0 };
+/** After a reload, only the address knows the filter before this one. */
+const NO_FILTER_YET = { filter: ALL, index: 0 };
 
 function InboxView({ userId, followsLink }: { userId: string; followsLink: boolean }) {
   const queryClient = useQueryClient();
@@ -159,7 +162,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const moved = useRef(0);
   const [filter, setFilter] = useState<Filter>(link?.filter || ALL);
   /** The filter to go back to, and the place in its list. */
-  const [previous, setPrevious] = useState({ filter: ALL, index: 0 });
+  const [previous, setPrevious] = useState(NO_FILTER_YET);
   const [newTask, setNewTask] = useState(false);
   const [help, setHelp] = useState(false);
   const mayStart = useCan("task.create.own");
@@ -322,12 +325,14 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
         ? goesHome &&
           [...queue, ...queue.flatMap(linesOf)].some(({ seeds }) => seeds.includes(item ?? ""))
         : item !== selected?.id;
-      setFilter(to || ALL);
+      // The step below can name an older filter: Back keeps the one that is on.
+      if (!isBack) setFilter(to || ALL);
       // The open item keeps its place in the list, also when it does not wait any more.
       if (item && opens) setPicked({ ...FIRST, seeds: [item] });
       else if (goesHome) setPicked(home);
       // From one by one, Back and the main menu go to the stack.
-      if (oneByOne && to !== filter && (isBack || !item)) onFilter(to || ALL);
+      if (oneByOne && to !== filter && (isBack || !item))
+        onFilter(isBack && previous !== NO_FILTER_YET ? previous.filter : to || ALL);
       setView(on ?? "queue");
       // From an old thing, Back opens the list again, at its row and with its search.
       const { id, text } = searched.current;
@@ -350,6 +355,9 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     setPicked(
       item && matches(item, next) ? { seeds: item.seeds, index, item, from: selected?.id } : FIRST,
     );
+    // The open list shows what the filter has. A stack, and that nothing is left, is on the page.
+    if (list && !oneByOne && queue.some((card) => matches(card, next))) return;
+    setList(null);
     focusItem();
   };
   /** Shows the things of a stack one by one. */
@@ -371,6 +379,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       else show(card);
     });
   const startTask = () => {
+    setList(null);
     const field = document.querySelector<HTMLElement>(
       "[data-inbox-zero] :is([role=textbox], textarea)",
     );
@@ -495,6 +504,15 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const truncated = data.queueTruncated ?? data.truncated;
   const plus = truncated ? "+" : "";
   const back = selected && returns.get(selected.id);
+  const theFilter: ComponentProps<typeof InboxFilter> = {
+    items: left ? [...queue, left] : queue,
+    stack: oneByOne,
+    truncated,
+    filter,
+    previous: previous.filter,
+    onFilter,
+  };
+  const hasBar = phone && !empty;
   const theList: ListProps = {
     userId,
     start: list,
@@ -514,30 +532,59 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       else show(item);
     },
     onBringBack: bringBack,
+    filter: hasBar && !isOld ? theFilter : undefined,
+    onNewTask: hasBar && mayStart ? startTask : undefined,
   };
   const toTheQueue = isOld ? (
     <BackToQueue count={`${waiting.length}${plus}`} onClick={goBack} />
   ) : null;
+  const icon = isOld ? SHELVES[view].icon : LANES.find(({ id }) => id === selected?.lane)?.icon;
+  const counter = (
+    <>
+      {phone && toTheQueue}
+      {phone && !isOld && oneByOne ? (
+        <BackToStack stack={oneByOne} onClick={() => onFilter(previous.filter)} />
+      ) : null}
+      <InboxList {...theList} tab={view} open={list !== null}>
+        {phone && isOld ? null : (
+          <Counter
+            index={index}
+            cards={listed}
+            plus={isOld ? (history.hasNextPage ? "+" : "") : plus}
+            // The pill of the header says it on a wide screen.
+            filter={phone && !oneByOne && filter !== ALL ? labelOf(filter) : undefined}
+            icon={phone && oneByOne ? undefined : icon}
+          />
+        )}
+      </InboxList>
+    </>
+  );
+  const steps = {
+    prev: <Step item={listed[index - 1]} side="prev" onClick={() => select(index - 1)} />,
+    next: <Step item={listed[index + 1]} side="next" onClick={() => select(index + 1)} />,
+  };
+  const lines: ComponentProps<typeof Receipts> = {
+    receipts,
+    onUndo: takeBack,
+    // Their button goes away: the focus goes on from the item.
+    onClose: (receipt) => {
+      close(receipt);
+      focusItem();
+    },
+    onShow: (item) => {
+      const has = (card: Card) => linesOf(card).some(({ id }) => id === item.id);
+      const card = (oneByOne ? undefined : queue.find(has)) ?? item;
+      setBack((back) => back.filter(({ id }) => !linesOf(card).some((line) => line.id === id)));
+      show(card);
+      focusItem();
+    },
+  };
   return (
     <>
-      {empty ? null : (
+      {empty || hasBar ? null : (
         <InboxHeader
-          left={
-            isOld ? (
-              !phone && toTheQueue
-            ) : (
-              <InboxFilter
-                items={left ? [...queue, left] : queue}
-                stack={oneByOne}
-                truncated={truncated}
-                filter={filter}
-                previous={previous.filter}
-                onFilter={onFilter}
-              />
-            )
-          }
-          prev={<Step item={listed[index - 1]} side="prev" onClick={() => select(index - 1)} />}
-          next={<Step item={listed[index + 1]} side="next" onClick={() => select(index + 1)} />}
+          left={toTheQueue ?? <InboxFilter {...theFilter} />}
+          {...steps}
           right={
             <>
               {mayStart ? <NewTaskButton onClick={startTask} /> : null}
@@ -547,19 +594,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
             </>
           }
         >
-          {phone && toTheQueue}
-          <InboxList {...theList} tab={view} open={list !== null}>
-            {phone && isOld ? null : (
-              <Counter
-                index={index}
-                cards={listed}
-                plus={isOld ? (history.hasNextPage ? "+" : "") : plus}
-                icon={
-                  isOld ? SHELVES[view].icon : LANES.find(({ id }) => id === selected?.lane)?.icon
-                }
-              />
-            )}
-          </InboxList>
+          {counter}
         </InboxHeader>
       )}
       {inbox.isError || source.isError ? (
@@ -579,7 +614,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
             >
               <div className="relative flex min-w-0 flex-1 overflow-hidden">
                 <AnimatePresence mode="popLayout" initial={false}>
-                  <motion.div
+                  <StagePart
                     key={
                       selected
                         ? // A question from Later can wait again while the person writes its answer.
@@ -642,27 +677,10 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
                     ) : (
                       <NoMatch filter={filter} count={queue.length} onClear={() => onFilter(ALL)} />
                     )}
-                  </motion.div>
+                  </StagePart>
                 </AnimatePresence>
                 {/* Next to the panel, and not over its composer. */}
-                <Receipts
-                  receipts={receipts}
-                  onUndo={takeBack}
-                  // Their button goes away: the focus goes on from the item.
-                  onClose={(receipt) => {
-                    close(receipt);
-                    focusItem();
-                  }}
-                  onShow={(item) => {
-                    const has = (card: Card) => linesOf(card).some(({ id }) => id === item.id);
-                    const card = (oneByOne ? undefined : queue.find(has)) ?? item;
-                    setBack((back) =>
-                      back.filter(({ id }) => !linesOf(card).some((line) => line.id === id)),
-                    );
-                    show(card);
-                    focusItem();
-                  }}
-                />
+                {hasBar ? null : <Receipts {...lines} />}
               </div>
               {selected ? (
                 <SidePanel
@@ -680,6 +698,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
           </LinkPreviewOpener>
         </LinkPreviewScope>
       </OpenThing.Provider>
+      {hasBar ? <PhoneBar counter={counter} {...steps} lines={lines} /> : null}
       <NewTaskDialog open={newTask} onOpenChange={setNewTask} onStarted={onStarted} />
       <ShortcutSheet
         open={help}
@@ -695,18 +714,11 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
 function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   const { item, userId } = props;
   const { data: story } = useInboxStory(userId, item, listAt);
-  const bar = useIsPhone() && !item.approval;
   // The line shows a thing with events already.
   const told = new Set(story?.events.map(({ thing }) => `${thing.kind}:${thing.ref}`));
   const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));
   return (
-    <OpenCard
-      card={item}
-      story={story}
-      things={things}
-      bar={bar}
-      answer={<ItemAnswer {...props} bar={bar} />}
-    >
+    <OpenCard card={item} story={story} things={things} answer={<ItemAnswer {...props} />}>
       <Item item={item} act={props.act} onBringBack={props.onBringBack} />
     </OpenCard>
   );
