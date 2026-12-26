@@ -81,7 +81,7 @@ export function Receipts({
 }
 
 function Line({
-  receipt: { key, text, title, tone, waits, back },
+  receipt: { key, text, title, tone, waits, back, ended },
   more,
   onClose,
   onUndo,
@@ -96,6 +96,7 @@ function Line({
 }) {
   const reduced = useReducedMotion();
   const left = waits ? Math.max(0, waits.until - Date.now()) : 0;
+  const shows = back?.[0] ?? ended;
   return (
     <motion.div
       initial={{ opacity: 0, y: reduced ? 0 : 8 }}
@@ -130,12 +131,15 @@ function Line({
             <Undo2 /> Undo <KeyHint>Z</KeyHint>
           </Button>
         ) : null}
-        {back ? (
+        {shows ? (
           <Button
             size="xs"
             variant="ghost"
             className="max-md:h-11 max-md:px-3 max-md:text-sm"
-            onClick={() => onShow(back[0]!)}
+            onClick={() => {
+              if (ended) onClose();
+              onShow(shows);
+            }}
           >
             Show
           </Button>

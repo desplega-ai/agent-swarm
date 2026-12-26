@@ -2,8 +2,8 @@
 
 import { Activity, AlarmClock, Archive, Inbox, type LucideIcon, Search } from "lucide-react";
 import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
-import { useInbox } from "@/api/hooks/use-inbox";
-import type { InboxItem, InboxResponse, InboxShelf } from "@/api/types";
+import { useInbox, useInboxHistory } from "@/api/hooks/use-inbox";
+import type { InboxItem, InboxTab } from "@/api/types";
 import { useListKeys } from "@/components/sessions-v2/use-list-keys";
 import { EmptyState } from "@/components/shared/empty-state";
 import { KeyHint } from "@/components/shared/questions/keyboard";
@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStableHandler } from "@/hooks/use-stable-handler";
-import { sourceOf } from "@/lib/inbox-names";
+import { dayName, sourceOf } from "@/lib/inbox-names";
 import { searchTexts } from "@/lib/inbox-search";
 import { type Card, isStack, linesOf, type Stack } from "@/lib/inbox-stacks";
 import { cn } from "@/lib/utils";
@@ -30,19 +30,25 @@ import { focusItem } from "./use-inbox-focus";
 import { useInboxKeys } from "./use-inbox-keys";
 import { useInboxPlainText } from "./use-inbox-text";
 
-export const SHELVES: Record<InboxShelf, { label: string; icon: LucideIcon; empty: string }> = {
+export const SHELVES: Record<InboxTab, { label: string; icon: LucideIcon; empty: string }> = {
   queue: { label: "Inbox", icon: Inbox, empty: "Nothing waits for you." },
   working: { label: "Working", icon: Activity, empty: "Nothing is running." },
   later: { label: "Later", icon: AlarmClock, empty: "Nothing is in Later." },
-  closed: { label: "Closed", icon: Archive, empty: "Merged and closed work comes here." },
+  done: { label: "Done", icon: Archive, empty: "What you close comes here." },
 };
-const TABS = ["queue", "working", "later", "closed"] as const;
+/** An older server has only the shelf Closed in place of Done. */
+const CLOSED = { label: "Closed", icon: Archive, empty: "Merged and closed work comes here." };
+export const shelvesOf = (hasHistory: boolean) =>
+  hasHistory ? SHELVES : { ...SHELVES, done: CLOSED };
+const TABS = ["queue", "working", "later", "done"] as const;
 /** The search starts with what waits, and what waits later. */
-const FOUND = ["queue", "later", "working", "closed"] as const;
+const FOUND = ["queue", "later", "working", "done"] as const;
 
 /** The tab at which the list opens, or its search. */
 export interface ListStart {
-  tab: InboxShelf;
+  tab: InboxTab;
+  /** The row to start at, when it is not the open item. */
+  row?: string;
   search?: boolean;
   /** It opened over the empty page, and that page stays behind it: another one closes the list. */
   overEmpty?: boolean;
@@ -59,7 +65,10 @@ export interface ListProps {
   queue: Card[];
   /** More things wait than the queue has. */
   truncated: boolean;
-  counts: InboxResponse["counts"];
+  /** Null for Done: it has thousands of things. */
+  counts: Record<InboxTab, number | null>;
+  /** If not, the last tab is Closed. */
+  hasHistory: boolean;
   /** Things with an answer that is on its way. */
   hidden: ReadonlySet<string>;
   /** The open card. */
@@ -78,7 +87,7 @@ export function InboxList({
   ...list
 }: ListProps & {
   /** Where the button opens it. */
-  tab: InboxShelf;
+  tab: InboxTab;
   open: boolean;
   /** It opens over the row of its button, in the middle. */
   isOver?: boolean;
@@ -169,8 +178,21 @@ interface Row {
   stack?: Stack;
 }
 
+/** The server sends the last one that left first. */
+function byDay(items: InboxItem[]): Group[] {
+  const groups: Group[] = [];
+  const now = new Date();
+  for (const item of items) {
+    const day = dayName(item.ended?.at ?? item.at, now);
+    if (groups.at(-1)?.id !== day) groups.push({ id: day, label: day, cards: [] });
+    groups.at(-1)!.cards.push(item);
+  }
+  return groups;
+}
+
 function ListBody({
   userId,
+  start,
   tab: first,
   text,
   onText,
@@ -180,13 +202,14 @@ function ListBody({
   queue,
   truncated,
   counts,
+  hasHistory,
   hidden,
   current,
   onStart,
   onPick,
   onBringBack,
 }: ListProps & {
-  tab: InboxShelf;
+  tab: InboxTab;
   text: string;
   onText: (text: string) => void;
   tree: RefObject<HTMLDivElement | null>;
@@ -198,14 +221,18 @@ function ListBody({
   const [tab, setTab] = useState(first);
   const words = searchWords(text);
   const searching = words.length > 0;
+  /** Done has its days in place of the lanes. */
+  const isHistory = hasHistory && tab === "done" && !searching;
+  const names = shelvesOf(hasHistory);
 
-  const whoFor = (shelf: InboxShelf) => (searching || shelf === tab ? userId : null);
+  const whoFor = (shelf: InboxTab) => (searching || shelf === tab ? userId : null);
+  const history = useInboxHistory(whoFor("done"), hasHistory);
   const shelves = {
     working: useInbox(whoFor("working"), "working"),
     later: useInbox(whoFor("later"), "later"),
-    closed: useInbox(whoFor("closed"), "closed"),
+    done: history,
   };
-  const thingsOn = (shelf: InboxShelf) =>
+  const thingsOn = (shelf: InboxTab) =>
     shelf === "queue"
       ? queue.flatMap(linesOf)
       : (shelves[shelf].data?.items ?? []).filter((item) => !hidden.has(item.id));
@@ -214,12 +241,14 @@ function ListBody({
   const groups: Group[] = searching
     ? FOUND.map((shelf) => ({
         id: shelf,
-        label: SHELVES[shelf].label,
+        label: names[shelf].label,
         cards: thingsOn(shelf).filter(isFound),
       }))
     : tab === "queue"
       ? LANES.map((lane) => ({ ...lane, cards: items.filter((item) => item.lane === lane.id) }))
-      : [{ id: tab, cards: thingsOn(tab) }];
+      : isHistory
+        ? byDay(thingsOn(tab))
+        : [{ id: tab, cards: thingsOn(tab) }];
   /** The stacks that show their lines under them. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const rowsOf = (card: Card): Row[] => [
@@ -230,9 +259,9 @@ function ListBody({
   ];
   const rows = groups.flatMap((group) => group.cards.flatMap(rowsOf));
   // Some rows have a button at the end.
-  const aligns = searching || rows.some(({ item }) => isStack(item));
+  const aligns = searching || tab === "done" || rows.some(({ item }) => isStack(item));
   const loads = (searching ? FOUND : [tab]).flatMap((shelf) =>
-    shelf === "queue" ? [] : [{ ...SHELVES[shelf], ...shelves[shelf] }],
+    shelf === "queue" ? [] : [{ ...names[shelf], ...shelves[shelf] }],
   );
   const isLoading = loads.some(({ data, isError }) => !data && !isError);
   const failed = loads.filter(({ data, isError }) => !data && isError);
@@ -240,8 +269,9 @@ function ListBody({
   /** Each tab and each search starts at the open item, or at the first row. */
   const list = `${tab}:${text}`;
   const [moved, setMoved] = useState<{ list: string; id?: string; index: number }>();
-  const cursor =
-    moved?.list === list ? moved : { id: searching ? undefined : current?.id, index: 0 };
+  /** On a phone, the person comes back to the row of an old thing: that one has the mark. */
+  const currentId = (tab === first && start?.row) || current?.id;
+  const cursor = moved?.list === list ? moved : { id: searching ? undefined : currentId, index: 0 };
   /** The keys drive the list, and not the pointer. */
   const [keys, setKeys] = useState(false);
   const found = rows.findIndex(({ item }) => item.id === cursor.id);
@@ -312,7 +342,7 @@ function ListBody({
   return (
     <Tabs
       value={tab}
-      onValueChange={(next) => setTab(next as InboxShelf)}
+      onValueChange={(next) => setTab(next as InboxTab)}
       // A press next to a control keeps the keys here.
       tabIndex={-1}
       onKeyDown={onKeyDown}
@@ -330,16 +360,15 @@ function ListBody({
             className="p-0 max-md:h-11! max-md:w-full max-md:justify-start max-md:gap-0 max-md:overflow-x-auto [scrollbar-width:none]"
           >
             {TABS.filter(
-              (shelf) =>
-                shelf === tab || shelf === "queue" || shelf === "closed" || counts[shelf] > 0,
+              (shelf) => shelf === tab || shelf === "queue" || shelf === "done" || counts[shelf],
             ).map((shelf) => (
               <TabsTrigger
                 key={shelf}
                 value={shelf}
                 className="h-8 flex-none px-2.5 after:hidden data-[state=active]:bg-accent! max-md:h-11 max-md:px-2"
               >
-                {SHELVES[shelf].label}{" "}
-                <span className="tabular-nums">
+                {names[shelf].label}{" "}
+                <span className="tabular-nums empty:hidden">
                   {shelf === "queue" ? `${items.length}${truncated ? "+" : ""}` : counts[shelf]}
                 </span>
               </TabsTrigger>
@@ -376,7 +405,7 @@ function ListBody({
         <div
           ref={tree}
           role="tree"
-          aria-label={searching ? "Search results" : SHELVES[tab].label}
+          aria-label={searching ? "Search results" : names[tab].label}
           aria-describedby={`${id}notes`}
           aria-activedescendant={rowId}
           aria-busy={isLoading || undefined}
@@ -393,7 +422,7 @@ function ListBody({
               <div
                 key={group}
                 role="group"
-                aria-label={label && `${label} ${cards.length}`}
+                aria-label={isHistory ? label : label && `${label} ${cards.length}`}
                 className={label ? undefined : "pt-2"}
               >
                 {label ? (
@@ -402,7 +431,8 @@ function ListBody({
                     className="sticky top-0 z-10 flex h-8 items-center gap-1.5 bg-popover px-2.5 text-xs text-muted-foreground max-md:bg-background"
                   >
                     {Icon ? <Icon className="size-3.5" /> : null}
-                    {label} <span className="tabular-nums">{cards.length}</span>
+                    {label}{" "}
+                    {isHistory ? null : <span className="tabular-nums">{cards.length}</span>}
                   </div>
                 ) : null}
                 {cards.flatMap(rowsOf).map(({ item, stack }) => (
@@ -413,7 +443,7 @@ function ListBody({
                     stack={stack}
                     unfolded={unfolded.has(item.id)}
                     aligns={aligns}
-                    current={item.id === current?.id}
+                    current={item.id === currentId}
                     cursor={item === row?.item}
                     words={words}
                     onPick={() => onPick(item)}
@@ -427,9 +457,11 @@ function ListBody({
         </div>
         <div id={`${id}notes`} className="text-sm text-muted-foreground">
           {loads.map(({ label, data }) =>
-            data?.truncated ? (
+            data?.truncated && !isHistory ? (
               <p key={label} className="px-2.5 py-2 text-xs">
-                {searching ? `${label}: these` : "These"} are the first {data.items.length}.
+                {searching
+                  ? `${label}: only the first ${data.items.length} are searched.`
+                  : `These are the first ${data.items.length}.`}
               </p>
             ) : null,
           )}
@@ -446,11 +478,27 @@ function ListBody({
               </Button>
             </p>
           ))}
+          {isHistory && history.hasNextPage ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={history.isFetchingNextPage}
+              className="mx-auto mt-1 flex max-md:h-11"
+              onClick={() => {
+                history.showMore();
+                // The button moves or goes away: the keys go on from the first row that comes.
+                tree.current?.focus({ preventScroll: true });
+                setMoved({ list, index: rows.length });
+              }}
+            >
+              {history.isError ? "Not loaded. Try again" : "Show 50 more"}
+            </Button>
+          ) : null}
           {isLoading ? (
             <div className="pt-2">
               <span className="sr-only">Loading</span>
               {/* As high as the rows that come: the tab knows how many. */}
-              {Array.from({ length: Math.min(searching ? 2 : counts[tab] || 1, 20) }, (_, i) => (
+              {Array.from({ length: Math.min(searching ? 2 : (counts[tab] ?? 20), 20) }, (_, i) => (
                 <div key={i} className="flex h-10 items-center px-2.5 max-md:h-15">
                   <Skeleton className="h-4 w-3/4" />
                 </div>
@@ -460,8 +508,8 @@ function ListBody({
             <EmptyState
               compact
               className="py-8"
-              icon={searching ? Search : SHELVES[tab].icon}
-              title={searching ? `Nothing matches “${text.trim()}”.` : SHELVES[tab].empty}
+              icon={searching ? Search : names[tab].icon}
+              title={searching ? `Nothing matches “${text.trim()}”.` : names[tab].empty}
             />
           ) : null}
         </div>

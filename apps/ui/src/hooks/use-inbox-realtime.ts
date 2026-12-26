@@ -6,6 +6,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "@/api/client";
+import { loadsNextPage } from "@/api/hooks/use-inbox";
 import { PresenceClient } from "@/lib/comb/presence-client";
 import { appTicket } from "./use-app-realtime";
 
@@ -27,7 +28,16 @@ export function useInboxRealtime(userId: string): boolean {
     const read = async () => {
       changedAgain = false;
       readAt = Date.now();
-      await queryClient.refetchQueries({ queryKey, type: "active" });
+      await queryClient.refetchQueries({
+        queryKey,
+        type: "active",
+        predicate: (query) => {
+          const isLoading = loadsNextPage(query);
+          // Then it is read after its page.
+          changedAgain ||= isLoading;
+          return !isLoading;
+        },
+      });
       timer = undefined;
       if (changedAgain) onChange();
     };

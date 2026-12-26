@@ -4696,22 +4696,31 @@ class ApiClient {
     return res.json();
   }
 
-  /** What left the inbox. With `q`, only what has all its words. An older API server has no such route. */
-  async fetchInboxHistory(cursor?: string, q?: string): Promise<InboxHistoryResponse> {
+  /**
+   * What left the inbox. With `q`, only what has all its words. Null when there is no such route, as
+   * on an older API server.
+   */
+  async fetchInboxHistory(cursor?: string, q?: string): Promise<InboxHistoryResponse | null> {
     const query = new URLSearchParams({ ...(cursor && { cursor }), ...(q && { q }) });
     const url = `${this.getBaseUrl()}/api/inbox/history?${query}`;
     const res = await fetch(url, { headers: this.getHeaders() });
+    if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Failed to load the history of the inbox: ${res.status}`);
     return res.json();
   }
 
-  /** What happened around an item of the inbox. `itemId` is `<kind>:<id>`. */
-  async fetchInboxStory(itemId: string): Promise<InboxStory> {
+  /**
+   * What happened around an item of the inbox, or with `ended` also of its history. `itemId` is
+   * `<kind>:<id>`. Null when it is not there.
+   */
+  async fetchInboxStory(itemId: string, ended: boolean): Promise<InboxStory | null> {
     const cut = itemId.indexOf(":");
     const path = `${itemId.slice(0, cut)}/${encodeURIComponent(itemId.slice(cut + 1))}`;
-    const res = await fetch(`${this.getBaseUrl()}/api/inbox/items/${path}`, {
+    const query = ended ? "?ended=true" : "";
+    const res = await fetch(`${this.getBaseUrl()}/api/inbox/items/${path}${query}`, {
       headers: this.getHeaders(),
     });
+    if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Failed to load the inbox item: ${res.status}`);
     return res.json();
   }
