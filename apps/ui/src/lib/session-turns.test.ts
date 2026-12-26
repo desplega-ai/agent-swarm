@@ -402,10 +402,10 @@ describe("deferral lifecycle: live wait, resumed, and multiple waits", () => {
     expect(part.waits).toBeUndefined();
     expect(onlyWaits(part)).toBe(true);
     expect(liveDeferralLabel(root, Date.parse(deferredAt))).toBe(
-      "Waiting on Fast Coder · ~12m left",
+      "Waiting on Fast Coder, ~12m left",
     );
     expect(liveDeferralLabel(root, Date.parse(deferredUntil) + 60_000)).toBe(
-      "Waiting on Fast Coder · resuming soon",
+      "Waiting on Fast Coder, resuming soon",
     );
   });
 
@@ -550,7 +550,7 @@ describe("deferral lifecycle: live wait, resumed, and multiple waits", () => {
     const done = buildTurns([d1, d2, d3, finalAnswer]).turns[0].parts;
     expect(done.map((p) => p.resumed)).toEqual([true, true, true, undefined]);
     expect(done[3].waits?.map((w) => w.task.id)).toEqual(["d1", "d2", "d3"]);
-    expect(resumedWaitsSummaryLabel(done[3].waits!)).toBe("Waited 3 times · 11m total");
+    expect(resumedWaitsSummaryLabel(done[3].waits!)).toBe("Waited 3 times, 11m total");
   });
 
   test("worker-assigned UI deferral: completed deferred child marks parent resumed, preserves worker, and attaches wait to worker step", () => {
@@ -666,7 +666,7 @@ describe("deferral lifecycle: live wait, resumed, and multiple waits", () => {
       { task: root, resumedAt: "2026-12-09T14:05:00.000Z" },
       { task: wake1, resumedAt: "2026-12-09T14:11:00.000Z" },
     ]);
-    expect(resumedWaitsSummaryLabel(steps[1].waits!)).toBe("Waited 2 times · 9m total");
+    expect(resumedWaitsSummaryLabel(steps[1].waits!)).toBe("Waited 2 times, 9m total");
   });
 
   test("grouped live deferrals keep historical waits on a resumed wake-up that defers again", () => {

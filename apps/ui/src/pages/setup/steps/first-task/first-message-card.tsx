@@ -10,7 +10,6 @@ import { preloadSessionsPage } from "@/app/sessions-route";
 import { IdentityForm } from "@/components/identity/identity-form";
 import { setupExitHref } from "@/components/onboarding/onboarding-redirect";
 import { ComposerDock } from "@/components/sessions/composer-dock";
-import { BorderBeam } from "@/components/shared/border-beam";
 import { SetupCard } from "@/components/shared/setup-card";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { StatusLine } from "@/components/shared/status-icon";
@@ -20,7 +19,6 @@ import { useCurrentUser } from "@/contexts/current-user-context";
 import { useContinueBlocker } from "@/hooks/use-autosave";
 import { optionValue, SWARM_ORG_USE_CASE, storedOrgName, USE_CASES } from "@/lib/company-profile";
 import { useComposerDraft } from "@/lib/composer-drafts";
-import { cn } from "@/lib/utils";
 import type { StepProps } from "../../step-contract";
 import type { LeadReadiness } from "./agents-card";
 import { InviteTeamCard } from "./invite-team-card";
@@ -159,15 +157,6 @@ export function FirstTaskComposer({
         autoFocus={live && !wentLive}
         fullWidth
         className="bg-transparent p-0"
-        // Always mounted, so the agents poll never replays an entrance: only opacity changes.
-        decoration={
-          <BorderBeam
-            className={cn(
-              "transition-opacity duration-300 ease-snappy",
-              live ? "opacity-100" : "opacity-0",
-            )}
-          />
-        }
       />
 
       <SuggestionChips suggestions={suggestions} onPick={setDraft} disabled={!live || sending} />

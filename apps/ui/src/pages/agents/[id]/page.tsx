@@ -679,7 +679,6 @@ export default function AgentDetailPage() {
                 <MobileListRow
                   key={task.id}
                   to={`/tasks/${task.id}`}
-                  live={task.status === "in_progress"}
                   title={taskListTitle(task)}
                   status={<StatusBadge status={task.status} />}
                   meta={[formatRelativeTime(task.createdAt)]}

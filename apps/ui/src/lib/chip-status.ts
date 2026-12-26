@@ -35,7 +35,7 @@ export function taskChipStatus(task: TaskLook): ChipStatus {
   return wait
     ? {
         status: "waiting",
-        label: `${WAIT_LOOKS[wait.kind].label} · PR #${wait.number}`,
+        label: `${WAIT_LOOKS[wait.kind].label}, PR #${wait.number}`,
         wait: wait.kind,
       }
     : { status: "waiting", label: "Deferred" };

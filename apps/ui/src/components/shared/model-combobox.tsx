@@ -76,7 +76,7 @@ function ModelPrice({
     <span className="ml-2 hidden shrink-0 flex-col items-end text-[10px] leading-tight text-muted-foreground sm:flex">
       {(inCost || outCost) && (
         <span className="font-mono tabular-nums">
-          {inCost ?? "?"} <span className="opacity-60">in</span> · {outCost ?? "?"}{" "}
+          {inCost ?? "?"} <span className="opacity-60">in</span>, {outCost ?? "?"}{" "}
           <span className="opacity-60">out</span>
         </span>
       )}

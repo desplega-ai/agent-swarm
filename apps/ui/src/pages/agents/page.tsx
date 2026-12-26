@@ -271,7 +271,6 @@ export default function AgentsPage() {
               <MobileListRow
                 key={agent.id}
                 to={`/agents/${agent.id}`}
-                live={agent.status === "busy"}
                 leading={<AgentAvatar agentId={agent.id} agentName={agent.name} size="sm" />}
                 title={agent.name}
                 status={<AgentStatusBadge agent={agent} />}

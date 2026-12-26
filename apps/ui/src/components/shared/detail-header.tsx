@@ -83,7 +83,7 @@ export function DetailHeader({
               onClick={() => setOpen((v) => !v)}
               className="flex min-h-11 min-w-0 flex-1 items-center gap-1 text-left text-xs text-muted-foreground"
             >
-              <span className="min-w-0 truncate">{summary.join(" · ") || "Details"}</span>
+              <span className="min-w-0 truncate">{summary.join(", ") || "Details"}</span>
               <ChevronDown
                 className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")}
                 aria-hidden

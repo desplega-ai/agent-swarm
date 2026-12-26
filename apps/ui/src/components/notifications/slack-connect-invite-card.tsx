@@ -4,7 +4,6 @@ import { useCompanyProfile } from "@/api/hooks/use-company-profile";
 import { useNotificationEvents } from "@/api/hooks/use-notification-events";
 import { useUiTelemetry } from "@/api/hooks/use-ui-telemetry";
 import type { ApprovalQuestion, InboxItemState, SlackConnectMoment } from "@/api/types";
-import { BorderBeam } from "@/components/shared/border-beam";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { SetupCard } from "@/components/shared/setup-card";
 import { SetupChip } from "@/components/shared/setup-chip";
@@ -203,7 +202,6 @@ export function SlackConnectInviteCard({
       description={copy.body}
       bodyClassName="space-y-3"
     >
-      <BorderBeam className={request ? "rounded-xl opacity-0" : "rounded-xl"} />
       <QuestionFlow
         questions={requestQuestions}
         initialValues={initialRequest}

@@ -604,7 +604,6 @@ export default function WorkflowsPage() {
                 <MobileListRow
                   key={run.id}
                   to={`/workflow-runs/${run.id}`}
-                  live={run.status === "running"}
                   title={workflowMap.get(run.workflowId) ?? "Unknown"}
                   status={
                     isAutomationSetupError(run.error) ? (

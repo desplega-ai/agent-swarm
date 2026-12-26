@@ -171,7 +171,7 @@ function DesktopHeader() {
     <Tooltip>
       <TooltipTrigger asChild>
         <span
-          className="inline-flex h-8 shrink-0 cursor-default items-center rounded-lg border border-border bg-card px-2.5 font-mono text-[11px] font-medium uppercase tracking-wide text-muted-foreground shadow-xs"
+          className="inline-flex h-8 shrink-0 cursor-default items-center rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground shadow-xs"
           title="Dev mode: UI version checks are bypassed"
         >
           Dev

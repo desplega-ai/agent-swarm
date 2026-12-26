@@ -202,7 +202,7 @@ export function resourceSectionLabel(kind: SessionResourceKind): string {
 
 /**
  * The name of a resource group: its label from the tree (the page title, the
- * workflow name, the action name), else `<Kind> · <short id>` for a deleted
+ * workflow name, the action name), else `<Kind> <short id>` for a deleted
  * resource. Never the raw `<kind>:<id>`.
  */
 function resourceGroupLabel(key: string, labels: Readonly<Record<string, string>> = {}): string {
@@ -211,7 +211,7 @@ function resourceGroupLabel(key: string, labels: Readonly<Record<string, string>
   if (labels[key]) return labels[key];
   if (resource.action) return resource.action;
   const id = resource.id.slice(resource.id.lastIndexOf(":") + 1);
-  return `${RESOURCE_NAMES[resource.kind][0]} · ${id.slice(0, 8)}`;
+  return `${RESOURCE_NAMES[resource.kind][0]} ${id.slice(0, 8)}`;
 }
 
 /** The path of a resource group below its section: `[app, action]` or `[page title]`. */
@@ -364,7 +364,7 @@ export function sidebarGroupKey(key: string): string {
  * The name of a source group: its label from the tree (`#eng`, `DM · Lena`,
  * a Telegram chat title), else a name from its id: `#<ID>` for a Slack
  * channel (`c…`, `g…`, in Slack's upper case), `DM` for a Slack DM (`d…`),
- * `Thread · <id>` for a nested thread, and the raw id otherwise. A thread
+ * `Thread <id>` for a nested thread, and the raw id otherwise. A thread
  * label can be a prompt preview, so it reads as one title line, without
  * wrapper blocks or Slack tokens.
  */
@@ -373,7 +373,7 @@ function sourceGroupLabel(key: string, labels: Readonly<Record<string, string>> 
   if (label) return (isThreadGroupKey(key) && promptTitle(label)) || label;
   const ids = sourceIds(key);
   const id = ids[ids.length - 1] ?? "";
-  if (isThreadGroupKey(key)) return `Thread · ${id.slice("thread:".length)}`;
+  if (isThreadGroupKey(key)) return `Thread ${id.slice("thread:".length)}`;
   if (sourceOfGroupKey(key) === "slack" && ids.length === 1) {
     if (/^[cg]/.test(id)) return `#${id.toUpperCase()}`;
     if (id.startsWith("d")) return "DM";

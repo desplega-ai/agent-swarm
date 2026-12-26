@@ -302,7 +302,7 @@ function ListSkeleton<TData>({
           {columns.map((column, index) => (
             <span
               key={column.colId ?? column.field ?? index}
-              className="truncate px-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+              className="truncate px-3 text-xs font-medium text-muted-foreground"
             >
               {typeof column.headerName === "string" ? column.headerName : ""}
             </span>

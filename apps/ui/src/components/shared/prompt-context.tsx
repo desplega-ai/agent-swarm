@@ -21,7 +21,7 @@ export function PromptContext({
         <dl className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-meta text-muted-foreground">
           {display.meta.map((m) => (
             <div key={`${m.label}:${m.value}`} className="flex min-w-0 gap-1">
-              <dt className="shrink-0 font-mono uppercase tracking-wider">{m.label}</dt>
+              <dt className="shrink-0 font-medium">{m.label}</dt>
               <dd className="min-w-0 truncate" title={m.value}>
                 {m.value}
               </dd>
@@ -37,7 +37,7 @@ export function PromptContext({
           open={section.defaultOpen}
           className="group/prompt-section min-w-0 text-muted-foreground"
         >
-          <summary className="flex cursor-pointer list-none items-center gap-1 text-meta font-mono uppercase tracking-wider select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-meta font-medium select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
             <ChevronRight className="h-3 w-3 shrink-0 transition-transform group-open/prompt-section:rotate-90" />
             {section.label}
             {section.messages ? ` (${section.messages.length})` : null}

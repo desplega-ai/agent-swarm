@@ -305,7 +305,6 @@ function ScheduleWorkflowRuns({
             <MobileListRow
               key={run.id}
               to={`/workflow-runs/${run.id}`}
-              live={run.status === "running" || run.status === "waiting"}
               title={formatSmartTime(run.startedAt)}
               titleLines={1}
               status={
@@ -564,7 +563,6 @@ function ScheduleMultiWorkflowRuns({
             <MobileListRow
               key={run.id}
               to={`/workflow-runs/${run.id}`}
-              live={run.status === "running" || run.status === "waiting"}
               title={workflowNameById.get(run.workflowId) ?? formatSmartTime(run.startedAt)}
               titleLines={1}
               status={
@@ -802,7 +800,6 @@ function ScheduleScriptRuns({ scheduleId }: { scheduleId: string }) {
             <MobileListRow
               key={run.id}
               to={`/script-runs/${run.id}`}
-              live={run.status === "running"}
               title={formatSmartTime(run.startedAt)}
               titleLines={1}
               status={<StatusBadge status={run.status} />}
@@ -909,7 +906,6 @@ function ScheduleTaskRuns({
           <MobileListRow
             key={task.id}
             to={`/tasks/${task.id}`}
-            live={task.status === "in_progress"}
             title={taskListTitle(task)}
             status={<StatusBadge status={task.status} />}
             meta={[

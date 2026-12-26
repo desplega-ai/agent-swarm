@@ -16,7 +16,6 @@ import { useUiTelemetry } from "@/api/hooks/use-ui-telemetry";
 import type { ProviderName, StatusHealth, StatusResponse } from "@/api/types";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { AppUpdateNotice, usePendingAppUpdate } from "@/components/shared/app-update-prompt";
-import { BorderBeam } from "@/components/shared/border-beam";
 import { StatusIcon, StatusLine } from "@/components/shared/status-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -120,10 +119,10 @@ export function HealthBadge({
       {compact ? null : <span className="hidden sm:inline">{label}</span>}
       {devMode ? (
         <span
-          className="rounded-sm border border-border px-1 font-mono text-[10px] uppercase leading-4 tracking-wide"
+          className="rounded-sm border border-border px-1 text-[10px] leading-4"
           title="Dev mode: UI version checks are bypassed"
         >
-          dev
+          Dev
         </span>
       ) : null}
     </button>
@@ -370,7 +369,6 @@ function StartWorker({
 
   return (
     <div className="relative space-y-3 rounded-md border p-3">
-      <BorderBeam />
       <p className="text-sm font-medium">Start a worker</p>
       <div className="space-y-1.5">
         <Label id={targetLabelId} className="text-xs">

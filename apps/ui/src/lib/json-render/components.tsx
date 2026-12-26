@@ -2841,7 +2841,7 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
           <OverflowTip
             interactive
             always={!!props.detail}
-            content={props.detail ? `${trend.label} · ${props.detail}` : trend.label}
+            content={props.detail ? `${trend.label}, ${props.detail}` : trend.label}
             className={cn(
               "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:group-data-narrow/tile:items-start",
               trendStyle.text,
@@ -4209,12 +4209,9 @@ function CardGridComponent({ props }: { props: CardGridComponentProps }) {
                   </p>
                 </OverflowTip>
                 {metaItems.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                    {metaItems.map((item, itemIndex) => (
-                      <span key={item.key} className="flex items-center gap-1.5">
-                        {itemIndex > 0 && <span aria-hidden="true">·</span>}
-                        {item.node}
-                      </span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    {metaItems.map((item) => (
+                      <span key={item.key}>{item.node}</span>
                     ))}
                   </div>
                 ) : null}

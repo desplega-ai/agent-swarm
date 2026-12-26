@@ -32,7 +32,7 @@ export function CostSourceBadge({
   const driftPercent = costDriftPercent(harnessCostUsd, totalCostUsd);
   const breakdown =
     driftPercent != null
-      ? `harness ${formatUsd(harnessCostUsd!)} · recomputed ${formatUsd(totalCostUsd!)} · Δ ${driftPercent.toFixed(1)}%`
+      ? `harness ${formatUsd(harnessCostUsd!)}, recomputed ${formatUsd(totalCostUsd!)}, Δ ${driftPercent.toFixed(1)}%`
       : null;
 
   const badge =

@@ -1068,15 +1068,15 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
               </span>{" "}
               per 1M tokens
               {formatCacheRates(modelOption.cost)
-                ? ` · cache ${formatCacheRates(modelOption.cost)}`
+                ? `, cache ${formatCacheRates(modelOption.cost)}`
                 : ""}
               {modelOption.contextWindow
-                ? ` · ${formatContext(modelOption.contextWindow)} context`
+                ? `, ${formatContext(modelOption.contextWindow)} context`
                 : ""}
-              {modelOption.releaseDate ? ` · released ${modelOption.releaseDate}` : ""}. Prices from{" "}
+              {modelOption.releaseDate ? `, released ${modelOption.releaseDate}` : ""}. Prices from{" "}
               <code>models.dev</code>{" "}
-              {catalogQuery.data?.source === "live" ? "live catalog" : "snapshot"} — verify against
-              provider billing.
+              {catalogQuery.data?.source === "live" ? "live catalog" : "snapshot"}. Check them
+              against provider billing.
             </span>
           ) : (
             <span>Released {modelOption.releaseDate}.</span>
@@ -1169,7 +1169,7 @@ function AcpAdvertisedOptions({ options }: { options: AcpSessionConfigOption[] |
                   <code>{String(option.currentValue)}</code>
                 </div>
                 <p className="mt-0.5 text-muted-foreground">
-                  <code>{option.id}</code> · {option.category ?? option.type}
+                  <code>{option.id}</code> ({option.category ?? option.type})
                 </p>
                 {option.description ? (
                   <p className="mt-1 text-muted-foreground">{option.description}</p>

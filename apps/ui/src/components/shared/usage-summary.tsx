@@ -10,6 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import type { SessionCost, UsageSummaryDailyRow, UsageSummaryTotals } from "@/api/types";
+import { SquareDot } from "@/components/shared/charts/square-dot";
 import { formatCost, formatCostChartTick } from "@/lib/cost-format";
 import { rechartsTooltipStyle } from "@/lib/recharts-tooltip-style";
 import { formatCompactNumber, formatDuration } from "@/lib/utils";
@@ -31,7 +32,7 @@ function StatCard({
         <Icon className="h-4 w-4 text-muted-foreground" />
       </div>
       <div>
-        <p className="text-[11px] text-muted-foreground uppercase tracking-wider">{label}</p>
+        <p className="text-xs text-muted-foreground">{label}</p>
         <p className="text-lg font-bold font-mono">{value}</p>
       </div>
     </div>
@@ -170,9 +171,9 @@ export function UsageSummary(props: UsageSummaryProps) {
         )}
       </div>
 
-      {/* Daily Cost Chart */}
+      {/* Daily cost Chart */}
       <div className="rounded-lg border border-border p-4">
-        <p className="text-xs text-muted-foreground uppercase tracking-wider mb-3">Daily Cost</p>
+        <p className="text-xs text-muted-foreground mb-3">Daily cost</p>
         <ResponsiveContainer width="100%" height={200}>
           <LineChart data={dailyData}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
@@ -192,11 +193,11 @@ export function UsageSummary(props: UsageSummaryProps) {
               formatter={(value) => [formatCost(Number(value), { precision: 3 }), "Cost"]}
             />
             <Line
-              type="monotone"
+              type="linear"
               dataKey="cost"
               stroke="var(--color-primary)"
               strokeWidth={2}
-              dot={false}
+              dot={<SquareDot isolatedOnly={dailyData.length > 31} />}
             />
           </LineChart>
         </ResponsiveContainer>

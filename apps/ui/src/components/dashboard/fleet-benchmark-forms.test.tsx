@@ -46,7 +46,6 @@ mock.module("@/hooks/use-dismissible-card", () => ({
 mock.module("sonner", () => ({ toast: { error: () => {} } }));
 mock.module("@/components/shared/fade-in", () => ({ FadeIn: Box }));
 mock.module("@/components/shared/status-icon", () => ({ StatusLine: Box }));
-mock.module("@/components/shared/border-beam", () => ({ BorderBeam: () => null }));
 mock.module("@/components/ui/input", () => ({
   Input: (props: { value: string; onChange: () => void }) => <input {...props} />,
 }));

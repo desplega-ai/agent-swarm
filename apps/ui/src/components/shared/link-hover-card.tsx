@@ -83,7 +83,7 @@ export function LinkHoverBody({ link, name }: { link: SwarmLink; name?: string }
       }
       return (
         <PlainCard
-          noun={`${DASHBOARD_ROUTES[link.route]} · ${shortId(link.id)}`}
+          noun={`${DASHBOARD_ROUTES[link.route]} ${shortId(link.id)}`}
           name={name ?? link.id}
         />
       );

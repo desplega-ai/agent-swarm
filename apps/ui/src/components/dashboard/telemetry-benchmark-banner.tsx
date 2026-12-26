@@ -80,7 +80,7 @@ export function TelemetryBenchmarkBanner({
   const local = benchmark.data?.local ?? null;
   const minFinished = benchmark.data?.minFinishedTasks ?? 10;
   return (
-    <HomeCard icon={BarChart3} title={TITLE} beam onDismiss={onDismiss}>
+    <HomeCard icon={BarChart3} title={TITLE} onDismiss={onDismiss}>
       <p className="text-sm text-muted-foreground">
         {local
           ? `Your last 30 days next to ${fleetPeersLabel(local.bucket ?? "all")}. Your numbers are computed on this server and stay here until you turn telemetry on.`

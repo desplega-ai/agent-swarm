@@ -5,7 +5,6 @@ import { useConfigs } from "@/api/hooks/use-config-api";
 import { useSetUsedByConsent } from "@/api/hooks/use-org-profile";
 import type { ApprovalQuestion } from "@/api/types";
 import { useStatusContext } from "@/app/status-context";
-import { BorderBeam } from "@/components/shared/border-beam";
 import { FadeIn } from "@/components/shared/fade-in";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { SetupCard } from "@/components/shared/setup-card";
@@ -147,7 +146,6 @@ export function UsedByConsentRow() {
             status={<SetupChip tone="info">Optional</SetupChip>}
             bodyClassName="space-y-3"
           >
-            <BorderBeam className={ready && canWrite ? undefined : "opacity-0"} />
             <ul className="space-y-1 text-xs text-muted-foreground">
               <li className="flex items-center gap-1.5">
                 <Check className="size-3 shrink-0 text-status-success-strong" aria-hidden="true" />

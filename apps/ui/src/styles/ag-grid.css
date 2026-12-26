@@ -7,8 +7,8 @@
 .ag-theme-quartz {
   --ag-background-color: var(--color-background);
   --ag-foreground-color: var(--color-foreground);
-  /* Header chrome: no fill — the header is typography (small uppercase
-     tracked labels, see .ag-header-cell-text below) over the page surface,
+  /* Header chrome: no fill — the header is typography (small labels, see
+     .ag-header-cell-text below) over the page surface,
      separated from rows by a single subtle rule. */
   --ag-header-background-color: transparent;
   --ag-header-foreground-color: var(--color-muted-foreground);
@@ -26,13 +26,10 @@
   --ag-input-focus-border-color: var(--color-primary);
 }
 
-/* Header labels: 11px uppercase with wide tracking — data-console typography
-   instead of a filled toolbar band. */
+/* Header labels: small text instead of a filled toolbar band. */
 .ag-theme-quartz .ag-header-cell-text {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }
 
 .ag-theme-quartz .ag-header {

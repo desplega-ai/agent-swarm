@@ -54,7 +54,7 @@ describe("current quota windows", () => {
     );
     expect(window).toMatchObject({ percent: 50, limited: false, overageStatus: "rejected" });
     expect(usageCreditsLabel(window!)).toBe(
-      "Usage credits: rejected · group zero credit limit · not in use",
+      "Usage credits: rejected, group zero credit limit, not in use",
     );
   });
   test("a passed reset hides the window; the boundary itself counts as passed", () => {
@@ -161,8 +161,8 @@ describe("antigravity quota windows", () => {
     expect(windows.map((x) => [quotaLabel(x), x.percent])).toEqual([
       ["Claude and GPT models 5 h", 0],
       ["Gemini Models 5 h", 15],
-      ["Weekly · Claude and GPT models", 0],
-      ["Weekly · Gemini Models", 51],
+      ["Weekly (Claude and GPT models)", 0],
+      ["Weekly (Gemini Models)", 51],
     ]);
   });
 });
@@ -186,7 +186,7 @@ describe("Grok and Mistral plan windows", () => {
       { keyType: "MISTRAL_API_KEY", provider: "vibe" },
     );
     for (const [status, label, percent] of [
-      [grok, "Weekly · Plan", 12],
+      [grok, "Weekly (Plan)", 12],
       [mistral, "Monthly", 43],
     ] as const) {
       const [window] = currentQuotaWindows([status], NOW);

@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 //       </div>
 //       <div className="flex-1 min-w-0">
 //         <div className="text-xs font-medium truncate">{label}</div>
-//         <div className="text-[10px] text-muted-foreground uppercase">{nodeType}</div>
+//         <div className="text-[10px] text-muted-foreground">{nodeType}</div>
 //       </div>
 //     </div>
 //     {/* output handle(s) — single or multi */}
@@ -92,7 +92,7 @@ export function WorkflowNodeShell({
             <span className="text-xs font-medium truncate">{label}</span>
             {badge}
           </div>
-          <div className="text-[10px] text-muted-foreground uppercase">{nodeType}</div>
+          <div className="text-[10px] text-muted-foreground">{nodeType}</div>
           {subtitle ? (
             <div className="text-[10px] text-muted-foreground truncate">{subtitle}</div>
           ) : null}

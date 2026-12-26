@@ -77,12 +77,8 @@ export function CodeViewer({
       >
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="text-sm font-semibold">{title}</h2>
-          {label ? (
-            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              {label}
-            </span>
-          ) : null}
-          <span className="text-xs text-muted-foreground">· {lineCount} lines</span>
+          {label ? <span className="text-xs text-muted-foreground">{label}</span> : null}
+          <span className="text-xs text-muted-foreground">{lineCount} lines</span>
         </div>
         <div className="flex items-center gap-1">
           <button

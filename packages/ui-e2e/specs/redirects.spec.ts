@@ -30,30 +30,30 @@ for (const [from, to] of REDIRECTS) {
   });
 }
 
-test("sidebar groups: BUILD starts collapsed, AUTOMATE holds the jobs", {
+test("sidebar groups: Build starts collapsed, Automate holds the jobs", {
   tag: ["@smoke"],
 }, async ({ page, clean }) => {
   await page.goto("/");
   const sidebar = page.locator('[data-slot="sidebar-container"]');
-  for (const label of ["WORK", "AUTOMATE", "CONNECT", "BUILD"]) {
+  for (const label of ["Work", "Automate", "Connect", "Build"]) {
     await expect(sidebar.getByRole("button", { name: label, exact: true })).toBeVisible();
   }
-  await expect(sidebar.getByRole("button", { name: "BUILD", exact: true })).toHaveAttribute(
+  await expect(sidebar.getByRole("button", { name: "Build", exact: true })).toHaveAttribute(
     "aria-expanded",
     "false",
   );
   await expect(sidebar.getByRole("link", { name: "Agents", exact: true })).toBeHidden();
 
-  // The AUTOMATE section lists Schedules, Workflows, then Approvals.
+  // The Automate section lists Schedules, Workflows, then Approvals.
   const automate = sidebar
-    .getByRole("button", { name: "AUTOMATE", exact: true })
+    .getByRole("button", { name: "Automate", exact: true })
     .locator("xpath=..");
   await expect(automate.getByRole("link")).toHaveText(["Schedules", "Workflows", "Approvals"]);
   for (const name of ["Channels", "Tools", "AI providers"]) {
     await expect(sidebar.getByRole("link", { name, exact: true })).toBeVisible();
   }
 
-  await sidebar.getByRole("button", { name: "BUILD", exact: true }).click();
+  await sidebar.getByRole("button", { name: "Build", exact: true }).click();
   await expect(sidebar.getByRole("link", { name: "Agents", exact: true })).toBeVisible();
   await clean.assertClean();
 });

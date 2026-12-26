@@ -46,7 +46,7 @@ export function TaskCitationSources({
           {group.heading}:{" "}
           {group.citations.map((citation, i) => (
             <Fragment key={citation.index}>
-              {i > 0 && " · "}
+              {i > 0 && ", "}
               <Source citation={citation} />
             </Fragment>
           ))}

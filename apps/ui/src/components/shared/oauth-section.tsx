@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 // form (paraphrased — each file has its own copy):
 //
 //   <section className="space-y-3">
-//     <h2 className="text-sm font-semibold uppercase text-muted-foreground tracking-wide">
+//     <h2 className="text-sm font-semibold text-muted-foreground">
 //       Connection
 //     </h2>
 //     <div className="border border-border rounded-md bg-muted/10">
@@ -33,9 +33,7 @@ export interface OAuthSectionProps {
 export function OAuthSection({ title, className, children }: OAuthSectionProps) {
   return (
     <section className={cn("space-y-3", className)}>
-      <h2 className="text-sm font-semibold uppercase text-muted-foreground tracking-wide">
-        {title}
-      </h2>
+      <h2 className="text-sm font-semibold text-muted-foreground">{title}</h2>
       <div className="border border-border rounded-md bg-muted/10">{children}</div>
     </section>
   );

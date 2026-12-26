@@ -234,7 +234,7 @@ function rowMeta(
     shortIntent,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   return { meta, note: shortIntent ? null : descriptor };
 }
 
@@ -446,7 +446,7 @@ function AttachmentRow({
         attachment.sizeBytes != null ? formatBytes(attachment.sizeBytes) : null,
       ]
         .filter(Boolean)
-        .join(" · ");
+        .join(", ");
       const filename = attachment.path?.split("/").filter(Boolean).at(-1);
 
       return (
@@ -557,9 +557,9 @@ function AttachmentRow({
             <MiddleTruncation className="font-medium text-foreground">
               {attachment.name}
             </MiddleTruncation>
-            <span className="block truncate font-mono text-[10px] uppercase text-muted-foreground">
+            <span className="block truncate text-[11px] text-muted-foreground">
               {label}
-              {attachment.sizeBytes != null ? ` · ${formatBytes(attachment.sizeBytes)}` : ""}
+              {attachment.sizeBytes != null ? `, ${formatBytes(attachment.sizeBytes)}` : ""}
             </span>
           </span>
           {previewKind ? (

@@ -92,7 +92,6 @@ mock.module("@/components/shared/setup-card", () => ({
   ),
 }));
 mock.module("@/components/shared/setup-chip", () => ({ SetupChip: Box }));
-mock.module("@/components/shared/border-beam", () => ({ BorderBeam: () => null }));
 mock.module("@/components/shared/status-icon", () => ({ StatusLine: Box }));
 mock.module("@/components/ui/button", () => ({
   Button: ({

@@ -172,7 +172,7 @@ const topNav: NavItem[] = [
 const navGroups: NavGroup[] = [
   {
     id: "work",
-    label: "WORK",
+    label: "Work",
     items: [
       { title: "Home", path: "/", icon: HomeIcon, section: "home" },
       {
@@ -202,7 +202,7 @@ const navGroups: NavGroup[] = [
   },
   {
     id: "automate",
-    label: "AUTOMATE",
+    label: "Automate",
     items: [
       { title: "Schedules", path: "/schedules", icon: ClockIcon, section: "schedules" },
       { title: "Workflows", path: "/workflows", icon: WorkflowIcon, section: "workflows" },
@@ -216,7 +216,7 @@ const navGroups: NavGroup[] = [
   },
   {
     id: "connect",
-    label: "CONNECT",
+    label: "Connect",
     items: [
       {
         title: "Channels",
@@ -237,7 +237,7 @@ const navGroups: NavGroup[] = [
     // Collapsed on a first visit. A new id, so a stored state from the old
     // groups cannot pin it open.
     id: "build",
-    label: "BUILD",
+    label: "Build",
     defaultOpen: false,
     items: [
       { title: "Agents", path: "/agents", icon: UsersIcon, section: "agents" },
@@ -512,7 +512,7 @@ function FooterNavItem({ item, isActive, badge, entryBadges = {} }: FooterNavIte
             {item.flyout.map((entry, index) => (
               <Fragment key={entry.path}>
                 {entry.advanced && !item.flyout?.[index - 1]?.advanced ? (
-                  <div className="mt-1 border-t border-border px-2 pt-2 pb-1 text-[11px] font-mono uppercase tracking-[0.12em] text-muted-foreground">
+                  <div className="mt-1 border-t border-border px-2 pt-2 pb-1 text-xs text-muted-foreground">
                     Advanced
                   </div>
                 ) : null}
@@ -923,7 +923,7 @@ const AppSidebarBody = memo(function AppSidebarBody({
             <SidebarGroup key={group.id} className="pr-0 group-data-[collapsible=icon]:pr-2">
               {/* Section title is hidden in icon-collapsed mode: the items
                   themselves stay so you still get the navigation, just
-                  without the truncated "WOR / SWA / RES…" labels. */}
+                  without the truncated "Wor / Aut / Con…" labels. */}
               <div className="group-data-[collapsible=icon]:hidden">
                 <CollapsibleSection
                   title={group.label}

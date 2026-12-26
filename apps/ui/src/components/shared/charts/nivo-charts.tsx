@@ -15,6 +15,11 @@ const CHART_COLORS = [
   "var(--color-action-script)",
 ];
 
+/** The square mark of a line chart point. */
+function SquarePoint({ size, color }: { size: number; color: string }) {
+  return <rect x={-size / 2} y={-size / 2} width={size} height={size} fill={color} />;
+}
+
 /** Left + right plot margins shared by both charts, in px. */
 const PLOT_X_MARGIN = 56 + 24;
 
@@ -198,11 +203,11 @@ export function SharedLineChart({
         margin={{ top: 12, right: 24, bottom: 52, left: 56 }}
         xScale={{ type: "point" }}
         yScale={{ type: "linear", min: "auto", max: "auto", stacked: false, reverse: false }}
-        curve="monotoneX"
+        curve="linear"
         colors={CHART_COLORS}
         lineWidth={2}
+        pointSymbol={SquarePoint}
         pointSize={5}
-        pointBorderWidth={1}
         enableGridX={false}
         axisTop={null}
         axisRight={null}

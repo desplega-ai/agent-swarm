@@ -96,7 +96,7 @@ test.describe("on an emulated iPhone 15", () => {
         .getByText("+12% vs prior 7d", { exact: true });
       await trend.tap();
       await expect(tip(page)).toBeVisible();
-      await expect(tip(page)).toContainText("+12% vs prior 7d · one per PR head");
+      await expect(tip(page)).toContainText("+12% vs prior 7d, one per PR head");
       await trend.tap();
       await expect(tip(page)).toHaveCount(0);
 

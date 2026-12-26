@@ -272,8 +272,9 @@ function CardBody({
           <p className="line-clamp-2 text-sm font-medium leading-5 break-words">
             {taskListTitle(task)}
           </p>
-          <p className="mt-0.5 text-meta text-muted-foreground">
-            {status} · <span className="font-mono">#{shortId(task.id)}</span>
+          <p className="mt-0.5 flex gap-3 text-meta text-muted-foreground">
+            <span>{status}</span>
+            <span className="font-mono">#{shortId(task.id)}</span>
           </p>
         </div>
       </div>
@@ -329,7 +330,7 @@ function CardBody({
         ) : null}
         <CardRow label={task.acceptedAt ? "Started" : "Created"} mono>
           <RelativeTime at={start}>{formatSmartTime(start)}</RelativeTime>
-          {duration ? <span className="text-muted-foreground"> · {duration}</span> : null}
+          {duration ? <span className="ml-3 text-muted-foreground">{duration}</span> : null}
         </CardRow>
         {cost != null ? (
           <CardRow label="Cost" mono>

@@ -188,7 +188,7 @@ test("Codex app-server logs render messages, deltas, and MCP results", async ({
   await expect(
     page.getByText(logs.secondMessage, { exact: true }).filter({ visible: true }),
   ).toHaveCount(1);
-  await expect(page.getByText("Unknown · message.delta", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Unknown: message.delta", { exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: /e2e-mcp\.inspect/ }).click();
   await expect(
@@ -313,7 +313,7 @@ test.describe("below the 60rem page-width switch (tabs layout)", () => {
     await expect(
       page.getByText(logs.livePartial, { exact: true }).filter({ visible: true }),
     ).toHaveCount(1);
-    await expect(page.getByText("Unknown · message.delta", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Unknown: message.delta", { exact: true })).toHaveCount(0);
 
     await clean.assertClean();
   });

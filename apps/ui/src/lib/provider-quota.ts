@@ -76,7 +76,9 @@ export function quotaRemaining(percent: number): number {
 
 export function quotaLabel(window: QuotaWindow): string {
   return window.durationMins === 10080
-    ? ["Weekly", window.scope].filter(Boolean).join(" · ")
+    ? window.scope
+      ? `Weekly (${window.scope})`
+      : "Weekly"
     : window.name;
 }
 
@@ -311,7 +313,7 @@ export function usageCreditsLabel(window: QuotaWindow): string | null {
     window.overageDisabledReason?.replaceAll("_", " "),
     window.isUsingOverage === undefined ? null : window.isUsingOverage ? "in use" : "not in use",
   ].filter(Boolean);
-  return parts.length ? `Usage credits: ${parts.join(" · ")}` : null;
+  return parts.length ? `Usage credits: ${parts.join(", ")}` : null;
 }
 
 /** A provider fact with the time it was reported. */

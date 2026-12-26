@@ -71,9 +71,7 @@ export function SubagentDetailField({
 }) {
   return (
     <div className="grid min-w-0 gap-1 sm:grid-cols-[72px_minmax(0,1fr)] sm:gap-4">
-      <dt className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-muted-foreground">
-        {label}
-      </dt>
+      <dt className="text-[11px] text-muted-foreground">{label}</dt>
       <dd className="m-0 whitespace-pre-wrap break-words text-[11.5px] leading-[1.6] text-foreground/85">
         {children}
       </dd>
@@ -215,7 +213,7 @@ export function SubagentWaterfall({ runs }: { runs: SubagentRun[] }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-3">
       <div className="flex items-center border-b border-border/60 py-2 text-[10px] text-muted-foreground">
-        <span className="font-mono uppercase tracking-[0.1em]">Agent waterfall</span>
+        <span className="font-medium">Agent waterfall</span>
         <span className="ml-3 font-mono">{formatDuration(windowMs)} live window</span>
         <span className="ml-auto font-mono">
           {runs.filter((run) => run.status === "running").length} running
@@ -224,7 +222,7 @@ export function SubagentWaterfall({ runs }: { runs: SubagentRun[] }) {
 
       <div className="flex min-w-0 border-b border-border/60">
         <div className="w-[146px] shrink-0 sm:w-[190px]">
-          <div className="flex h-8 items-center border-b border-border/40 font-mono text-[9px] uppercase tracking-[0.08em] text-muted-foreground">
+          <div className="flex h-8 items-center border-b border-border/40 text-[11px] text-muted-foreground">
             Agent
           </div>
           {runs.map((run) => (
@@ -239,7 +237,7 @@ export function SubagentWaterfall({ runs }: { runs: SubagentRun[] }) {
 
         <div className="min-w-0 flex-1 overflow-x-auto">
           <div className="min-w-[620px]">
-            <div className="grid h-8 grid-cols-[minmax(0,1fr)_84px] items-center gap-4 border-b border-border/40 pr-6 font-mono text-[9px] uppercase tracking-[0.08em] text-muted-foreground">
+            <div className="grid h-8 grid-cols-[minmax(0,1fr)_84px] items-center gap-4 border-b border-border/40 pr-6 text-[11px] text-muted-foreground">
               <span className="relative grid grid-cols-3 tabular-nums">
                 <span>0s</span>
                 <span className="text-center">{formatDuration(windowMs / 2)}</span>

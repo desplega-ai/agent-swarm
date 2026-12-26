@@ -29,7 +29,7 @@ export function UserChip({
   const name = user?.name?.trim() || userRef;
   const copyValue = user?.id ?? userRef;
   const detail = user
-    ? [user.email, user.id].filter(Boolean).join(" · ")
+    ? [user.email, user.id].filter(Boolean).join(", ")
     : "Not in the people directory";
   return (
     <Tooltip>

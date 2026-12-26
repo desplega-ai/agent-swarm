@@ -29,6 +29,7 @@
 import {
   AlarmClock,
   ArrowDown,
+  BookOpen,
   Bot,
   Brain,
   Check,
@@ -41,7 +42,6 @@ import {
   Plug,
   RotateCcw,
   Send,
-  Sparkles,
   Terminal,
   Wrench,
 } from "lucide-react";
@@ -61,6 +61,7 @@ import { stripContextFooter } from "@/components/session-panel/model";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { MarkdownView } from "@/components/shared/markdown-view";
 import { MessageCopyButton, MessageRawToggle } from "@/components/shared/message-copy-button";
+import { MetaItems } from "@/components/shared/meta-items";
 import { PromptContext } from "@/components/shared/prompt-context";
 import { RelativeTime } from "@/components/shared/relative-time";
 import type { ToolKind } from "@/components/shared/session-log-messages";
@@ -106,7 +107,7 @@ const TOOL_ICONS: Record<ToolKind, LucideIcon> = {
   file: FileText,
   web: Globe,
   task: Bot,
-  skill: Sparkles,
+  skill: BookOpen,
   other: Wrench,
 };
 
@@ -287,9 +288,9 @@ function SteeringBubble({ message, className }: { message: SteeringMessage; clas
       }
       footer={
         <>
-          {!mine ? <span className="max-w-32 truncate text-meta">{name} ·</span> : null}
+          {!mine ? <span className="max-w-32 truncate text-meta">{name}</span> : null}
           {mine ? <SteeringReceipt message={message} /> : null}
-          <RelativeTime at={message.createdAt} className="font-mono text-meta uppercase" />
+          <RelativeTime at={message.createdAt} className="text-meta" />
           {!mine ? <SteeringReceipt message={message} /> : null}
         </>
       }
@@ -340,7 +341,7 @@ function ChildRow({
           task={task}
           agentName={agentName}
           icon={AlarmClock}
-          label={`Deferred until ${shortDateTime(task.createdAt)} ·`}
+          label={`Deferred until ${shortDateTime(task.createdAt)}`}
           className={className}
         />
       );
@@ -350,7 +351,7 @@ function ChildRow({
           task={task}
           agentName={agentName}
           icon={RotateCcw}
-          label={`${resumeLabel(task.tags)} ·`}
+          label={resumeLabel(task.tags)}
           className={className}
         />
       );
@@ -394,7 +395,7 @@ export function resumeLabel(tags: readonly string[] | undefined): string {
   return `Resumed after ${RESUME_REASONS[reason] ?? reason.replaceAll("_", " ")}`;
 }
 
-/** "[avatar] Lead · Completed · 1m 23s": who runs a task this one started, and how it went. */
+/** "[avatar] Lead  Completed  1m 23s": who runs a task this one started, and how it went. */
 function ChildAgentStatus({ task, agentName }: { task: AgentTask; agentName: string | null }) {
   const start = parseUTCDate(task.acceptedAt ?? task.createdAt).getTime();
   const end = task.finishedAt ? parseUTCDate(task.finishedAt).getTime() : Number.NaN;
@@ -409,10 +410,10 @@ function ChildAgentStatus({ task, agentName }: { task: AgentTask; agentName: str
           className="size-4 shrink-0 shadow-none"
         />
       ) : null}
-      <span className="truncate">
-        {agentName ?? "an agent"} · {statusLabel(task.status)}
-        {ran ? ` · ${ran}` : ""}
-      </span>
+      <MetaItems
+        className="flex-nowrap"
+        items={[agentName ?? "an agent", statusLabel(task.status), ran]}
+      />
     </>
   );
 }
@@ -475,7 +476,7 @@ function ChildLine({
       to={`/tasks/${task.id}`}
       data-slot="transcript-child-line"
       className={cn(
-        "-mx-2 flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+        "-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
         className,
       )}
     >
