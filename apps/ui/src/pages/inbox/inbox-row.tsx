@@ -3,12 +3,13 @@
 import { Undo2 } from "lucide-react";
 import { useState } from "react";
 import type { InboxItem } from "@/api/types";
-import { shortAgo } from "@/components/sessions-v2/sidebar/session-row";
+import { MatchedTitle, shortAgo } from "@/components/sessions-v2/sidebar/session-row";
 import { keepTreeFocus, TreeRow } from "@/components/sessions-v2/sidebar/tree-row";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { endsSoon, hasTime, reasonOf, shelfOf, sourceOf, timeLabel } from "@/lib/inbox-names";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import { wordPattern } from "../../../../../src/utils/search-words";
 import { ItemTile, StateMark, sourceLabel, stateOf } from "./inbox-source";
 import { useInboxPlainText } from "./use-inbox-text";
 
@@ -29,6 +30,7 @@ export function InboxRow({
   id,
   current,
   cursor,
+  words,
   onPick,
   onBringBack,
 }: {
@@ -39,6 +41,8 @@ export function InboxRow({
   current: boolean;
   /** The keys are here. */
   cursor: boolean;
+  /** Words of the search, to mark. */
+  words: readonly string[];
   onPick: () => void;
   /** Rejects when the server does not answer. */
   onBringBack: () => Promise<void>;
@@ -51,8 +55,10 @@ export function InboxRow({
   const ends = endsSoon(item, Date.now());
   // In Later, its time is when it comes back.
   const time = hasTime(item) && shelf !== "later" ? shortAgo(item.at, Date.now()) : null;
+  // While the person types a search, Enter opens the row of the keys.
+  const isGray = words.length > 0 ? cursor : current;
   // Small gray text is too pale on a gray row.
-  const quiet = current
+  const quiet = isGray
     ? "text-foreground"
     : "text-muted-foreground group-hover/row:text-foreground group-data-[kb=true]/tree:group-data-[cursor=true]/row:text-foreground";
   return (
@@ -66,7 +72,7 @@ export function InboxRow({
       onClick={onPick}
       className={cn(
         "mx-0 h-10 cursor-pointer gap-3 rounded-lg px-2.5 text-sm max-md:h-15",
-        current && "bg-accent",
+        isGray && "bg-accent",
       )}
     >
       <span className="flex min-w-0 flex-1 items-center gap-3 max-md:items-start max-md:gap-2.5">
@@ -92,16 +98,16 @@ export function InboxRow({
               reason && "md:max-w-3/5 md:shrink-0",
             )}
           >
-            {item.title}
+            <MatchedTitle title={item.title} words={words} patternOf={wordPattern} />
           </span>
           <span
             role={hasFailed ? "alert" : undefined}
             className={cn(
-              "block min-w-0 flex-1 truncate",
+              "block min-w-0 flex-1 truncate [&_mark]:text-foreground",
               hasFailed ? "text-status-error-strong" : quiet,
             )}
           >
-            {reason}
+            <MatchedTitle title={reason} words={words} patternOf={wordPattern} />
           </span>
         </span>
       </span>
@@ -133,6 +139,9 @@ export function InboxRow({
           </TooltipTrigger>
           <TooltipContent>Bring back</TooltipContent>
         </Tooltip>
+      ) : words.length > 0 ? (
+        // The search mixes the shelves: the states and the times stay in one column.
+        <span aria-hidden className="w-6 shrink-0 max-md:hidden" />
       ) : null}
     </TreeRow>
   );

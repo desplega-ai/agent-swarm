@@ -1,26 +1,33 @@
-/** The list behind the counter: the one place to look over everything, shelf by shelf. */
+/** The list behind the counter: the one place to look over everything, by shelf or with the search. */
 
-import { Activity, AlarmClock, Archive, Inbox, type LucideIcon } from "lucide-react";
+import { Activity, AlarmClock, Archive, Inbox, type LucideIcon, Search } from "lucide-react";
 import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { useInbox } from "@/api/hooks/use-inbox";
 import type { InboxItem, InboxResponse, InboxShelf } from "@/api/types";
 import { useListKeys } from "@/components/sessions-v2/use-list-keys";
 import { EmptyState } from "@/components/shared/empty-state";
+import { KeyHint } from "@/components/shared/questions/keyboard";
 import {
   ResponsiveOverlay,
   ResponsiveOverlayAnchor,
   ResponsiveOverlayContent,
   ResponsiveOverlayTrigger,
 } from "@/components/shared/responsive-overlay";
+import { SearchBox } from "@/components/shared/search-box";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStableHandler } from "@/hooks/use-stable-handler";
+import { sourceOf } from "@/lib/inbox-names";
+import { searchTexts } from "@/lib/inbox-search";
 import { cn } from "@/lib/utils";
+import { hasWords, searchWords } from "../../../../../src/utils/search-words";
 import { LANES } from "./inbox-header";
 import { InboxRow } from "./inbox-row";
+import { sourceLabel } from "./inbox-source";
 import { focusItem } from "./use-inbox-focus";
 import { useInboxKeys } from "./use-inbox-keys";
+import { useInboxPlainText } from "./use-inbox-text";
 
 export const SHELVES: Record<InboxShelf, { label: string; icon: LucideIcon; empty: string }> = {
   queue: { label: "Inbox", icon: Inbox, empty: "Nothing waits for you." },
@@ -29,10 +36,13 @@ export const SHELVES: Record<InboxShelf, { label: string; icon: LucideIcon; empt
   closed: { label: "Closed", icon: Archive, empty: "Merged and closed work comes here." },
 };
 const TABS = ["queue", "working", "later", "closed"] as const;
+/** The search starts with what waits, and what waits later. */
+const FOUND = ["queue", "later", "working", "closed"] as const;
 
-/** The tab at which the list opens. */
+/** The tab at which the list opens, or its search. */
 export interface ListStart {
   tab: InboxShelf;
+  search?: boolean;
   /** It opened over the empty page, and that page stays behind it: another one closes the list. */
   overEmpty?: boolean;
 }
@@ -44,7 +54,9 @@ export interface ListProps {
   onStart: (start: ListStart | null) => void;
   /** What waits, as the page shows it. */
   items: InboxItem[];
-  /** More things wait than the list has. */
+  /** All that waits, also what the filter hides. */
+  queue: InboxItem[];
+  /** More things wait than the queue has. */
   truncated: boolean;
   counts: InboxResponse["counts"];
   /** Things with an answer that is on its way. */
@@ -71,7 +83,9 @@ export function InboxList({
   isOver?: boolean;
   children: ReactNode;
 }) {
+  const [text, setText] = useState("");
   const tree = useRef<HTMLDivElement | null>(null);
+  const field = useRef<HTMLInputElement | null>(null);
   /** What had the focus before. */
   const opener = useRef<Element | null>(null);
   /** An item opened: the focus goes there. */
@@ -104,10 +118,11 @@ export function InboxList({
           event.preventDefault();
           opener.current = document.activeElement;
           picked.current = false;
-          tree.current?.focus({ preventScroll: true });
+          (list.start?.search ? field : tree).current?.focus({ preventScroll: true });
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          setText("");
           // A press elsewhere took the focus already.
           if (document.activeElement !== document.body) return;
           const { current: from } = opener;
@@ -115,11 +130,20 @@ export function InboxList({
             from.focus({ preventScroll: true });
           else focusItem();
         }}
+        onEscapeKeyDown={(event) => {
+          if (!text) return;
+          event.preventDefault();
+          setText("");
+          tree.current?.focus({ preventScroll: true });
+        }}
       >
         <ListBody
           {...list}
           tab={list.start?.tab ?? tab}
+          text={text}
+          onText={setText}
           tree={tree}
+          field={field}
           onPick={onPick}
           onBringBack={async (item) => {
             await list.onBringBack(item);
@@ -141,8 +165,12 @@ interface Group {
 function ListBody({
   userId,
   tab: first,
+  text,
+  onText,
   tree,
+  field,
   items,
+  queue,
   truncated,
   counts,
   hidden,
@@ -152,24 +180,51 @@ function ListBody({
   onBringBack,
 }: ListProps & {
   tab: InboxShelf;
+  text: string;
+  onText: (text: string) => void;
   tree: RefObject<HTMLDivElement | null>;
+  field: RefObject<HTMLInputElement | null>;
 }) {
   const id = useId();
+  const readable = useInboxPlainText();
   const scroller = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState(first);
-  const isQueue = tab === "queue";
+  const words = searchWords(text);
+  const searching = words.length > 0;
 
-  const { data, isError, refetch } = useInbox(isQueue ? null : userId, tab);
-  const isLoading = !isQueue && !data && !isError;
-  const hasFailed = !data && isError;
-  const groups: Group[] = isQueue
-    ? LANES.map((lane) => ({ ...lane, rows: items.filter((item) => item.lane === lane.id) }))
-    : [{ id: tab, rows: (data?.items ?? []).filter((item) => !hidden.has(item.id)) }];
+  const whoFor = (shelf: InboxShelf) => (searching || shelf === tab ? userId : null);
+  const shelves = {
+    working: useInbox(whoFor("working"), "working"),
+    later: useInbox(whoFor("later"), "later"),
+    closed: useInbox(whoFor("closed"), "closed"),
+  };
+  const rowsOn = (shelf: InboxShelf) =>
+    shelf === "queue"
+      ? queue
+      : (shelves[shelf].data?.items ?? []).filter((item) => !hidden.has(item.id));
+  const isFound = (item: InboxItem) =>
+    hasWords(words, searchTexts(item, readable, sourceLabel(sourceOf(item))));
+  const groups: Group[] = searching
+    ? FOUND.map((shelf) => ({
+        id: shelf,
+        label: SHELVES[shelf].label,
+        rows: rowsOn(shelf).filter(isFound),
+      }))
+    : tab === "queue"
+      ? LANES.map((lane) => ({ ...lane, rows: items.filter((item) => item.lane === lane.id) }))
+      : [{ id: tab, rows: rowsOn(tab) }];
   const rows = groups.flatMap((group) => group.rows);
+  const loads = (searching ? FOUND : [tab]).flatMap((shelf) =>
+    shelf === "queue" ? [] : [{ ...SHELVES[shelf], ...shelves[shelf] }],
+  );
+  const isLoading = loads.some(({ data, isError }) => !data && !isError);
+  const failed = loads.filter(({ data, isError }) => !data && isError);
 
-  /** Each tab starts at the open item, or at the first row. */
-  const [moved, setMoved] = useState<{ tab: InboxShelf; id?: string; index: number }>();
-  const cursor = moved?.tab === tab ? moved : { id: current?.id, index: 0 };
+  /** Each tab and each search starts at the open item, or at the first row. */
+  const list = `${tab}:${text}`;
+  const [moved, setMoved] = useState<{ list: string; id?: string; index: number }>();
+  const cursor =
+    moved?.list === list ? moved : { id: searching ? undefined : current?.id, index: 0 };
   /** The keys drive the list, and not the pointer. */
   const [keys, setKeys] = useState(false);
   const found = rows.findIndex((item) => item.id === cursor.id);
@@ -182,7 +237,7 @@ function ListBody({
     const next = Math.max(0, Math.min(index, rows.length - 1));
     tree.current?.focus({ preventScroll: true });
     setKeys(true);
-    setMoved({ tab, id: rows[next]?.id, index: next });
+    setMoved({ list, id: rows[next]?.id, index: next });
   };
   const onKeyDown = useListKeys({
     // From a tab, the first press only goes into the list.
@@ -192,22 +247,31 @@ function ListBody({
     last: () => moveTo(rows.length - 1),
     open: () => row && onPick(row),
   });
-  useInboxKeys({ q: () => onStart(null) }, tree);
+  useInboxKeys(
+    {
+      q: () => onStart(null),
+      "/": () => {
+        field.current?.focus();
+        field.current?.select();
+      },
+    },
+    tree,
+  );
 
-  // A tab starts with this row in its middle. Then it moves only as far as the keys need.
-  const placed = useRef<InboxShelf | null>(null);
+  // A new list starts with this row in its middle. Then it moves only as far as the keys need.
+  const placed = useRef("");
   useLayoutEffect(() => {
     const view = scroller.current;
     const element = rowId ? document.getElementById(rowId) : null;
     if (!view || !element) {
-      placed.current = null;
+      placed.current = "";
       return;
     }
-    if (placed.current !== tab)
+    if (placed.current !== list)
       view.scrollTop = element.offsetTop - (view.clientHeight - element.offsetHeight) / 2;
     else if (keys) element.scrollIntoView({ block: "nearest" });
-    placed.current = tab;
-  }, [tab, rowId, keys]);
+    placed.current = list;
+  }, [list, rowId, keys]);
 
   return (
     <Tabs
@@ -219,27 +283,52 @@ function ListBody({
       data-sheet-tall=""
       className="min-h-0 flex-1 gap-0 outline-none"
     >
-      <div className="flex h-12 shrink-0 items-center border-b px-2 max-md:h-auto max-md:px-3 max-md:py-1">
-        <TabsList
-          variant="line"
-          className="p-0 max-md:h-11! max-md:w-full max-md:justify-start max-md:gap-0 max-md:overflow-x-auto [scrollbar-width:none]"
-        >
-          {TABS.filter(
-            (shelf) =>
-              shelf === tab || shelf === "queue" || shelf === "closed" || counts[shelf] > 0,
-          ).map((shelf) => (
-            <TabsTrigger
-              key={shelf}
-              value={shelf}
-              className="h-8 flex-none px-2.5 after:hidden data-[state=active]:bg-accent! max-md:h-11 max-md:px-2"
-            >
-              {SHELVES[shelf].label}{" "}
-              <span className="tabular-nums">
-                {shelf === "queue" ? `${items.length}${truncated ? "+" : ""}` : counts[shelf]}
-              </span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
+      <div className="flex h-12 shrink-0 items-center gap-3 border-b px-2 max-md:h-auto max-md:flex-col-reverse max-md:items-stretch max-md:gap-1 max-md:px-3 max-md:pt-1 max-md:pb-1">
+        {searching ? (
+          <output className="px-2 text-sm tabular-nums max-md:leading-11">
+            {rows.length} {rows.length === 1 ? "match" : "matches"}
+          </output>
+        ) : (
+          <TabsList
+            variant="line"
+            className="p-0 max-md:h-11! max-md:w-full max-md:justify-start max-md:gap-0 max-md:overflow-x-auto [scrollbar-width:none]"
+          >
+            {TABS.filter(
+              (shelf) =>
+                shelf === tab || shelf === "queue" || shelf === "closed" || counts[shelf] > 0,
+            ).map((shelf) => (
+              <TabsTrigger
+                key={shelf}
+                value={shelf}
+                className="h-8 flex-none px-2.5 after:hidden data-[state=active]:bg-accent! max-md:h-11 max-md:px-2"
+              >
+                {SHELVES[shelf].label}{" "}
+                <span className="tabular-nums">
+                  {shelf === "queue" ? `${items.length}${truncated ? "+" : ""}` : counts[shelf]}
+                </span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        )}
+        <SearchBox
+          size="sm"
+          className="md:ml-auto md:w-64 max-md:[&_button]:size-11 max-md:[&_input]:h-11 max-md:[&_input]:text-base"
+          placeholder="Search the inbox"
+          value={text}
+          onChange={onText}
+          clearable
+          clearLabel="Clear the search"
+          hint={<KeyHint>/</KeyHint>}
+          keyShortcuts="/"
+          inputRef={field}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "ArrowDown") moveTo(at);
+            else if (event.key === "Enter" && row) onPick(row);
+            else return;
+            event.preventDefault();
+          }}
+        />
       </div>
       <TabsContent
         ref={scroller}
@@ -250,7 +339,7 @@ function ListBody({
         <div
           ref={tree}
           role="tree"
-          aria-label={SHELVES[tab].label}
+          aria-label={searching ? "Search results" : SHELVES[tab].label}
           aria-describedby={`${id}notes`}
           aria-activedescendant={rowId}
           aria-busy={isLoading || undefined}
@@ -286,6 +375,7 @@ function ListBody({
                     item={item}
                     current={item.id === current?.id}
                     cursor={item === row}
+                    words={words}
                     onPick={() => onPick(item)}
                     onBringBack={() => onBringBack(item)}
                   />
@@ -295,12 +385,16 @@ function ListBody({
           )}
         </div>
         <div id={`${id}notes`} className="text-sm text-muted-foreground">
-          {data?.truncated ? (
-            <p className="px-2.5 py-2 text-xs">These are the first {data.items.length}.</p>
-          ) : null}
-          {hasFailed ? (
-            <p className="flex items-center gap-3 px-2.5 py-2 text-foreground">
-              This list did not load.
+          {loads.map(({ label, data }) =>
+            data?.truncated ? (
+              <p key={label} className="px-2.5 py-2 text-xs">
+                {searching ? `${label}: these` : "These"} are the first {data.items.length}.
+              </p>
+            ) : null,
+          )}
+          {failed.map(({ label, refetch }) => (
+            <p key={label} className="flex items-center gap-3 px-2.5 py-2 text-foreground">
+              {searching ? label : "This list"} did not load.
               <Button
                 size="xs"
                 variant="outline"
@@ -310,22 +404,23 @@ function ListBody({
                 Try again
               </Button>
             </p>
-          ) : isLoading ? (
+          ))}
+          {isLoading ? (
             <div className="pt-2">
               <span className="sr-only">Loading</span>
               {/* As high as the rows that come: the tab knows how many. */}
-              {Array.from({ length: Math.min(counts[tab] || 1, 20) }, (_, i) => (
+              {Array.from({ length: Math.min(searching ? 2 : counts[tab] || 1, 20) }, (_, i) => (
                 <div key={i} className="flex h-10 items-center px-2.5 max-md:h-15">
                   <Skeleton className="h-4 w-3/4" />
                 </div>
               ))}
             </div>
-          ) : rows.length === 0 ? (
+          ) : rows.length === 0 && failed.length === 0 ? (
             <EmptyState
               compact
               className="py-8"
-              icon={SHELVES[tab].icon}
-              title={SHELVES[tab].empty}
+              icon={searching ? Search : SHELVES[tab].icon}
+              title={searching ? `Nothing matches “${text.trim()}”.` : SHELVES[tab].empty}
             />
           ) : null}
         </div>

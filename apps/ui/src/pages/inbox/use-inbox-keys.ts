@@ -56,9 +56,10 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
       title: "List",
       rows: [
         { keys: ["Q"], label: "Open or close the list" },
+        { keys: ["/"], label: "Search" },
         { keys: ["↵"], label: "Open the thing" },
         { keys: ["Home", "End"], label: "First and last" },
-        { keys: ["Esc"], label: "Close the list" },
+        { keys: ["Esc"], label: "Clear the search, then close the list" },
       ],
     },
     {
