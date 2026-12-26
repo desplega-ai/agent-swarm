@@ -12,7 +12,7 @@ import {
   TriangleAlert,
   Users,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { hasTime } from "./inbox-item";
 import { Shelves, type ShelvesProps } from "./inbox-shelves";
 import { SourceMark, SourceTile, sourceLabel } from "./inbox-source";
+import { focusItemAfter } from "./use-inbox-focus";
 import { useInboxPlainText } from "./use-inbox-text";
 
 /** What an item asks for: the same names and icons in the filter, the list and the details. */
@@ -61,7 +62,7 @@ export function NewTaskButton({ onClick }: { onClick: () => void }) {
       size="sm"
       variant="ghost"
       aria-label="New task"
-      aria-keyshortcuts="N"
+      aria-keyshortcuts="N C"
       className="max-md:h-11 max-md:min-w-11"
       onClick={onClick}
     >
@@ -189,6 +190,8 @@ function QueueRow({
 }) {
   const source = sourceLabel(item.source);
   const readable = useInboxPlainText();
+  // Small gray text is too pale on a gray row. On a phone, no row is gray.
+  const small = cn("text-xs text-muted-foreground", (open || current) && "md:text-foreground");
   return (
     <button
       type="button"
@@ -209,9 +212,7 @@ function QueueRow({
             {item.title}
           </span>
           {hasTime(item) ? (
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {formatRelative(item.at)}
-            </span>
+            <span className={cn(small, "shrink-0 tabular-nums")}>{formatRelative(item.at)}</span>
           ) : null}
         </span>
         <span
@@ -223,7 +224,7 @@ function QueueRow({
           <span className="flex flex-col gap-1 overflow-hidden">
             {/* A row without a reason keeps the same height. */}
             <span className="h-[1.375rem] truncate pt-0.5">{plainText(readable(item.why))}</span>
-            <span className="truncate pb-0.5 text-xs text-muted-foreground">
+            <span className={cn(small, "truncate pb-0.5")}>
               {item.agent ? `${item.agent.name} in ${source}` : source}
             </span>
           </span>
@@ -237,16 +238,27 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
   const wide = useMediaQuery("(min-width: 768px)");
+  /** The person picked an item: the focus goes there, and not back to the counter. */
+  const picked = useRef(false);
   const onOpenChange = (next: boolean) => {
+    picked.current = false;
     setOpen(next);
     setHovered(null);
   };
+  const pick = () => {
+    onOpenChange(false);
+    picked.current = true;
+  };
+  const onCloseAutoFocus = (event: Event) => picked.current && focusItemAfter(event);
+  const count = `${index + 1} of ${items.length}${truncated ? "+" : ""}`;
   const trigger = (
-    <Button size="sm" variant="ghost" className="max-md:h-11">
-      <span className="tabular-nums">
-        {index + 1} of {items.length}
-        {truncated ? "+" : ""}
-      </span>
+    <Button
+      size="sm"
+      variant="ghost"
+      aria-label={`${count}, open the list`}
+      className="max-md:h-11"
+    >
+      <span className="tabular-nums">{count}</span>
       <ChevronDown />
     </Button>
   );
@@ -269,7 +281,7 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
             onOpen={() => setHovered(item.id)}
             onPick={() => {
               onSelect(items.indexOf(item));
-              onOpenChange(false);
+              pick();
             }}
           />
         ))}
@@ -280,7 +292,7 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
     <Shelves
       {...shelves}
       onBack={(item) => {
-        onOpenChange(false);
+        pick();
         shelves.onBack(item);
       }}
     />
@@ -293,6 +305,7 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
           side="bottom"
           showCloseButton={false}
           aria-describedby={undefined}
+          onCloseAutoFocus={onCloseAutoFocus}
           className="max-h-[75dvh] gap-0 overflow-y-auto rounded-t-xl p-2"
         >
           <SheetTitle className="sr-only">What waits for you</SheetTitle>
@@ -308,6 +321,7 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
       <PopoverContent
         align="center"
         aria-label="What waits for you"
+        onCloseAutoFocus={onCloseAutoFocus}
         className="max-h-[min(44rem,75dvh)] w-[44rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl p-2 [scrollbar-gutter:auto]"
       >
         {lanes}

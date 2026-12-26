@@ -11,6 +11,7 @@ import { SuggestionChips } from "@/components/shared/suggestion-chips";
 import { DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { composerDraftStorageKey, composerDrafts } from "@/lib/composer-drafts";
+import { focusItemAfter } from "./use-inbox-focus";
 
 /** The dialog and the empty inbox share what a person typed. */
 const DRAFT_KEY = "inbox:new";
@@ -54,7 +55,11 @@ export function NewTaskDialog({
   const phone = useIsPhone();
   return (
     <ResponsiveOverlay desktop="dialog" open={open} onOpenChange={onOpenChange}>
-      <ResponsiveOverlayContent title="New task" className="sm:max-w-xl">
+      <ResponsiveOverlayContent
+        title="New task"
+        className="sm:max-w-xl"
+        onCloseAutoFocus={focusItemAfter}
+      >
         {phone ? null : (
           <DialogHeader>
             <DialogTitle>New task</DialogTitle>

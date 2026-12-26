@@ -189,7 +189,7 @@ export function CenterStage({
   }, [target, stop]);
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div data-inbox-stage="" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scroller}
         className="min-h-0 flex-1 scroll-py-11 overflow-y-auto overscroll-contain [--fade:2.5rem] [mask-image:linear-gradient(to_bottom,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] max-md:scroll-py-4 max-md:[--fade:0.75rem] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"

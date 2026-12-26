@@ -430,10 +430,13 @@ export function FeedbackDialog() {
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      // An Escape that closed a menu or a dialog over the page is used already.
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       // Escape in a field leaves the field first (QuestionFlow handles it).
       const { target } = event;
       if (target instanceof Element && target.closest("input, textarea, [contenteditable]")) return;
+      // The page behind the card does not hear it too.
+      event.preventDefault();
       close("escape");
     };
     window.addEventListener("keydown", onKey);

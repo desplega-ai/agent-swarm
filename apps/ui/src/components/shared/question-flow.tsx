@@ -1,5 +1,5 @@
 import { Check, CircleAlert } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { ApprovalQuestion, ApprovalRequest } from "@/api/types";
 import { FadeIn } from "@/components/shared/fade-in";
@@ -99,8 +99,8 @@ export function QuestionFlow({
    */
   embedded?: boolean;
   /**
-   * The answer keys also work while the pointer and the focus are somewhere else on the page. The
-   * keys that move (J, K, arrows, Space, O) stay with the page then.
+   * The answer keys also work while the pointer and the focus are somewhere else on the page. J, K,
+   * Up and Down always stay with the page, and Left, Right, Space and O do so then.
    */
   alwaysListens?: boolean;
   /**
@@ -125,6 +125,7 @@ export function QuestionFlow({
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const isNear = hovered || focusWithin;
+  const isPresent = useIsPresent();
   const cards = useRef<(HTMLElement | null)[]>([]);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -205,6 +206,7 @@ export function QuestionFlow({
     if (near && near !== rootRef.current) return false;
     if (alwaysListens && !focusWithin && isTypingTarget(document.activeElement)) return false;
     if (!isNear && !ANSWER_KEYS.has(action.type)) return false;
+    if (alwaysListens && (action.type === "next" || action.type === "prev")) return false;
     const n = questions.length;
     const question = questions[targetIndex];
     switch (action.type) {
@@ -290,10 +292,11 @@ export function QuestionFlow({
   };
 
   // The flow's own dialog or popover (the identity modal, the bell) does not block its keys.
+  // On its way out, a flow does not take the keys of the next one.
   useKeyboardShortcuts(
     matchDetailShortcut,
     onShortcut,
-    !submitted && (isNear || alwaysListens),
+    isPresent && !submitted && (isNear || alwaysListens),
     rootRef,
   );
 

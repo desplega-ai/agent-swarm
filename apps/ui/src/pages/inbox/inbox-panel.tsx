@@ -41,7 +41,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
-import { isTypingTarget, OPEN_OVERLAY } from "@/lib/approval-shortcuts";
+import { isTypingTarget, OPEN_OVERLAY, overlayBlocks } from "@/lib/approval-shortcuts";
 import {
   assetTabId,
   assetTabTarget,
@@ -200,6 +200,7 @@ function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
   const mine = panel.of(item.seeds);
   const tabs = mine.tabs.filter(canShow);
   const active = tabs.includes(mine.active) ? mine.active : (tabs[0] ?? DETAILS);
+  const idOf = (tab: string) => `${body}-${tabs.indexOf(tab)}`;
   const { dropFocus } = panel;
   const focus = panel.focusOf(item.seeds);
   const shown = useRef(item.id);
@@ -230,14 +231,16 @@ function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-11 shrink-0 items-center border-b bg-surface">
         <div
-          role="tablist"
-          aria-label="Open things"
+          role="presentation"
           onKeyDown={onKeyDown}
           className="flex min-w-0 overflow-x-auto [scrollbar-width:none]"
         >
+          {/* It owns the tabs, and not the close buttons next to them. */}
+          <div role="tablist" aria-label="Open things" aria-owns={tabs.map(idOf).join(" ")} />
           {tabs.map((tab) => (
             <Tab
               key={tab}
+              id={idOf(tab)}
               tab={tab}
               active={tab === active}
               controls={body}
@@ -293,12 +296,14 @@ function useTabLabel(tab: string) {
 }
 
 function Tab({
+  id,
   tab,
   active,
   controls,
   onSelect,
   onClose,
 }: {
+  id: string;
   tab: string;
   active: boolean;
   controls: string;
@@ -338,6 +343,7 @@ function Tab({
       )}
     >
       <button
+        id={id}
         type="button"
         role="tab"
         aria-selected={active}
@@ -398,8 +404,9 @@ function Session({
   /** Escape closes the panel. The editor would take the key, but its open list goes first. */
   const leave = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-    if (!(event.target as HTMLElement).isContentEditable || document.querySelector(OPEN_OVERLAY))
-      return;
+    const { target } = event;
+    if (!(target as HTMLElement).isContentEditable) return;
+    if (overlayBlocks([...document.querySelectorAll(OPEN_OVERLAY)], root.current, target)) return;
     event.preventDefault();
     event.stopPropagation();
     onClose();
