@@ -10,11 +10,11 @@ import { respondErrorMessage } from "@/lib/approval-format";
  * the server has it now. It is still `pending` when other people must answer too. A refusal
  * throws the text to show in the form.
  */
-export function useApprovalAnswer(id: string) {
+export function useApprovalAnswer() {
   const respond = useRespondToApprovalRequest();
   const queryClient = useQueryClient();
   const { user } = useCurrentUser();
-  return async (responses: QuestionFlowValues): Promise<ApprovalRequest> => {
+  return async (id: string, responses: QuestionFlowValues): Promise<ApprovalRequest> => {
     try {
       const result = await respond.mutateAsync({
         id,

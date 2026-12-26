@@ -19,10 +19,10 @@ import {
 export type { TriageAction } from "./session-triage-cache";
 
 /** The read cursor that marks a session unread. The my-swarm app writes the same value. */
-const UNREAD_CURSOR = "1970-01-01T00:00:00.000Z";
+export const UNREAD_CURSOR = "1970-01-01T00:00:00.000Z";
 
 /** `PATCH /api/inbox-state/bulk` takes at most 200 rows. */
-const BULK_LIMIT = 200;
+export const BULK_LIMIT = 200;
 
 /** Every triage write shares it, so a write can tell whether others are still in flight. */
 const TRIAGE_MUTATION_KEY = ["session-triage"] as const;

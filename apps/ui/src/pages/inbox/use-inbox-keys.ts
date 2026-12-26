@@ -60,7 +60,7 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
         { keys: ["E"], label: "Done" },
         { keys: ["L"], label: "Later" },
         ...(may.discard ? [{ keys: ["Backspace"], label: "Discard a question" }] : []),
-        { keys: ["Z"], label: "Undo" },
+        { keys: ["Z"], label: "Undo, step by step" },
       ],
     },
     {

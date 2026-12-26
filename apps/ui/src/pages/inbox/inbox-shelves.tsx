@@ -16,7 +16,7 @@ import { shortRef } from "@/lib/inbox-names";
 import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { StateMark } from "./inbox-source";
-import { markItem } from "./use-inbox-actions";
+import { markItems } from "./use-inbox-actions";
 import { useInboxPlainText } from "./use-inbox-text";
 
 const SHELVES = [
@@ -190,7 +190,7 @@ function AwayRow({
   const bringBack = async () => {
     setState("sending");
     try {
-      await markItem(userId, item, { status: "open" });
+      await markItems(userId, [item], { status: "open" });
     } catch {
       setState("failed");
       return;
