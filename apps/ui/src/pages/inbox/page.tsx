@@ -23,7 +23,7 @@ import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { FirstLoad, Gone, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
 import { ALL, type Filter, InboxFilter, matches, NoMatch } from "./inbox-filter";
-import { DetailsButton, InboxHeader, NewTaskButton, Stepper } from "./inbox-header";
+import { DetailsButton, InboxHeader, NewTaskButton, Queue, Step } from "./inbox-header";
 import { Item, ItemAnswer, type ItemProps, sessionOf } from "./inbox-item";
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
 import { SidePanel, useTabRules } from "./inbox-panel";
@@ -263,6 +263,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
 
   if (isLoading) return isError ? <LoadFailed onRetry={() => void refetch()} /> : <FirstLoad />;
   const shelves = { userId, counts: data.counts, onBack: show };
+  // An older server only knows whether any shelf was cut.
+  const truncated = data.queueTruncated ?? data.truncated;
   const back = selected && returns.get(selected.id);
   return (
     <>
@@ -271,11 +273,13 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
           left={
             <InboxFilter
               items={left ? [...queue, left] : queue}
-              truncated={data.truncated}
+              truncated={truncated}
               filter={filter}
               onFilter={onFilter}
             />
           }
+          prev={<Step item={listed[index - 1]} side="prev" onClick={() => select(index - 1)} />}
+          next={<Step item={listed[index + 1]} side="next" onClick={() => select(index + 1)} />}
           right={
             <>
               {mayStart ? <NewTaskButton onClick={startTask} /> : null}
@@ -283,9 +287,9 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
             </>
           }
         >
-          <Stepper
+          <Queue
             items={listed}
-            truncated={data.truncated}
+            truncated={truncated}
             index={index}
             onSelect={select}
             shelves={shelves}

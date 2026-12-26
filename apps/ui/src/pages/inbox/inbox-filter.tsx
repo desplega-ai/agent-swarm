@@ -19,6 +19,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useIsPhone } from "@/hooks/use-mobile";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { isTypingTarget } from "@/lib/approval-shortcuts";
+import { sourceOf } from "@/lib/inbox-names";
 import { cn } from "@/lib/utils";
 import { LANES } from "./inbox-header";
 import { SourceMark, sourceLabel } from "./inbox-source";
@@ -32,7 +33,7 @@ export const ALL: Filter = "all";
 const laneOf = (filter: Filter) => LANES.find(({ id }) => id === filter);
 
 export const matches = (item: InboxItem, filter: Filter) =>
-  filter === ALL || item.lane === filter || item.source === filter;
+  filter === ALL || item.lane === filter || sourceOf(item) === filter;
 
 const labelOf = (filter: Filter) =>
   filter === ALL ? "All" : (laneOf(filter)?.label ?? sourceLabel(filter));
@@ -51,7 +52,7 @@ function optionsOf(items: InboxItem[], inUse: Filter[]): Option[] {
   });
   // A source without items stays while it is in use: you just answered its last item.
   const kept = inUse.filter((id) => id !== ALL && !laneOf(id));
-  const sources = new Set([...items.map((item) => item.source), ...kept]);
+  const sources = new Set([...items.map(sourceOf), ...kept]);
   return [
     option(ALL, <InboxIcon className="size-4" aria-hidden />),
     ...LANES.map(({ id, icon: Icon }) => option(id, <Icon className="size-4" aria-hidden />)),
@@ -197,7 +198,7 @@ export function InboxFilter({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
-      className="flex min-w-0 items-center gap-1 text-sm"
+      className="flex shrink-0 items-center gap-1 text-sm"
     >
       <span className="relative h-8 shrink-0 max-md:h-11">
         {/* Keeps the place of the pill, and gives its width. */}

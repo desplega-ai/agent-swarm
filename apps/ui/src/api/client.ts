@@ -4684,7 +4684,7 @@ class ApiClient {
 
   /** One shelf of the inbox of the current person. The queue is what waits for them. */
   async fetchInbox(shelf: InboxShelf): Promise<InboxResponse> {
-    const url = `${this.getBaseUrl()}/api/inbox?shelf=${shelf}`;
+    const url = `${this.getBaseUrl()}/api/inbox?shelf=${shelf}&limit=200`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to load the inbox: ${res.status}`);
     return res.json();

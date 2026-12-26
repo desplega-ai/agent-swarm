@@ -15,7 +15,13 @@ const people = (id: string) => (id === "U123" ? { id: "p1", name: "Robin" } : un
 
 const markdown = (text: string, citations: TaskCitation[] = []) =>
   inboxMarkdown(text, citations, people);
-const plain = (text: string) => inboxPlainText(text, people);
+const plain = (text: string) =>
+  inboxPlainText(text, people, {
+    dashboard: "https://swarm.test",
+    configuredDashboard: null,
+    agentFsLive: "https://fs.test",
+    agentFsApi: null,
+  });
 
 describe("inboxMarkdown", () => {
   test("a claim gets one check, and another source gets a reference, with or without a link", () => {
@@ -112,8 +118,13 @@ test("a question is short without a link, a line break or many words", () => {
   expect(isShortQuestion("a".repeat(121))).toBe(false);
 });
 
-test("a plain line has no link marks", () => {
-  expect(plain("Ask <@U123|Robin B>: <https://example.com/a|the plan>")).toBe(
-    "Ask @Robin B: the plan",
-  );
+test.each([
+  ["Ask <@U123|Robin B>: <https://example.com/a|the plan>", "Ask @Robin B: the plan"],
+  ["Closed https://github.com/acme/shop/pull/242.", "Closed shop#242."],
+  ["(https://github.com/acme/shop/issues/7) waits", "(shop#7) waits"],
+  ["See https://swarm.test/pages/cfd9bc4bc838487ea7cde4708dfb4dc1!", "See Page cfd9bc4b!"],
+  ["See https://fs.test/file/~/org-1/drive-1/plan.md", "See plan.md"],
+  ["See https://example.com/a?b=1, please", "See https://example.com/a?b=1, please"],
+])("a plain line has no link marks: %j", (text, expected) => {
+  expect(plain(text)).toBe(expected);
 });
