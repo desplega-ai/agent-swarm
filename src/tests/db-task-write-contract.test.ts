@@ -415,7 +415,6 @@ rowToAgentMcpServer
 rowToAgentSkill
 rowToApiKeyStatus
 rowToAppVersion
-rowToApprovalRequest
 rowToAssetKeyMapping
 rowToBudget
 rowToBudgetRefusalNotification

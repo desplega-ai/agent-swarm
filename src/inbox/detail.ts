@@ -6,7 +6,14 @@ import type { InboxObject, ObjectEventRow, SessionLinkRow } from "@desplega/stor
 import { normalizeDateRequired } from "../be/date-utils";
 import { getApprovalRequestById } from "../be/db";
 import { getAgentNamesByIds } from "../be/db/agents";
-import { canOpenApps, describeThings, isOfApp, JOINING, mainObjectsOf } from "../be/db/inbox";
+import {
+  canOpenApps,
+  describeThings,
+  isOfApp,
+  JOINING,
+  mainObjectsOf,
+  personNames,
+} from "../be/db/inbox";
 import { listSessionPageRows, type SessionPageRow } from "../be/db/session-tree";
 import { rowToAgentTaskSummary } from "../be/db/tasks/read";
 import {
@@ -32,8 +39,10 @@ import {
   type StoryEvent,
   sessionObject,
   taskEvents,
+  votesOf,
   wasOpenedBy,
 } from "./events";
+import { leftItemWith } from "./history";
 import {
   type InboxItem,
   InboxItemSchema,
@@ -131,10 +140,14 @@ const ORDER: Partial<Record<StoryEvent["verb"], number>> = {
   merged: 1,
 };
 
-/** The item with the need `<kind>:<id>`. Null when it is not in the inbox of this person. */
+/**
+ * The item with the need `<kind>:<id>`. Null when it is not in the inbox of this person. With
+ * `ended`, it can be in their history too.
+ */
 export async function inboxDetail(
   viewer: InboxViewer,
   { kind, id }: { kind: z.infer<typeof InboxDetailKindSchema>; id: string },
+  ended: boolean,
 ): Promise<InboxDetail | null> {
   const { userId } = viewer;
   const shows = await sectionsOf(userId);
@@ -145,7 +158,9 @@ export async function inboxDetail(
     root && hasSessionAccess(await sessionAccessForRoot(userId, root), "read")
       ? await sessionsAround(userId, root.id)
       : [];
-  const item = await inboxItemWith(viewer, `${kind}:${id}`, rootIds);
+  const item =
+    (ended && (await leftItemWith(viewer, { kind, id }, rootIds))) ||
+    (await inboxItemWith(viewer, `${kind}:${id}`, rootIds));
   if (!item) return null;
   const story = await storyOf(userId, item, rootIds, shows("approvals"));
   return { ...item, ...story, next: await nextOf(item) };
@@ -171,7 +186,7 @@ async function sessionsAround(userId: string, rootId: string): Promise<string[]>
   const main = (await mainObjectsOf(userId, [rootId])).get(rootId);
   if (!main) return [rootId];
   const { inbox } = getStorage().repos;
-  const found = await inbox.listObjectSessions(main, JOINING, userId, CANDIDATE_LIMIT);
+  const found = await inbox.listObjectSessions([main], JOINING, userId, CANDIDATE_LIMIT);
   const rootIds = [...new Set([rootId, ...found])];
   const mains = await mainObjectsOf(userId, rootIds);
   return rootIds.filter((id) => {
@@ -207,7 +222,7 @@ async function storyOf(
   ]);
   const tasks = new Map(taskRows.map((task) => [task.id, task]));
   // What still waits for this person is the item itself, and not a part of its history.
-  const approvals = asks.filter(({ id }) => !item.seeds.includes(`approval:${id}`));
+  const approvals = asks.filter(({ id }) => item.ended || !item.seeds.includes(`approval:${id}`));
   const { links, others } = await namedSessions(userId, rootIds, joinApps(linkRows, main));
 
   const worked = links.filter(({ relation }) => JOINING.includes(relation as Relation));
@@ -241,6 +256,7 @@ async function storyOf(
       ...taskRows.flatMap((task) => [task.agentId, task.askedBy]),
       ...restarts.map((row) => row.agentId),
       ...approvals.flatMap((row) => [row.createdByAgentId, row.resolvedBy]),
+      ...approvals.flatMap(votesOf).map((vote) => vote.claimedRespondedBy),
     ],
     eventRows,
   );
@@ -366,7 +382,7 @@ async function namesOf(
   );
   const [agents, people, ...accounts] = await Promise.all([
     getAgentNamesByIds(wanted),
-    inbox.listPersonNames(wanted),
+    personNames(userId, wanted),
     ...[...logins].map(async ([provider, rows]) => {
       const found = await inbox.listPeopleByLogin(provider, [
         ...new Set(rows.map((r) => r.actor!)),
@@ -375,11 +391,7 @@ async function namesOf(
     }),
   ]);
   return {
-    byId: new Map([
-      ...agents,
-      ...people.map(({ id, name }) => [id, name] as const),
-      [userId, "You"],
-    ]),
+    byId: new Map([...agents, ...people]),
     byLogin: new Map(
       accounts.flat().map((row) => [row.key, row.userId === userId ? "You" : row.name]),
     ),
