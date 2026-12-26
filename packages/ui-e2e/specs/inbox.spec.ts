@@ -3459,6 +3459,26 @@ test("the keys answer the question that is open, and J and K go to the next item
   await expect(receipt(page, "Zenith Which name is best?")).toBeVisible();
 });
 
+test("the next question is loaded before it opens, so a fast answer counts", async ({
+  page,
+  api,
+}) => {
+  await setFlag(api, "true");
+  await askApproval(api, "Merge the cart");
+  const id = await askWhichName(api);
+  const loaded = page.waitForResponse(new RegExp(`/api/approval-requests/${id}$`));
+  await page.goto("/inbox");
+  await hasAnswers(card(page, "Merge the cart"));
+  await loaded;
+  await page.keyboard.press("a");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  // Its key comes at once, before a request could end.
+  await expect(card(page, "Which name is best?")).toBeFocused();
+  await page.keyboard.press("2");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(receipt(page, "Zenith Which name is best?")).toBeVisible();
+});
+
 test("J goes on while it is held, an answer does not, and ? shows the keys", async ({
   page,
   api,
