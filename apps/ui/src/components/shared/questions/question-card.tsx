@@ -88,7 +88,8 @@ export const QuestionCard = forwardRef<
       className={cn(
         "flex flex-col gap-3 px-4 pb-4",
         !plain && "sm:pl-[3.25rem]",
-        headless && "pt-4",
+        // The focus ring of the first answer needs some room: the reveal cuts what is outside.
+        headless ? "pt-4" : plain && "pt-1",
       )}
     >
       {question.description && text === undefined ? (
@@ -124,7 +125,9 @@ export const QuestionCard = forwardRef<
       )}
     >
       {beam ? <BorderBeam /> : null}
-      <div className={cn("flex items-start gap-3 px-4 py-3", headless && "hidden")}>
+      <div
+        className={cn("flex items-start gap-3 px-4 py-3", plain && "pb-2", headless && "hidden")}
+      >
         {plain ? null : (
           <span
             aria-hidden

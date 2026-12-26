@@ -1,7 +1,6 @@
 /** The open item: what is asked, why, and the answer. */
 
 import { ArrowRight, MessageSquare } from "lucide-react";
-import { useIsPresent } from "motion/react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
@@ -447,7 +446,6 @@ function ApprovalAnswer({
   const { data: request, isError } = useSessionApprovalRequest(approval.id);
   const whoami = useWhoami(true);
   const answer = useApprovalAnswer(approval.id);
-  const isPresent = useIsPresent();
   const mayDiscard = useCan("approval.cancel.any");
   const { users, policy } = request?.approvers ?? {};
   const eachMustAnswer = policy === "all" && !!users?.length;
@@ -485,8 +483,8 @@ function ApprovalAnswer({
     >
       <QuestionFlow
         embedded
-        // The only form of the page. One that leaves does not take the keys of the next one.
-        alwaysListens={isPresent}
+        // The only form of the page.
+        alwaysListens
         // The item shows the description of the first question as its reason.
         questions={first ? [{ ...first, description: undefined }, ...others] : []}
         initialValues={draft.values}

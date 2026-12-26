@@ -51,7 +51,7 @@ export function DiscardButton({
           // At the left, its text starts where the question starts.
           className="max-md:flex-none! md:first:-ml-3"
         >
-          Discard <KeyHint>⌫</KeyHint>
+          Discard <KeyHint>Backspace</KeyHint>
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent

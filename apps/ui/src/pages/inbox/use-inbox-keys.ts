@@ -1,21 +1,74 @@
 import { useIsPresent } from "motion/react";
-import { useKeyboardShortcuts } from "@/components/shared/questions/keyboard";
-import { isTypingTarget } from "@/lib/approval-shortcuts";
+import { useRef } from "react";
+import {
+  MOD,
+  type ShortcutGroup,
+  useKeyboardShortcuts,
+} from "@/components/shared/questions/keyboard";
+import { isTypingTarget, type ShortcutKeyEvent } from "@/lib/approval-shortcuts";
+
+/** Only these go on while you hold them. A held answer would also answer the next item. */
+const MOVES = new Set(["j", "k", "ArrowDown", "ArrowUp"]);
 
 /**
  * Single keys of the inbox. They do nothing while a person types, holds a modifier or has a menu
  * open, and an item that leaves does not hear them any more. A handler returns false when its key
  * does not apply now.
  */
-export function useInboxKeys(keys: Record<string, (() => unknown) | undefined>) {
+export function useInboxKeys(
+  keys: Record<string, ((event: KeyboardEvent) => unknown) | undefined>,
+) {
   useKeyboardShortcuts(
-    (event, { overlayOpen }) => {
-      if (event.defaultPrevented || event.isComposing || event.repeat || overlayOpen) return null;
+    (event: ShortcutKeyEvent & { shiftKey?: boolean }, { overlayOpen }) => {
+      if (event.defaultPrevented || event.isComposing || overlayOpen) return null;
       if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target))
         return null;
-      return keys[event.key] ?? null;
+      // Caps Lock gives a capital letter without Shift.
+      const isLetter = event.key.length === 1 && !event.shiftKey;
+      const key = isLetter ? event.key.toLowerCase() : event.key;
+      if (event.repeat && !MOVES.has(key)) return null;
+      return keys[key] ?? null;
     },
-    (run) => run() !== false,
+    (run, event) => run(event) !== false,
     useIsPresent(),
+    // The whole page listens, also next to the feedback card.
+    useRef(document.body),
   );
+}
+
+/** The rows of the key sheet: only what works for this person. */
+export function keySheetGroups(may: { start: boolean; discard: boolean }): ShortcutGroup[] {
+  return [
+    {
+      title: "Move",
+      rows: [
+        { keys: ["J", "↓"], label: "Next, hold to go on" },
+        { keys: ["K", "↑"], label: "Previous" },
+        { keys: ["F"], label: "Filter" },
+        { keys: ["O"], label: "Open the session" },
+        { keys: ["D"], label: "Details" },
+        { keys: ["Esc"], label: "Close the side panel" },
+      ],
+    },
+    {
+      title: "Answer",
+      rows: [
+        { keys: ["1", "to", "9"], label: "Pick an answer" },
+        { keys: [MOD, "↵"], label: "Send it" },
+        { keys: ["A"], label: "The main button. On a question, Approve" },
+        { keys: ["R"], label: "Reply. On a question, Reject" },
+        { keys: ["E"], label: "Done" },
+        { keys: ["L"], label: "Later" },
+        ...(may.discard ? [{ keys: ["Backspace"], label: "Discard a question" }] : []),
+        { keys: ["Z"], label: "Undo" },
+      ],
+    },
+    {
+      title: "More",
+      rows: [
+        ...(may.start ? [{ keys: ["N", "C"], label: "New task" }] : []),
+        { keys: ["?"], label: "All keys" },
+      ],
+    },
+  ];
 }
