@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { UsageSummaryDailyRow } from "../api/types";
-import { cacheShare, costPerSessionSeries, spendStats, usageDay } from "./home-metrics";
+import { costPerSessionSeries, spendStats, usageDay } from "./home-metrics";
 
 const day = (date: string, costUsd: number, sessions = 0): UsageSummaryDailyRow => ({
   date,
@@ -28,9 +28,7 @@ describe("home metrics", () => {
     expect(stats).toEqual({ today: 1.5, series: [0, 1.5, 1.5] });
   });
 
-  test("cache share and the usage day", () => {
-    expect(cacheShare(12, 88, 0)).toBe(88);
-    expect(cacheShare(0, 0, 0)).toBeNull();
+  test("the usage day", () => {
     expect(usageDay(Date.UTC(2026, 10, 6, 23, 30))).toBe("2026-11-06");
   });
 });

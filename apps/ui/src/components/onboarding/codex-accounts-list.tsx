@@ -13,7 +13,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -65,7 +64,7 @@ export function CodexAccountsList({ onRemoved }: CodexAccountsListProps) {
   return (
     <ul
       aria-label="ChatGPT accounts"
-      className="divide-y divide-border-subtle rounded-md border border-border"
+      className="divide-y divide-border-subtle rounded-md bg-muted/40"
     >
       {accounts.map((account) => (
         <CodexAccountRow
@@ -106,9 +105,7 @@ function CodexAccountRow({
             )}
           </span>
           {account.plan ? (
-            <Badge variant="outline" size="tag" className="text-muted-foreground">
-              {account.plan}
-            </Badge>
+            <span className="text-xs text-muted-foreground capitalize">{account.plan}</span>
           ) : null}
           <KeyStatusPill tone={state.tone}>{state.pill}</KeyStatusPill>
         </div>

@@ -25,7 +25,6 @@ import {
   LegacyCallbackWarning,
   OAuthAppDialog,
   OAuthAuthorizationStatusBadge,
-  OAuthSourceBadge,
   toastMutationError,
   worstAuthorizationStatus,
 } from "@/pages/connections/page";
@@ -35,10 +34,16 @@ function accountsText(app: OAuthAppSummary): string {
   return names.length === 0 ? "No accounts yet" : names.join(", ");
 }
 
+/** Body of the "Delete OAuth app" confirmation. */
+export function deleteOAuthAppText(accounts: number): string {
+  if (accounts === 0) return "This deletes the app configuration.";
+  return `This deletes the app configuration and its ${accounts} connected ${accounts === 1 ? "account" : "accounts"}.`;
+}
+
 /**
- * The OAuth apps tab: one row per app with its status, scope count and
- * signed-in accounts. `search` filters the rows (provider, client ID, source,
- * account labels and emails). A row opens the app's detail page.
+ * The OAuth apps tab: one row per app with its status and signed-in accounts.
+ * `search` filters the rows (provider, client ID, source, account labels and
+ * emails). A row opens the app's detail page.
  */
 export function OAuthAppsList({
   apps,
@@ -70,7 +75,6 @@ export function OAuthAppsList({
           params.data ? (
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate font-semibold">{params.data.provider}</span>
-              <OAuthSourceBadge source={params.data.source} />
               <LegacyCallbackWarning app={params.data} staticCallback={staticCallback} />
             </span>
           ) : null,
@@ -84,34 +88,16 @@ export function OAuthAppsList({
           return worst ? (
             <OAuthAuthorizationStatusBadge status={worst} />
           ) : (
-            <span className="text-muted-foreground">No accounts</span>
+            <span className="text-muted-foreground">—</span>
           );
         },
       },
       {
-        headerName: "Scopes",
-        width: 90,
-        valueGetter: (params) => params.data?.scopes.length ?? 0,
-        cellClass: "font-mono tabular-nums",
-      },
-      {
-        headerName: "Connected accounts",
+        headerName: "Accounts",
         minWidth: 200,
         flex: 1.3,
-        valueGetter: (params) => params.data?.authorizations.length ?? 0,
-        cellRenderer: (params: ICellRendererParams<OAuthAppSummary>) => {
-          const app = params.data;
-          if (!app) return null;
-          const count = app.authorizations.length;
-          return (
-            <span className="flex min-w-0 items-center gap-2">
-              {count > 0 ? (
-                <span className="font-mono font-medium tabular-nums">{count}</span>
-              ) : null}
-              <span className="truncate text-muted-foreground">{accountsText(app)}</span>
-            </span>
-          );
-        },
+        valueGetter: (params) => (params.data ? accountsText(params.data) : ""),
+        cellClass: "text-muted-foreground",
       },
       {
         field: "clientId",
@@ -155,10 +141,9 @@ export function OAuthAppsList({
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Delete OAuth app?</AlertDialogTitle>
+                    <AlertDialogTitle>Delete OAuth app {app.provider}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      This deletes the app configuration and all {app.authorizations.length}{" "}
-                      authorization(s) for {app.provider}.
+                      {deleteOAuthAppText(app.authorizations.length)}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -203,11 +188,12 @@ export function OAuthAppsList({
                 key={app.id}
                 to={`/integrations/tools/oauth-apps/${encodeURIComponent(app.id)}`}
                 title={app.provider}
-                status={worst ? <OAuthAuthorizationStatusBadge status={worst} /> : undefined}
-                meta={[
-                  `${app.scopes.length} ${app.scopes.length === 1 ? "scope" : "scopes"}`,
-                  accountsText(app),
-                ]}
+                status={
+                  worst && worst !== "active" ? (
+                    <OAuthAuthorizationStatusBadge status={worst} />
+                  ) : undefined
+                }
+                meta={[accountsText(app)]}
               />
             );
           })}

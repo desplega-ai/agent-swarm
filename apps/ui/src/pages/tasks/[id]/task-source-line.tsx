@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -46,7 +45,6 @@ function Who({ children }: { children: ReactNode }) {
   return <span className="min-w-0 truncate font-medium text-foreground">{children}</span>;
 }
 
-/** "PR", "MR" or "Issue" for a VCS event type. Empty when unknown. */
 /** Providers whose tasks link their PR or issue in the source line. */
 const LINKED_VCS = ["github", "gitlab", "bitbucket"] as const;
 
@@ -54,6 +52,7 @@ function isLinkedVcs(value: string | undefined): value is (typeof LINKED_VCS)[nu
   return (LINKED_VCS as readonly (string | undefined)[]).includes(value);
 }
 
+/** "PR", "MR" or "Issue" for a VCS event type. Empty when unknown. */
 function vcsKind(eventType: string | undefined): string {
   if (!eventType) return "";
   if (eventType.startsWith("pull_request")) return "PR";
@@ -76,7 +75,7 @@ interface SourceView {
    * label keeps its width.
    */
   shrinks: boolean;
-  /** Further parts, separated by dots. */
+  /** Further parts, set apart by space. */
   extras: { key: string; node: ReactNode }[];
 }
 
@@ -243,28 +242,12 @@ function describeSource(
   }
 }
 
-function Dot() {
-  return (
-    <span aria-hidden className="shrink-0">
-      ·
-    </span>
-  );
-}
-
 /**
  * The full prompt in a dialog: the earlier Slack thread messages as quotes,
  * then the ask as markdown. Mention tokens read as names. "Copy prompt"
  * copies the prompt exactly as stored.
  */
-function TaskPromptDialog({
-  task,
-  prompt,
-  description,
-}: {
-  task: SourceTask;
-  prompt: SlackPrompt;
-  description: string;
-}) {
+function TaskPromptDialog({ task, prompt }: { task: SourceTask; prompt: SlackPrompt }) {
   const threadHeadingId = useId();
   const askHeadingId = useId();
   // The thread renders below from `prompt`; the other wrapper blocks and markers
@@ -291,10 +274,12 @@ function TaskPromptDialog({
           View full prompt
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[min(85dvh,48rem)] flex-col gap-0 p-0 sm:max-w-2xl">
+      <DialogContent
+        className="flex max-h-[min(85dvh,48rem)] flex-col gap-0 p-0 sm:max-w-2xl"
+        aria-describedby={undefined}
+      >
         <DialogHeader className="border-b border-border-subtle px-6 pt-6 pb-4">
           <DialogTitle>Full prompt</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
           {hasThread ? (
@@ -323,7 +308,7 @@ function TaskPromptDialog({
           <section aria-labelledby={hasThread ? askHeadingId : undefined} className="space-y-2">
             {hasThread ? (
               <h3 id={askHeadingId} className="text-xs font-medium text-muted-foreground">
-                {prompt.speaker ? `${prompt.speaker} asked` : "The ask"}
+                {prompt.speaker ? `${prompt.speaker} asked` : "Request"}
               </h3>
             ) : null}
             <div className="text-sm leading-relaxed break-words">
@@ -372,18 +357,11 @@ export function TaskSourceLine({
     requestedBy: requestedByName,
     creator: creatorName,
   });
-  const count = prompt.thread.length;
-  const description =
-    source === "slack"
-      ? count > 0
-        ? `From Slack, with ${count} earlier ${count === 1 ? "message" : "messages"} from the thread.`
-        : "From Slack."
-      : "The prompt this task was created with.";
 
   return (
     // Wide: the line wraps. Narrow: one row, 44 px tall for "View full
     // prompt", where a name or a repo truncates instead.
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-data leading-6 text-muted-foreground @max-[60rem]:flex-nowrap">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-data leading-6 text-muted-foreground @max-[60rem]:flex-nowrap">
       <span
         className={cn("inline-flex items-center gap-1.5", view.shrinks ? "min-w-0" : "shrink-0")}
       >
@@ -392,13 +370,9 @@ export function TaskSourceLine({
         {view.lead}
       </span>
       {view.extras.map((extra) => (
-        <Fragment key={extra.key}>
-          <Dot />
-          {extra.node}
-        </Fragment>
+        <Fragment key={extra.key}>{extra.node}</Fragment>
       ))}
-      <Dot />
-      <TaskPromptDialog task={task} prompt={prompt} description={description} />
+      <TaskPromptDialog task={task} prompt={prompt} />
     </div>
   );
 }

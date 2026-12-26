@@ -136,7 +136,7 @@ export function PhoneHeaderMenu() {
         {setup ? (
           <ActionSheetItem
             icon={ListChecks}
-            label="Finish setting up"
+            label="Finish setup"
             detail={`${setup.done}/${setup.total}`}
             onSelect={() => void resume(setup.resumeStep)}
           />

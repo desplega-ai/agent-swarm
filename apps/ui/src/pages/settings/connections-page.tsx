@@ -20,7 +20,7 @@ export default function ConnectionsPage() {
         <Alert>
           <LockKeyhole className="h-4 w-4" />
           <AlertDescription>
-            Connection details are set by this UI deployment. They cannot be changed here.
+            The server is set by this deployment and cannot be changed here.
           </AlertDescription>
         </Alert>
       ) : null}

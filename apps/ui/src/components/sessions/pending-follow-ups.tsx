@@ -7,7 +7,7 @@
  * - On success the created task goes straight into the session cache, and the
  *   bubble goes once the chain holds the task id (a refetch that raced the
  *   insert brings the bubble back until the next one).
- * - On failure the bubble stays with "Not sent · Retry · Edit", so the text is
+ * - On failure the bubble stays with "Not sent", Retry and Edit, so the text is
  *   never lost. Retry sends the same variables, with the same idempotency key:
  *   a first request that did commit gives back its task, not a second one.
  *   Edit moves the text back into the box and drops the bubble.
@@ -209,22 +209,20 @@ export function PendingFollowUps({
           {item.status === "error" ? (
             <p
               role="alert"
-              className="flex items-center gap-1.5 text-meta text-status-error-strong"
+              className="flex items-center gap-2.5 text-meta text-status-error-strong"
               title={item.error ?? undefined}
             >
               <span>Not sent</span>
-              <span aria-hidden>·</span>
               <button
                 type="button"
-                className="underline-offset-2 hover:underline"
+                className="underline underline-offset-2 hover:no-underline"
                 onClick={() => retry(item)}
               >
                 Retry
               </button>
-              <span aria-hidden>·</span>
               <button
                 type="button"
-                className="underline-offset-2 hover:underline"
+                className="underline underline-offset-2 hover:no-underline"
                 onClick={() => edit(item)}
               >
                 Edit

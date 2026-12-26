@@ -5,7 +5,6 @@ import { Link } from "react-router-dom";
 import type { ApprovalRequest } from "@/api/types";
 import { WRAP } from "@/components/shared/questions/answer-view";
 import { KeyHint } from "@/components/shared/questions/keyboard";
-import { StatusBadge } from "@/components/shared/status-badge";
 import { StatusLine } from "@/components/shared/status-icon";
 import { UserChip } from "@/components/shared/user-chip";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -33,7 +32,11 @@ function useNow(active: boolean, intervalMs = 1000): number {
   return now;
 }
 
-const SOURCE_LABEL = { workflow: "Workflow run", agent: "Agent task", manual: "Manual" } as const;
+export const SOURCE_LABEL = {
+  workflow: "Workflow run",
+  agent: "Agent task",
+  manual: "Manual",
+} as const;
 
 export function RequestHeader({
   request,
@@ -81,8 +84,6 @@ export function RequestHeader({
           </TooltipTrigger>
           <TooltipContent side="bottom">Back to the list (Esc)</TooltipContent>
         </Tooltip>
-        {/* A pending request says so in the status line below; the chip is only for outcomes on a phone. */}
-        <StatusBadge status={request.status} className={cn(isPending && "max-sm:hidden")} />
         <span className="flex-1" />
         {showKeys ? (
           <button
@@ -110,9 +111,9 @@ export function RequestHeader({
         {request.title}
       </h1>
 
-      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+      {/* From `lg` up the rail holds these facts. */}
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground lg:hidden">
         <span>Created {formatSmartTime(request.createdAt)}</span>
-        <span aria-hidden>·</span>
         {sourceTo ? (
           <Link to={sourceTo} className="underline-offset-2 hover:text-foreground hover:underline">
             {SOURCE_LABEL[source]}
@@ -121,21 +122,18 @@ export function RequestHeader({
           <span>{SOURCE_LABEL[source]}</span>
         )}
         {isPending && request.timeoutSeconds ? (
-          <>
-            <span aria-hidden>·</span>
-            <span className="inline-flex items-center gap-1">
-              <Clock className="size-3" aria-hidden />
-              Times out after {humanizeSeconds(request.timeoutSeconds)}
-            </span>
-          </>
+          <span className="inline-flex items-center gap-1">
+            <Clock className="size-3" aria-hidden />
+            Times out after {humanizeSeconds(request.timeoutSeconds)}
+          </span>
         ) : null}
       </p>
 
       {isPending ? (
         <div className="flex flex-col gap-1 pt-0.5">
           <StatusLine tone="busy">
-            {quorum ? `Waiting for more approvals · ${quorum}` : "Waiting for an answer"}
-            {expiresAt !== null ? ` · ${formatRemaining(expiresAt - now)}` : null}
+            {quorum ? "Waiting for more approvals" : "Waiting for an answer"}
+            {expiresAt !== null ? `, ${formatRemaining(expiresAt - now)}` : null}
           </StatusLine>
           <ApproversLine approvers={request.approvers} lookupUser={lookupUser} />
         </div>
@@ -243,7 +241,7 @@ function ResolutionBanner({
       ? `No answer within ${humanizeSeconds(request.timeoutSeconds)}`
       : "No answer before the deadline";
   } else if (resolvedBy) {
-    detail = <>by {resolvedBy}</>;
+    detail = <span className="inline-flex min-w-0 items-center gap-1">by {resolvedBy}</span>;
   }
   return (
     <motion.div
@@ -263,15 +261,14 @@ function ResolutionBanner({
       </motion.span>
       <span className="flex min-w-0 flex-col gap-0.5">
         <span className="text-sm font-semibold">{config.title}</span>
-        <span
-          className={cn("flex flex-wrap items-center gap-x-1 text-xs text-foreground/80", WRAP)}
-        >
+        <span className={cn("flex flex-wrap items-center gap-x-3 text-xs text-foreground", WRAP)}>
           {detail}
-          {detail && when ? <span aria-hidden>·</span> : null}
           {when}
         </span>
         {request.resolutionReason ? (
-          <span className={cn("text-xs text-foreground/70", WRAP)}>{request.resolutionReason}</span>
+          <span className={cn("text-xs text-muted-foreground", WRAP)}>
+            {request.resolutionReason}
+          </span>
         ) : null}
       </span>
     </motion.div>

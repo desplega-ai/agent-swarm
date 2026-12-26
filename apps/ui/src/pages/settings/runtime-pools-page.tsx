@@ -8,6 +8,7 @@ import { useRuntimeControllers, useRuntimePools } from "@/api/hooks/use-runtime-
 import type { RuntimePool } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
 import { EmptyState } from "@/components/shared/empty-state";
+import { MetaItems } from "@/components/shared/meta-items";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -16,9 +17,10 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { deliveryLabel, RUNTIME_KIND_LABEL, RUNTIME_LIFECYCLE_LABEL } from "@/lib/runtime-pools";
+import { RUNTIME_KIND_LABEL } from "@/lib/runtime-pools";
 import {
   PoolHealthBadge,
+  poolModeText,
   RUNTIME_POOLS_PATH,
   RuntimePoolsGuard,
   RuntimePoolsTabs,
@@ -105,12 +107,15 @@ function RuntimePoolsList() {
                   </Badge>
                 )}
               </div>
-              <div className="flex items-center gap-1 text-xs text-muted-foreground truncate">
-                {RUNTIME_KIND_LABEL[p.data.kind]} ·{" "}
-                <span className="font-mono">
-                  <PendingCell value={p.data.controllerName}>{(name) => name}</PendingCell>
-                </span>
-              </div>
+              <MetaItems
+                className="flex-nowrap text-xs text-muted-foreground"
+                items={[
+                  RUNTIME_KIND_LABEL[p.data.kind],
+                  <PendingCell key="controller" value={p.data.controllerName}>
+                    {(name) => name}
+                  </PendingCell>,
+                ]}
+              />
             </div>
           ) : null,
       },
@@ -120,17 +125,14 @@ function RuntimePoolsList() {
         width: 210,
         suppressSizeToFit: true,
         cellClass: "text-xs",
-        valueGetter: (p) =>
-          p.data
-            ? `${RUNTIME_LIFECYCLE_LABEL[p.data.lifecycle]} · ${deliveryLabel(p.data.delivery)}`
-            : "",
+        valueGetter: (p) => (p.data ? poolModeText(p.data) : ""),
       },
       {
         headerName: "Agents",
         field: "agentCount",
         width: 110,
         suppressSizeToFit: true,
-        cellClass: "tabular-nums",
+        cellClass: "font-mono tabular-nums",
         cellRenderer: (p: ICellRendererParams<PoolRow>) =>
           p.data ? <PendingCell value={p.data.agentCount}>{String}</PendingCell> : null,
       },
@@ -159,8 +161,8 @@ function RuntimePoolsList() {
     <div className="flex flex-col flex-1 min-h-0 gap-6">
       <PageHeader
         title="Runtime pools"
-        description="Where agents run. A pool names a provider, a controller, and how many runtimes it keeps."
-        action={newPool}
+        description="A pool decides where its agents run and how many runtimes it keeps."
+        action={rows.length > 0 ? newPool : undefined}
       />
       <RuntimePoolsTabs />
 
@@ -189,7 +191,7 @@ function RuntimePoolsList() {
         <EmptyState
           icon={Boxes}
           title="No runtime pools"
-          description="Create a pool to run agents on Docker or E2B, or to group operator-managed workers."
+          description="Create one to run agents on Docker or E2B, or to group workers that you start yourself."
           action={newPool}
         />
       ) : isMobile ? (

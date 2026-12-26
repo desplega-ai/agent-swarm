@@ -33,9 +33,16 @@ import { cn, formatSmartTime } from "@/lib/utils";
 import { formatUsd } from "@/pages/usage/usage-format";
 
 const SCOPE_OPTIONS: Array<ScriptScope | "all"> = ["all", "agent", "global"];
+const SCOPE_LABEL: Record<ScriptScope, string> = { agent: "Agent", global: "Global" };
 
 // Server cap on GET /api/script-runs — covers run counts + the Runs tab.
 const RUNS_FETCH_LIMIT = 500;
+
+/** Phone row text for the last 30 days. A script with no runs shows nothing. */
+function runsText(runs: number): string | null {
+  if (runs === 0) return null;
+  return `${runs.toLocaleString("en-US")} ${runs === 1 ? "run" : "runs"} (30d)`;
+}
 
 export default function ScriptsPage() {
   const navigate = useNavigate();
@@ -93,12 +100,12 @@ export default function ScriptsPage() {
         minWidth: 200,
         cellRenderer: (params: { value: string; data?: ScriptListItem }) => (
           <span className="flex min-w-0 items-center gap-2">
-            <span className="max-w-full shrink-0 truncate font-semibold">{params.value}</span>
+            <span className="max-w-full shrink-0 truncate font-medium">{params.value}</span>
             <ManagedByBadge managedBy={params.data?.managedBy} />
             {params.data?.kind === "durable" && <DurableBadge />}
             {params.data?.isScratch && (
               <Badge variant="outline" size="tag">
-                SCRATCH
+                Scratch
               </Badge>
             )}
           </span>
@@ -108,12 +115,8 @@ export default function ScriptsPage() {
         field: "scope",
         headerName: "Scope",
         width: 110,
-        cellRenderer: (params: { value?: ScriptScope }) =>
-          params.value ? (
-            <Badge variant="outline" size="tag">
-              {params.value}
-            </Badge>
-          ) : null,
+        valueFormatter: (params: { value?: ScriptScope | null }) =>
+          params.value ? SCOPE_LABEL[params.value] : "",
       },
       {
         field: "description",
@@ -129,13 +132,16 @@ export default function ScriptsPage() {
         field: "version",
         headerName: "Version",
         width: 100,
-        valueFormatter: (params) => (params.value != null ? `v${params.value}` : ""),
+        type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
       },
       {
         colId: "runs",
         headerName: "Runs (30d)",
         context: HIDE_WHEN_COMPACT,
-        width: 110,
+        width: 120,
+        type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
         valueGetter: (params) => {
           if (!params.data) return 0;
           const serverRuns = savingsByName.get(params.data.name)?.runs;
@@ -149,6 +155,7 @@ export default function ScriptsPage() {
         headerName: "Saved (30d)",
         context: HIDE_WHEN_COMPACT,
         width: 130,
+        type: "numericColumn",
         // Sorts by the p50; scripts without a saving sort below every amount.
         valueGetter: (params) =>
           params.data ? (savingsByName.get(params.data.name)?.savingUsd.p50 ?? null) : null,
@@ -249,7 +256,7 @@ export default function ScriptsPage() {
                 <SelectContent>
                   {SCOPE_OPTIONS.map((scope) => (
                     <SelectItem key={scope} value={scope}>
-                      {scope === "all" ? (isPhone ? "All" : "All scopes") : scope}
+                      {scope === "all" ? (isPhone ? "All" : "All scopes") : SCOPE_LABEL[scope]}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -264,7 +271,7 @@ export default function ScriptsPage() {
                   }
                 />
                 <Label htmlFor="include-scratch" className="text-xs text-muted-foreground">
-                  {isPhone ? "Scratch" : "Include scratch"}
+                  {isPhone ? "Scratch" : "Show scratch scripts"}
                 </Label>
               </div>
               {isPhone ? null : (
@@ -291,8 +298,8 @@ export default function ScriptsPage() {
           {showEmptyState ? (
             <EmptyState
               icon={SquareCode}
-              title="No saved scripts"
-              description="Scripts saved by agents via script-upsert (or auto-saved from inline runs) will appear here."
+              title="No scripts yet"
+              description="Scripts that agents save show up here."
               entity="script"
               fullPage
             />
@@ -310,16 +317,23 @@ export default function ScriptsPage() {
                   title={script.name}
                   titleLines={1}
                   status={
-                    <span className="flex items-center gap-1">
-                      {script.kind === "durable" ? <DurableBadge /> : null}
-                      <Badge variant="outline" size="tag">
-                        {script.isScratch ? "scratch" : script.scope}
-                      </Badge>
-                    </span>
+                    script.kind === "durable" || script.isScratch ? (
+                      <span className="flex items-center gap-1">
+                        {script.kind === "durable" ? <DurableBadge /> : null}
+                        {script.isScratch ? (
+                          <Badge variant="outline" size="tag">
+                            Scratch
+                          </Badge>
+                        ) : null}
+                      </span>
+                    ) : null
                   }
                   meta={[
-                    `v${script.version}`,
-                    `${(savingsByName.get(script.name)?.runs ?? runCounts.get(script.name) ?? 0).toLocaleString("en-US")} runs (30d)`,
+                    SCOPE_LABEL[script.scope],
+                    `Version ${script.version}`,
+                    runsText(
+                      savingsByName.get(script.name)?.runs ?? runCounts.get(script.name) ?? 0,
+                    ),
                     script.description || null,
                     isManaged(script.managedBy) ? (
                       <ManagedByBadge key="managed" managedBy={script.managedBy} asLink={false} />

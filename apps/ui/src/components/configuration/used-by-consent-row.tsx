@@ -1,15 +1,11 @@
-import { Building2, Check, MessagesSquare } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useConfigs } from "@/api/hooks/use-config-api";
 import { useSetUsedByConsent } from "@/api/hooks/use-org-profile";
 import type { ApprovalQuestion } from "@/api/types";
 import { useStatusContext } from "@/app/status-context";
-import { BorderBeam } from "@/components/shared/border-beam";
 import { FadeIn } from "@/components/shared/fade-in";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
-import { SetupCard } from "@/components/shared/setup-card";
-import { SetupChip } from "@/components/shared/setup-chip";
 import { StatusLine } from "@/components/shared/status-icon";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -108,14 +104,14 @@ export function UsedByConsentRow() {
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">Show our logo on agent-swarm.dev</span>
-            <code className="font-mono text-[10px] text-muted-foreground select-text">
+            <code className="font-mono text-meta text-muted-foreground select-text">
               SWARM_USED_BY_CONSENT
             </code>
           </div>
           <p className="text-xs text-muted-foreground leading-relaxed">
             {granted
               ? `On. A person at Desplega reviews the logo before it is public${hasContact ? " and writes to the contact email you gave" : ""}. ${canWrite ? "Turn it off" : "An admin can turn it off"} at any time to remove the logo.`
-              : "List your organization as a company that uses Agent Swarm. Nothing is sent until you say yes at the end of the short form."}
+              : "List your organization as a company that uses Agent Swarm. Nothing is sent until you say yes at the end of the short form. A person reviews every logo before it is public."}
           </p>
         </div>
         {granted ? (
@@ -139,25 +135,10 @@ export function UsedByConsentRow() {
         ) : company ? (
           <FeatureFlow company={company} inviteDone={inviteDone} onClose={() => setCompany(null)} />
         ) : (
-          <SetupCard
-            className="relative"
-            icon={<Building2 className="size-4" aria-hidden="true" />}
-            title={`Feature ${name || "your company"} on agent-swarm.dev`}
-            description="A person reviews every logo before it is public."
-            status={<SetupChip tone="info">Optional</SetupChip>}
-            bodyClassName="space-y-3"
-          >
-            <BorderBeam className={ready && canWrite ? undefined : "opacity-0"} />
-            <ul className="space-y-1 text-xs text-muted-foreground">
-              <li className="flex items-center gap-1.5">
-                <Check className="size-3 shrink-0 text-status-success-strong" aria-hidden="true" />
-                Your logo and a link to {website || "your website"} in the Used by strip
-              </li>
-              <li className="flex items-center gap-1.5">
-                <MessagesSquare
-                  className="size-3 shrink-0 text-status-success-strong"
-                  aria-hidden="true"
-                />
+          <div className="space-y-3">
+            <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+              <li>Your logo and a link to {website || "your website"} in the Used by strip</li>
+              <li>
                 A shared Slack channel with the team that builds Agent Swarm
                 {inviteDone ? " (already requested)" : ""}
               </li>
@@ -167,6 +148,7 @@ export function UsedByConsentRow() {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <Button
                   size="sm"
+                  variant="outline"
                   aria-disabled={!ready}
                   className="aria-disabled:opacity-50"
                   onClick={() => {
@@ -187,7 +169,7 @@ export function UsedByConsentRow() {
                 request.
               </p>
             )}
-          </SetupCard>
+          </div>
         )}
       </FadeIn>
     </div>
@@ -204,16 +186,14 @@ function LogoStrip({
   caption?: string;
 }) {
   return (
-    <div className="rounded-md border bg-background p-3">
-      <p className="mb-2 text-meta font-medium uppercase tracking-wide text-muted-foreground">
-        Preview: Used by
-      </p>
+    <div className="rounded-md bg-muted/40 p-3">
+      <p className="mb-2 text-xs font-medium text-muted-foreground">Preview of the Used by strip</p>
       <div className="flex flex-wrap items-center gap-2">
         {/* Stand-ins for the other logos in the strip. */}
         {["w-16", "w-20", "w-14"].map((width) => (
           <span key={width} aria-hidden="true" className={`h-7 ${width} rounded-md bg-muted`} />
         ))}
-        <span className="flex h-7 items-center gap-1.5 rounded-md border border-primary/40 px-2 text-xs font-medium">
+        <span className="flex h-7 items-center gap-1.5 rounded-md border bg-background px-2 text-xs font-medium">
           <Avatar className="size-5 rounded-sm">
             {logoUrl ? <AvatarImage src={logoUrl} alt="" /> : null}
             <AvatarFallback className="rounded-sm text-meta">{name.charAt(0)}</AvatarFallback>

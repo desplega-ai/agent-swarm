@@ -65,7 +65,7 @@ export function OAuthToolPane({ tool }: { tool: BusinessTool }) {
         <div className="space-y-3">
           <StepLine n={1}>Create an OAuth client with this redirect URI.</StepLine>
           <CopyableField label="Redirect URI" value={redirectQ.data} />
-          <StepLine n={2}>Paste the client ID and secret, then authorize.</StepLine>
+          <StepLine n={2}>Paste the client ID and secret, then connect the account.</StepLine>
         </div>
       ) : null}
       <OAuthInlineConnect

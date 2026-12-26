@@ -160,6 +160,7 @@ function ApprovalRequestCard({ requestId, props }: { requestId: string; props: A
   } else {
     body = (
       <QuestionFlow
+        beam
         questions={request.questions}
         initialValues={draft.initial}
         onChange={draft.save}

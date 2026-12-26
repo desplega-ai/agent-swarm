@@ -16,7 +16,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -39,7 +38,7 @@ export interface AntigravityAccountsListProps {
 
 /**
  * Stored Antigravity Google accounts (`antigravity_oauth_<n>` slots), one row each:
- * email or suffix, auth method/tier badge, status pill, and Remove action.
+ * email or suffix, tier, status pill, and Remove action.
  */
 export function AntigravityAccountsList({ onRemoved }: AntigravityAccountsListProps) {
   const { data: accounts, error } = useAntigravityAccounts();
@@ -67,7 +66,7 @@ export function AntigravityAccountsList({ onRemoved }: AntigravityAccountsListPr
   return (
     <ul
       aria-label="Antigravity Google accounts"
-      className="divide-y divide-border-subtle rounded-md border border-border"
+      className="divide-y divide-border-subtle rounded-md bg-muted/40"
     >
       {accounts.map((account) => (
         <AntigravityAccountRow
@@ -110,15 +109,13 @@ function AntigravityAccountRow({
             )}
           </span>
           {account.tier ? (
-            <Badge variant="outline" size="tag" className="text-muted-foreground">
-              {account.tier}
-            </Badge>
+            <span className="text-xs text-muted-foreground capitalize">{account.tier}</span>
           ) : null}
           <KeyStatusPill tone={state.tone}>{state.pill}</KeyStatusPill>
         </div>
         {account.email && account.suffix ? (
-          <p className="font-mono text-xs text-muted-foreground">
-            slot {account.slot} · …{account.suffix}
+          <p className="text-xs text-muted-foreground">
+            Token ending <span className="font-mono">{account.suffix}</span>
           </p>
         ) : null}
       </div>

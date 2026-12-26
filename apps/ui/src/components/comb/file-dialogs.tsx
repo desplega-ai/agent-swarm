@@ -274,7 +274,7 @@ export function DeleteDialog({
           <AlertDialogDescription>
             Delete <Code>{file.path}</Code>? It leaves the listings. Its versions are kept, so{" "}
             <Code>agent-fs revert</Code> can bring it back.
-            {comments ? ` Its ${plural(comments, "comment")} are removed.` : null}
+            {comments ? ` This also removes its ${plural(comments, "comment")}.` : null}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error ? (
@@ -297,7 +297,7 @@ export function DeleteDialog({
             }}
           >
             {busy ? <Spinner /> : null}
-            Delete
+            Delete file
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

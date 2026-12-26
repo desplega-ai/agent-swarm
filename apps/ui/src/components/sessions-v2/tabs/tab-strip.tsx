@@ -151,7 +151,7 @@ function TabItem({
   panelId: string;
   pane: PaneIndex;
   selected: boolean;
-  /** The pane holds the keys: its focused tab gets the amber bar. */
+  /** Of two panes, this one holds the keys: its focused tab gets the amber bar. */
   paneActive: boolean;
   /** The tab drags to a new place or to the other pane. */
   draggable: boolean;

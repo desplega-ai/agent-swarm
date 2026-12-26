@@ -112,3 +112,12 @@ describe("model tier rows come from the API, not the static catalog", () => {
     expect(withModelTierGroup(CONFIGURATION_GROUPS, [])).toBe(CONFIGURATION_GROUPS);
   });
 });
+
+test("a warning stays in the description, never only in the tooltip", () => {
+  const warning =
+    /delet|permanent|production|revok|trusted|permission|granted|backfill|cost|unbounded|telemetry|does not enforce|restart the api/i;
+  const hidden = CONFIGURATION_GROUPS.flatMap((group) => group.entries)
+    .filter((entry) => entry.help && warning.test(entry.help))
+    .map((entry) => entry.key);
+  expect(hidden).toEqual([]);
+});

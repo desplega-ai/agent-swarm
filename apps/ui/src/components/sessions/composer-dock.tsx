@@ -493,14 +493,9 @@ export function ComposerDock({
         (bar || touch) && modeControl && !isPending && "hidden",
       )}
     >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "h-1.5 w-1.5 shrink-0 rounded-full",
-          isPending ? "bg-primary animate-pulse" : "bg-primary/70",
-        )}
-      />
-      <span className="truncate">{isPending ? pendingLabel : routeLabel}</span>
+      <span className={cn("truncate", isPending && "shimmer-text")}>
+        {isPending ? pendingLabel : routeLabel}
+      </span>
     </div>
   );
 
@@ -536,7 +531,7 @@ export function ComposerDock({
             {citations.quotes.map((quote, index) => (
               <div
                 key={`${index}:${quote}`}
-                className="flex items-start gap-2 rounded-md border-l-2 border-border bg-muted/55 px-2 py-1.5 text-sm"
+                className="flex items-start gap-2 rounded-md bg-muted/55 px-2 py-1.5 text-sm"
               >
                 <Quote
                   size={14}
@@ -608,10 +603,7 @@ export function ComposerDock({
             {attachments.map((file, index) => (
               <span
                 key={`${file.name}-${file.size}-${file.lastModified}-${index}`}
-                className={cn(
-                  "inline-flex max-w-full items-center gap-1.5 rounded-md border border-border",
-                  "bg-muted/55 px-2 py-1 text-xs text-foreground",
-                )}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-muted/55 px-2 py-1 text-xs text-foreground"
               >
                 <AttachmentIcon file={file} />
                 <span className="truncate max-w-[12rem] sm:max-w-[18rem]">{file.name}</span>

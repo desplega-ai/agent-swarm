@@ -57,7 +57,7 @@ export function AgentRuntimePoolSelect({ agent }: { agent: Agent }) {
       </Select>
       <p className="text-xs text-muted-foreground">
         {current
-          ? `${RUNTIME_KIND_LABEL[current.kind]} · ${RUNTIME_LIFECYCLE_LABEL[current.lifecycle]} · ${deliveryLabel(current.delivery)} delivery`
+          ? `${RUNTIME_KIND_LABEL[current.kind]}, ${RUNTIME_LIFECYCLE_LABEL[current.lifecycle]}, ${deliveryLabel(current.delivery)} delivery`
           : pools.error
             ? `Pools are unavailable: ${pools.error.message}`
             : "The agent runs wherever its worker was started."}

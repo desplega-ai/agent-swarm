@@ -87,9 +87,7 @@ export function UsageLayout() {
       {!collapsed ? (
         <nav aria-label="Usage" className="hidden lg:flex lg:flex-col lg:gap-0.5 lg:w-48 shrink-0">
           <div className="flex items-center justify-between px-3 pb-1">
-            <span className="text-[11px] font-mono uppercase tracking-[0.12em] text-muted-foreground">
-              Usage
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Usage</span>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

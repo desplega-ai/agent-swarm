@@ -4,7 +4,9 @@ import type { SwarmConfig } from "@/api/types";
 import { KEY_RULES, type SecretRule } from "@/components/onboarding/autosave-secret-field";
 import { PoolKeysList } from "@/components/onboarding/pool-keys-list";
 import { SecretInput } from "@/components/shared/secret-input";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -87,7 +89,6 @@ export function FieldRenderer({
   const poolList = field.credentialPool === true && poolSupport !== "legacy";
   const legacyPool = field.credentialPool === true && poolSupport === "legacy";
   const inputId = `field-${field.key}`;
-  const handleCopyKey = () => copy(field.key);
 
   // Secrets (tokens, API keys, webhook secrets): show masked read-only + Replace
   // until the user opts in. Non-secret values (emails, channel names, flags)
@@ -112,74 +113,62 @@ export function FieldRenderer({
       ? (FORMAT_WARNINGS[field.key]?.(value) ?? (legacyPool ? poolSpaceWarning(value) : null))
       : null;
 
-  // Source chip: distinguishes "set via deployment env only" from "persisted in
-  // swarm_config". When both are true the DB row was already loaded into env at
-  // boot (or env set and DB row match). Either way it's live.
+  // Source chip: only when the value is not simply "saved here and live".
   const inDb = existingConfig !== undefined;
-  const sourceChip: { label: string; className: string; title: string } | null =
-    writeOnlyValuePresent
-      ? {
-          label: "api-managed",
-          className: "bg-status-success/10 text-status-success-strong border-status-success/30",
-          title: "Set on the API server. The value is write-only; use Replace to rotate it.",
-        }
-      : inDb
-        ? inEnv
-          ? {
-              label: "db+env",
-              className: "bg-status-success/10 text-status-success-strong border-status-success/30",
-              title: "Set in DB and loaded into process.env. Live on the server.",
-            }
-          : {
-              label: "db (pending reload)",
-              className: "bg-status-active/10 text-status-active-strong border-status-active/30",
-              title: "Saved to DB but not yet in process.env. Reload or restart the API to apply.",
-            }
-        : inEnv
-          ? {
-              label: "env (deploy)",
-              className: "bg-status-info/10 text-status-info-strong border-status-info/30",
-              title:
-                "Set via deployment env (.env / docker). No DB row: save here to persist across DB reloads.",
-            }
-          : null;
+  let sourceChip: { label: string; className?: string; title: string } | null = null;
+  if (!writeOnlyValuePresent && inDb && !inEnv) {
+    sourceChip = {
+      label: "Not live yet",
+      className: "border-status-warning/30 text-status-warning-strong",
+      title: "Saved, but the API server has not loaded it. Reload or restart the server.",
+    };
+  } else if (!writeOnlyValuePresent && !inDb && inEnv) {
+    sourceChip = {
+      label: "Set in environment",
+      title: "The deployment sets this value (.env or Docker). Save a value here to keep it.",
+    };
+  }
+
+  const helpText = [
+    field.helpText,
+    field.writeOnly ? "The saved value never shows again. Use Replace to change it." : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2">
-        <Label htmlFor={inputId} className="flex items-center gap-1">
+      <div className="flex min-w-0 items-center gap-2">
+        <Label htmlFor={inputId} className="flex shrink-0 items-center gap-1">
           <span>{field.label}</span>
           {field.required && <span className="text-status-error-strong text-xs">*</span>}
         </Label>
-        <code
-          className="text-[10px] font-mono text-muted-foreground select-text"
-          title={`Config key ${field.key}`}
-        >
-          {field.key}
-        </code>
-        <Button
+        <button
           type="button"
-          size="icon"
-          variant="ghost"
-          className="h-5 w-5"
-          onClick={handleCopyKey}
+          onClick={() => void copy(field.key)}
           aria-label={`Copy key ${field.key}`}
           title={`Copy ${field.key}`}
+          className="inline-flex min-w-0 items-center gap-1 rounded-sm font-mono text-meta text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
         >
+          <span className="truncate">{field.key}</span>
           {copied ? (
-            <Check className="h-3 w-3 text-status-success-strong" />
+            <Check aria-hidden className="size-3 shrink-0 text-status-success-strong" />
           ) : (
-            <Copy className="h-3 w-3" />
+            <Copy aria-hidden className="size-3 shrink-0" />
           )}
-        </Button>
+        </button>
+        {helpText && !field.helpOnPage ? <InfoTip content={helpText} /> : null}
         {sourceChip && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span
-                className={`ml-auto text-[9px] uppercase tracking-wide px-1.5 py-0 h-5 inline-flex items-center rounded-md border font-medium leading-none cursor-help ${sourceChip.className}`}
+              <Badge
+                variant="outline"
+                size="tag"
+                tabIndex={0}
+                className={cn("ml-auto cursor-help", sourceChip.className)}
               >
                 {sourceChip.label}
-              </span>
+              </Badge>
             </TooltipTrigger>
             <TooltipContent className="max-w-xs">{sourceChip.title}</TooltipContent>
           </Tooltip>
@@ -196,7 +185,7 @@ export function FieldRenderer({
             label={field.label}
             rule={POOL_RULES[field.key]}
             placeholder={field.placeholder}
-            describedBy={`${inputId}-help`}
+            describedBy={helpText ? `${inputId}-help` : undefined}
           />
         ) : (
           <Skeleton className="h-9 w-full" />
@@ -236,7 +225,7 @@ export function FieldRenderer({
               <button
                 type="button"
                 onClick={onClearExisting}
-                className="text-xs text-status-error-strong/80 underline hover:text-status-error-strong"
+                className="text-xs text-status-error-strong underline"
               >
                 Clear value
               </button>
@@ -245,30 +234,20 @@ export function FieldRenderer({
         </>
       )}
 
-      {poolSize > 1 && (
-        <div className="text-[10px] text-muted-foreground">
-          <span className="inline-flex items-center rounded-md bg-muted/60 px-1.5 py-0.5 font-medium">
-            {poolSize} keys in pool
-          </span>
-        </div>
-      )}
+      {poolSize > 1 && <p className="text-xs text-muted-foreground">{poolSize} keys</p>}
 
-      {warningText && <p className="text-xs text-status-active-strong/90">{warningText}</p>}
+      {warningText && <p className="text-xs text-status-warning-strong">{warningText}</p>}
 
-      {(field.helpText || field.credentialPool) && (
-        <p id={`${inputId}-help`} className="text-xs text-muted-foreground">
-          {[
-            field.helpText,
-            field.credentialPool
-              ? legacyPool
-                ? "Separate them with commas."
-                : "Add one at a time."
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" ")}
+      {/* The input's description. On the page only for a warning. */}
+      {helpText || legacyPool ? (
+        <p
+          id={`${inputId}-help`}
+          className={field.helpOnPage || legacyPool ? "text-xs text-muted-foreground" : "sr-only"}
+        >
+          {helpText}
+          {legacyPool ? " Separate the keys with commas." : null}
         </p>
-      )}
+      ) : null}
     </div>
   );
 }

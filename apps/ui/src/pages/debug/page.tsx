@@ -22,17 +22,21 @@ import {
 import { Spinner } from "@/components/kibo-ui/spinner";
 import { DataGrid } from "@/components/shared/data-grid";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useLocalToggle } from "@/hooks/use-local-toggle";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useTheme } from "@/hooks/use-theme";
-import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import {
+  readStringParam,
+  useUrlSearchInput,
+  useUrlSearchState,
+} from "@/hooks/use-url-search-state";
 import { useCanRequest, useIsAdmin } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { filterTables } from "./filter-tables";
@@ -62,7 +66,7 @@ function TableBrowser({
     return tablesResult.rows.map((row) => String(row[0]));
   }, [tablesResult]);
 
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useUrlSearchInput("tables");
   const visibleTables = useMemo(() => filterTables(tables, search), [tables, search]);
 
   return (
@@ -73,26 +77,26 @@ function TableBrowser({
       )}
     >
       <div className="px-3 py-2 border-b border-border shrink-0">
-        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-          Tables
-        </span>
-        <div className="relative mt-2">
+        <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tables..."
+            placeholder="Search tables"
             aria-label="Search tables"
             className="h-8 pl-7 text-xs md:text-xs"
           />
         </div>
       </div>
-      <ScrollArea className="flex-1 min-h-0">
+      {/* Radix lays the viewport out as a table, which stops long names from truncating. */}
+      <ScrollArea className="flex-1 min-h-0 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <div className="py-1">
           {isLoading && (
-            <div className="flex items-center gap-2 px-3 py-2 text-muted-foreground text-sm">
-              <Spinner className="size-3" /> Loading...
+            <div className="space-y-2 px-3 py-2">
+              {Array.from({ length: 8 }, (_, i) => (
+                <Skeleton key={i} className="h-4 w-full" />
+              ))}
             </div>
           )}
           {!isLoading && loadError && (
@@ -148,13 +152,16 @@ function TableItem({
         <button
           type="button"
           className="p-0.5 text-muted-foreground hover:text-foreground"
+          aria-label={`Columns of ${name}`}
+          aria-expanded={expanded}
           onClick={onToggle}
         >
           {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         </button>
         <button
           type="button"
-          className="flex items-center gap-1.5 text-sm text-foreground hover:text-primary truncate"
+          className="flex min-w-0 items-center gap-1.5 text-sm text-foreground hover:text-primary"
+          title={name}
           onClick={onSelect}
         >
           <Table2 className="h-3 w-3 text-muted-foreground shrink-0" />
@@ -168,11 +175,9 @@ function TableItem({
               key={col.name}
               className="flex items-center gap-1.5 px-2 py-0.5 text-xs text-muted-foreground"
             >
-              <span className="font-mono truncate">
-                {col.pk ? <span className="text-primary">*</span> : null}
-                {col.name}
-              </span>
-              <span className="text-muted-foreground/60 uppercase text-[10px]">{col.type}</span>
+              <span className="font-mono truncate">{col.name}</span>
+              <span className="shrink-0 font-mono text-meta">{col.type}</span>
+              {col.pk ? <span className="shrink-0 text-meta">primary key</span> : null}
             </div>
           ))}
         </div>
@@ -282,7 +287,7 @@ function DatabaseExplorer() {
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-0">
       {/* Header */}
-      <PageHeader icon={Bug} title="Debug — Database Explorer" className="pb-3" />
+      <PageHeader icon={Bug} title="Debug" className="pb-3" />
 
       {/* Main content: sidebar + editor/results */}
       <div className="flex flex-1 min-h-0 border border-border rounded-md overflow-hidden">
@@ -342,7 +347,7 @@ function DatabaseExplorer() {
           </div>
 
           {/* Toolbar */}
-          {/* Toolbar wraps so Execute and the stats never clip */}
+          {/* Toolbar wraps so the run button and the stats never clip */}
           <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 border-b border-border bg-muted/30">
             {/* On a phone the drawer toggle is a labelled "Tables" button */}
             {isMobile ? (
@@ -382,7 +387,7 @@ function DatabaseExplorer() {
 
             <Button
               size="sm"
-              className="gap-1.5 bg-primary hover:bg-primary/90"
+              className="gap-1.5"
               onClick={executeQuery}
               disabled={dbQuery.isPending}
             >
@@ -391,7 +396,7 @@ function DatabaseExplorer() {
               ) : (
                 <Play className="h-3.5 w-3.5" />
               )}
-              Execute
+              Run query
             </Button>
 
             <span className="hidden text-xs text-muted-foreground md:inline">
@@ -409,13 +414,11 @@ function DatabaseExplorer() {
             )}
 
             {dbQuery.data && (
-              <div className="flex items-center gap-2 ml-auto">
-                <Badge variant="outline" size="tag">
-                  {dbQuery.data.total} rows
-                </Badge>
-                <Badge variant="outline" size="tag">
-                  {dbQuery.data.elapsed}ms
-                </Badge>
+              <div className="ml-auto flex items-center gap-3 font-mono text-xs tabular-nums text-muted-foreground">
+                <span>
+                  {dbQuery.data.total} {dbQuery.data.total === 1 ? "row" : "rows"}
+                </span>
+                <span>{dbQuery.data.elapsed} ms</span>
               </div>
             )}
 
@@ -438,6 +441,8 @@ function DatabaseExplorer() {
               pagination
               paginationPageSize={50}
               paginationQueryKey="debugResults"
+              // The explorer's frame already draws the border.
+              className="[&_.ag-root-wrapper]:rounded-none! [&_.ag-root-wrapper]:border-0!"
               pagerClassName="px-3 pb-2"
             />
           </div>

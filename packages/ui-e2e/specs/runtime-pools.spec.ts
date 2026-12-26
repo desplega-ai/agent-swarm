@@ -54,9 +54,7 @@ test("Kubernetes controllers and pools save through the dashboard @local", async
     expect(JSON.stringify(controller)).not.toContain("synthetic-k8s-test-token");
     await expect(dialog).not.toBeVisible();
 
-    await page
-      .getByRole("gridcell", { name: `${name} Kubernetes · Built in`, exact: true })
-      .click();
+    await page.getByRole("gridcell", { name: `${name} Kubernetes Built in`, exact: true }).click();
     await expect(placement).toBeDisabled();
     await expect(dialog.getByText("Stored", { exact: true })).toBeVisible();
     await expect(dialog.getByLabel("Secret value 1", { exact: true })).toHaveCount(0);

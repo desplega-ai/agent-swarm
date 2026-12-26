@@ -139,12 +139,12 @@ function MentionGroup({
           result.updatedAt && formatRecentOrStamp(result.updatedAt),
         ]
           .filter(Boolean)
-          .join(" · ");
+          .join(", ");
         return (
           <CommandItem
             key={result.id}
             value={`${id}:${result.id}`}
-            title={isFile ? result.id : [result.title, detail].filter(Boolean).join(" · ")}
+            title={isFile ? result.id : [result.title, detail].filter(Boolean).join(", ")}
             onSelect={() => onPick({ href: result.href, label: result.title }, result.id)}
           >
             {id === "people" ? (

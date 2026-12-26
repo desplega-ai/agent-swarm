@@ -481,9 +481,9 @@ function EnlargedDialogBody({
         <div className={cn("flex items-center gap-3", !touch && "pr-8")}>
           <PackageIcon pkg={pkg} size="sm" />
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate text-base leading-6">{pkg.title}</DialogTitle>
+            <DialogTitle className="truncate text-base leading-6">{pkg.title} example</DialogTitle>
             <DialogDescription className="text-xs leading-5">
-              Example flow · Drag to pan, scroll or use controls to zoom
+              Drag to move it. Scroll to zoom.
             </DialogDescription>
           </div>
         </div>
@@ -586,7 +586,7 @@ export function ExampleFlow({ pkg, graph }: { pkg: MarketplacePackage; graph: Ex
                 variant="outline"
                 size="icon-sm"
                 aria-label={`Enlarge ${pkg.title} example`}
-                className="hit-area bg-card/90 shadow-xs backdrop-blur-xs"
+                className="hit-area bg-card shadow-xs"
                 onClick={() => setEnlarged(true)}
               >
                 <Maximize2 className="size-3.5" />

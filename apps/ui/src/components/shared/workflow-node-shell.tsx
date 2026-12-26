@@ -15,15 +15,14 @@ import { cn } from "@/lib/utils";
 //       </div>
 //       <div className="flex-1 min-w-0">
 //         <div className="text-xs font-medium truncate">{label}</div>
-//         <div className="text-[10px] text-muted-foreground uppercase">{nodeType}</div>
+//         <div className="text-meta text-muted-foreground">{nodeType}</div>
 //       </div>
 //     </div>
 //     {/* output handle(s) — single or multi */}
 //   </div>
 //
-// Trigger nodes omit the target handle; action nodes can render an "async"
-// badge alongside the label. Multi-port output handles render evenly-spaced
-// labels along the bottom edge — react-flow needs an inline `style` for the
+// Trigger nodes omit the target handle. Multi-port output handles render
+// evenly-spaced labels along the bottom edge — react-flow needs an inline `style` for the
 // per-index left position (already exempt-noted in node-styles.ts).
 
 export interface WorkflowNodeShellProps {
@@ -43,8 +42,6 @@ export interface WorkflowNodeShellProps {
   showTargetHandle?: boolean;
   /** Output-port labels. Length 1 → single bottom handle; >1 → labeled multi-port row. */
   outputPorts?: string[];
-  /** Optional inline badge (e.g. "async" for action nodes). */
-  badge?: ReactNode;
   /** Optional line under the type, e.g. the workflow a `sub-workflow` node runs. */
   subtitle?: ReactNode;
   className?: string;
@@ -61,7 +58,6 @@ export function WorkflowNodeShell({
   selected = false,
   showTargetHandle = true,
   outputPorts = ["default"],
-  badge,
   subtitle,
   className,
 }: WorkflowNodeShellProps) {
@@ -74,9 +70,8 @@ export function WorkflowNodeShell({
         "bg-card border-2 rounded-lg shadow-sm px-3 py-2 min-w-[240px] max-w-[280px]",
         borderClass,
         // Run-view borders already carry status colors, so selection needs its own layer: a
-        // thick offset primary ring plus a soft glow reads as "selected" against any border.
-        selected &&
-          "ring-[3px] ring-primary ring-offset-2 ring-offset-background shadow-lg shadow-primary/40",
+        // thick offset primary ring reads as "selected" against any border.
+        selected && "ring-[3px] ring-primary ring-offset-2 ring-offset-background",
         className,
       )}
     >
@@ -88,13 +83,10 @@ export function WorkflowNodeShell({
           <Icon className={cn("h-4 w-4", iconClass)} />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-medium truncate">{label}</span>
-            {badge}
-          </div>
-          <div className="text-[10px] text-muted-foreground uppercase">{nodeType}</div>
+          <div className="text-xs font-medium truncate">{label}</div>
+          <div className="text-meta text-muted-foreground">{nodeType}</div>
           {subtitle ? (
-            <div className="text-[10px] text-muted-foreground truncate">{subtitle}</div>
+            <div className="text-meta text-muted-foreground truncate">{subtitle}</div>
           ) : null}
         </div>
       </div>
@@ -102,7 +94,7 @@ export function WorkflowNodeShell({
         <div className="flex justify-around mt-1">
           {ports.map((port, i) => (
             <div key={port} className="flex flex-col items-center">
-              <span className="text-[9px] text-muted-foreground">{port}</span>
+              <span className="text-meta text-muted-foreground">{port}</span>
               <Handle
                 type="source"
                 position={Position.Bottom}

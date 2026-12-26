@@ -16,7 +16,7 @@ const LINK_NOTE = "They get their own access. No email is sent: you send the lin
 const INTROS: Record<TeamSize, InviteDialogIntro> = {
   "1": {
     title: "Your first task is done",
-    description: `Do you work with someone? Invite them now, or later from People. ${LINK_NOTE}`,
+    description: `Invite someone you work with now, or later from People. ${LINK_NOTE}`,
     cancelLabel: "Not now",
   },
   "2-10": {
@@ -26,12 +26,12 @@ const INTROS: Record<TeamSize, InviteDialogIntro> = {
   },
   "11-50": {
     title: "Your first task is done",
-    description: `Bring your team in: invite the first teammate now, and the others from People. ${LINK_NOTE}`,
+    description: `Invite the first teammate now, and the others from People. ${LINK_NOTE}`,
     cancelLabel: "Not now",
   },
   "51+": {
     title: "Your first task is done",
-    description: `Bring your team in: invite the first teammate now, and the others from People. ${LINK_NOTE}`,
+    description: `Invite the first teammate now, and the others from People. ${LINK_NOTE}`,
     cancelLabel: "Not now",
   },
 };

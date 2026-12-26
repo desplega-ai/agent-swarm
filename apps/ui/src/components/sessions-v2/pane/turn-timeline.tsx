@@ -303,7 +303,7 @@ export const TurnTimeline = memo(function TurnTimeline({
   const nameOf = useCallback((agentId: string | null) => agentName(agents, agentId), [agents]);
   const blocks = useStepBlocks(rootTaskId, showHandoffs);
   const idPrefix = useId();
-  // Open work ("is working · 3m") and live waits ("~12m left") tick between polls.
+  // Open work ("is working" and its time) and live waits ("~12m left") tick between polls.
   const openWork = turns.some((turn) =>
     turn.parts.some(
       (part) =>

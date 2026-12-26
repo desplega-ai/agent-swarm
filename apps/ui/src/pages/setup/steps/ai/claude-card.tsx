@@ -81,10 +81,8 @@ export function ClaudeCard({ presence, onSaved, ...card }: AiCardProps) {
             "token",
             "sk-ant-oat01-...",
             <>
-              Uses your Claude subscription. On a computer with Claude Code, run{" "}
-              <code className="rounded border border-border bg-muted px-1 font-mono text-[11px]">
-                claude setup-token
-              </code>{" "}
+              On a computer with Claude Code, run{" "}
+              <code className="rounded bg-muted px-1 font-mono text-meta">claude setup-token</code>{" "}
               in a terminal and paste the token it prints.
             </>,
             TOKEN_TERMS,

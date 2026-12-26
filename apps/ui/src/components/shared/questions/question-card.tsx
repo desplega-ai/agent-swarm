@@ -8,7 +8,6 @@ import {
   MARKDOWN_IMAGE_COMPONENTS,
   MARKDOWN_IMAGE_REHYPE_PLUGINS,
 } from "@/components/shared/markdown-image";
-import { SetupChip } from "@/components/shared/setup-chip";
 import { StatusIcon, type StatusTone } from "@/components/shared/status-icon";
 import { selectionRange } from "@/lib/approval-format";
 import { cn, normalizeNewlines } from "@/lib/utils";
@@ -150,9 +149,9 @@ export const QuestionCard = forwardRef<
             text
           )}
           {hasChips ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {!question.required ? <SetupChip>Optional</SetupChip> : null}
-              {range ? <SetupChip>{range}</SetupChip> : null}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {!question.required ? <span>Optional</span> : null}
+              {range ? <span>{range}</span> : null}
               {keyHint}
             </div>
           ) : null}

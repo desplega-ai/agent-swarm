@@ -41,7 +41,7 @@ export function WrappedHeaderButton() {
   open.set("wrapped", String(year));
 
   return (
-    <div className="shimmer-sheen relative flex h-8 items-center overflow-hidden rounded-lg border border-primary/40 bg-primary/10 text-primary shadow-xs transition-colors hover:bg-primary/15">
+    <div className="relative flex h-8 items-center overflow-hidden rounded-lg border border-primary/40 bg-primary/10 text-primary shadow-xs transition-colors hover:bg-primary/15">
       <Link
         to={{ search: open.toString() }}
         // The Wrapped code starts to load on intent, so the click waits less.

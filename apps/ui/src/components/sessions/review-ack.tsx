@@ -32,7 +32,7 @@ function isLongText(text: string | null | undefined): boolean {
 }
 
 function Name({ children }: { children: ReactNode }) {
-  return <span className="font-medium text-foreground/80">{children}</span>;
+  return <span className="font-medium text-foreground">{children}</span>;
 }
 
 export function ReviewAck({ reviews, className }: { reviews: AgentTask[]; className?: string }) {
@@ -68,8 +68,8 @@ export function ReviewAck({ reviews, className }: { reviews: AgentTask[]; classN
   const clampable = !isActive && isLongText(outcomeText);
   const suffix = (
     <>
-      {reviews.length > 1 ? <span> · {reviews.length} reviews</span> : null}
-      <span className="text-muted-foreground/60"> · {formatRelativeTime(finishedAt)}</span>
+      <span> {formatRelativeTime(finishedAt)}</span>
+      {reviews.length > 1 ? <span>, {reviews.length} reviews</span> : null}
     </>
   );
   const iconClass = "h-3 w-3 shrink-0 inline -mt-0.5 mr-1";
@@ -140,7 +140,7 @@ export function ReviewAck({ reviews, className }: { reviews: AgentTask[]; classN
         type="button"
         onClick={() => setOpen(true)}
         className={cn(
-          "self-start inline-flex items-center gap-1.5 text-[11px] text-muted-foreground/70",
+          "self-start inline-flex items-center gap-1.5 text-meta text-muted-foreground",
           "hover:text-foreground transition-colors",
         )}
         aria-label={`Open review by ${reviewerName}`}
@@ -150,7 +150,7 @@ export function ReviewAck({ reviews, className }: { reviews: AgentTask[]; classN
           agentId={lastReview.agentId}
           agentName={agent?.name}
           size="xs"
-          className={cn(isRunning && "ring-2 ring-primary/40 animate-pulse")}
+          className={cn(isRunning && "ring-2 ring-primary/40")}
         />
         <span>{label}</span>
       </button>
@@ -171,7 +171,7 @@ export function ReviewAck({ reviews, className }: { reviews: AgentTask[]; classN
               <button
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
-                className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground/70 hover:text-foreground transition-colors mt-1"
+                className="text-xs font-medium text-muted-foreground hover:text-foreground transition-colors mt-1"
                 aria-expanded={expanded}
               >
                 {expanded ? "Show less" : "Show more"}

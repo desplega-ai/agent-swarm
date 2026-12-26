@@ -15,6 +15,24 @@ const CHART_COLORS = [
   "var(--color-action-script)",
 ];
 
+/** Series that name an outcome keep the color of that outcome. */
+const OUTCOME_COLORS: Record<string, string> = {
+  completed: "var(--color-status-success)",
+  failed: "var(--color-status-error)",
+};
+
+function seriesColors(keys: string[]): string[] {
+  if (!keys.some((key) => key in OUTCOME_COLORS)) return CHART_COLORS;
+  const rest = CHART_COLORS.filter((color) => !Object.values(OUTCOME_COLORS).includes(color));
+  let next = 0;
+  return keys.map((key) => OUTCOME_COLORS[key] ?? rest[next++ % rest.length]);
+}
+
+/** The square mark of a line chart point. */
+function SquarePoint({ size, color }: { size: number; color: string }) {
+  return <rect x={-size / 2} y={-size / 2} width={size} height={size} fill={color} />;
+}
+
 /** Left + right plot margins shared by both charts, in px. */
 const PLOT_X_MARGIN = 56 + 24;
 
@@ -95,7 +113,7 @@ export function SharedBarChart({
         padding={padding}
         innerPadding={keys.length > 1 ? 2 : 0}
         groupMode={keys.length > 1 ? "grouped" : "stacked"}
-        colors={CHART_COLORS}
+        colors={seriesColors(keys)}
         valueScale={{ type: "linear", min: 0, max: maxValue ?? "auto" }}
         borderRadius={3}
         enableLabel={false}
@@ -128,7 +146,7 @@ export function SharedBarChart({
                   itemWidth: 84,
                   itemHeight: 14,
                   symbolSize: 8,
-                  symbolShape: "circle",
+                  symbolShape: "square",
                 },
               ]
             : undefined
@@ -195,14 +213,14 @@ export function SharedLineChart({
     <div ref={plotRef} style={{ height }} className="w-full min-w-0">
       <ResponsiveLine
         data={series}
-        margin={{ top: 12, right: 24, bottom: 52, left: 56 }}
+        margin={{ top: keys.length > 1 ? 30 : 12, right: 24, bottom: 52, left: 56 }}
         xScale={{ type: "point" }}
         yScale={{ type: "linear", min: "auto", max: "auto", stacked: false, reverse: false }}
-        curve="monotoneX"
-        colors={CHART_COLORS}
+        curve="linear"
+        colors={seriesColors(keys)}
         lineWidth={2}
+        pointSymbol={SquarePoint}
         pointSize={5}
-        pointBorderWidth={1}
         enableGridX={false}
         axisTop={null}
         axisRight={null}
@@ -218,6 +236,22 @@ export function SharedLineChart({
           format: (value) => valueFormatter?.(value) ?? String(value),
         }}
         useMesh
+        legends={
+          keys.length > 1
+            ? [
+                {
+                  anchor: "top-right",
+                  direction: "row",
+                  translateY: -26,
+                  itemsSpacing: 12,
+                  itemWidth: 84,
+                  itemHeight: 14,
+                  symbolSize: 8,
+                  symbolShape: "square",
+                },
+              ]
+            : undefined
+        }
         tooltip={({ point }) => (
           <div className="rounded-md border bg-popover px-3 py-2 text-xs shadow-md">
             <div className="font-medium text-popover-foreground">

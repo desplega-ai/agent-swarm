@@ -56,7 +56,7 @@ describe("link chip status", () => {
       statusKind: "deferred",
       deferredWait: { ...pr, event: "vcs.pr.checks_done" },
     });
-    expect(checks).toEqual({ status: "waiting", label: "Waiting on CI · PR #7", wait: "checks" });
+    expect(checks).toEqual({ status: "waiting", label: "Waiting on CI, PR #7", wait: "checks" });
     const merged = taskChipStatus({
       status: "completed",
       deferredAt: "2026-12-10T17:20:04.791Z",
@@ -64,7 +64,7 @@ describe("link chip status", () => {
     });
     expect(merged).toEqual({
       status: "waiting",
-      label: "Waiting for merge · PR #7",
+      label: "Waiting for merge, PR #7",
       wait: "merged",
     });
     // Older rows without deferredWait: the raw label carries the PR.

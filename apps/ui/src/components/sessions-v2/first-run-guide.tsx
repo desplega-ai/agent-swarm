@@ -87,10 +87,7 @@ function RowsSample() {
     },
   ];
   return (
-    <div
-      aria-hidden
-      className="mt-3 flex flex-col gap-0.5 rounded-lg border border-border-subtle bg-surface p-1.5"
-    >
+    <div aria-hidden className="mt-3 flex flex-col gap-0.5 rounded-lg bg-muted/40 p-1.5">
       {rows.map((row) => (
         <div key={row.title} className="flex h-[26px] items-center gap-1.5 px-1.5 text-data">
           <ReadMark unread={row.unread} />
@@ -355,18 +352,10 @@ export function FirstRunGuide({
       >
         {/* A step change is read out: the focus stays on Next while the text changes. */}
         <div aria-live="polite" aria-atomic="true">
-          <p className="flex items-center gap-2.5 font-mono text-meta tracking-[0.12em] text-muted-foreground uppercase">
-            <span aria-hidden className="flex gap-1">
-              {steps.map((item, i) => (
-                <span
-                  key={item.title}
-                  className={cn("size-1.5 rounded-full bg-border", i === step && "bg-primary")}
-                />
-              ))}
-            </span>
+          <p className="text-xs text-muted-foreground">
             Step {step + 1} of {steps.length}
           </p>
-          <DialogTitle className="mt-2.5 text-base">{current.title}</DialogTitle>
+          <DialogTitle className="mt-1.5 text-base">{current.title}</DialogTitle>
           <DialogDescription className="mt-1.5 leading-relaxed">{current.body}</DialogDescription>
         </div>
         {current.sample ?? null}

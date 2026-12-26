@@ -1,5 +1,3 @@
-import { formatDuration } from "@/lib/utils";
-
 export const DAY_MS = 86_400_000;
 
 const USD_WHOLE = new Intl.NumberFormat("en-US", {
@@ -24,12 +22,6 @@ export function formatUsd(amount: number): string {
 
 export function formatCount(value: number): string {
   return value.toLocaleString("en-US");
-}
-
-/** Whole hours from one hour up ("984h"), else minutes and seconds. */
-export function formatRunTime(ms: number): string {
-  const hours = ms / 3_600_000;
-  return hours >= 1 ? `${formatCount(Math.round(hours))}h` : formatDuration(ms);
 }
 
 /** A `YYYY-MM-DD` day as "Sep 25" (or "Sep 25, 2026"). */

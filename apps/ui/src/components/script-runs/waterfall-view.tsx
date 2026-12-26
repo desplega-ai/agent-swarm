@@ -1,5 +1,6 @@
 import { LogIn, LogOut } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { statusLabel } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
 import type { Selection, StepBlockMapping } from "./source-map";
 import { formatDurationMs, stepTypeMeta, type TimelineStep } from "./step-shared";
@@ -13,14 +14,14 @@ function Ruler({ totalMs }: { totalMs: number }) {
   return (
     <div className="flex items-center border-b px-3 py-1">
       <div className={NAME_COL} />
-      <div className="relative h-3 flex-1">
-        <span className="absolute left-0 font-mono text-[10px] tabular-nums text-muted-foreground/70">
+      <div className="relative h-4 flex-1">
+        <span className="absolute left-0 font-mono text-meta tabular-nums text-muted-foreground">
           0
         </span>
-        <span className="absolute left-1/2 -translate-x-1/2 font-mono text-[10px] tabular-nums text-muted-foreground/70">
+        <span className="absolute left-1/2 -translate-x-1/2 font-mono text-meta tabular-nums text-muted-foreground">
           {formatDurationMs(totalMs / 2)}
         </span>
-        <span className="absolute right-0 font-mono text-[10px] tabular-nums text-muted-foreground/70">
+        <span className="absolute right-0 font-mono text-meta tabular-nums text-muted-foreground">
           {formatDurationMs(totalMs)}
         </span>
       </div>
@@ -69,13 +70,13 @@ function WaterfallRow({
       type="button"
       onClick={onActivate}
       className={cn(
-        "flex w-full items-center gap-2 border-l-2 border-l-transparent px-3 py-1.5 text-left transition-colors hover:bg-muted/40",
-        selected && "border-l-primary bg-primary/5",
-        !selected && blockActive && "border-l-border bg-muted/30",
+        "flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-muted/40",
+        selected && "bg-primary/5",
+        !selected && blockActive && "bg-muted/30",
       )}
     >
       <div className={cn("flex items-center gap-2", NAME_COL)}>
-        <span className="w-4 shrink-0 text-right font-mono text-[10px] text-muted-foreground/70">
+        <span className="w-4 shrink-0 text-right font-mono text-meta tabular-nums text-muted-foreground">
           {index + 1}
         </span>
         <Icon
@@ -90,8 +91,8 @@ function WaterfallRow({
             <GridLines />
             <div
               className={cn(
-                "absolute inset-y-[3px] rounded-sm border-l-2",
-                failed ? "border-l-status-error bg-status-error/30" : meta.bar,
+                "absolute inset-y-[3px] rounded-sm",
+                failed ? "bg-status-error" : meta.dot,
               )}
               // inline-style: bar offset by cumulative start, width by measured duration
               style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
@@ -100,16 +101,17 @@ function WaterfallRow({
         </TooltipTrigger>
         <TooltipContent side="top" className="space-y-0.5">
           <div className="font-medium">{entry.stepKey}</div>
-          <div className="text-muted-foreground">
-            {meta.name} · {entry.status}
+          <div>
+            {meta.name}, {statusLabel(entry.status).toLowerCase()}
           </div>
-          <div className="font-mono text-[11px] tabular-nums">
-            starts +{formatDurationMs(offsetMs)} · runs {formatDurationMs(durationMs)}
+          <div>
+            Starts at <span className="font-mono tabular-nums">+{formatDurationMs(offsetMs)}</span>,
+            takes <span className="font-mono tabular-nums">{formatDurationMs(durationMs)}</span>
           </div>
         </TooltipContent>
       </Tooltip>
 
-      <span className="w-14 shrink-0 text-right font-mono text-[11px] tabular-nums text-muted-foreground">
+      <span className="w-14 shrink-0 text-right font-mono text-meta tabular-nums text-muted-foreground">
         {formatDurationMs(durationMs)}
       </span>
     </button>
@@ -133,34 +135,23 @@ function BoundaryRow({
       type="button"
       onClick={onActivate}
       className={cn(
-        "flex w-full items-center gap-2 border-l-2 border-l-transparent px-3 py-1.5 text-left transition-colors hover:bg-muted/40",
-        selected &&
-          (isInput ? "border-l-status-info bg-muted/40" : "border-l-status-success bg-muted/40"),
+        "flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-muted/40",
+        selected && "bg-primary/5",
       )}
     >
       <div className={cn("flex items-center gap-2", NAME_COL)}>
         <span className="w-4 shrink-0" />
-        <Icon
-          className={cn(
-            "h-3.5 w-3.5 shrink-0",
-            isInput ? "text-status-info-strong" : "text-status-success-strong",
-          )}
-        />
+        <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <span className="text-xs font-semibold">{isInput ? "Input" : "Output"}</span>
       </div>
       <div className="relative h-4 flex-1">
         <div
-          className={cn(
-            "absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px]",
-            isInput ? "bg-status-info" : "bg-status-success",
-          )}
+          className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] bg-muted-foreground"
           // inline-style: marker pinned to the run's start (0%) or end (100%)
           style={{ left: isInput ? "0%" : "100%" }}
         />
       </div>
-      <span className="w-14 shrink-0 text-right font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-        {isInput ? "args" : "return"}
-      </span>
+      <div className={DUR_COL} />
     </button>
   );
 }
@@ -187,14 +178,14 @@ export function WaterfallView({
   if (steps.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-muted-foreground">
-        No steps to chart — this run executed in a single call.
+        This run has no steps
       </div>
     );
   }
   if (!hasTiming) {
     return (
       <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-muted-foreground">
-        Per-step timing wasn&rsquo;t recorded for this run.
+        This run has no step times
       </div>
     );
   }

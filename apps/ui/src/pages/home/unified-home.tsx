@@ -120,7 +120,8 @@ export function UnifiedHome() {
             className={cn(
               SIDE_COLUMN_BASE,
               !compactFavoritesRail &&
-                "@5xl/home:overflow-y-auto @5xl/home:[scrollbar-gutter:stable]",
+                // The gutter (8px) sits in the page padding, so the cards end on the same edge.
+                "@5xl/home:-mr-2 @5xl/home:overflow-y-auto @5xl/home:[scrollbar-gutter:stable]",
             )}
           >
             <AcquisitionSourceCard />
@@ -194,7 +195,7 @@ function TimelineRegion({
   // Confirmed older API server: the timeline surface isn't available.
   if (!supported) {
     return (
-      <AlertCallout tone="info">Agent activity view requires Agent Swarm API 1.76+.</AlertCallout>
+      <AlertCallout tone="info">Swarm activity needs Agent Swarm API 1.76 or newer.</AlertCallout>
     );
   }
 

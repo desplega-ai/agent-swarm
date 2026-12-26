@@ -1,14 +1,14 @@
-import { Check, Copy, PlugZap, Terminal } from "lucide-react";
+import { Check, Copy, PlugZap } from "lucide-react";
 import { useState } from "react";
 import { useTestClaudeManagedConnection } from "@/api/hooks/use-integrations-meta";
 import type { SwarmConfig } from "@/api/types";
+import { MetaItems } from "@/components/shared/meta-items";
 import { OAuthSection } from "@/components/shared/oauth-section";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { getIntegrationFields, type IntegrationDef } from "@/lib/integrations-catalog";
-import { deriveIntegrationStatus, type EnvPresence } from "@/lib/integrations-status";
+import type { EnvPresence } from "@/lib/integrations-status";
 
 // ---------------------------------------------------------------------------
 // Claude Managed Agents — special-flow section
@@ -19,10 +19,8 @@ import { deriveIntegrationStatus, type EnvPresence } from "@/lib/integrations-st
 //   1. An explainer + copyable CLI snippet
 //   2. A "Test connection" button that hits
 //      POST /api/integrations/claude-managed/test (calls beta.agents.retrieve)
-//   3. A presence pill driven by `deriveIntegrationStatus` against the
-//      catalog's required fields (ANTHROPIC_API_KEY, MANAGED_AGENT_ID,
-//      MANAGED_ENVIRONMENT_ID, MCP_BASE_URL). It says "Configured", never
-//      "Connected": only a passing test for the current values earns that.
+//      with a "Connected" chip only after a passing test for the current
+//      values. The page header shows whether the integration is configured.
 //
 // Unlike `codex-oauth`, the catalog DOES expose editable fields — so the
 // generic form still renders BELOW this section. This component only adds the
@@ -93,7 +91,6 @@ export function ClaudeManagedSection({
   envPresence,
   envPresenceRevision,
 }: ClaudeManagedSectionProps) {
-  const status = deriveIntegrationStatus(def, configs, envPresence);
   const testConnection = useTestClaudeManagedConnection();
 
   const { copied, copy } = useCopyToClipboard();
@@ -146,74 +143,39 @@ export function ClaudeManagedSection({
     )
   ) : null;
 
-  const statusBadge =
-    status === "configured" ? (
-      <Badge variant="outline" size="tag" className="border-status-info/30 text-status-info-strong">
-        Configured
-      </Badge>
-    ) : status === "partial" ? (
-      <Badge
-        variant="outline"
-        size="tag"
-        className="border-status-active/30 text-status-active-strong"
-      >
-        Partial
-      </Badge>
-    ) : (
-      <Badge
-        variant="outline"
-        size="tag"
-        className="border-status-neutral/30 text-status-neutral-strong"
-      >
-        Not configured
-      </Badge>
-    );
-
   return (
     <div className="space-y-6">
-      <Alert>
-        <Terminal className="h-4 w-4" />
-        <AlertDescription>
-          Run{" "}
-          <code className="font-mono text-xs bg-muted px-1 py-0.5 rounded">{SETUP_SNIPPET}</code>{" "}
-          once to create the managed agent + environment. The CLI writes the IDs to{" "}
-          <code className="font-mono">swarm_config</code>; this page will show the connection as
-          configured once the CLI completes. Test the connection to confirm it works.
-        </AlertDescription>
-      </Alert>
-
-      {/* Command snippet */}
-      <OAuthSection title="Setup CLI">
-        <div className="p-4 flex items-start gap-2">
-          <code className="flex-1 font-mono text-xs bg-muted px-3 py-2 rounded border border-border break-all">
-            {SETUP_SNIPPET}
-          </code>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={handleCopy}
-            className="shrink-0"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-status-success-strong" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-            {copied ? "Copied" : "Copy"}
-          </Button>
+      <OAuthSection title="Create the managed agent">
+        <div className="space-y-2 p-4">
+          <p className="text-sm">
+            Run this once. It creates the managed agent and its environment, and saves their IDs in
+            the fields below.
+          </p>
+          <div className="flex items-start gap-2">
+            <code className="flex-1 font-mono text-xs bg-muted px-3 py-2 rounded break-all">
+              {SETUP_SNIPPET}
+            </code>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleCopy}
+              className="shrink-0"
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-status-success-strong" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          </div>
         </div>
       </OAuthSection>
 
-      {/* Status + Test connection */}
       <OAuthSection title="Connection">
-        <div className="p-4 space-y-3">
-          <div className="flex items-center justify-between gap-4 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium">Status:</span>
-              {statusBadge}
-              {testBadge}
-            </div>
+        <div className="space-y-2 p-4">
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               type="button"
               size="sm"
@@ -225,43 +187,27 @@ export function ClaudeManagedSection({
               <PlugZap className="h-3.5 w-3.5" />
               {testConnection.isPending ? "Testing…" : "Test connection"}
             </Button>
+            {testBadge}
           </div>
 
-          {lastResult && (
-            <div className="text-xs">
-              {lastResult.ok ? (
-                <div className="flex items-start gap-2">
-                  <div
-                    className="mt-1 h-2 w-2 rounded-full bg-status-success shrink-0"
-                    aria-hidden
-                  />
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-status-success-strong">
-                      Connected to managed agent
-                    </div>
-                    <div className="text-muted-foreground">
-                      Name: <code className="font-mono">{lastResult.agentName ?? "(unnamed)"}</code>
-                      {lastResult.model && (
-                        <>
-                          {" · "}Model: <code className="font-mono">{lastResult.model}</code>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-start gap-2">
-                  <div className="mt-1 h-2 w-2 rounded-full bg-status-error shrink-0" aria-hidden />
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-status-error-strong">Connection failed</div>
-                    <div className="text-muted-foreground break-words">
-                      {lastResult.error ?? "Unknown error"}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {lastResult?.ok ? (
+            <MetaItems
+              className="text-xs text-muted-foreground"
+              items={[
+                `Agent: ${lastResult.agentName ?? "unnamed"}`,
+                lastResult.model && (
+                  <>
+                    Model: <code className="font-mono">{lastResult.model}</code>
+                  </>
+                ),
+              ]}
+            />
+          ) : null}
+          {lastResult && !lastResult.ok ? (
+            <p className="text-xs break-words text-status-error-strong">
+              {lastResult.error ?? "Unknown error"}
+            </p>
+          ) : null}
           {staleResult && (
             <div className="text-xs text-muted-foreground">
               Last test at {staleResult.testedAt.toLocaleTimeString()}:{" "}

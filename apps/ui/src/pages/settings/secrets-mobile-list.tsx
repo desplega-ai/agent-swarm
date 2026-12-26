@@ -74,12 +74,7 @@ export function SecretsMobileList() {
             triggerClassName="flex-1 min-w-0"
           />
         )}
-        <Button
-          onClick={t.handleAdd}
-          size="icon"
-          className="shrink-0 bg-primary hover:bg-primary/90"
-          aria-label="Add entry"
-        >
+        <Button onClick={t.handleAdd} size="icon" className="shrink-0" aria-label="Add entry">
           <Plus className="h-4 w-4" />
         </Button>
       </div>
@@ -117,8 +112,8 @@ export function SecretsMobileList() {
               }
               meta={[
                 scopeName,
-                cfg.isSecret ? "secret" : null,
-                cfg.exportToEnv ? null : "server-only",
+                cfg.isSecret ? "Secret" : null,
+                cfg.exportToEnv ? null : "Server only",
                 cfg.description,
               ]}
               controls={[
@@ -162,17 +157,16 @@ export function SecretsMobileList() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Config Entry</AlertDialogTitle>
+            <AlertDialogTitle>Delete this entry?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete{" "}
-              <strong className="font-mono">{t.deleteTarget?.key}</strong>? This action cannot be
-              undone.
+              This deletes <strong className="font-mono">{t.deleteTarget?.key}</strong>. It cannot
+              be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={t.handleDelete}>
-              Delete
+              Delete entry
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

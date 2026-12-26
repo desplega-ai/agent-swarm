@@ -21,7 +21,7 @@ export function AgentLink({
   return (
     <Link
       to={`/agents/${agentId}`}
-      className={cn("text-primary hover:underline font-mono text-xs", className)}
+      className={cn("text-primary hover:underline text-xs", className)}
       onClick={onClick}
     >
       {label}

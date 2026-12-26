@@ -1,5 +1,5 @@
 import type { ColDef, ICellRendererParams, RowClickedEvent } from "ag-grid-community";
-import { FolderTree, RefreshCw, ShieldCheck } from "lucide-react";
+import { FolderTree, RefreshCw } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -22,45 +22,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
-import { formatRelativeTime } from "@/lib/utils";
+import { formatSmartTime } from "@/lib/utils";
 import { AdoptionView } from "./components/adoption-view";
-import { SkillTypeBadge } from "./components/skill-type-badge";
 import {
   compareIsoNullsLast,
   formatCount,
   formatLocalDateTime,
   readUsageWindow,
+  SKILL_SCOPE_LABEL,
+  SKILL_TYPE_LABEL,
   UsageWindowControl,
 } from "./components/usage-shared";
 
 /** A skill row plus its load count in the selected window. */
 type SkillRow = Skill & { uses: number };
-
-function ScopeBadge({ scope }: { scope: string }) {
-  const colors: Record<string, string> = {
-    global: "border-status-success/30 text-status-success-strong",
-    swarm: "border-status-active/30 text-status-active-strong",
-    agent: "border-status-neutral/30 text-status-neutral-strong",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={`${colors[scope] || ""}`}>
-      {scope}
-    </Badge>
-  );
-}
-
-function SystemDefaultBadge() {
-  return (
-    <Badge
-      variant="outline"
-      size="tag"
-      className="border-status-info/30 text-status-info-strong inline-flex items-center gap-1"
-    >
-      <ShieldCheck className="h-3 w-3" />
-      System
-    </Badge>
-  );
-}
 
 export default function SkillsPage() {
   const navigate = useNavigate();
@@ -103,19 +78,19 @@ export default function SkillsPage() {
         flex: 1,
         minWidth: 150,
         cellRenderer: (params: ICellRendererParams<SkillRow>) => (
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            {params.value}
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+            <span title={params.value} className="truncate">
+              {params.value}
+            </span>
             {params.data?.isComplex && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <FolderTree
                     className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                    aria-label="Complex skill"
+                    aria-label="Has extra files"
                   />
                 </TooltipTrigger>
-                <TooltipContent side="right">
-                  Complex skill — ships bundled files alongside SKILL.md.
-                </TooltipContent>
+                <TooltipContent side="right">Has extra files next to SKILL.md</TooltipContent>
               </Tooltip>
             )}
             <ManagedByBadge managedBy={params.data?.managedBy} />
@@ -125,61 +100,63 @@ export default function SkillsPage() {
       {
         field: "type",
         headerName: "Type",
-        width: 112,
-        minWidth: 106,
-        cellRenderer: (params: ICellRendererParams<SkillRow>) =>
-          params.value ? <SkillTypeBadge type={params.value} /> : null,
+        width: 100,
+        valueFormatter: (params) => SKILL_TYPE_LABEL[params.value] ?? params.value ?? "",
       },
       {
         field: "scope",
         headerName: "Scope",
         width: 90,
-        cellRenderer: (params: ICellRendererParams<SkillRow>) =>
-          params.value ? <ScopeBadge scope={params.value} /> : null,
+        valueFormatter: (params) => SKILL_SCOPE_LABEL[params.value] ?? params.value ?? "",
       },
       {
         field: "systemDefault",
-        headerName: "Default",
-        width: 100,
+        headerName: "System",
+        headerTooltip: "Comes with the swarm and is reset on each start",
+        width: 90,
+        // Without this the grid draws a checkbox for a boolean.
+        cellDataType: false,
         cellRenderer: (params: ICellRendererParams<SkillRow>) =>
-          params.value ? <SystemDefaultBadge /> : null,
+          params.value ? "Yes" : <span className="text-muted-foreground">No</span>,
       },
       {
         field: "description",
         headerName: "Description",
         flex: 2,
         minWidth: 150,
+        cellRenderer: (params: ICellRendererParams<SkillRow>) => (
+          <span title={params.value} className="truncate">
+            {params.value}
+          </span>
+        ),
       },
       {
         field: "version",
-        headerName: "Ver",
-        width: 72,
+        headerName: "Version",
+        width: 96,
         type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
       },
       {
         field: "isEnabled",
         headerName: "Status",
-        width: 90,
-        cellRenderer: (params: ICellRendererParams<SkillRow>) => (
-          <Badge
-            variant="outline"
-            size="tag"
-            className={`${
-              params.value
-                ? "border-status-success/30 text-status-success-strong"
-                : "border-status-error/30 text-status-error-strong"
-            }`}
-          >
-            {params.value ? "Enabled" : "Disabled"}
-          </Badge>
-        ),
+        width: 100,
+        cellRenderer: (params: ICellRendererParams<SkillRow>) =>
+          params.value ? (
+            <span className="text-muted-foreground">Enabled</span>
+          ) : (
+            <Badge variant="outline" size="tag">
+              Disabled
+            </Badge>
+          ),
       },
       {
         field: "uses",
         headerName: "Uses",
-        headerTooltip: "Loads in the selected window, at most one per runner session",
+        headerTooltip: "How many sessions loaded the skill in this period",
         width: 100,
         type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
         valueFormatter: (params) => formatCount(params.value ?? 0),
       },
       {
@@ -189,9 +166,7 @@ export default function SkillsPage() {
         comparator: compareIsoNullsLast,
         cellRenderer: (params: ICellRendererParams<SkillRow>) =>
           params.value ? (
-            <span title={formatLocalDateTime(params.value)}>
-              {formatRelativeTime(params.value)}
-            </span>
+            <span title={formatLocalDateTime(params.value)}>{formatSmartTime(params.value)}</span>
           ) : (
             <span className="text-muted-foreground">Never</span>
           ),
@@ -200,7 +175,7 @@ export default function SkillsPage() {
         field: "lastUpdatedAt",
         headerName: "Updated",
         width: 130,
-        valueFormatter: (params) => (params.value ? formatRelativeTime(params.value) : "-"),
+        valueFormatter: (params) => (params.value ? formatSmartTime(params.value) : "—"),
       },
     ],
     [],
@@ -230,7 +205,7 @@ export default function SkillsPage() {
           {activeTab === "skills" ? (
             <>
               <Input
-                placeholder="Search skills..."
+                placeholder="Search skills…"
                 value={search}
                 onChange={(e) => setParam("search", e.target.value, { reset: ["skillsPage"] })}
                 className="max-w-xs"
@@ -245,7 +220,7 @@ export default function SkillsPage() {
                   <SelectValue placeholder="Type" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Types</SelectItem>
+                  <SelectItem value="all">All types</SelectItem>
                   <SelectItem value="personal">Personal</SelectItem>
                   <SelectItem value="remote">Remote</SelectItem>
                 </SelectContent>
@@ -260,7 +235,7 @@ export default function SkillsPage() {
                   <SelectValue placeholder="Scope" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Scopes</SelectItem>
+                  <SelectItem value="all">All scopes</SelectItem>
                   <SelectItem value="global">Global</SelectItem>
                   <SelectItem value="swarm">Swarm</SelectItem>
                   <SelectItem value="agent">Agent</SelectItem>
@@ -276,9 +251,9 @@ export default function SkillsPage() {
                   <SelectValue placeholder="Usage" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Usage</SelectItem>
+                  <SelectItem value="all">All usage</SelectItem>
                   <SelectItem value="used">Used</SelectItem>
-                  <SelectItem value="unused">Unused in window</SelectItem>
+                  <SelectItem value="unused">Unused in this period</SelectItem>
                 </SelectContent>
               </Select>
             </>
@@ -325,7 +300,7 @@ export default function SkillsPage() {
             onRowClicked={onRowClicked}
             loading={isLoading || (usageFilter !== "all" && usageLoading)}
             emptyMessage={
-              usageFilter === "unused" ? "Every skill was used in this window" : "No skills found"
+              usageFilter === "unused" ? "Every skill was used in this period" : "No skills found"
             }
             paginationQueryKey="skills"
           />

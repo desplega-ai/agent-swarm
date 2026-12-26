@@ -35,10 +35,7 @@ export function RoomInspectorDialog({
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Saved room state</DialogTitle>
-          <DialogDescription>
-            Inspect the last saved state without changing the room. Recent edits may still be
-            waiting to save.
-          </DialogDescription>
+          <DialogDescription>Recent edits may still be waiting to save.</DialogDescription>
         </DialogHeader>
         <form
           className="min-w-0 space-y-3"

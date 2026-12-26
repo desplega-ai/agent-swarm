@@ -165,7 +165,7 @@ function MobileSessionRowView({
     wake ? `Back ${formatWakeShort(wake, nowDate)}` : "",
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   const Root = as === "list" ? "li" : "div";
 
   return (
@@ -262,7 +262,7 @@ function MobileSessionRowView({
             <span
               className={cn(
                 "min-w-0 flex-1 truncate text-base",
-                unread ? UNREAD_TITLE : "text-foreground/80",
+                unread ? UNREAD_TITLE : "text-muted-foreground",
               )}
             >
               <MatchedTitle title={title} words={highlight} />
@@ -511,7 +511,7 @@ function MobileSourceRowView({
       onClick={(event) => onRowClick(row.key, event)}
       className={cn(
         // The logo sits in the rows' icon column, and the name in their label column.
-        "mx-1.5 mt-3 flex min-h-11 items-center gap-3 rounded-sm pr-2.5 pl-2.5 font-mono text-meta text-muted-foreground active:bg-accent",
+        "mx-1.5 mt-3 flex min-h-11 items-center gap-3 rounded-sm pr-2.5 pl-2.5 text-xs text-muted-foreground active:bg-accent",
         TOUCH_ROW,
         TREE_CURSOR_CLASS,
       )}
@@ -519,8 +519,8 @@ function MobileSourceRowView({
       <span className="grid size-5 shrink-0 place-items-center">
         <TaskSourceMark source={row.source} />
       </span>
-      <span className="min-w-0 flex-1 truncate tracking-widest uppercase">{row.label}</span>
-      <span className="shrink-0 tabular-nums">{row.counts.total}</span>
+      <span className="min-w-0 flex-1 truncate font-medium">{row.label}</span>
+      <span className="shrink-0 font-mono text-meta tabular-nums">{row.counts.total}</span>
     </div>
   );
 }

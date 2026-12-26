@@ -8,23 +8,17 @@ import { formatDurationMs as formatMs } from "@/lib/format-duration-ms";
  * the action-* semantic tokens (the same palette workflow nodes use).
  */
 export interface StepTypeMeta {
-  /** Short human label (e.g. "script"). */
+  /** Short human label (for example "script"). */
   name: string;
   Icon: LucideIcon;
   /** Text accent — `text-action-script`. */
   accent: string;
-  /** Solid dot / rail — `bg-action-script`. */
+  /** Solid fill of a duration bar: `bg-action-script`. */
   dot: string;
-  /** Timeline duration bar — fill + left edge. */
-  bar: string;
   /** Code-block background tint (subtle). */
   codeBg: string;
-  /** Left-rail border color (for code blocks / row accents). */
-  rail: string;
   /** Top/bottom edge border color — delineates one code block from the next. */
   edge: string;
-  /** Outline badge classes. */
-  badge: string;
 }
 
 const META: Record<string, StepTypeMeta> = {
@@ -33,33 +27,24 @@ const META: Record<string, StepTypeMeta> = {
     Icon: FileCode2,
     accent: "text-action-script",
     dot: "bg-action-script",
-    bar: "bg-action-script/30 border-l-action-script",
     codeBg: "bg-action-script/10",
-    rail: "border-l-action-script",
     edge: "border-action-script/50",
-    badge: "border-action-script/40 text-action-script",
   },
   "agent-task": {
     name: "agent task",
     Icon: Bot,
     accent: "text-action-agent-task",
     dot: "bg-action-agent-task",
-    bar: "bg-action-agent-task/30 border-l-action-agent-task",
     codeBg: "bg-action-agent-task/10",
-    rail: "border-l-action-agent-task",
     edge: "border-action-agent-task/50",
-    badge: "border-action-agent-task/40 text-action-agent-task",
   },
   "raw-llm": {
-    name: "llm",
+    name: "LLM call",
     Icon: Braces,
     accent: "text-action-raw-llm",
     dot: "bg-action-raw-llm",
-    bar: "bg-action-raw-llm/30 border-l-action-raw-llm",
     codeBg: "bg-action-raw-llm/10",
-    rail: "border-l-action-raw-llm",
     edge: "border-action-raw-llm/50",
-    badge: "border-action-raw-llm/40 text-action-raw-llm",
   },
 };
 
@@ -70,11 +55,8 @@ export function stepTypeMeta(stepType: string): StepTypeMeta {
       Icon: Workflow,
       accent: "text-muted-foreground",
       dot: "bg-status-neutral",
-      bar: "bg-action-default/30 border-l-action-default",
       codeBg: "bg-action-default/10",
-      rail: "border-l-action-default",
       edge: "border-action-default/50",
-      badge: "border-border text-muted-foreground",
     }
   );
 }

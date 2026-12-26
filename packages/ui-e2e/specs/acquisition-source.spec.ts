@@ -281,9 +281,9 @@ test.describe("how did you hear about us", () => {
     await popup.getByRole("button", { name: "9 out of 10" }).click();
     await popup.getByRole("radio", { name: "An AI assistant" }).click();
     await popup.getByRole("radio", { name: "Perplexity", exact: true }).click();
-    // One note: the popup's footer already says Submit sends these answers.
+    // One note: the popup's footer already says where the answers go.
     await expect(popup.getByText(/goes to the Agent Swarm team/)).toHaveCount(0);
-    await expect(popup.getByText(/Submit sends these answers to Desplega/)).toBeVisible();
+    await expect(popup.getByText(/Your answers go to Desplega with your score/)).toBeVisible();
     const asked = popup.getByRole("textbox", { name: "What did you ask?" });
     await asked.focus();
     await page.keyboard.insertText("p".repeat(201));

@@ -33,11 +33,11 @@ import { SESSION_ROW_INDENT, TreeRow } from "./tree-row";
 import type { EmptyKind } from "./tree-rows";
 
 const EMPTY: Record<EmptyKind, { icon: LucideIcon; title: string; hint?: ReactNode }> = {
-  inbox: { icon: Inbox, title: "Inbox clear.", hint: "Nothing waits on you." },
+  inbox: { icon: Inbox, title: "Inbox clear." },
   working: { icon: Activity, title: "Nothing running." },
   later: {
     icon: AlarmClock,
-    title: "Nothing snoozed.",
+    title: "Nothing in Later.",
     hint: (
       <>
         Press <Kbd>L</Kbd> on a session.
@@ -46,7 +46,7 @@ const EMPTY: Record<EmptyKind, { icon: LucideIcon; title: string; hint?: ReactNo
   },
   done: {
     icon: Archive,
-    title: "Nothing Done yet.",
+    title: "Nothing in Done.",
     hint: (
       <>
         Press <Kbd>E</Kbd> on a session.

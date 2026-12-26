@@ -22,9 +22,6 @@ export interface PhoneMenuAction {
  * `actions` are the buttons that stay visible next to the title (icon-only,
  * 36px); `menu` holds everything else behind the overflow button, in a
  * bottom sheet with 48px rows.
- *
- * Prototype for Taras's review. A shared `DetailHeader` would own this:
- * `shared:detail-header`.
  */
 export function PhoneDetailHeader({
   backTo,

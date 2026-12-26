@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { useApproveImprovement, useDiscardImprovement } from "@/api/hooks/use-improvements";
 import type { Improvement } from "@/api/types";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -84,21 +85,24 @@ function PendingImprovement({ row, canApprove }: { row: Improvement; canApprove:
   };
 
   return (
-    <li className="space-y-2 rounded-md border p-3">
+    <li className="space-y-2 py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <Badge variant={IMPROVEMENT_STATUS_VARIANT[row.status]} size="tag">
-          {IMPROVEMENT_STATUS_LABEL[row.status]}
-        </Badge>
-        <span>
-          {row.requestedByAgentId
-            ? `Drafted by agent ${row.requestedByAgentId.slice(0, 8)}`
-            : "Drafted by a person"}
-          {" · "}
-          {formatImprovementTime(row.createdAt)}
-        </span>
-        {row.status === "failed" && row.proxyStatus ? (
-          <span>Proxy answered {row.proxyStatus}</span>
+        {row.status === "failed" ? (
+          <Badge variant="destructive" size="tag">
+            Failed
+          </Badge>
         ) : null}
+        <MetaItems
+          items={[
+            row.requestedByAgentId
+              ? `Drafted by agent ${row.requestedByAgentId.slice(0, 8)}`
+              : "Drafted by a person",
+            formatImprovementTime(row.createdAt),
+            row.status === "failed" && row.proxyStatus
+              ? `Server answered ${row.proxyStatus}`
+              : null,
+          ]}
+        />
       </div>
       <p className="whitespace-pre-wrap break-words text-sm">
         {highlightLeakHints(row.text, row.leakHints)}
@@ -155,7 +159,7 @@ export function ImprovementApprovalList({
     return <p className="text-xs text-muted-foreground">No drafts waiting for approval.</p>;
   }
   return (
-    <ul className="space-y-2">
+    <ul className="divide-y divide-border-subtle">
       {rows.map((row) => (
         <PendingImprovement key={row.id} row={row} canApprove={canApprove} />
       ))}

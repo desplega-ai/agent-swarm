@@ -9,14 +9,11 @@ import {
   Code2,
   Expand,
   LayoutDashboard,
-  LineChart as LineChartIcon,
   Maximize2,
   Minimize2,
   MoreHorizontal,
   Plus,
   RefreshCw,
-  Save,
-  Table2,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -34,14 +31,14 @@ import type {
   MetricListItem,
   MetricParam,
   MetricVariable,
-  MetricVisualization,
   MetricVizColumn,
   MetricWidget,
 } from "@/api/types";
 import { SharedBarChart, SharedLineChart } from "@/components/shared/charts/nivo-charts";
 import { CollapsibleDescription } from "@/components/shared/collapsible-description";
 import { DataGrid } from "@/components/shared/data-grid";
-import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/shared/empty-state";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -103,6 +100,11 @@ function formatValue(value: unknown, format?: MetricFormat): string {
   }
   return String(value);
 }
+
+const NUMBER_COLUMN: ColDef<Record<string, unknown>> = {
+  type: "numericColumn",
+  cellClass: "ag-right-aligned-cell font-mono tabular-nums",
+};
 
 function inferColumns(rows: Record<string, unknown>[], columns?: MetricVizColumn[]) {
   return (
@@ -174,10 +176,12 @@ function optionSearchText(option: { label: string; value: MetricParam }): string
 }
 
 function VariableOptionCombobox({
+  id,
   variable,
   value,
   onChange,
 }: {
+  id: string;
   variable: MetricVariable;
   value: MetricParam;
   onChange: (value: MetricParam) => void;
@@ -210,6 +214,7 @@ function VariableOptionCombobox({
     >
       <PopoverTrigger asChild>
         <Button
+          id={id}
           type="button"
           variant="outline"
           role="combobox"
@@ -217,7 +222,7 @@ function VariableOptionCombobox({
           className="h-9 w-[220px] justify-between px-3 font-normal"
         >
           <span className={cn("truncate", !selectedLabel && "text-muted-foreground")}>
-            {selectedLabel || "Select option"}
+            {selectedLabel || "Select an option"}
           </span>
           <ChevronDown className="ml-2 size-3.5 shrink-0 opacity-50" />
         </Button>
@@ -232,6 +237,8 @@ function VariableOptionCombobox({
                 const selected = variableParamEquals(option.value, value);
                 const displayLabel = option.label || "(Blank)";
                 const displayValue = variableParamValue(option.value);
+                // The raw value only helps to tell two options with one label apart.
+                const sameLabel = options.filter((o) => o.label === option.label).length > 1;
                 return (
                   <CommandItem
                     key={`${variable.key}-${index}-${displayValue}`}
@@ -244,8 +251,8 @@ function VariableOptionCombobox({
                   >
                     <Check className={cn("size-4", selected ? "opacity-100" : "opacity-0")} />
                     <span className="truncate">{displayLabel}</span>
-                    {displayValue && displayValue !== option.label && (
-                      <span className="ml-auto truncate font-mono text-[10px] text-muted-foreground">
+                    {sameLabel && displayValue && displayValue !== option.label && (
+                      <span className="ml-auto truncate font-mono text-meta text-muted-foreground">
                         {displayValue}
                       </span>
                     )}
@@ -260,22 +267,30 @@ function VariableOptionCombobox({
   );
 }
 
+/** Rows a table shows before "Show all". */
+const COLLAPSED_ROWS = 6;
+
+/**
+ * The rows of a widget. With `folded` (the data under a chart) nothing shows
+ * until a click; a table widget opens on its first rows.
+ */
 function MetricTable({
   rows,
   columns,
   loading,
   paginationQueryKey,
   collapsedByDefault = true,
-  className,
+  folded = false,
 }: {
   rows: Record<string, unknown>[];
   columns?: MetricVizColumn[];
   loading?: boolean;
   paginationQueryKey?: string;
   collapsedByDefault?: boolean;
-  className?: string;
+  folded?: boolean;
 }) {
   const [expanded, setExpanded] = useState(!collapsedByDefault);
+  const hidden = folded && !expanded;
   const columnDefs = useMemo<ColDef<Record<string, unknown>>[]>(
     () =>
       inferColumns(rows, columns).map((column) => ({
@@ -283,41 +298,52 @@ function MetricTable({
         headerName: column.label ?? column.key,
         minWidth: 120,
         valueFormatter: (params) => formatValue(params.value, column.format),
+        ...(column.format && NUMBER_COLUMN),
       })),
     [columns, rows],
   );
 
   return (
-    <div className={cn("space-y-2", className)}>
-      <div
-        className={cn(
-          "overflow-hidden rounded-md border",
-          !expanded && rows.length > 6 && "max-h-[260px]",
-        )}
-      >
-        <DataGrid
-          rowData={rows}
-          columnDefs={columnDefs}
-          loading={loading}
-          emptyMessage="No rows"
-          pagination={expanded && rows.length > 20}
-          paginationPageSize={20}
-          domLayout="autoHeight"
-          enableCellTextSelection
-          className="min-h-[180px] border-0"
-          paginationQueryKey={paginationQueryKey}
-        />
-      </div>
-      {rows.length > 6 && (
+    <div className="space-y-2">
+      {hidden ? null : (
+        <div
+          className={cn(
+            "overflow-hidden",
+            !expanded && rows.length > COLLAPSED_ROWS && "max-h-[260px]",
+          )}
+        >
+          <DataGrid
+            rowData={rows}
+            columnDefs={columnDefs}
+            loading={loading}
+            emptyMessage="No data"
+            pagination={expanded && rows.length > 20}
+            paginationPageSize={20}
+            domLayout="autoHeight"
+            enableCellTextSelection
+            // The widget card is the frame, so the grid draws none.
+            className="[--ag-background-color:transparent]! [&_.ag-root-wrapper]:rounded-none! [&_.ag-root-wrapper]:border-0!"
+            paginationQueryKey={paginationQueryKey}
+          />
+        </div>
+      )}
+      {(folded || rows.length > COLLAPSED_ROWS) && (
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="h-7 px-2 text-xs"
+          className="-ml-2 h-7 px-2 text-xs text-muted-foreground"
+          aria-expanded={expanded}
           onClick={() => setExpanded((current) => !current)}
         >
           {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-          {expanded ? "Collapse table" : `Expand table (${rows.length} rows)`}
+          {folded
+            ? expanded
+              ? "Hide data"
+              : "Show data"
+            : expanded
+              ? "Show less"
+              : `Show all ${rows.length} rows`}
         </Button>
       )}
     </div>
@@ -355,6 +381,7 @@ function MetricChart({
       indexBy={xKey}
       keys={seriesKeys}
       height={height}
+      showLegend={seriesKeys.length > 1}
       valueFormatter={(value) => formatValue(value, widget.viz.format)}
     />
   );
@@ -372,11 +399,7 @@ function WidgetViz({
   expanded?: boolean;
 }) {
   if (rows.length === 0) {
-    return (
-      <div className="rounded-md border border-dashed p-8 text-sm text-muted-foreground">
-        No rows
-      </div>
-    );
+    return <p className="py-8 text-center text-sm text-muted-foreground">No data</p>;
   }
 
   if (widget.viz.type === "stat") {
@@ -405,9 +428,10 @@ function WidgetViz({
     widget.viz.type === "multi-bar"
   ) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-2">
         <MetricChart rows={rows} widget={widget} height={expanded ? 460 : undefined} />
         <MetricTable
+          folded
           rows={rows}
           columns={widget.viz.columns}
           loading={loading}
@@ -427,12 +451,6 @@ function WidgetViz({
       collapsedByDefault={!expanded}
     />
   );
-}
-
-function widgetIcon(type: MetricVisualization) {
-  if (type === "table") return Table2;
-  if (type === "line" || type === "multi-line") return LineChartIcon;
-  return BarChart3;
 }
 
 function widgetSpanClass(widget: MetricWidget): string {
@@ -465,7 +483,6 @@ function WidgetCard({
   widget,
   rows,
   total,
-  elapsed,
   truncated,
   loading,
   onExpand,
@@ -473,17 +490,15 @@ function WidgetCard({
   widget: MetricWidget;
   rows: Record<string, unknown>[];
   total?: number;
-  elapsed?: number;
   truncated?: boolean;
   loading?: boolean;
   onExpand: () => void;
 }) {
-  const Icon = widgetIcon(widget.viz.type);
   if (widget.viz.type === "stat") {
     // Compact stat card: title + number, no footer or expand.
     return (
       <Card
-        className={cn("h-full min-w-0 gap-1 rounded-md px-3 py-3 sm:px-4", widgetSpanClass(widget))}
+        className={cn("h-full min-w-0 gap-1 px-3 py-3 sm:px-4", widgetSpanClass(widget))}
         title={widget.description ?? undefined}
       >
         <div className="truncate text-xs text-muted-foreground">{widget.title}</div>
@@ -498,17 +513,16 @@ function WidgetCard({
   return (
     <Card
       className={cn(
-        "col-span-3 h-full min-h-[280px] min-w-0 rounded-md md:col-span-1",
+        "col-span-3 h-full min-h-[280px] min-w-0 gap-4 py-5 md:col-span-1",
         widgetSpanClass(widget),
       )}
     >
       {/* Header grid column is width-bounded so titles truncate. */}
-      <CardHeader className="min-w-0 grid-cols-[minmax(0,1fr)] border-b">
+      <CardHeader className="min-w-0 grid-cols-[minmax(0,1fr)] px-5">
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <CardTitle className="flex min-w-0 items-center gap-2 text-base">
-              <Icon className="size-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">{widget.title}</span>
+            <CardTitle className="truncate leading-snug" title={widget.title}>
+              {widget.title}
             </CardTitle>
             {widget.description && (
               <CardDescription className="line-clamp-2 break-words">
@@ -516,38 +530,29 @@ function WidgetCard({
               </CardDescription>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Badge variant="outline" size="tag">
-              {widget.viz.type}
-            </Badge>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              onClick={onExpand}
-              title="Expand metric"
-              aria-label={`Expand metric ${widget.title}`}
-            >
-              <Expand className="size-3.5" />
-            </Button>
-          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-mt-1 -mr-1 size-7 shrink-0"
+            onClick={onExpand}
+            title="Expand"
+            aria-label={`Expand ${widget.title}`}
+          >
+            <Expand className="size-3.5" />
+          </Button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-3 px-5">
         {loading ? (
           <Skeleton className="h-[280px] w-full" />
         ) : (
           <WidgetViz widget={widget} rows={rows} loading={loading} />
         )}
-        <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-          {typeof total === "number" && (
-            <span>
-              {total} {total === 1 ? "row" : "rows"}
-              {typeof elapsed === "number" ? ` in ${elapsed}ms` : ""}
-            </span>
-          )}
-          {truncated && <span>Result truncated</span>}
-        </div>
+        {truncated ? (
+          <p className="text-xs text-muted-foreground">
+            Shows the first {rows.length.toLocaleString()} of {(total ?? 0).toLocaleString()} rows.
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -569,11 +574,15 @@ function VariableControls({
         const value =
           variable.key in values ? values[variable.key] : getDefaultVariableValue(variable);
         const label = variable.label ?? variable.key;
+        const inputId = `metric-variable-${variable.key}`;
         if (variable.type === "select" && variable.options?.length) {
           return (
             <div key={variable.key} className="space-y-1.5">
-              <Label className="text-xs">{label}</Label>
+              <Label htmlFor={inputId} className="text-xs">
+                {label}
+              </Label>
               <VariableOptionCombobox
+                id={inputId}
                 variable={variable}
                 value={value}
                 onChange={(next) => onChange(variable.key, next)}
@@ -583,8 +592,11 @@ function VariableControls({
         }
         return (
           <div key={variable.key} className="space-y-1.5">
-            <Label className="text-xs">{label}</Label>
+            <Label htmlFor={inputId} className="text-xs">
+              {label}
+            </Label>
             <Input
+              id={inputId}
               className="w-[180px]"
               type={variable.type === "number" ? "number" : "text"}
               value={variableParamValue(value)}
@@ -634,7 +646,7 @@ function MetricEditorDialog({
     try {
       definition = JSON.parse(definitionText) as MetricDefinition;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid JSON");
+      setError(`The JSON is not valid. ${err instanceof Error ? err.message : ""}`.trim());
       return;
     }
 
@@ -656,7 +668,7 @@ function MetricEditorDialog({
       }
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save dashboard");
+      setError(err instanceof Error ? err.message : "Could not save the dashboard.");
     }
   }
 
@@ -666,8 +678,10 @@ function MetricEditorDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92dvh] min-h-[78dvh] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-[92vw] lg:w-[92vw]">
         <DialogHeader>
-          <DialogTitle>{metric ? "Edit dashboard" : "Add dashboard"}</DialogTitle>
-          <DialogDescription>{metric?.slug ?? "JSON dashboard definition"}</DialogDescription>
+          <DialogTitle>{metric ? "Edit dashboard" : "Create dashboard"}</DialogTitle>
+          <DialogDescription>
+            The JSON holds the widgets, their SQL queries and the filters.
+          </DialogDescription>
         </DialogHeader>
 
         <div className="grid min-h-0 gap-4 md:grid-cols-[280px_1fr]">
@@ -725,8 +739,7 @@ function MetricEditorDialog({
             Cancel
           </Button>
           <Button onClick={handleSave} disabled={pending || !title.trim()}>
-            <Save className="size-4" />
-            {pending ? "Saving" : "Save"}
+            {pending ? "Saving..." : metric ? "Save dashboard" : "Create dashboard"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -745,53 +758,50 @@ function MetricsListPage() {
       <PageHeader
         icon={BarChart3}
         title="Metrics"
-        description="Available SQL-backed dashboards. Open one to inspect dashboard widgets, raw JSON, and shareable variable state."
         action={
-          // Icon-only action on phones so the description gets the width.
-          <Button
-            onClick={() => setEditorOpen(true)}
-            aria-label="Add dashboard"
-            className="max-sm:size-9 max-sm:px-0"
-          >
+          <Button size="sm" onClick={() => setEditorOpen(true)}>
             <Plus className="size-4" />
-            <span className="max-sm:sr-only">Add dashboard</span>
+            Create dashboard
           </Button>
         }
       />
 
       {isLoading ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <Skeleton key={index} className="h-36" />
+          {Array.from({ length: 3 }).map((_, index) => (
+            <Skeleton key={index} className="h-32 rounded-xl" />
           ))}
         </div>
+      ) : metrics.length === 0 ? (
+        <EmptyState
+          icon={LayoutDashboard}
+          title="No dashboards yet"
+          description="A dashboard shows the results of SQL queries as numbers, charts and tables."
+        />
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {metrics.map((metric) => (
             <Link key={metric.id} to={`/usage/metrics/${metric.id}`} className="min-w-0">
-              <Card className="h-full rounded-md transition-colors hover:border-primary/60">
+              <Card className="h-full justify-between gap-3 py-5 transition-colors hover:bg-accent/40">
                 {/* Bounded header column so title/description truncate and the icon stays visible. */}
-                <CardHeader className="min-w-0 grid-cols-[minmax(0,1fr)]">
+                <CardHeader className="min-w-0 grid-cols-[minmax(0,1fr)] px-5">
                   <div className="flex min-w-0 items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <CardTitle className="truncate text-base">{metric.title}</CardTitle>
-                      <CardDescription className="line-clamp-2 break-words">
-                        {metric.description ?? metric.slug}
-                      </CardDescription>
+                      <CardTitle className="truncate leading-snug">{metric.title}</CardTitle>
+                      {metric.description ? (
+                        <CardDescription className="line-clamp-2 break-words">
+                          {metric.description}
+                        </CardDescription>
+                      ) : null}
                     </div>
-                    <LayoutDashboard className="size-4 shrink-0 text-muted-foreground" />
+                    <ChevronRight
+                      aria-hidden
+                      className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                    />
                   </div>
                 </CardHeader>
-                <CardContent className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <Badge variant="outline" size="tag">
-                    {metric.definition?.widgets?.length ?? 0} widgets
-                  </Badge>
-                  {(metric.definition?.variables?.length ?? 0) > 0 && (
-                    <Badge variant="outline" size="tag">
-                      {metric.definition?.variables?.length} variables
-                    </Badge>
-                  )}
-                  <span>Updated {formatSmartTime(metric.updatedAt)}</span>
+                <CardContent className="px-5 text-xs text-muted-foreground">
+                  Updated {formatSmartTime(metric.updatedAt)}
                 </CardContent>
               </Card>
             </Link>
@@ -864,7 +874,7 @@ function MetricsDetailPage() {
   if (!selected) {
     return (
       <div className="space-y-4">
-        <PageHeader title="Metric not found" />
+        <p className="text-sm">This dashboard does not exist.</p>
         <Button variant="outline" onClick={() => navigate("/usage/metrics")}>
           Back to metrics
         </Button>
@@ -882,11 +892,16 @@ function MetricsDetailPage() {
           <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
           <TabsTrigger value="json">JSON</TabsTrigger>
         </TabsList>
-        {/* Phones: tabs + one overflow menu on a single row, no "N rows" text. */}
+        {/* Phones: tabs + one overflow menu on a single row. */}
         {isMobile ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon" className="size-8" aria-label="Metric actions">
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-8"
+                aria-label="Dashboard actions"
+              >
                 <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -909,12 +924,6 @@ function MetricsDetailPage() {
           </DropdownMenu>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {run.data && (
-              <span className="text-xs text-muted-foreground">
-                {run.data.result?.total ?? 0} {run.data.result?.total === 1 ? "row" : "rows"} in{" "}
-                {run.data.result?.elapsed ?? 0}ms
-              </span>
-            )}
             <Button
               variant="outline"
               size="sm"
@@ -931,7 +940,7 @@ function MetricsDetailPage() {
             {!fullMode && (
               <Button variant="outline" size="sm" onClick={() => updateSearch({ mode: "full" })}>
                 <Maximize2 className="size-4" />
-                Full
+                Full screen
               </Button>
             )}
           </div>
@@ -946,7 +955,7 @@ function MetricsDetailPage() {
         />
         {run.isError ? (
           <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
-            {run.error instanceof Error ? run.error.message : "Failed to run metric"}
+            {run.error instanceof Error ? run.error.message : "Could not run the queries."}
           </div>
         ) : run.isLoading || !run.data ? (
           <div className="space-y-3">
@@ -964,20 +973,23 @@ function MetricsDetailPage() {
                     widget={widget}
                     rows={result?.rows ?? []}
                     total={result?.total}
-                    elapsed={result?.elapsed}
                     truncated={result?.truncated}
-                    loading={run.isFetching}
+                    // A refresh keeps the last result on screen.
+                    loading={run.isFetching && !result}
                     onExpand={() => updateSearch({ widget: widget.id })}
                   />
                 );
               })}
             </div>
-            <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-              <span>Updated {formatSmartTime(selected.updatedAt)}</span>
-              {selected.definition.refreshSeconds && (
-                <span>Auto-reloads every {selected.definition.refreshSeconds}s</span>
-              )}
-            </div>
+            <MetaItems
+              className="text-xs text-muted-foreground"
+              items={[
+                `Edited ${formatSmartTime(selected.updatedAt)}`,
+                selected.definition.refreshSeconds
+                  ? `Data refreshes every ${selected.definition.refreshSeconds} s`
+                  : null,
+              ]}
+            />
           </div>
         )}
       </TabsContent>
@@ -1002,8 +1014,8 @@ function MetricsDetailPage() {
       <DialogContent className="max-h-[92dvh] min-h-[78dvh] w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:max-w-[92vw] lg:w-[92vw]">
         <DialogHeader>
           <DialogTitle>{expandedWidget?.title}</DialogTitle>
-          <DialogDescription>
-            {expandedWidget?.description ?? expandedWidget?.viz.type}
+          <DialogDescription className={expandedWidget?.description ? undefined : "sr-only"}>
+            {expandedWidget?.description ?? "The chart or table at full size."}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-auto pr-1">
@@ -1011,7 +1023,7 @@ function MetricsDetailPage() {
             <WidgetViz
               widget={expandedWidget}
               rows={expandedResult?.rows ?? []}
-              loading={run.isFetching}
+              loading={run.isFetching && !expandedResult}
               expanded
             />
           )}
@@ -1024,15 +1036,10 @@ function MetricsDetailPage() {
     return (
       <div className="fixed inset-0 z-50 flex flex-col bg-background">
         <div className="flex items-center justify-between gap-3 border-b bg-card px-4 py-2">
-          <div className="min-w-0">
-            <div className="truncate text-sm font-medium">{selected.title}</div>
-            <div className="truncate font-mono text-[10px] text-muted-foreground">
-              {selected.slug}
-            </div>
-          </div>
+          <div className="min-w-0 truncate text-sm font-medium">{selected.title}</div>
           <Button variant="outline" size="sm" onClick={() => updateSearch({ mode: null })}>
             <Minimize2 className="size-3.5" />
-            Exit full
+            Exit full screen
           </Button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-4">{content}</div>
@@ -1051,7 +1058,7 @@ function MetricsDetailPage() {
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <CollapsibleDescription
-              text={selected.description ?? selected.slug}
+              text={selected.description ?? ""}
               textClassName="text-muted-foreground"
               collapsedClassName="line-clamp-2"
             />
@@ -1066,7 +1073,7 @@ function MetricsDetailPage() {
         <PageHeader
           icon={LayoutDashboard}
           title={selected.title}
-          description={selected.description ?? selected.slug}
+          description={selected.description}
           action={
             <Button asChild variant="outline">
               <Link to="/usage/metrics">Back to metrics</Link>

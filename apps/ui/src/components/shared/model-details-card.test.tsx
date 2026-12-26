@@ -58,13 +58,13 @@ describe("model details card", () => {
       ),
     );
     expect(out).toContain("Claude Opus 5.5");
-    expect(out).toContain("Anthropic · claude-opus-5-5");
+    expect(out).toContain("Anthropic claude-opus-5-5");
     expect(out).toContain("Profile claude-smart seeded Definition unknown");
     expect(out).toContain("Effort High");
     expect(out).toContain("Chosen by Agent default profile");
     expect(out).toContain("Tier Smart");
     expect(out).toContain("Task cost $1.23");
-    expect(out).toContain("Rate / 1M $4.00 in · $20.00 out");
+    expect(out).toContain("Rate / 1M $4.00 in, $20.00 out");
     expect(out).toContain("Served by Claude subscription CLAUDE_CODE_OAUTH_TOKEN …x9Qa");
     expect(out).toContain("Accepts CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY");
   });

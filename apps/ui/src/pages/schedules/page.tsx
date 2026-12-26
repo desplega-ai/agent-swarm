@@ -6,23 +6,15 @@ import { useAgents } from "@/api/hooks/use-agents";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
 import { useSchedulesSavings } from "@/api/hooks/use-savings";
 import { useCreateSchedule, useScheduledTasks, useUpdateSchedule } from "@/api/hooks/use-schedules";
-import type {
-  SavingsScheduleRow,
-  ScheduledTaskSummary,
-  ScheduledTaskTargetType,
-} from "@/api/types";
+import type { SavingsScheduleRow, ScheduledTaskSummary } from "@/api/types";
 import { useStatusContext } from "@/app/status-context";
 import { findAutomation, NeedsSetupBadge } from "@/components/automations/needs-setup-badge";
-import {
-  ScheduleTargetBadge,
-  ScheduleTypeBadge,
-  scheduleTargetLabel,
-} from "@/components/schedules/schedule-badges";
 import {
   ScheduleDialog,
   type ScheduleFormData,
   scheduleCreateInput,
 } from "@/components/schedules/schedule-dialog";
+import { scheduleTargetLabel } from "@/components/schedules/schedule-target-label";
 import { DataGridColumnsMenu } from "@/components/shared/columns-menu";
 import { DataGrid, HIDE_WHEN_COMPACT, useDataGridColumns } from "@/components/shared/data-grid";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -97,7 +89,7 @@ export default function SchedulesPage() {
           schedule.modelTier,
           schedule.profile,
           schedule.modelGroup,
-          schedule.targetAgentId ? agentMap.get(schedule.targetAgentId) : "pool",
+          schedule.targetAgentId ? agentMap.get(schedule.targetAgentId) : "any available agent",
         ]),
         search,
       ),
@@ -118,6 +110,15 @@ export default function SchedulesPage() {
     if (savings?.valid) for (const row of savings.rows) m.set(row.scheduleId, row);
     return m;
   }, [savings]);
+
+  const needsSetup = useCallback(
+    (schedule: ScheduledTaskSummary) =>
+      findAutomation(status?.automations, "schedule", schedule.key, schedule.name)?.state ===
+      "needs_setup",
+    [status?.automations],
+  );
+  // The Setup column only earns its 190px when some schedule needs setup.
+  const anyNeedsSetup = useMemo(() => scheduleRows.some(needsSetup), [needsSetup, scheduleRows]);
 
   const gridColumns = useDataGridColumns("schedules");
   const columnDefs = useMemo<ColDef<ScheduledTaskSummary>[]>(
@@ -152,52 +153,36 @@ export default function SchedulesPage() {
           </span>
         ),
       },
-      {
-        field: "scheduleType",
-        headerName: "Type",
-        context: HIDE_WHEN_COMPACT,
-        width: 124,
-        minWidth: 118,
-        cellRenderer: (params: { value?: string }) => (
-          <ScheduleTypeBadge scheduleType={params.value} />
-        ),
-      },
-      {
-        field: "targetType",
-        headerName: "Target",
-        context: HIDE_WHEN_COMPACT,
-        width: 136,
-        minWidth: 128,
-        cellRenderer: (params: { value?: ScheduledTaskTargetType }) => (
-          <ScheduleTargetBadge targetType={params.value} />
-        ),
-      },
-      {
-        colId: "setup",
-        headerName: "Setup",
-        context: HIDE_WHEN_COMPACT,
-        width: 190,
-        minWidth: 190,
-        cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => {
-          const schedule = params.data;
-          if (!schedule) return null;
-          return (
-            <NeedsSetupBadge
-              automation={findAutomation(
-                status?.automations,
-                "schedule",
-                schedule.key,
-                schedule.name,
-              )}
-            />
-          );
-        },
-      },
+      ...(anyNeedsSetup
+        ? [
+            {
+              colId: "setup",
+              headerName: "Setup",
+              context: HIDE_WHEN_COMPACT,
+              width: 190,
+              minWidth: 190,
+              cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => {
+                const schedule = params.data;
+                if (!schedule) return null;
+                return (
+                  <NeedsSetupBadge
+                    automation={findAutomation(
+                      status?.automations,
+                      "schedule",
+                      schedule.key,
+                      schedule.name,
+                    )}
+                  />
+                );
+              },
+            } satisfies ColDef<ScheduledTaskSummary>,
+          ]
+        : []),
       {
         colId: "schedule",
         headerName: "Schedule",
         context: HIDE_WHEN_COMPACT,
-        width: 250,
+        width: 270,
         minWidth: 200,
         cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => {
           const data = params.data;
@@ -205,11 +190,15 @@ export default function SchedulesPage() {
 
           if (data.scheduleType === "one_time") {
             const label = data.nextRunAt
-              ? `at ${formatUTCTime(data.nextRunAt)}`
+              ? `Once, at ${formatUTCTime(data.nextRunAt)}`
               : data.lastRunAt
-                ? `ran ${formatUTCTime(data.lastRunAt)}`
-                : "—";
-            return <span className="font-mono text-xs text-muted-foreground">{label}</span>;
+                ? `Once, ran ${formatUTCTime(data.lastRunAt)}`
+                : "Once";
+            return (
+              <span className="block truncate text-xs text-muted-foreground" title={label}>
+                {label}
+              </span>
+            );
           }
 
           if (data.cronExpression) {
@@ -217,12 +206,14 @@ export default function SchedulesPage() {
             return (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className="text-xs text-muted-foreground cursor-default">
-                    <span>{describeCron(data.cronExpression)}</span>
-                    <span className="ml-1.5 text-[10px] opacity-60">({tz})</span>
+                  <span className="block cursor-default truncate text-xs text-muted-foreground">
+                    {describeCron(data.cronExpression)} ({tz})
                   </span>
                 </TooltipTrigger>
                 <TooltipContent>
+                  <p>
+                    {describeCron(data.cronExpression)} ({tz})
+                  </p>
                   <code>{data.cronExpression}</code>
                 </TooltipContent>
               </Tooltip>
@@ -231,14 +222,23 @@ export default function SchedulesPage() {
 
           if (data.intervalMs) {
             return (
-              <span className="font-mono text-xs text-muted-foreground">
-                every {formatInterval(data.intervalMs)}
+              <span className="text-xs text-muted-foreground">
+                Every {formatInterval(data.intervalMs)}
               </span>
             );
           }
 
           return <span className="text-xs text-muted-foreground">—</span>;
         },
+      },
+      {
+        field: "targetType",
+        headerName: "Target",
+        context: HIDE_WHEN_COMPACT,
+        width: 120,
+        minWidth: 110,
+        valueFormatter: (params) =>
+          params.data ? scheduleTargetLabel(params.data.targetType) : "",
       },
       {
         colId: "model",
@@ -249,35 +249,36 @@ export default function SchedulesPage() {
           const data = params.data;
           if (data?.modelGroup || data?.profile) {
             return (
-              <Badge variant="outline" size="tag">
-                {data.modelGroup ? `group: ${data.modelGroup}` : `profile: ${data.profile}`}
-              </Badge>
+              <span className="text-xs">
+                {data.modelGroup ? `Group: ${data.modelGroup}` : `Profile: ${data.profile}`}
+              </span>
             );
           }
-          if (!data?.model && !data?.modelTier) return "—";
+          if (!data?.model && !data?.modelTier)
+            return <span className="text-muted-foreground">—</span>;
           return data.model ? (
             <span className="text-xs" title={data.model}>
               <ModelLabel model={data.model} />
             </span>
           ) : (
-            <Badge variant="outline" size="tag">
-              tier: {modelTierLabel(data.modelTier)}
-            </Badge>
+            <span className="text-xs">Tier: {modelTierLabel(data.modelTier)}</span>
           );
         },
       },
       {
         field: "targetAgentId",
-        headerName: "Target Agent",
+        headerName: "Agent",
         context: HIDE_WHEN_COMPACT,
         width: 180,
         minWidth: 150,
         valueFormatter: (params) =>
-          params.value ? (agentMap.get(params.value) ?? `${params.value.slice(0, 8)}...`) : "Pool",
+          params.value
+            ? (agentMap.get(params.value) ?? `${params.value.slice(0, 8)}...`)
+            : "Any available",
       },
       {
         field: "nextRunAt",
-        headerName: "Next Run",
+        headerName: "Next run",
         width: 160,
         cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => {
           if (!params.value) return <span className="text-muted-foreground">—</span>;
@@ -296,6 +297,7 @@ export default function SchedulesPage() {
         headerName: "Saved (30d)",
         context: HIDE_WHEN_COMPACT,
         width: 130,
+        type: "numericColumn",
         // Sorts by the p50; schedules without a saving sort below every amount.
         valueGetter: (params) => {
           const row = params.data ? savingsBySchedule.get(params.data.id) : undefined;
@@ -324,7 +326,7 @@ export default function SchedulesPage() {
       },
       {
         field: "lastRunAt",
-        headerName: "Last Run",
+        headerName: "Last run",
         context: HIDE_WHEN_COMPACT,
         width: 160,
         cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => {
@@ -365,7 +367,14 @@ export default function SchedulesPage() {
         },
       },
     ],
-    [agentMap, favoriteToggle, handleToggleEnabled, savingsBySchedule, status?.automations],
+    [
+      agentMap,
+      anyNeedsSetup,
+      favoriteToggle,
+      handleToggleEnabled,
+      savingsBySchedule,
+      status?.automations,
+    ],
   );
 
   const onRowClicked = useCallback(
@@ -377,27 +386,22 @@ export default function SchedulesPage() {
     [navigate],
   );
 
-  const createButton = (
-    <Button
-      onClick={() => setDialogOpen(true)}
-      size="sm"
-      className="gap-1 bg-primary hover:bg-primary/90"
-    >
-      <Plus className="h-3.5 w-3.5" /> Create Schedule
-    </Button>
-  );
-
   if (!isLoading && scheduleRows.length === 0) {
     return (
       <div className="flex flex-col flex-1 min-h-0 gap-4">
         <PageHeader title="Schedules" />
         <EmptyState
           icon={Clock}
-          title="No scheduled tasks"
-          description="Schedules run a task on a cron cadence — reports, syncs, sweeps."
-          entity="scheduled task"
+          title="No schedules yet"
+          description="A schedule starts an agent task, a workflow or a script at set times."
+          entity="schedule"
           fullPage
-          action={createButton}
+          action={
+            <Button size="sm" onClick={() => setDialogOpen(true)}>
+              <Plus className="h-4 w-4" />
+              New schedule
+            </Button>
+          }
         />
         <ScheduleDialog
           open={dialogOpen}
@@ -439,59 +443,58 @@ export default function SchedulesPage() {
       </div>
 
       {isMobile ? (
-        <MobileList label="Schedules" loading={isLoading} emptyMessage="No scheduled tasks">
-          {searchedRows.map((schedule) => {
-            const needsSetup =
-              findAutomation(status?.automations, "schedule", schedule.key, schedule.name)
-                ?.state === "needs_setup";
-            return (
-              <MobileListRow
-                key={schedule.id}
-                to={`/schedules/${schedule.id}`}
-                title={
-                  <>
-                    {schedule.favorite ? (
-                      <Star
-                        className="mr-1 inline size-3 -translate-y-px fill-current text-muted-foreground"
-                        role="img"
-                        aria-label="Favorite"
-                      />
-                    ) : null}
-                    {schedule.name}
-                  </>
-                }
-                status={
-                  !schedule.enabled ? (
-                    <Badge variant="outline" size="tag">
-                      Disabled
-                    </Badge>
-                  ) : needsSetup ? (
-                    <Badge
-                      variant="outline"
-                      size="tag"
-                      className="border-status-pending/30 text-status-pending-strong"
-                    >
-                      Needs setup
-                    </Badge>
-                  ) : null
-                }
-                meta={[
-                  scheduleCadence(schedule),
-                  schedule.targetType === "agent-task" || !schedule.targetType
-                    ? schedule.targetAgentId
-                      ? (agentMap.get(schedule.targetAgentId) ?? "Unknown agent")
-                      : "Pool"
-                    : scheduleTargetLabel(schedule.targetType),
-                  schedule.enabled && schedule.nextRunAt
-                    ? `next ${formatSmartTime(schedule.nextRunAt)}`
-                    : null,
-                  isManaged(schedule.managedBy) ? (
-                    <ManagedByBadge key="managed" managedBy={schedule.managedBy} asLink={false} />
-                  ) : null,
-                ]}
-              />
-            );
-          })}
+        <MobileList
+          label="Schedules"
+          loading={isLoading}
+          emptyMessage="No schedules match the search"
+        >
+          {searchedRows.map((schedule) => (
+            <MobileListRow
+              key={schedule.id}
+              to={`/schedules/${schedule.id}`}
+              title={
+                <>
+                  {schedule.favorite ? (
+                    <Star
+                      className="mr-1 inline size-3 -translate-y-px fill-current text-muted-foreground"
+                      role="img"
+                      aria-label="Favorite"
+                    />
+                  ) : null}
+                  {schedule.name}
+                </>
+              }
+              status={
+                !schedule.enabled ? (
+                  <Badge variant="outline" size="tag">
+                    Disabled
+                  </Badge>
+                ) : needsSetup(schedule) ? (
+                  <Badge
+                    variant="outline"
+                    size="tag"
+                    className="border-status-pending/30 text-status-pending-strong"
+                  >
+                    Needs setup
+                  </Badge>
+                ) : null
+              }
+              meta={[
+                scheduleCadence(schedule),
+                schedule.targetType === "agent-task" || !schedule.targetType
+                  ? schedule.targetAgentId
+                    ? (agentMap.get(schedule.targetAgentId) ?? "Unknown agent")
+                    : null
+                  : scheduleTargetLabel(schedule.targetType),
+                schedule.enabled && schedule.nextRunAt
+                  ? `Next run ${formatSmartTime(schedule.nextRunAt)}`
+                  : null,
+                isManaged(schedule.managedBy) ? (
+                  <ManagedByBadge key="managed" managedBy={schedule.managedBy} asLink={false} />
+                ) : null,
+              ]}
+            />
+          ))}
         </MobileList>
       ) : (
         <DataGrid
@@ -500,7 +503,7 @@ export default function SchedulesPage() {
           columns={gridColumns}
           onRowClicked={onRowClicked}
           loading={isLoading}
-          emptyMessage="No scheduled tasks"
+          emptyMessage="No schedules match the search"
           paginationQueryKey="schedules"
         />
       )}

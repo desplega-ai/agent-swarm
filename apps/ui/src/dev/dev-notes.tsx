@@ -351,7 +351,7 @@ function DevNotes() {
           }}
         >
           <p className="truncate font-mono text-[11px] text-muted-foreground">
-            {[draft.components[0], draft.text || draft.tag].filter(Boolean).join(" · ")}
+            {[draft.components[0], draft.text || draft.tag].filter(Boolean).join(", ")}
           </p>
           <textarea
             ref={textRef}
@@ -367,12 +367,13 @@ function DevNotes() {
           />
           <div className="mt-2 flex items-center justify-between">
             {error ? (
-              <span className="truncate font-mono text-[10.5px] text-destructive" title={error}>
+              <span className="truncate text-meta text-destructive" title={error}>
                 Not saved: {error}
               </span>
             ) : (
-              <span className="font-mono text-[10.5px] text-muted-foreground">
-                ⌘↵ save · esc cancel
+              <span className="flex gap-3 text-meta text-muted-foreground">
+                <span>⌘↵ to save</span>
+                <span>Esc to cancel</span>
               </span>
             )}
             <div className="flex gap-1.5">
@@ -389,7 +390,7 @@ function DevNotes() {
                 disabled={!text.trim()}
                 className="h-7 rounded-md bg-primary px-2.5 font-semibold text-primary-foreground disabled:opacity-50"
               >
-                Save
+                Save note
               </button>
             </div>
           </div>
@@ -398,7 +399,7 @@ function DevNotes() {
 
       {picking && (
         <div className="pointer-events-none fixed top-3 left-1/2 z-[2147483602] -translate-x-1/2 rounded-full bg-foreground px-3 py-1 font-semibold text-background shadow-lg">
-          Click an element to comment · esc cancels
+          Click an element to comment. Esc cancels.
         </div>
       )}
 
@@ -407,7 +408,7 @@ function DevNotes() {
         {open && (
           <div className="flex max-h-[70vh] w-[360px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl">
             <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-              <div className="flex gap-1 font-mono text-[11px]">
+              <div className="flex gap-1 text-xs">
                 {(["page", "all"] as const).map((value) => (
                   <button
                     key={value}
@@ -415,7 +416,10 @@ function DevNotes() {
                     onClick={() => setScope(value)}
                     className={`rounded px-2 py-0.5 ${scope === value ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted"}`}
                   >
-                    {value === "page" ? `This page · ${pageNotes.length}` : `All · ${notes.length}`}
+                    {value === "page" ? "This page" : "All"}{" "}
+                    <span className="font-mono tabular-nums">
+                      {value === "page" ? pageNotes.length : notes.length}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -438,10 +442,8 @@ function DevNotes() {
               )}
               {listed.map((note) => (
                 <li key={note.id} className={`px-3 py-2.5 ${flash === note.id ? "bg-muted" : ""}`}>
-                  <div className="flex items-baseline gap-2 font-mono text-[10.5px] text-muted-foreground">
-                    <span
-                      className={`text-[11px] font-bold ${note.status === "done" ? "" : "text-primary"}`}
-                    >
+                  <div className="flex items-baseline gap-2 font-mono text-meta text-muted-foreground">
+                    <span className={note.status === "done" ? "" : "font-medium text-foreground"}>
                       #{note.n}
                     </span>
                     <span className="truncate">
@@ -456,7 +458,7 @@ function DevNotes() {
                         pageOf(note.path) === path && !pins[note.id] ? "not visible" : null,
                       ]
                         .filter(Boolean)
-                        .join(" · ")}
+                        .join(", ")}
                     </span>
                   </div>
                   <p
@@ -465,11 +467,11 @@ function DevNotes() {
                     {note.comment}
                   </p>
                   {note.reply && (
-                    <p className="mt-1.5 whitespace-pre-wrap border-l-2 border-primary pl-2 text-[12px] leading-snug text-muted-foreground">
+                    <p className="mt-1.5 whitespace-pre-wrap border-l-2 border-border pl-2 text-[12px] leading-snug text-muted-foreground">
                       {note.reply}
                     </p>
                   )}
-                  <div className="mt-1.5 -ml-1.5 flex gap-1 font-mono text-[11px] text-muted-foreground">
+                  <div className="mt-1.5 -ml-1.5 flex gap-1 text-xs text-muted-foreground">
                     <button
                       type="button"
                       onClick={() => goTo(note)}

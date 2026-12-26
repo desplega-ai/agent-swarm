@@ -123,7 +123,7 @@ export function CoverSlide({
     people != null ? `${fmtInt(people)} people` : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   const line = failed
     ? "Could not read this year."
     : quiet
@@ -135,9 +135,8 @@ export function CoverSlide({
       <div className="relative flex flex-1 flex-col justify-end">
         {swarmName || windowLabel ? (
           <Reveal delay={250}>
-            <p className="flex items-center gap-2 font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground">
+            <p className="flex items-center gap-3 text-xs font-medium text-muted-foreground">
               {swarmName ? <span className="truncate text-primary">{swarmName}</span> : null}
-              {swarmName && windowLabel ? <span aria-hidden="true">·</span> : null}
               {windowLabel ? <span className="shrink-0">{windowLabel}</span> : null}
             </p>
           </Reveal>
@@ -156,9 +155,7 @@ export function CoverSlide({
         </Reveal>
         {line ? (
           <Reveal delay={560}>
-            <p className="mt-5 font-mono text-[15px] tracking-[0.02em] text-muted-foreground">
-              {line}
-            </p>
+            <p className="mt-5 text-[15px] tabular-nums text-muted-foreground">{line}</p>
           </Reveal>
         ) : null}
         <Reveal delay={680}>

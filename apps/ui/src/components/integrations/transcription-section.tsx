@@ -11,7 +11,7 @@ import {
 
 function describeStatus(status: NonNullable<ReturnType<typeof resolveTranscriptionStatus>>) {
   if (status.provider === null) {
-    return "TRANSCRIPTION_PROVIDER is set in the deployment env; its key decides the provider.";
+    return "TRANSCRIPTION_PROVIDER is set in the deployment env. Its key decides the provider.";
   }
   if (status.source === "explicit") return "Uses the API key set below (TRANSCRIPTION_API_KEY).";
   return `Auto-detected: reuses ${status.keyEnv}, already configured on the swarm. Set an API key below to override it.`;

@@ -40,7 +40,6 @@ type PendingSnapshot = {
 };
 
 function authStatusTone(status: string): string {
-  if (status === "active") return "border-status-success/30 text-status-success-strong";
   if (status === "refresh-failed" || status === "revoked" || status === "expired") {
     return "border-status-error/30 text-status-error-strong";
   }
@@ -243,10 +242,10 @@ export function OAuthInlineConnect({
   const redirectUriHint = selectedApp?.redirectUri ?? oauthApps[0]?.redirectUri;
 
   return (
-    <div className="space-y-3 rounded-md border border-dashed p-3">
+    <div className="space-y-3 rounded-md bg-muted/40 p-3">
       {lockPreset && oauthApps.length === 0 ? null : (
         <div className="space-y-2">
-          <Label className="text-xs">OAuth App</Label>
+          <Label className="text-xs">OAuth app</Label>
           <Select
             value={appId || NEW_APP}
             onValueChange={(next) => {
@@ -268,7 +267,7 @@ export function OAuthInlineConnect({
                   {app.provider}
                 </SelectItem>
               ))}
-              <SelectItem value={NEW_APP}>+ New from preset</SelectItem>
+              <SelectItem value={NEW_APP}>New app from a preset</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -297,8 +296,10 @@ export function OAuthInlineConnect({
           )}
           {redirectUriHint ? (
             <p className="text-xs text-muted-foreground">
-              Register this redirect URI in the provider console:{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono">{redirectUriHint}</code>
+              Register this redirect URI with the provider:{" "}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono break-all">
+                {redirectUriHint}
+              </code>
             </p>
           ) : null}
           <div className="grid gap-3 md:grid-cols-2">
@@ -311,13 +312,13 @@ export function OAuthInlineConnect({
               />
             </div>
             <div className="space-y-2">
-              <Label className="text-xs">Client Secret</Label>
+              <Label className="text-xs">Client secret</Label>
               <SecretInput
                 value={clientSecret}
                 onChange={setClientSecret}
                 placeholder="Stored write-only"
                 autoComplete="new-password"
-                aria-label="Client Secret"
+                aria-label="Client secret"
               />
             </div>
           </div>
@@ -328,13 +329,13 @@ export function OAuthInlineConnect({
             disabled={!presetId || !clientId.trim() || upsertApp.isPending}
             onClick={() => void createApp()}
           >
-            {upsertApp.isPending ? "Creating..." : "Create app"}
+            {upsertApp.isPending ? "Creating…" : "Create OAuth app"}
           </Button>
         </div>
       ) : (
         <div className="space-y-3">
           <div className="space-y-2">
-            <Label className="text-xs">Authorization</Label>
+            <Label className="text-xs">Account</Label>
             <Select
               value={authValue || (authorizeMode ? NEW_AUTHORIZATION : "")}
               onValueChange={(next) => {
@@ -347,40 +348,32 @@ export function OAuthInlineConnect({
               }}
             >
               <SelectTrigger>
-                <SelectValue placeholder="Select or authorize an account" />
+                <SelectValue placeholder="Select or connect an account" />
               </SelectTrigger>
               <SelectContent>
                 {authorizations.map((authorization: OAuthAuthorizationSummary) => (
                   <SelectItem key={authorization.id} value={authorization.id}>
                     {authorization.label}
-                    {authorization.accountEmail ? ` — ${authorization.accountEmail}` : ""}
+                    {authorization.accountEmail ? `, ${authorization.accountEmail}` : ""}
                   </SelectItem>
                 ))}
-                <SelectItem value={NEW_AUTHORIZATION}>+ Authorize new account</SelectItem>
+                <SelectItem value={NEW_AUTHORIZATION}>Connect a new account</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
-          {authValue ? (
-            <div className="flex items-center gap-2">
-              {authorizations
-                .filter((z) => z.id === authValue)
-                .map((z) => (
-                  <Badge
-                    key={z.id}
-                    variant="outline"
-                    size="tag"
-                    className={authStatusTone(z.status)}
-                  >
-                    {z.status}
-                  </Badge>
-                ))}
-            </div>
-          ) : null}
+          {/* An active account is the normal case and gets no badge. */}
+          {authorizations
+            .filter((z) => z.id === authValue && z.status !== "active")
+            .map((z) => (
+              <Badge key={z.id} variant="outline" size="tag" className={authStatusTone(z.status)}>
+                {z.status}
+              </Badge>
+            ))}
 
           {authorizeMode && !authValue ? (
-            <div className="space-y-2 rounded-md border p-3">
-              <Label className="text-xs">Authorization label</Label>
+            <div className="space-y-2">
+              <Label className="text-xs">Account label</Label>
               <div className="flex items-center gap-2">
                 <Input
                   value={authLabel}
@@ -395,7 +388,7 @@ export function OAuthInlineConnect({
                   disabled={buildAuthorizeUrl.isPending || Boolean(pendingLabel)}
                   onClick={() => void startAuthorize()}
                 >
-                  {pendingLabel ? "Waiting for authorization..." : "Authorize"}
+                  {pendingLabel ? "Waiting for sign-in…" : "Connect account"}
                 </Button>
                 {pendingLabel ? (
                   <Button type="button" size="sm" variant="ghost" onClick={stopPending}>
@@ -412,14 +405,13 @@ export function OAuthInlineConnect({
                     rel="noreferrer"
                     className="underline underline-offset-2"
                   >
-                    Open the authorization page
+                    Open the sign-in page
                   </a>{" "}
-                  in a new tab; this picker updates automatically once you finish.
+                  in a new tab.
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  A provider window opens; complete sign-in there and this picker updates
-                  automatically.
+                  Finish the sign-in in the window that opens.
                 </p>
               )}
             </div>

@@ -79,7 +79,7 @@ export function AgentFsFilePicker({
             >
               <FileIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <span className="truncate">{hit.name}</span>
-              <span className="ml-auto truncate font-mono text-[10px] text-muted-foreground">
+              <span className="ml-auto truncate font-mono text-meta text-muted-foreground">
                 {hit.folder}
               </span>
             </CommandItem>

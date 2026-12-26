@@ -1,10 +1,10 @@
-import { Signal, SignalHigh, SignalLow, SignalMedium, SignalZero, Sparkles } from "lucide-react";
+import { Gauge, Signal, SignalHigh, SignalLow, SignalMedium, SignalZero } from "lucide-react";
 import type { ReasoningEffortLevel } from "@/api/types";
 import { cn } from "@/lib/utils";
 
 /**
  * Signal-strength metaphor, mirroring the agents-list badge's "more bars =
- * more effort" gradient: off has zero bars, max has full bars. `Sparkles`
+ * more effort" gradient: off has zero bars, max has full bars. `Gauge`
  * is reserved for the unset/"Auto" state (no override — harness default),
  * which isn't a `ReasoningEffortLevel` at all.
  */
@@ -36,9 +36,9 @@ export const REASONING_EFFORT_DESCRIPTION: Record<ReasoningEffortLevel, string> 
 };
 
 export const AUTO_LABEL = "Auto";
-export const AUTO_DESCRIPTION = "No override — use the harness's own default";
+export const AUTO_DESCRIPTION = "Uses the harness default";
 
-/** Renders the level's signal-strength icon, or `Sparkles` for the unset/"Auto" state. */
+/** Renders the level's signal-strength icon, or `Gauge` for the unset/"Auto" state. */
 export function ReasoningEffortIcon({
   level,
   className,
@@ -46,7 +46,7 @@ export function ReasoningEffortIcon({
   level: ReasoningEffortLevel | null | undefined;
   className?: string;
 }) {
-  if (!level) return <Sparkles className={cn("h-3.5 w-3.5", className)} />;
+  if (!level) return <Gauge className={cn("h-3.5 w-3.5", className)} />;
   const Icon = REASONING_EFFORT_ICONS[level];
   return <Icon className={cn("h-3.5 w-3.5", className)} />;
 }

@@ -104,7 +104,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
         <JsonTree data={outputJson} defaultExpandDepth={2} maxHeight="60vh" copyable />
       ) : (
         <ShowMore>
-          <div className="text-sm leading-relaxed text-foreground/90 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full">
+          <div className="text-sm leading-relaxed text-foreground min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full">
             <Streamdown components={checkComponents} rehypePlugins={OUTCOME_REHYPE_PLUGINS}>
               {renderTaskCitations(
                 normalizeNewlines(format(output)),
@@ -136,7 +136,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
         <div
           className={cn(
             "text-sm leading-relaxed min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full",
-            reason.tone === "error" ? "text-status-error-strong" : "text-foreground/90",
+            reason.tone === "error" ? "text-status-error-strong" : "text-foreground",
           )}
         >
           <Streamdown>{normalizeNewlines(format(reason.text))}</Streamdown>
@@ -182,25 +182,23 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
         <div className="border-b border-border px-4 py-2 flex items-center gap-3 text-xs text-muted-foreground shrink-0 flex-wrap">
           {task?.agentId ? (
             <span className="flex items-center gap-1.5">
-              <span className="uppercase tracking-wider text-[9px]">Agent</span>
+              <span>Agent</span>
               <AgentLink agentId={task.agentId} />
             </span>
           ) : (
-            <span className="font-mono text-[11px]">Unassigned</span>
+            <span>Unassigned</span>
           )}
-          <span aria-hidden="true">·</span>
           <span className="flex items-center gap-1.5">
-            <span className="uppercase tracking-wider text-[9px]">Cost</span>
+            <span>Cost</span>
             {costsLoading ? (
               <Skeleton className="h-3 w-12" />
             ) : (
-              <span className="font-mono">{usdFormatter.format(totalCost)}</span>
+              <span className="font-mono tabular-nums">{usdFormatter.format(totalCost)}</span>
             )}
           </span>
-          <span aria-hidden="true">·</span>
           <span className="flex items-center gap-1.5">
-            <span className="uppercase tracking-wider text-[9px]">Sessions</span>
-            <span className="font-mono">{totalSessions}</span>
+            <span>Sessions</span>
+            <span className="font-mono tabular-nums">{totalSessions}</span>
           </span>
         </div>
 
@@ -212,9 +210,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
           ) : null}
 
           <section className="px-4 py-3 flex flex-col gap-2">
-            <h4 className="font-mono font-bold text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
-              Transcript
-            </h4>
+            <h4 className="text-sm font-semibold text-foreground">Transcript</h4>
             {task ? (
               <TaskTranscript
                 key={task.id}

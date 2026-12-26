@@ -33,6 +33,7 @@ export function OverviewTab({
   view,
   onOpen,
   onOpenList,
+  hideTitle = false,
   className,
 }: {
   /** The group key (`?view=`). */
@@ -41,6 +42,8 @@ export function OverviewTab({
   onOpen: (rootTaskId: string) => void;
   /** Show the session list (the "needs you" chip). */
   onOpenList: () => void;
+  /** The phone screen draws the title and the star in its top bar. */
+  hideTitle?: boolean;
   /** Replaces the outer padding (the phone screen). */
   className?: string;
 }) {
@@ -72,33 +75,35 @@ export function OverviewTab({
         className,
       )}
     >
-      <div className="flex min-w-0 items-center gap-1">
-        <h2 className="flex min-w-0 items-center gap-1.5 text-base font-semibold">
-          <GroupCrumbIcon
-            groupKey={view}
-            noGroup={false}
-            className="size-4 text-muted-foreground"
-          />
-          <span className="truncate">{title}</span>
-          <span className="font-mono text-xs font-normal tabular-nums text-muted-foreground">
-            {counts?.total ?? ""}
-          </span>
-        </h2>
-        <GroupTabStar groupKey={view} />
+      <div className="flex min-w-0 items-center gap-1 empty:hidden">
+        {hideTitle ? null : (
+          <>
+            <h2 className="flex min-w-0 items-center gap-1.5 text-base font-semibold">
+              <GroupCrumbIcon
+                groupKey={view}
+                noGroup={false}
+                className="size-4 text-muted-foreground"
+              />
+              <span className="truncate" title={view}>
+                {title}
+              </span>
+              <span className="font-mono text-xs font-normal tabular-nums text-muted-foreground">
+                {counts?.total ?? ""}
+              </span>
+            </h2>
+            <GroupTabStar groupKey={view} />
+          </>
+        )}
         {counts?.needsYou ? (
           <button
             type="button"
             onClick={onOpenList}
             data-slot="button"
-            className="ml-1 shrink-0 rounded-full border border-status-active/40 bg-status-active/15 px-2 py-0.5 text-xs font-medium text-status-active-strong hover:bg-status-active/25 active:scale-[0.97] motion-reduce:active:scale-100"
+            className="shrink-0 not-first:ml-1 rounded-full border border-status-active/40 bg-status-active/15 px-2 py-0.5 text-xs font-medium text-status-active-strong hover:bg-status-active/25 active:scale-[0.97] motion-reduce:active:scale-100"
           >
-            {counts.needsYou} needs you ›
+            {counts.needsYou} {counts.needsYou === 1 ? "needs" : "need"} you
           </button>
         ) : null}
-        <span className="flex-1" />
-        <span className="hidden truncate font-mono text-xs text-muted-foreground md:block">
-          {view}
-        </span>
       </div>
 
       {schedules && schedules.length > 0 ? (

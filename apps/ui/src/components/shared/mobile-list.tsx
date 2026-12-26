@@ -10,6 +10,7 @@
 import { ChevronRight } from "lucide-react";
 import { Children, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "../ui/checkbox";
@@ -93,7 +94,6 @@ export function MobileListRow({
   leading,
   status,
   meta,
-  live,
   check,
   controls,
   extras,
@@ -110,10 +110,8 @@ export function MobileListRow({
   leading?: ReactNode;
   /** Status chip, kept on the title line so it is never pushed off-screen. */
   status?: ReactNode;
-  /** Short facts joined with " · " on the second line. Falsy entries are skipped. */
+  /** Short facts on the second line. Falsy entries are skipped. */
   meta?: ReactNode[];
-  /** Amber rail for rows that are working or waiting on the viewer. */
-  live?: boolean;
   /**
    * Selection checkbox in its own 44px tap target BESIDE the row, never inside
    * it (a checkbox is a button; the row may be a button or a link).
@@ -136,22 +134,12 @@ export function MobileListRow({
    */
   extras?: ReactNode;
 }) {
-  const facts = (meta ?? []).filter(
-    (fact) => fact !== null && fact !== undefined && fact !== false && fact !== "",
-  );
   const rowClass = cn(
     "relative flex min-h-11 w-full min-w-0 items-start gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-accent/40 focus-visible:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
     selected && "bg-accent/50",
   );
   const content = (
     <>
-      <span
-        aria-hidden
-        className={cn(
-          "absolute inset-y-2 left-0 w-0.5 rounded-full",
-          live ? "bg-primary" : "bg-transparent",
-        )}
-      />
       {leading ? <span className="mt-0.5 shrink-0">{leading}</span> : null}
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex min-w-0 items-start gap-2">
@@ -165,18 +153,7 @@ export function MobileListRow({
           </span>
           {status ? <span className="shrink-0">{status}</span> : null}
         </span>
-        {facts.length > 0 ? (
-          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-            {facts.map((fact, index) => (
-              // Facts are positional and never reorder, so the index is a stable key.
-              // The separator trails its fact, so a wrapped line never starts with "·".
-              <span key={index} className="inline-flex min-w-0 items-center gap-1.5">
-                <span className="min-w-0 truncate">{fact}</span>
-                {index < facts.length - 1 ? <span aria-hidden>·</span> : null}
-              </span>
-            ))}
-          </span>
-        ) : null}
+        <MetaItems items={meta ?? []} className="text-xs text-muted-foreground" />
       </span>
       {to !== undefined || onClick ? (
         <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />

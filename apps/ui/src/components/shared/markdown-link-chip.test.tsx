@@ -219,7 +219,7 @@ describe("a mounted link chip's live status", () => {
     ]);
     const wait = pr.querySelector("[data-slot=wait-event-icon]");
     expect(wait?.getAttribute("data-kind")).toBe("checks");
-    expect(wait?.getAttribute("aria-label")).toBe("Waiting on CI · PR #7");
+    expect(wait?.getAttribute("aria-label")).toBe("Waiting on CI, PR #7");
     await unmount();
 
     const legacy = await mountChip(`/tasks/${TASK}`, [

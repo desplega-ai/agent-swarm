@@ -377,7 +377,7 @@ function CountPill({ value, tone = "neutral" }: { value: string | number; tone?:
     <Badge
       variant="secondary"
       className={cn(
-        "h-4.5 min-w-4.5 rounded-full px-1.5 text-[10px] leading-none tabular-nums",
+        "h-4.5 min-w-4.5 rounded-full px-1.5 font-mono text-meta leading-none tabular-nums",
         tone === "neutral" ? "text-muted-foreground" : badgeToneText[tone],
       )}
     >
@@ -403,7 +403,7 @@ function SentencePill({
 }) {
   const lifecycle = status ? taskStatusVariant(status) : null;
   return (
-    <Badge variant="outline" className="h-5 gap-1.5 rounded-full px-2 text-[11px] leading-none">
+    <Badge variant="outline" className="h-5 gap-1.5 rounded-full px-2 text-meta leading-none">
       {lifecycle ? (
         // Wrapped so the badge's `[&>svg]:size-3` rule does not shrink the icon.
         <span className="inline-flex size-3.5 shrink-0">
@@ -477,7 +477,7 @@ function PersonCell({ name, agent }: { name: string; agent?: boolean }) {
     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
       <span
         aria-hidden
-        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-medium text-muted-foreground"
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-meta font-medium text-muted-foreground"
       >
         {agent ? <Bot className="size-3" /> : userInitials(name)}
       </span>
@@ -839,9 +839,7 @@ function DividerComponent({
     return (
       <div className="flex flex-col items-center gap-1 self-stretch px-1">
         <Separator orientation="vertical" className="h-auto flex-1" />
-        <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          {props.label}
-        </span>
+        <span className="shrink-0 text-xs font-medium text-muted-foreground">{props.label}</span>
         <Separator orientation="vertical" className="h-auto flex-1" />
       </div>
     );
@@ -850,9 +848,7 @@ function DividerComponent({
   return (
     <div className="flex items-center gap-3 py-1">
       <Separator className="shrink flex-1" />
-      <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {props.label}
-      </span>
+      <span className="shrink-0 text-xs font-medium text-muted-foreground">{props.label}</span>
       <Separator className="shrink flex-1" />
     </div>
   );
@@ -1467,7 +1463,7 @@ function rowIdOf(row: Record<string, unknown>, field: string): string {
  */
 function MutedValue({ text }: { text: string }) {
   return (
-    <span className="text-muted-foreground/60" title={text} data-testid="muted-value">
+    <span className="text-muted-foreground" title={text} data-testid="muted-value">
       <span aria-hidden>—</span>
       <span className="sr-only">{text}</span>
     </span>
@@ -2841,7 +2837,7 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
           <OverflowTip
             interactive
             always={!!props.detail}
-            content={props.detail ? `${trend.label} · ${props.detail}` : trend.label}
+            content={props.detail ? `${trend.label}, ${props.detail}` : trend.label}
             className={cn(
               "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:group-data-narrow/tile:items-start",
               trendStyle.text,
@@ -4044,7 +4040,7 @@ const CARD_GRID_SKELETON_COUNT = 3;
 /** `CardGrid.columns` default: wider cards than `Grid`'s, three across from `md`. */
 const CARD_GRID_DEFAULT_COLUMNS: GridColumns = { base: 1, sm: 2, md: 3 };
 
-/** One `CardGrid.fields[]` entry rendered into the `·`-joined meta line, or `null` to skip it (empty value). */
+/** One `CardGrid.fields[]` entry rendered into the meta line under the title, or `null` to skip it (empty value). */
 function cardGridMetaItem(
   field: CardGridField,
   value: unknown,
@@ -4209,12 +4205,9 @@ function CardGridComponent({ props }: { props: CardGridComponentProps }) {
                   </p>
                 </OverflowTip>
                 {metaItems.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                    {metaItems.map((item, itemIndex) => (
-                      <span key={item.key} className="flex items-center gap-1.5">
-                        {itemIndex > 0 && <span aria-hidden="true">·</span>}
-                        {item.node}
-                      </span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    {metaItems.map((item) => (
+                      <span key={item.key}>{item.node}</span>
                     ))}
                   </div>
                 ) : null}
@@ -4448,7 +4441,7 @@ function AvatarStackComponent({ props }: { props: AvatarStackComponentProps }) {
           <AvatarStack size={24}>
             {visible.map((name) => (
               <Avatar key={name} className="size-full">
-                <AvatarFallback className="text-[10px] font-medium">
+                <AvatarFallback className="text-meta font-medium">
                   {userInitials(name)}
                 </AvatarFallback>
               </Avatar>

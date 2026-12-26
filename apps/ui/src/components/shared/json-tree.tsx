@@ -82,7 +82,7 @@ function JsonScalar({ value }: { value: unknown }) {
     return <span className="text-status-success-strong">&quot;{String(value)}&quot;</span>;
   }
   if (type === "number") {
-    return <span className="text-status-active-strong">{String(value)}</span>;
+    return <span className="text-status-info-strong">{String(value)}</span>;
   }
   if (type === "boolean") {
     return <span className="text-status-info-strong">{String(value)}</span>;

@@ -1,4 +1,3 @@
-import { Box } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -23,12 +22,11 @@ export function DurableBadge() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge variant="outline" size="tag" className="border-foreground/30 text-foreground">
-          <Box aria-hidden />
+        <Badge variant="outline" size="tag">
           Durable
         </Badge>
       </TooltipTrigger>
-      <TooltipContent>Durable object: each object id keeps its own state.</TooltipContent>
+      <TooltipContent>Each object ID keeps its own state between runs.</TooltipContent>
     </Tooltip>
   );
 }

@@ -13,6 +13,7 @@ import {
   isScheduleTargetInvalid,
   ScheduleTargetFields,
   type ScheduleTargetFormValue,
+  ScheduleTypeField,
 } from "@/components/schedules/schedule-target-fields";
 import { StartInPicker } from "@/components/sessions-v2/start-in-picker";
 import { useMyGroups } from "@/components/sessions-v2/use-my-groups";
@@ -21,11 +22,11 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -138,13 +139,14 @@ export function ScheduleDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        className="max-w-lg max-h-[90vh] overflow-y-auto"
+        // The title and the field labels say it all: no description to point at.
+        aria-describedby={undefined}
+      >
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{editData ? "Edit Schedule" : "Create Schedule"}</DialogTitle>
-            <DialogDescription>
-              {editData ? "Update schedule configuration." : "Set up a recurring task schedule."}
-            </DialogDescription>
+            <DialogTitle>{editData ? "Edit schedule" : "New schedule"}</DialogTitle>
           </DialogHeader>
           {/* inert too: Radix Select, Combobox and Switch ignore a disabled fieldset. */}
           <fieldset disabled={saving} inert={saving} className="min-w-0 space-y-4 py-4">
@@ -158,47 +160,26 @@ export function ScheduleDialog({
               />
             </div>
             {editData ? null : (
-              <div className="space-y-1">
-                {/* The ghost trigger's own padding: line its text up with the labels. */}
-                <div className="-ml-1.5">
-                  <StartInPicker
-                    value={form.key}
-                    label={form.key ? groupCrumb(form.key, me, () => "") : "No group"}
-                    targets={targets}
-                    writeBlock={writeBlock}
-                    onChange={(key) => setForm({ ...form, key })}
-                  />
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Its runs show in this Sessions group.
-                </p>
+              // The ghost trigger's own padding: line its text up with the labels.
+              <div className="-ml-1.5 flex items-center gap-1">
+                <StartInPicker
+                  value={form.key}
+                  label={form.key ? groupCrumb(form.key, me, () => "") : "No group"}
+                  targets={targets}
+                  writeBlock={writeBlock}
+                  onChange={(key) => setForm({ ...form, key })}
+                />
+                <InfoTip content="The runs of this schedule show in this Sessions group." />
               </div>
             )}
             <ScheduleTargetFields value={form} onChange={(next) => setForm({ ...form, ...next })} />
-            <div className="space-y-2">
-              <Label>Schedule Type</Label>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={form.scheduleType === "cron" ? "default" : "outline"}
-                  onClick={() => setForm({ ...form, scheduleType: "cron" })}
-                >
-                  Cron
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={form.scheduleType === "interval" ? "default" : "outline"}
-                  onClick={() => setForm({ ...form, scheduleType: "interval" })}
-                >
-                  Interval
-                </Button>
-              </div>
-            </div>
+            <ScheduleTypeField
+              value={form.scheduleType}
+              onChange={(scheduleType) => setForm({ ...form, scheduleType })}
+            />
             {form.scheduleType === "cron" ? (
               <div className="space-y-2">
-                <Label>Cron Expression *</Label>
+                <Label>Cron expression *</Label>
                 <Input
                   placeholder="0 * * * *"
                   value={form.cronExpression}
@@ -221,7 +202,6 @@ export function ScheduleDialog({
             <div className="space-y-2">
               <Label>Description</Label>
               <Input
-                placeholder="Optional description"
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
               />
@@ -243,7 +223,7 @@ export function ScheduleDialog({
               </div>
             )}
             <div className="space-y-2">
-              <Label>Model Tier</Label>
+              <Label>Model tier</Label>
               <Select
                 value={form.modelTier}
                 onValueChange={(v) =>
@@ -269,16 +249,16 @@ export function ScheduleDialog({
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Target Agent</Label>
+                <Label>Agent</Label>
                 <Select
                   value={form.targetAgentId}
                   onValueChange={(v) => setForm({ ...form, targetAgentId: v === "_none" ? "" : v })}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="Task Pool" />
+                    <SelectValue placeholder="Any available agent" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="_none">Task Pool</SelectItem>
+                    <SelectItem value="_none">Any available agent</SelectItem>
                     {agents?.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
                         {a.name}
@@ -301,7 +281,7 @@ export function ScheduleDialog({
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Task Type</Label>
+                <Label>Task type</Label>
                 <Input
                   placeholder="e.g. code, research"
                   value={form.taskType}
@@ -361,10 +341,9 @@ export function ScheduleDialog({
             </Button>
             <Button
               type="submit"
-              className="bg-primary hover:bg-primary/90"
               disabled={saving || !form.name.trim() || isScheduleTargetInvalid(form)}
             >
-              {editData ? "Update" : "Create"}
+              {editData ? "Update schedule" : "Create schedule"}
             </Button>
           </DialogFooter>
         </form>

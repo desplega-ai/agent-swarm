@@ -4,7 +4,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ManagedAssetError } from "@/api/client";
 import { useDeleteSkill, useSkill, useSkillFile, useSkillFiles, useUpdateSkill } from "@/api/hooks";
-import { ManagedByBadge } from "@/components/shared/managed-by-badge";
+import { AgentLink } from "@/components/shared/agent-link";
+import { CopyValueButton } from "@/components/shared/copy-value-button";
 import { ManagedNotice } from "@/components/shared/managed-notice";
 import { MarkdownEditor } from "@/components/shared/markdown-editor";
 import { MarkdownView, MonacoCodeBlock } from "@/components/shared/markdown-view";
@@ -42,14 +43,15 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { isManaged } from "@/lib/managed-assets";
-import { formatRelativeTime } from "@/lib/utils";
+import { formatSmartTime } from "@/lib/utils";
 import { ClampedDescription, ConfirmDialog, OverflowMenu } from "../components/phone-detail";
-import { SkillTypeBadge } from "../components/skill-type-badge";
 import { SkillUsagePanel } from "../components/skill-usage-panel";
 import {
   formatCount,
   formatLocalDateTime,
   readUsageWindow,
+  SKILL_SCOPE_LABEL,
+  SKILL_TYPE_LABEL,
   UsageWindowControl,
 } from "../components/usage-shared";
 
@@ -104,6 +106,9 @@ function parseFrontmatter(yaml: string): FrontmatterEntry[] {
   return entries;
 }
 
+const SYSTEM_SKILL_NOTE =
+  "This skill comes with the swarm and is reset on each start. To change it, make a copy under a new name.";
+
 export default function SkillDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -144,9 +149,11 @@ export default function SkillDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-1 min-h-0 flex-col gap-3">
         <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-64 w-full" />
+        <Skeleton className="h-10" />
+        <Skeleton className="h-9 w-36" />
+        <Skeleton className="min-h-64 flex-1 rounded-xl" />
       </div>
     );
   }
@@ -183,9 +190,19 @@ export default function SkillDetailPage() {
     deleteSkill.mutate(skill.id, { onSuccess: () => navigate("/skills"), onError: onWriteError });
   };
 
-  // Frontmatter lives in the rail; only the markdown body goes in the card.
+  // Frontmatter lives in the rail, except the name and description the header
+  // already shows; only the markdown body goes in the card.
   const { frontmatter, body } = splitFrontmatter(skill.content ?? "");
-  const frontmatterEntries = frontmatter ? parseFrontmatter(frontmatter) : [];
+  const frontmatterEntries = (frontmatter ? parseFrontmatter(frontmatter) : []).filter(
+    (entry) =>
+      entry.depth > 0 ||
+      !(
+        (entry.key === "name" && entry.value === skill.name) ||
+        // An escaped quote is the one difference the row parser leaves in.
+        (entry.key === "description" &&
+          entry.value.replaceAll('\\"', '"') === skill.description.trim())
+      ),
+  );
 
   const viewingFile = selectedFilePath !== "";
   const isMarkdownFile = selectedFilePath.endsWith(".md");
@@ -206,54 +223,22 @@ export default function SkillDetailPage() {
   const complexIcon = skill.isComplex ? (
     <Tooltip>
       <TooltipTrigger asChild>
-        <FolderTree className="h-4 w-4 shrink-0 text-muted-foreground" aria-label="Complex skill" />
+        <FolderTree
+          className="h-4 w-4 shrink-0 text-muted-foreground"
+          aria-label="Has extra files"
+        />
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        Complex skill — ships bundled files alongside SKILL.md. Use the file selector below to
-        browse them.
+        Has extra files next to SKILL.md. Pick one from the file list below.
       </TooltipContent>
     </Tooltip>
   ) : null;
 
-  const badges = (
-    <>
-      <SkillTypeBadge type={skill.type} />
-      <Badge
-        variant="outline"
-        size="tag"
-        className={`${
-          skill.scope === "global"
-            ? "border-status-success/30 text-status-success-strong"
-            : skill.scope === "swarm"
-              ? "border-status-active/30 text-status-active-strong"
-              : ""
-        }`}
-      >
-        {skill.scope}
-      </Badge>
-      <Badge
-        variant="outline"
-        size="tag"
-        className={`${
-          skill.isEnabled
-            ? "border-status-success/30 text-status-success-strong"
-            : "border-status-error/30 text-status-error-strong"
-        }`}
-      >
-        {skill.isEnabled ? "Enabled" : "Disabled"}
-      </Badge>
-      {skill.systemDefault && (
-        <Badge
-          variant="outline"
-          size="tag"
-          className="border-status-info/30 text-status-info-strong inline-flex items-center gap-1"
-        >
-          <ShieldCheck className="h-3 w-3" />
-          System Default
-        </Badge>
-      )}
-      <ManagedByBadge managedBy={skill.managedBy} />
-    </>
+  // Enabled is the normal case, so only the exception gets a badge.
+  const disabledBadge = skill.isEnabled ? null : (
+    <Badge variant="outline" size="tag">
+      Disabled
+    </Badge>
   );
 
   const actions = (
@@ -277,7 +262,9 @@ export default function SkillDetailPage() {
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleDelete}>Delete</AlertDialogAction>
+              <AlertDialogAction variant="destructive" onClick={handleDelete}>
+                Delete
+              </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
@@ -293,11 +280,9 @@ export default function SkillDetailPage() {
             {frontmatterEntries.map((entry) => (
               <div
                 key={`${entry.depth}:${entry.key}`}
-                className={entry.depth > 0 ? "pl-3 border-l border-border" : undefined}
+                className={entry.depth > 0 ? "pl-3" : undefined}
               >
-                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                  {entry.key}
-                </dt>
+                <dt className="font-mono text-xs text-muted-foreground">{entry.key}</dt>
                 {entry.value && (
                   <dd className="text-xs text-foreground break-words">{entry.value}</dd>
                 )}
@@ -308,46 +293,56 @@ export default function SkillDetailPage() {
       )}
 
       <QuickStats>
-        <QuickStat label="ID" value={skill.id} mono />
+        <QuickStat label="Type" value={SKILL_TYPE_LABEL[skill.type] ?? skill.type} />
+        <QuickStat label="Scope" value={SKILL_SCOPE_LABEL[skill.scope] ?? skill.scope} />
         <QuickStat label="Version" value={skill.version} />
         <QuickStat label="Uses (all time)" value={formatCount(skill.invocationCount ?? 0)} />
         <QuickStat
-          label="Last Used"
+          label="Last used"
           value={
             skill.lastInvokedAt ? (
               <span title={formatLocalDateTime(skill.lastInvokedAt)}>
-                {formatRelativeTime(skill.lastInvokedAt)}
+                {formatSmartTime(skill.lastInvokedAt)}
               </span>
             ) : (
               "Never"
             )
           }
         />
-        <QuickStat label="Created" value={formatRelativeTime(skill.createdAt)} />
-        <QuickStat label="Last Updated" value={formatRelativeTime(skill.lastUpdatedAt)} />
+        <QuickStat label="Created" value={formatSmartTime(skill.createdAt)} />
+        <QuickStat label="Last updated" value={formatSmartTime(skill.lastUpdatedAt)} />
         {skill.lastFetchedAt && (
-          <QuickStat label="Last Fetched" value={formatRelativeTime(skill.lastFetchedAt)} />
+          <QuickStat label="Last fetched" value={formatSmartTime(skill.lastFetchedAt)} />
         )}
         {skill.model && <QuickStat label="Model" value={skill.model} mono />}
-        {skill.allowedTools && <QuickStat label="Allowed Tools" value={skill.allowedTools} />}
-        <QuickStat label="Complex" value={skill.isComplex ? "Yes" : "No"} />
-        <QuickStat label="System Default" value={skill.systemDefault ? "Yes" : "No"} />
-        <QuickStat label="User Invocable" value={skill.userInvocable ? "Yes" : "No"} />
+        {skill.allowedTools && <QuickStat label="Allowed tools" value={skill.allowedTools} />}
+        {skill.userInvocable ? null : <QuickStat label="People can run it" value="No" />}
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 text-xs">
+          <span className="text-muted-foreground">ID</span>
+          <span className="flex min-w-0 items-center justify-end gap-1">
+            <span title={skill.id} className="truncate font-mono text-foreground">
+              {skill.id}
+            </span>
+            <CopyValueButton value={skill.id} label="Copy skill ID" size="icon-xs" />
+          </span>
+        </div>
       </QuickStats>
 
       {(skill.ownerAgentId || skill.sourceRepo) && (
         <Relationships>
           {skill.ownerAgentId && (
-            <Relationship label="Owner Agent" to={`/agents/${skill.ownerAgentId}`}>
-              <span className="font-mono">{skill.ownerAgentId.slice(0, 8)}…</span>
+            <Relationship label="Owner agent">
+              <AgentLink agentId={skill.ownerAgentId} className="font-sans" />
             </Relationship>
           )}
           {skill.sourceRepo && (
             <Relationship label="Source">
               <span className="font-mono text-[11px] truncate">
                 {skill.sourceRepo}
-                {skill.sourcePath && skill.sourcePath !== "/" ? ` · ${skill.sourcePath}` : ""}
-                {skill.sourceBranch ? ` @ ${skill.sourceBranch}` : ""}
+                {skill.sourcePath && skill.sourcePath !== "/"
+                  ? `/${skill.sourcePath.replace(/^\//, "")}`
+                  : ""}
+                {skill.sourceBranch ? `@${skill.sourceBranch}` : ""}
               </span>
             </Relationship>
           )}
@@ -357,8 +352,7 @@ export default function SkillDetailPage() {
   );
 
   // The system-managed note. Desktop keeps it as an alert under the header; a
-  // phone gets a bare one-liner in the Content tab (the System Default chip
-  // already says it, this adds what to do about it).
+  // phone gets a bare one-liner in the Content tab.
   const ownerNote =
     skill.managedBy || refusal ? (
       <ManagedNotice
@@ -376,14 +370,11 @@ export default function SkillDetailPage() {
       isMobile ? (
         <p className="flex shrink-0 items-start gap-1.5 text-xs text-muted-foreground">
           <ShieldCheck className="mt-px size-3.5 shrink-0 text-status-info-strong" />
-          System-managed, re-seeded on each start. Fork it under a new name to edit.
+          {SYSTEM_SKILL_NOTE}
         </p>
       ) : (
         <Alert className="shrink-0 border-status-info/30 bg-status-info/5">
-          <AlertDescription>
-            This skill is system-managed and re-seeded on each start. Fork it under a new name to
-            customize its content.
-          </AlertDescription>
+          <AlertDescription>{SYSTEM_SKILL_NOTE}</AlertDescription>
         </Alert>
       )
     ) : null;
@@ -482,9 +473,8 @@ export default function SkillDetailPage() {
     // keeps its pinned layout with the viewer scrolling inside the card.
     <div className="flex flex-col flex-1 min-h-0 overflow-hidden gap-3 max-lg:flex-none max-lg:overflow-visible max-md:gap-2">
       {isMobile ? (
-        // Phone header, three rows at most: back + name + overflow menu, one row
-        // of status chips, and a two-line description. In the old single row the
-        // name column was ~100px wide and the chips drew over the buttons.
+        // Phone header, three rows at most: back + name + overflow menu, the
+        // Disabled badge when it applies, and a two-line description.
         <div className="flex shrink-0 flex-col gap-2">
           <div className="flex min-w-0 items-start gap-1">
             <Button
@@ -502,7 +492,7 @@ export default function SkillDetailPage() {
             </h1>
             <OverflowMenu actions={phoneActions} label="Skill actions" />
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">{badges}</div>
+          {disabledBadge ? <div>{disabledBadge}</div> : null}
           <ClampedDescription text={skill.description} />
           <ConfirmDialog
             open={confirmingDelete && !contentLocked}
@@ -527,7 +517,7 @@ export default function SkillDetailPage() {
               <div className="flex items-center gap-3 min-w-0">
                 <h1 className="text-xl font-semibold">{skill.name}</h1>
                 {complexIcon}
-                {badges}
+                {disabledBadge}
               </div>
             }
             action={actions}
@@ -594,7 +584,7 @@ export default function SkillDetailPage() {
                       contentClassName="w-auto min-w-[320px] max-w-[calc(100vw-1.5rem)]"
                     />
                   ) : (
-                    <span className="text-sm text-muted-foreground">SKILL.md content</span>
+                    <span className="font-mono text-xs text-muted-foreground">SKILL.md</span>
                   )}
                   {stacked ? null : readerActions}
                 </div>
@@ -618,8 +608,8 @@ export default function SkillDetailPage() {
                       ) : selectedFile.isBinary ? (
                         <p className="text-sm text-muted-foreground">
                           Binary file ({selectedFile.mimeType}
-                          {selectedFile.size != null ? `, ${selectedFile.size} bytes` : ""}) — not
-                          rendered.
+                          {selectedFile.size != null ? `, ${selectedFile.size} bytes` : ""}), not
+                          shown.
                         </p>
                       ) : isMarkdownFile ? (
                         <MarkdownView text={selectedFile.content} normalizeSoftBreaks={false} />
@@ -638,7 +628,7 @@ export default function SkillDetailPage() {
                       <MarkdownView text={body} normalizeSoftBreaks={false} />
                     ) : (
                       <p className="text-sm text-muted-foreground">
-                        This skill has no content below its frontmatter.
+                        This skill has no content yet.
                       </p>
                     )}
                   </CardContent>
@@ -675,8 +665,8 @@ export default function SkillDetailPage() {
         >
           <div className="flex shrink-0 items-center gap-3 border-b px-4 py-3 pr-12 md:px-6">
             <DialogTitle className="truncate text-sm font-semibold">{skill.name}</DialogTitle>
-            <span className="truncate text-xs text-muted-foreground max-md:hidden">
-              {skill.name}/{viewingFile ? selectedFilePath : "SKILL.md"}
+            <span className="truncate font-mono text-xs text-muted-foreground max-md:hidden">
+              {viewingFile ? selectedFilePath : "SKILL.md"}
             </span>
           </div>
           {viewingFile && !isMarkdownFile ? (

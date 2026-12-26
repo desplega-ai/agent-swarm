@@ -165,7 +165,7 @@ function SnoozeDateForm({
               aria-disabled={blocked !== null}
               className={cn("aria-disabled:opacity-50", touch && "h-11")}
             >
-              Snooze
+              Move to Later
             </Button>
           </TooltipTrigger>
           <TooltipContent>{blocked}</TooltipContent>

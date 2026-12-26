@@ -8,7 +8,6 @@ import { DataGrid } from "@/components/shared/data-grid";
 import { FilterField, FiltersPopover } from "@/components/shared/filters-popover";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { SearchBox } from "@/components/shared/search-box";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
@@ -19,29 +18,30 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readBooleanParam, readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { matchesSearchTerms, searchText } from "@/lib/list-search";
 import { formatSmartTime } from "@/lib/utils";
+import {
+  CustomizedBadge,
+  TEMPLATE_STATE_LABEL,
+  TemplateStateBadge,
+} from "./components/template-facts";
 
-const STATE_VARIANTS: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
-  enabled: "default",
-  default_prompt_fallback: "secondary",
-  skip_event: "outline",
-};
+const SCOPE_LABEL: Record<string, string> = { global: "Global", agent: "Agent", repo: "Repo" };
 
-/** The "enabled" state is the norm, so a phone row only names the exceptions. */
-function stateLabel(state: PromptTemplate["state"]): string {
-  return state.replace(/_/g, " ");
+/** "Global", or "Agent: <id>" for a template that applies to one agent or repo. */
+function scopeText(template: PromptTemplate): string {
+  const scope = SCOPE_LABEL[template.scope] ?? template.scope;
+  return template.scopeId ? `${scope}: ${template.scopeId}` : scope;
 }
 
 export default function TemplatesPage() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const { searchParams, setParam } = useUrlSearchState();
-  const { data: templates, isLoading, isError } = usePromptTemplates();
+  const { data: templates, isLoading, isError, refetch } = usePromptTemplates();
   const search = readStringParam(searchParams, "search");
   const scopeFilter = readStringParam(searchParams, "scope", "all");
   const showDefaultsOnly = readBooleanParam(searchParams, "defaults");
@@ -67,9 +67,9 @@ export default function TemplatesPage() {
           t.eventType,
           t.scope,
           t.scopeId,
-          stateLabel(t.state),
+          TEMPLATE_STATE_LABEL[t.state],
           t.version,
-          t.defaultDrifted ? "drifted" : t.isDefault ? "default" : null,
+          t.defaultDrifted ? "customized" : t.isDefault ? "default" : null,
         ]),
         search,
       ),
@@ -79,37 +79,52 @@ export default function TemplatesPage() {
 
   const columnDefs = useMemo<ColDef<PromptTemplate>[]>(
     () => [
-      { field: "eventType", headerName: "Event Type", flex: 1, minWidth: 200 },
-      { field: "scope", headerName: "Scope", width: 100 },
-      { field: "scopeId", headerName: "Scope ID", width: 150 },
+      {
+        field: "eventType",
+        headerName: "Event type",
+        flex: 2,
+        minWidth: 260,
+        cellRenderer: (params: { value: string }) => (
+          <span title={params.value} className="truncate font-mono text-xs">
+            {params.value}
+          </span>
+        ),
+      },
+      {
+        field: "scope",
+        headerName: "Scope",
+        flex: 1,
+        minWidth: 110,
+        valueGetter: (params) => (params.data ? scopeText(params.data) : ""),
+        tooltipValueGetter: (params) => (params.data?.scopeId ? params.value : undefined),
+      },
       {
         field: "state",
         headerName: "State",
-        width: 180,
-        cellRenderer: (params: { value: PromptTemplate["state"] }) => (
-          <Badge variant={STATE_VARIANTS[params.value] ?? "outline"} size="tag">
-            {params.value ? stateLabel(params.value) : null}
-          </Badge>
-        ),
+        width: 160,
+        cellRenderer: (params: { value: PromptTemplate["state"] | undefined }) =>
+          !params.value ? null : params.value === "enabled" ? (
+            <span className="text-muted-foreground">{TEMPLATE_STATE_LABEL.enabled}</span>
+          ) : (
+            <TemplateStateBadge state={params.value} />
+          ),
       },
-      { field: "version", headerName: "Version", width: 90 },
+      {
+        field: "version",
+        headerName: "Version",
+        width: 96,
+        type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
+      },
       {
         field: "isDefault",
-        headerName: "Default status",
-        width: 140,
+        headerName: "Text",
+        width: 130,
         cellRenderer: (params: { data: PromptTemplate | undefined }) =>
           params.data?.defaultDrifted ? (
-            <Badge
-              variant="outline"
-              size="tag"
-              className="border-status-warning/30 text-status-warning-strong"
-            >
-              Drifted
-            </Badge>
+            <CustomizedBadge />
           ) : params.data?.isDefault ? (
-            <Badge variant="secondary" size="tag">
-              Default
-            </Badge>
+            <span className="text-muted-foreground">Default</span>
           ) : null,
       },
       {
@@ -129,25 +144,11 @@ export default function TemplatesPage() {
     [navigate],
   );
 
-  if (isLoading) {
-    return (
-      <div className="flex flex-col flex-1 min-h-0 gap-4">
-        <Skeleton className="h-7 w-48" />
-        <div className="flex items-center gap-3">
-          <Skeleton className="h-9 w-64" />
-          <Skeleton className="h-9 w-[140px]" />
-          <Skeleton className="h-8 w-28" />
-        </div>
-        <Skeleton className="flex-1" />
-      </div>
-    );
-  }
-
   if (isError) {
     return (
       <div className="flex flex-col flex-1 items-center justify-center gap-2 text-muted-foreground">
-        <p>Failed to load templates</p>
-        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+        <p>Could not load templates</p>
+        <Button variant="outline" size="sm" onClick={() => void refetch()}>
           Retry
         </Button>
       </div>
@@ -180,7 +181,7 @@ export default function TemplatesPage() {
                   <SelectValue placeholder="All scopes" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Scopes</SelectItem>
+                  <SelectItem value="all">All scopes</SelectItem>
                   <SelectItem value="global">Global</SelectItem>
                   <SelectItem value="agent">Agent</SelectItem>
                   <SelectItem value="repo">Repo</SelectItem>
@@ -204,7 +205,7 @@ export default function TemplatesPage() {
           <div className="relative flex-1 max-w-sm">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Search event types..."
+              placeholder="Search templates…"
               value={search}
               onChange={(e) => setParam("search", e.target.value, { reset: ["templatesPage"] })}
               className="pl-9"
@@ -220,15 +221,16 @@ export default function TemplatesPage() {
               <SelectValue placeholder="All scopes" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Scopes</SelectItem>
+              <SelectItem value="all">All scopes</SelectItem>
               <SelectItem value="global">Global</SelectItem>
               <SelectItem value="agent">Agent</SelectItem>
               <SelectItem value="repo">Repo</SelectItem>
             </SelectContent>
           </Select>
           <Button
-            variant={showDefaultsOnly ? "default" : "outline"}
+            variant={showDefaultsOnly ? "secondary" : "outline"}
             size="sm"
+            aria-pressed={showDefaultsOnly}
             onClick={() =>
               setParam("defaults", showDefaultsOnly ? "" : "true", { reset: ["templatesPage"] })
             }
@@ -239,31 +241,23 @@ export default function TemplatesPage() {
       )}
 
       {isMobile ? (
-        <MobileList label="Templates" emptyMessage="No templates found">
+        <MobileList label="Templates" loading={isLoading} emptyMessage="No templates found">
           {searchedTemplates.map((t) => (
             <MobileListRow
               key={t.id}
               to={`/templates/${t.id}`}
               title={t.eventType}
               status={
-                t.defaultDrifted ? (
-                  <Badge
-                    variant="outline"
-                    size="tag"
-                    className="border-status-warning/30 text-status-warning-strong"
-                  >
-                    Drifted
-                  </Badge>
-                ) : t.state !== "enabled" ? (
-                  <Badge variant={STATE_VARIANTS[t.state] ?? "outline"} size="tag">
-                    {stateLabel(t.state)}
-                  </Badge>
+                t.state !== "enabled" ? (
+                  <TemplateStateBadge state={t.state} />
+                ) : t.defaultDrifted ? (
+                  <CustomizedBadge />
                 ) : null
               }
               meta={[
-                t.scopeId ? `${t.scope}: ${t.scopeId}` : t.scope,
-                `v${t.version}`,
-                t.isDefault && !t.defaultDrifted ? "default" : null,
+                scopeText(t),
+                `Version ${t.version}`,
+                t.isDefault && !t.defaultDrifted ? "Default" : null,
                 t.updatedAt ? formatSmartTime(t.updatedAt) : null,
               ]}
             />

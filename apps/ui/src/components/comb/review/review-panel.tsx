@@ -24,6 +24,7 @@ import { QuoteExcerpt } from "@/components/comb/quote-excerpt";
 import { useAuthorLabel } from "@/components/comb/use-author-label";
 import { ViewerSkeleton } from "@/components/comb/viewers/viewer-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
+import { MetaItems } from "@/components/shared/meta-items";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import {
   AlertDialog,
@@ -182,16 +183,19 @@ export function ReviewPanel({ file, stat, range, readOnly, onReadOnly }: ReviewP
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-48 flex-1">
             <h3 className="text-sm font-semibold">
-              Changes v{from} → v{to}
+              Changes from v{from} to v{to}
             </h3>
             {toVersion ? (
-              <p className="truncate text-xs text-muted-foreground">
-                by {authorLabel(toVersion.author)} ·{" "}
-                <time dateTime={toVersion.createdAt} title={toVersion.createdAt}>
-                  {formatRelative(toVersion.createdAt)}
-                </time>
-                {toVersion.message ? ` · ${toVersion.message}` : null}
-              </p>
+              <MetaItems
+                className="text-xs text-muted-foreground"
+                items={[
+                  `By ${authorLabel(toVersion.author)}`,
+                  <time key="time" dateTime={toVersion.createdAt} title={toVersion.createdAt}>
+                    {formatRelative(toVersion.createdAt)}
+                  </time>,
+                  toVersion.message,
+                ]}
+              />
             ) : null}
             {readOnly ? (
               <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

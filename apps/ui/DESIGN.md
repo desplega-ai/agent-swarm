@@ -113,7 +113,7 @@ components:
 
 This is the console an operator trusts while a fleet of autonomous coding agents does real work. The system is flight-deck steady: a quiet zinc neutral field in light and dark, dense-but-ordered readouts, and one voice of color (Hive Amber) reserved for what is interactive or alive right now. Status is a language here, not decoration: eight semantic status tones and eleven workflow action tones carry all meaning-bearing color, so a screen full of running agents reads as an ordered fleet, not an alarm board.
 
-The system explicitly rejects PRODUCT.md's anti-references: no enterprise admin sprawl and no AI-startup gradient slop. Nothing shimmers unless something is genuinely running (the shimmer is a literal liveness indicator, the one theatrical move the system allows itself, and it means "work in progress"). Composure comes from borders and tonal layering rather than shadow drama; utility comes from crisp, small-radius controls that recede until needed.
+The system explicitly rejects PRODUCT.md's anti-references: no enterprise admin sprawl and no AI-startup gradient slop. Nothing shimmers unless something is genuinely running (the shimmer is a literal liveness indicator, and it means "work in progress"; the only other theatrical move is the waiting border, and it means "this waits on you"). Composure comes from borders and tonal layering rather than shadow drama; utility comes from crisp, small-radius controls that recede until needed.
 
 **Key Characteristics:**
 - One accent (Hive Amber) for interaction and liveness; everything else is zinc neutral or a named status tone.
@@ -245,7 +245,8 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
 - **List toolbar**: search, then one `FiltersPopover` ("Filters (n)") holding the facet selects when there are more than three or the row would wrap, then page actions with a labelled primary button ("New task", not a bare "+"). Section subnavs below `md` are a `SectionTabs` strip, never a select that repeats the page name.
 - **MobileListRow** (`MobileList` + `MobileListRow`): the one exception to DataGrid, below `md` only. A squeezed grid clips its status column off a 390px screen, so phone lists render one row per entity: title, status chip and chevron on the first line, a short meta line under it. Same data, same search, same focus ring as the grid it replaces.
 - **Detail-page rail:** `DetailPageBody` (1fr main + fixed 280px rail) with `QuickStats` → `Relationships` → `DangerZone` in order: the canonical anatomy of every entity detail page.
-- **Shimmer liveness:** `.shimmer-text` / `.shimmer-bar`: a sliding gradient that means, literally, "an agent is working right now." The system's one animated flourish, and it's semantic.
+- **Shimmer liveness:** `.shimmer-text` / `.shimmer-bar`: a sliding gradient that means, literally, "an agent is working right now." One of the system's two animated flourishes, and both are semantic.
+- **Waiting border:** `BorderBeam`: an amber light that travels along a border and means, literally, "this waits on you." It marks the one thing on screen that waits on the person: an open question, an open inbox item, the first task in setup. Never on an optional or promotional card. Hidden under reduced motion.
 
 ## 6. Do's and Don'ts
 
@@ -274,7 +275,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
 - **Two named curves** (tokens in `globals.css`, utilities `ease-swift` / `ease-snappy`):
   - `--ease-swift: cubic-bezier(0.32, 0.72, 0, 1)`: sheets, drawers, large surfaces.
   - `--ease-snappy: cubic-bezier(0.2, 0, 0, 1)`: menus, popovers, small user-initiated reveals.
-  - Never `ease-in` on UI. Never linear except shimmer-class liveness loops.
+  - Never `ease-in` on UI. Never linear except the shimmer and waiting-border loops.
   - Tailwind's `--default-transition-timing-function` points at `--ease-snappy`, so a bare `transition-*` utility already eases out.
 - **Animate `transform` and `opacity` only.** No layout properties, no box-shadow tweens. Popovers and menus scale from their trigger via `origin-(--radix-*-transform-origin)` (already wired in the primitives).
   Data bars and meters never animate `width`; their colour may transition.
@@ -305,7 +306,7 @@ Utilitarian and crisp: small radii (6–10px), 36px control heights, restrained 
   (150/120, opacity only): the content snaps to its new height and fades, so no layout property animates on a hot path.
   Data CHANGES (polls, rows streaming in, list refreshes) still get no animation, with one exception: while a task runs, text that grows between polls reveals word by word (`useRevealText` in `hooks/use-reveal-text.ts`, pacing in `lib/reveal-text.ts`) and transcript rows that a poll adds fade in (200 ms). History, first load, a finished task and reduced motion render at once. The header chevron rotates (150ms) instead of swapping glyphs.
   The global sidebar rail (shadcn `sidebar.tsx`) runs its width/left transitions at 200ms on `ease-swift` when a click toggles it; Cmd+B and route-driven collapses snap through `withNavInstant` (`lib/nav-instant.ts`). Under 768px the rail is a sheet: Ctrl+B and Escape open and close it in one frame (`<SheetContent instant>`), and a tap still slides it.
-  The stock `ease-linear` is banned, like all linear easing outside shimmer liveness loops.
+  The stock `ease-linear` is banned, like all linear easing outside the shimmer and waiting-border loops.
 
 ### Animated icons
 Vendored per-icon into `src/components/icons/`: we own the files; they run on `motion/react` and expose a `startAnimation`/`stopAnimation` imperative handle. Sources, in preference order: **lucide-animated** (`pqoqubbw/icons`, MIT, `bunx shadcn@latest add "https://lucide-animated.com/r/<icon>.json"`), **animateicons** (`Avijit07x/animateicons`, MIT, `https://animateicons.in/r/lu-<icon>.json`) for icons the first lacks, and hand-written files on the same pattern (exact lucide path data + a subtle variant animation) when neither ships one (see `list-todo.tsx` / `cable.tsx`).

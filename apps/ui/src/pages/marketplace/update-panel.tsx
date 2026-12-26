@@ -89,7 +89,7 @@ export function UpdatePanel({
     },
   ];
   return (
-    <Card className="gap-3 border-primary/40 p-4">
+    <Card className="gap-3 p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="flex flex-wrap items-center gap-1 text-sm font-medium">
@@ -116,8 +116,8 @@ export function UpdatePanel({
         </AlertCallout>
       ) : null}
       {error ? <AlertCallout tone="error">{error}</AlertCallout> : null}
-      <div className="overflow-hidden rounded-md border border-border text-sm">
-        <div className="hidden grid-cols-[7rem_1fr_1fr] gap-3 border-b border-border bg-muted/40 px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground sm:grid">
+      <div className="text-sm">
+        <div className="hidden grid-cols-[7rem_1fr_1fr] gap-3 border-b border-border py-1.5 text-xs font-medium text-muted-foreground sm:grid">
           <span />
           <span>Now</span>
           <span>After the update</span>
@@ -125,7 +125,7 @@ export function UpdatePanel({
         {rows.map((row) => (
           <div
             key={row.label}
-            className="grid grid-cols-1 gap-1 border-b border-border px-3 py-2.5 last:border-b-0 sm:grid-cols-[7rem_1fr_1fr] sm:gap-3"
+            className="grid grid-cols-1 gap-1 border-b border-border py-2.5 last:border-b-0 last:pb-0 sm:grid-cols-[7rem_1fr_1fr] sm:gap-3"
           >
             <span className="text-xs text-muted-foreground sm:text-sm">{row.label}</span>
             <span className="text-muted-foreground line-through decoration-muted-foreground/40 sm:no-underline">

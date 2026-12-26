@@ -1,10 +1,10 @@
-import { AlertCircle, FolderOpen, Loader2 } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, FsApiError } from "@/api/client";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 const ERRORS: Record<number, string> = {
   400: "This link does not point to your agent-fs app.",
@@ -44,13 +44,7 @@ function ContinueCard({ title, children }: { title: string; children: ReactNode 
     <div className="flex min-h-[60vh] items-center justify-center">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <div className="mb-2 flex size-10 items-center justify-center rounded-lg border bg-muted">
-            <FolderOpen aria-hidden className="size-5" />
-          </div>
           <CardTitle className="text-balance">{title}</CardTitle>
-          <CardDescription className="text-pretty">
-            Your swarm signs you in to agent-fs.
-          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">{children}</CardContent>
       </Card>

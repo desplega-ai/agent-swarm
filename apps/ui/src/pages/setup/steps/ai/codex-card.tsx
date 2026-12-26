@@ -63,7 +63,7 @@ export function CodexCard({
       card="codex"
       icon={<BrandLogo src="/harness-logos/codex.svg" />}
       title="Codex"
-      subtitle="Device code login. No terminal needed."
+      subtitle="Your ChatGPT subscription."
       saved={saved}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -123,9 +123,7 @@ export function CodexCard({
 
       {flow.phase === "complete" ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <StatusLine tone="done">
-            {flow.slot === undefined ? "Signed in" : `Signed in (Codex slot ${flow.slot})`}
-          </StatusLine>
+          <StatusLine tone="done">Signed in</StatusLine>
           {/* Starts a new device flow, which takes the next free slot. */}
           {startButton("Add another ChatGPT account")}
         </div>
@@ -149,7 +147,7 @@ export function CodexCard({
       >
         <div className="space-y-1.5 pt-1.5">
           <div className="flex items-start gap-2">
-            <code className="min-w-0 flex-1 rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs break-all">
+            <code className="min-w-0 flex-1 rounded-md bg-muted px-3 py-2 font-mono text-xs break-all">
               {cli}
             </code>
             <CopyIconButton value={cli} label="Copy command" />

@@ -353,7 +353,7 @@ function appPagePath(
 }
 
 /**
- * The current URL with `?mode` set (or dropped) — so "Open full" / the
+ * The current URL with `?mode` set (or dropped) — so "Full screen" / the
  * chromeless embed link / "Exit full" all stay on the page the viewer is on
  * instead of bouncing back to `defaultPage`.
  */
@@ -1267,7 +1267,7 @@ export function AppSurface({
       <AlertCallout
         tone="error"
         icon={AlertCircle}
-        title={defaultPage ? `Unknown page "${activePageName}"` : "This app has no pages"}
+        title={defaultPage ? `This app has no page "${activePageName}"` : "This app has no pages"}
       >
         {defaultPage ? (
           <p>
@@ -1277,11 +1277,11 @@ export function AppSurface({
               // must not bounce the viewer out of it.
               to={`/apps/${app.id}${modeParam ? `?${new URLSearchParams({ mode: modeParam })}` : ""}`}
             >
-              Go to the default page ({defaultPage})
+              Go to {pages[defaultPage]?.title ?? defaultPage}
             </Link>
           </p>
         ) : (
-          <p>Its definition declares neither `pages` nor a legacy `page`.</p>
+          <p>Ask an agent to add a page to it.</p>
         )}
       </AlertCallout>
     );
@@ -1648,18 +1648,16 @@ function AppHeaderActions({
             {sheetHeader}
             <ActionSheetItem
               icon={Maximize2}
-              label="Open full"
+              label="Full screen"
               onSelect={() => void navigate(fullUrl)}
             />
             <ActionSheetItem
               icon={Copy}
-              label="Copy chromeless link"
+              label="Copy embed link"
               // The sheet closes on tap, so the toast is the confirmation.
               onSelect={() =>
                 void copy(chromelessUrl).then((ok) =>
-                  ok
-                    ? toast.success("Chromeless link copied")
-                    : toast.error("Could not copy the link"),
+                  ok ? toast.success("Embed link copied") : toast.error("Could not copy the link"),
                 )
               }
             />
@@ -1689,14 +1687,14 @@ function AppHeaderActions({
             quiet next to the page's buttons. The dashboard breadcrumb links All apps. */}
         <div className="flex items-center gap-0.5">
           {extra}
-          <HeaderIconButton asChild label="Open full" tooltip="Full screen">
+          <HeaderIconButton asChild label="Full screen">
             <Link to={fullUrl}>
               <Maximize2 className="size-3.5" />
             </Link>
           </HeaderIconButton>
           <HeaderIconButton
-            label="Copy chromeless link"
-            tooltip={copied ? "Copied" : "Copy a header-less link for embedding"}
+            label="Copy embed link"
+            tooltip={copied ? "Copied" : "Copy a link that shows only the app"}
             onClick={() => copy(chromelessUrl)}
           >
             {copied ? (
@@ -1707,7 +1705,7 @@ function AppHeaderActions({
           </HeaderIconButton>
           <HeaderIconButton
             label="Refresh app"
-            tooltip="Reload the app and re-run its queries"
+            tooltip="Reload the app and its data"
             disabled={refreshing}
             onClick={handleRefresh}
           >
@@ -1728,7 +1726,6 @@ function AppHeaderActions({
       {settingsApp && (
         <AppSettingsDrawer
           appId={settingsApp.id}
-          appName={appTitle(settingsApp)}
           appDefaultTheme={settingsApp.definition.theme}
           appIcon={settingsApp.definition.icon}
           open={settingsOpen}

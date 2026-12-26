@@ -2,7 +2,6 @@ import { Check, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import type { OnboardingStepDef } from "@/api/hooks/visible-onboarding-steps";
 import type { OnboardingStepId, OnboardingStepStatus } from "@/api/types";
-import { SetupChip, type SetupChipTone } from "@/components/shared/setup-chip";
 import { cn } from "@/lib/utils";
 
 /**
@@ -18,7 +17,7 @@ export const SKIPPED_HATCH: CSSProperties = {
     "repeating-linear-gradient(115deg, color-mix(in oklch, var(--color-status-neutral) 55%, transparent) 0 1.5px, transparent 1.5px 4px)",
 };
 
-/** The one word per status, in lists, chips, and labels. */
+/** The one word per status, in lists and labels. */
 export const STEP_STATUS_WORD: Record<OnboardingStepStatus, string> = {
   done: "Done",
   skipped: "Skipped",
@@ -33,17 +32,6 @@ export const STEP_TONE_CLASS: Record<OnboardingStepStatus, string> = {
   skipped: "border-status-neutral/40 text-muted-foreground",
   todo: "border-border text-muted-foreground",
 };
-
-const CHIP_TONE: Record<OnboardingStepStatus, SetupChipTone> = {
-  done: "done",
-  failed: "error",
-  skipped: "neutral",
-  todo: "neutral",
-};
-
-export function StepStatusChip({ status }: { status: OnboardingStepStatus }) {
-  return <SetupChip tone={CHIP_TONE[status]}>{STEP_STATUS_WORD[status]}</SetupChip>;
-}
 
 /**
  * 1-based position of a step among the visible `steps`

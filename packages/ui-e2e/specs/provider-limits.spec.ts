@@ -269,10 +269,10 @@ test("provider limits show current windows, account facts, and Swarm usage", asy
     await page.getByRole("button", { name: /^Claude subscription/ }).click();
     const claude = page.getByRole("region", { name: "Claude subscription tokens" });
     const claudeKey = claude.getByRole("listitem").filter({ hasText: claudeLabel });
-    await expect(claudeKey.getByText("Weekly · Fable", { exact: true })).toBeVisible();
+    await expect(claudeKey.getByText("Weekly (Fable)", { exact: true })).toBeVisible();
     await expect(claudeKey.getByText("36% left", { exact: true })).toBeVisible();
     await expect(claudeKey).not.toContainText(
-      "Usage credits: rejected · group zero credit limit · not in use",
+      "Usage credits: rejected, group zero credit limit, not in use",
     );
     await expect(claudeKey).not.toContainText("87%");
     await expect(claudeKey).not.toContainText("5 h");
@@ -291,7 +291,7 @@ test("provider limits show current windows, account facts, and Swarm usage", asy
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     const details = page.getByRole("region", { name: `${claudeLabel} limits and usage` });
     expect((await claudeKey.boundingBox())!.height).toBe(closedHeight);
-    await expect(details).toContainText("Usage credits: rejected · group zero credit limit");
+    await expect(details).toContainText("Usage credits: rejected, group zero credit limit");
     await details.getByText("Swarm usage", { exact: true }).first().click();
     // The weekly card shows what the API counted for that window.
     await expect(details.getByText("Swarm runs: 1 session, 1 task completed")).toBeVisible();

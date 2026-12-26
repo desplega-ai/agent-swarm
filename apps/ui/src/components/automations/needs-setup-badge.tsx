@@ -14,7 +14,7 @@ export {
 export function NeedsSetupBadge({ automation }: { automation?: StatusAutomation }) {
   if (!automation || automation.state !== "needs_setup") return null;
   const missing = automationMissingSummary(automation);
-  const detailLabel = missing ? `Needs setup · ${missing}` : "Needs setup";
+  const detailLabel = missing ? `Needs setup: ${missing}` : "Needs setup";
   const fixText = automationFixText(automation);
 
   return (

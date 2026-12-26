@@ -79,7 +79,6 @@ mock.module("@/components/shared/animated-reveal", () => ({
   AnimatedReveal: ({ open, children }: { open: boolean; children: ReactNode }) =>
     open ? children : null,
 }));
-mock.module("@/components/shared/border-beam", () => ({ BorderBeam: () => null }));
 mock.module("@/components/shared/status-icon", () => ({ StatusLine: Box }));
 mock.module("./fleet-benchmark-forms", () => ({
   FleetUnlockFlow: () => <p>unlock flow</p>,

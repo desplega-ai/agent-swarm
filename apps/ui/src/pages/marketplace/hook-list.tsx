@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
+import { MetaItems } from "@/components/shared/meta-items";
 import { HookKindTile, HookPreview, hookEventInfo } from "./hook-preview";
 import type { MarketplacePackage } from "./marketplace-data";
 import type { PackageHook } from "./package-content";
@@ -38,19 +39,21 @@ export function HookList({
                 <HookKindTile />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium leading-5">{info.when}</p>
-                  <p className="text-sm leading-5 text-muted-foreground">
-                    {info.can}
-                    {hook.event ? (
-                      <>
-                        {" · "}
-                        <span className="font-mono text-xs">{hook.event}</span>
-                      </>
-                    ) : null}
-                  </p>
+                  <MetaItems
+                    className="text-sm leading-5 text-muted-foreground"
+                    items={[
+                      info.can,
+                      hook.event && (
+                        <span key="event" className="font-mono text-xs">
+                          {hook.event}
+                        </span>
+                      ),
+                    ]}
+                  />
                 </div>
                 <ChevronRight
                   aria-hidden="true"
-                  className="size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+                  className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
                 />
               </button>
             </li>

@@ -1,12 +1,6 @@
 import { ImageWithFallback } from "@/components/shared/image-with-fallback";
 import { cn } from "@/lib/utils";
-import {
-  type IconAccent,
-  isLightColor,
-  packageCoverSrc,
-  packageIconSrc,
-  useIconAccent,
-} from "./icon-color";
+import { isLightColor, packageCoverSrc, packageIconSrc, useIconColor } from "./icon-color";
 import { type MarketplacePackage, packageHue } from "./marketplace-data";
 
 /** What the icon and the cover need to know. */
@@ -29,26 +23,9 @@ export function coverSrcOf(pkg: PackageLook): string | undefined {
   return pkg.origin === "built-in" ? packageCoverSrc(pkg.name) : listedImage(pkg.listed?.cover);
 }
 
-function iconGradient(hue: number): string {
-  return `linear-gradient(140deg, oklch(0.62 0.19 ${hue}) 0%, oklch(0.4 0.15 ${(hue + 38) % 360}) 100%)`;
-}
-
-function coverGradient(hue: number): string {
-  const next = (hue + 40) % 360;
-  return `radial-gradient(130% 130% at 0% 0%, oklch(0.5 0.17 ${hue}) 0%, oklch(0.27 0.1 ${next}) 55%, oklch(0.17 0.04 ${next}) 100%)`;
-}
-
-/**
- * The colors of the extension icon: its background color under the text, and a glow of its
- * object color from the far corner.
- */
-function accentGradient({ edge, center }: IconAccent): string {
-  const glow = `color-mix(in oklab, ${center} 70%, ${edge})`;
-  return [
-    `radial-gradient(90% 150% at 100% 100%, ${glow} 0%, oklch(from ${glow} l c h / 0) 70%)`,
-    `radial-gradient(130% 130% at 0% 0%, oklch(from ${edge} calc(l + 0.03) c h) 0%, ${edge} 50%, oklch(from ${edge} calc(l - 0.06) calc(c + 0.02) h) 100%)`,
-  ].join(", ");
-}
+/** The category color behind a glyph icon, and a darker one behind a cover without an image. */
+const iconColor = (hue: number) => `oklch(0.5 0.16 ${hue})`;
+const coverColor = (hue: number) => `oklch(0.32 0.09 ${hue})`;
 
 const ICON_SIZES = {
   sm: "size-8 rounded-lg [&>svg]:size-4",
@@ -88,7 +65,7 @@ export function PackageIcon({
             ICON_SIZES[size],
             className,
           )}
-          style={{ background: iconGradient(packageHue(pkg)) }}
+          style={{ background: iconColor(packageHue(pkg)) }}
         >
           <Icon strokeWidth={1.75} />
         </div>
@@ -140,11 +117,10 @@ export interface CoverLook {
 
 /**
  * The background of a banner or a cover of the extension: the color of its icon. An extension with
- * no icon image gets a dark gradient on the color of its category.
+ * no icon image gets a dark shade of its category color.
  */
 export function useCoverLook(pkg: PackageLook | undefined): CoverLook {
-  const accent = useIconAccent(pkg ? iconSrcOf(pkg) : undefined);
-  if (accent)
-    return { style: { background: accentGradient(accent) }, light: isLightColor(accent.edge) };
-  return { style: { background: coverGradient(pkg ? packageHue(pkg) : 70) }, light: false };
+  const color = useIconColor(pkg ? iconSrcOf(pkg) : undefined);
+  if (color) return { style: { background: color }, light: isLightColor(color) };
+  return { style: { background: coverColor(pkg ? packageHue(pkg) : 70) }, light: false };
 }

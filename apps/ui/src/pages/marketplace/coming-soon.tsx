@@ -125,9 +125,7 @@ export function ComingSoonCard(props: ComingSoonProps) {
         <PackageIcon pkg={looks(app)} size="sm" className="mt-0.5" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-medium leading-5">{app.title}</h2>
-          <p className="line-clamp-2 text-xs leading-5 text-muted-foreground/80">
-            {app.description}
-          </p>
+          <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">{app.description}</p>
         </div>
       </div>
       <div className="flex min-h-11 items-center justify-between gap-2 border-t border-border px-3 py-2">

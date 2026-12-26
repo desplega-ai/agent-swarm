@@ -10,7 +10,7 @@ export default function FallbackViewer({
   stat,
   tooLarge,
 }: ViewerProps & { tooLarge?: boolean }) {
-  const facts = [formatBytes(stat.size), stat.contentType].filter(Boolean).join(" · ");
+  const facts = [formatBytes(stat.size), stat.contentType].filter(Boolean).join(", ");
   return (
     <EmptyState
       icon={tooLarge ? FileWarning : FileQuestion}

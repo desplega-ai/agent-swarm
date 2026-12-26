@@ -1,7 +1,7 @@
 import { Crown } from "lucide-react";
 import { SetupChip } from "@/components/shared/setup-chip";
 
-/** The role tag of an agent row in `/setup`. The lead's tag stands out from the workers'. */
+/** The role of an agent row in `/setup`. Only the lead gets a tag. */
 export function AgentRoleChip({ isLead }: { isLead: boolean }) {
   return isLead ? (
     <SetupChip tone="lead">
@@ -9,6 +9,6 @@ export function AgentRoleChip({ isLead }: { isLead: boolean }) {
       Lead
     </SetupChip>
   ) : (
-    <SetupChip>Worker</SetupChip>
+    <span className="shrink-0 text-xs text-muted-foreground">Worker</span>
   );
 }

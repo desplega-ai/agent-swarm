@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -15,15 +16,15 @@ export interface RankedSpendRow {
   costUsd: number;
   /** Sessions (agents) or tasks (users). */
   count: number;
-  /** Rendered muted and italic (for example autonomous spend with no requester). */
+  /** Rendered muted (for example spend with no requester). */
   muted?: boolean;
 }
 
-// One line per row, so every cell shares a baseline. The average column
-// drops when the card is narrow (phones, two cards side by side on a small
-// desktop), so the name keeps room.
+// One line per row, so every cell shares a baseline. The share and average
+// columns drop when the card is narrow (phones, two cards side by side on a
+// small desktop), so the name keeps room.
 const GRID =
-  "grid grid-cols-[minmax(0,1fr)_2.75rem_4.25rem_3.5rem] items-center gap-x-3 px-1.5 @sm:grid-cols-[minmax(0,1fr)_2.75rem_4.25rem_3.5rem_3.75rem]";
+  "grid grid-cols-[minmax(0,1fr)_4.25rem_3.5rem_0.875rem] items-center gap-x-3 px-1.5 @sm:grid-cols-[minmax(0,1fr)_2.75rem_4.25rem_3.5rem_3.75rem_0.875rem]";
 const NUMBER = "text-right font-mono tabular-nums whitespace-nowrap";
 
 function formatShare(share: number): string {
@@ -32,8 +33,8 @@ function formatShare(share: number): string {
 
 /**
  * A ranked spend list: name, share of the listed total, cost, count, and the
- * average per unit. The share also fills the row background as a bar. Shows
- * the top rows, then a toggle for all.
+ * average per unit. A row with a detail page is one link. Shows the top rows,
+ * then a toggle for all.
  */
 export function RankedSpendCard({
   title,
@@ -72,40 +73,39 @@ export function RankedSpendCard({
           )}
         >
           <span>{nameLabel}</span>
-          <span className="text-right">Share</span>
+          <span className="hidden text-right @sm:block">Share</span>
           <span className="text-right">{valueLabel}</span>
           <span className="text-right">{countLabel}</span>
-          <span className="hidden text-right @sm:block">Avg</span>
+          <span className="hidden text-right @sm:block">Average</span>
         </div>
         <ol className="divide-y divide-border-subtle">
           {visible.map((row) => {
             const share = total > 0 ? (row.costUsd / total) * 100 : 0;
             return (
-              <li key={row.key} className={cn(GRID, "relative isolate py-2 text-sm")}>
-                <span
-                  aria-hidden
-                  className={cn(
-                    "absolute inset-y-1 left-0 -z-10 rounded-sm",
-                    row.muted ? "bg-muted/60" : "bg-muted",
-                  )}
-                  style={{ width: `${share}%` }}
-                />
+              <li
+                key={row.key}
+                className={cn(
+                  GRID,
+                  "relative py-2 text-sm",
+                  row.href && "transition-colors hover:bg-muted/50",
+                )}
+              >
                 <span
                   title={row.name}
-                  className={cn(
-                    "truncate",
-                    row.muted ? "italic text-muted-foreground" : "font-medium",
-                  )}
+                  className={cn("truncate", row.muted ? "text-muted-foreground" : "font-medium")}
                 >
                   {row.href ? (
-                    <Link to={row.href} className="hover:underline">
+                    <Link
+                      to={row.href}
+                      className="outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-2 focus-visible:after:ring-ring/60"
+                    >
                       {row.name}
                     </Link>
                   ) : (
                     row.name
                   )}
                 </span>
-                <span className={cn(NUMBER, "text-xs text-muted-foreground")}>
+                <span className={cn(NUMBER, "hidden text-xs text-muted-foreground @sm:block")}>
                   {formatShare(share)}
                 </span>
                 <span
@@ -119,6 +119,9 @@ export function RankedSpendCard({
                 <span className={cn(NUMBER, "hidden text-muted-foreground @sm:block")}>
                   {row.count > 0 ? formatUsd(row.costUsd / row.count) : "n/a"}
                 </span>
+                {row.href ? (
+                  <ChevronRight aria-hidden className="size-3.5 text-muted-foreground" />
+                ) : null}
               </li>
             );
           })}

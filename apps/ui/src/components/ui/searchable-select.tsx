@@ -120,7 +120,7 @@ export function SearchableMultiSelect({ values, onChange, ...base }: SearchableM
             {picked[0]?.icon}
             <span className="truncate">{picked[0]?.label}</span>
             {picked.length > 1 ? (
-              <span className="shrink-0 rounded-sm bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">
+              <span className="shrink-0 rounded-sm bg-muted px-1 text-meta tabular-nums text-muted-foreground">
                 +{picked.length - 1}
               </span>
             ) : null}
@@ -209,7 +209,7 @@ function OptionsCombobox({
                       {option.label}
                     </span>
                     {option.hint ? (
-                      <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+                      <span className="ml-auto shrink-0 text-meta text-muted-foreground">
                         {option.hint}
                       </span>
                     ) : null}

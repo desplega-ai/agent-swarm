@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, PanelRightClose, PanelRightOpen, Pencil, Tag } from "lucide-react";
+import { ArrowLeft, PanelRightClose, PanelRightOpen, Pencil } from "lucide-react";
 import {
   type CSSProperties,
   type RefObject,
@@ -60,10 +60,8 @@ import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { TaskTranscript } from "@/components/shared/transcript/task-transcript";
 import { buildTranscriptRows } from "@/components/shared/transcript/transcript-rows";
 import { TaskFailureHelpDialog } from "@/components/support/task-failure-help-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -82,7 +80,6 @@ import { TERMINAL_STATUSES, taskIsRunning } from "@/lib/task-activity";
 import { linkTaskIds } from "@/lib/task-links";
 import {
   describeModelResolution,
-  modelSourceLabel,
   taskDisplayEffort,
   taskDisplayModel,
   taskDisplayProfile,
@@ -142,6 +139,10 @@ const DEFAULT_TASK_TAB = "logs";
  * them, and `?log=raw` keeps the pick.
  */
 type LogMode = "transcript" | "raw";
+
+/** The hero's row of facts: a badge for the status, plain text for the rest. */
+const HERO_FACTS =
+  "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground";
 
 /** The rename limit of `PATCH /api/tasks/{id}/title`. */
 const TITLE_MAX = 120;
@@ -671,7 +672,7 @@ export default function TaskDetailPage() {
     return (
       <div className="flex-1 min-h-0 space-y-4 p-1">
         <Skeleton className="h-6 w-32" />
-        <Skeleton className="h-8 w-96" />
+        <Skeleton className="h-8 w-96 max-w-full" />
         <Skeleton className="h-48 w-full" />
       </div>
     );
@@ -904,29 +905,32 @@ export default function TaskDetailPage() {
       ? (extensionCreator?.label ?? agentNames.get(task.creatorAgentId) ?? null)
       : null;
 
-  // HERO CHIPS: status, model (with the effort icon when the task records one)
-  // and agent, then the tags as plain text. The harness, type, priority and
-  // source are in Technical details. In the wide layout the model chip takes
-  // focus and its tooltip has the exact model id. The narrow layout shows the
-  // plain chip: a 44 px focus target would not fit the chip row, a hover
-  // tooltip would cover the tabs under it, and Details lists the model id.
-  const modelBadge = displayModel ? (
+  // HERO FACTS: the status badge, then plain text: cost, model (with the
+  // effort icon when the task records one) and agent. The profile, tags,
+  // harness, type, priority and source are in Technical details. In the wide
+  // layout the model takes focus and its tooltip has the exact model id. The
+  // narrow layout shows it without one: a 44 px focus target would not fit the
+  // row, a hover tooltip would cover the tabs under it, and Details lists the
+  // model id.
+  const displayProfile = taskDisplayProfile(task);
+  const modelText = displayModel ? (
     <ModelEffortLabel model={displayModel} effort={displayEffort} />
-  ) : task.modelTier ? (
-    <>
-      {modelTierLabel(task.modelTier)} tier
+  ) : task.modelTier || displayProfile ? (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      {task.modelTier ? `${modelTierLabel(task.modelTier)} tier` : `${displayProfile} profile`}
       <EffortMark effort={displayEffort} className="text-muted-foreground" />
-    </>
+    </span>
   ) : null;
-  // `outline-none`: the chips show the Badge's amber focus ring only, not the
-  // browser outline on top of it.
-  const modelChipClass = "h-6 max-w-full min-w-0 gap-1.5 px-2 outline-none";
-  const wideModelChip = displayModel ? (
+  const wideModel = displayModel ? (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge variant="outline" tabIndex={0} className={modelChipClass}>
-          {modelBadge}
-        </Badge>
+        <span
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: focus opens the tooltip, so keyboard users can read the exact model id
+          tabIndex={0}
+          className="inline-flex max-w-full min-w-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+        >
+          {modelText}
+        </span>
       </TooltipTrigger>
       <TooltipContent side="bottom" align="start" className="text-left">
         <div className="font-mono">{displayModel}</div>
@@ -939,119 +943,35 @@ export default function TaskDetailPage() {
         {displayEffort ? <div>Effort: {REASONING_EFFORT_LABEL[displayEffort]}</div> : null}
       </TooltipContent>
     </Tooltip>
-  ) : modelBadge ? (
-    <Badge variant="outline" className={modelChipClass}>
-      {modelBadge}
-    </Badge>
+  ) : (
+    modelText
+  );
+  const agentLink = task.agentId ? (
+    <Link
+      to={`/agents/${task.agentId}`}
+      className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-sm outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+    >
+      <AgentAvatar
+        agentId={task.agentId}
+        agentName={agentName}
+        size="xs"
+        className="size-4.5 shadow-none"
+      />
+      <span className="sr-only">Agent: </span>
+      <span className="min-w-0 truncate">{agentName ?? `${task.agentId.slice(0, 8)}…`}</span>
+    </Link>
   ) : null;
-  const narrowModelChip = modelBadge ? (
-    <Badge variant="outline" className={modelChipClass}>
-      {modelBadge}
-    </Badge>
-  ) : null;
-  // The model profile the task ran with (claim's pick), else the one it asked
-  // for. The wide chip's tooltip names the layer that chose it.
-  const displayProfile = taskDisplayProfile(task);
-  const profileChipBody = displayProfile ? (
-    <>
-      <span className="sr-only">Model profile: </span>
-      <span className="min-w-0 truncate">{displayProfile}</span>
-    </>
-  ) : null;
-  const wideProfileChip = profileChipBody ? (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge variant="outline" tabIndex={0} className={modelChipClass}>
-          {profileChipBody}
-        </Badge>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="start" className="text-left">
-        <div className="font-mono">{displayProfile}</div>
-        <div>
-          {task.resolvedProfile && task.modelSource
-            ? `Chosen by: ${modelSourceLabel(task.modelSource)}`
-            : "Requested by the task; applied when a worker claims it"}
-        </div>
-      </TooltipContent>
-    </Tooltip>
-  ) : null;
-  const narrowProfileChip = profileChipBody ? (
-    <Badge variant="outline" className={modelChipClass}>
-      {profileChipBody}
-    </Badge>
-  ) : null;
-  const agentChip = task.agentId ? (
-    <Badge variant="outline" asChild className="h-6 max-w-full gap-1.5 pr-2 pl-0.5 outline-none">
-      <Link to={`/agents/${task.agentId}`}>
-        <AgentAvatar
-          agentId={task.agentId}
-          agentName={agentName}
-          size="xs"
-          className="h-4.5 w-4.5 shadow-none"
-        />
-        <span className="sr-only">Agent: </span>
-        <span className="min-w-0 truncate">{agentName ?? `${task.agentId.slice(0, 8)}…`}</span>
-      </Link>
-    </Badge>
-  ) : null;
-  // The cost and the run time as one chip next to the status ("$0.19 in
-  // 1m 25s"). The tooltip has the exact figure. No chip without cost rows.
+  // The cost and the run time as one fact ("$0.19 in 1m 25s"). The details
+  // card has the exact figure. Nothing without cost rows.
   const totalCost = taskTotalCost(costs);
   const runTime = taskRunTime(task, costs);
-  const costChip =
+  const costText =
     totalCost != null && totalCost > 0 ? (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Badge variant="outline" className="h-6 px-2 font-mono tabular-nums">
-            <span className="sr-only">Cost: </span>
-            {formatCost(totalCost, { precision: 2 })}
-            {runTime ? <span className="font-sans text-muted-foreground">in {runTime}</span> : null}
-          </Badge>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="font-mono tabular-nums">
-          {formatCost(totalCost, { precision: 4 })}
-        </TooltipContent>
-      </Tooltip>
-    ) : null;
-
-  // Why a terminal task ended (a failed task: the agent's call or an error),
-  // shown next to the status. Older rows have no kind and show nothing.
-  const statusKindChip = task.statusKind ? (
-    <Badge variant="outline" className="h-6 px-2 text-[10px] font-medium text-muted-foreground">
-      <span className="sr-only">Ended by: </span>
-      {task.statusKind.replaceAll("_", " ")}
-    </Badge>
-  ) : null;
-
-  // The tags as a chip with their count. The list opens in a popover.
-  const tagsChip =
-    task.tags && task.tags.length > 0 ? (
-      <Popover>
-        <PopoverTrigger asChild>
-          <Badge
-            variant="outline"
-            asChild
-            className="h-6 gap-1 px-2 text-muted-foreground outline-none hit-area [--hit-size:44px] hover:text-foreground"
-          >
-            <button type="button" aria-label={`Tags (${task.tags.length})`}>
-              <Tag aria-hidden />
-              <span className="font-mono tabular-nums">{task.tags.length}</span>
-            </button>
-          </Badge>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-auto max-w-80 p-3">
-          <p className="mb-2 text-meta font-medium text-muted-foreground">Tags</p>
-          <ul className="flex flex-wrap gap-1.5">
-            {task.tags.map((tag) => (
-              <li key={tag}>
-                <Badge variant="secondary" className="max-w-72 font-normal">
-                  <span className="truncate">{tag}</span>
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        </PopoverContent>
-      </Popover>
+      <span className="font-mono whitespace-nowrap tabular-nums">
+        <span className="sr-only">Cost: </span>
+        {formatCost(totalCost, { precision: 2 })}
+        {runTime ? <span className="font-sans"> in {runTime}</span> : null}
+      </span>
     ) : null;
   const sourceLine = (
     <TaskSourceLine task={task} requestedByName={requestedByUserName} creatorName={creatorName} />
@@ -1135,8 +1055,10 @@ export default function TaskDetailPage() {
     );
 
   // WIDE HERO: the title, with the actions and the details fold right of it,
-  // then one row: where the task came from on the left, the chips on the
-  // right. A narrow column wraps the chips under the source line.
+  // then one row: where the task came from on the left, the facts on the
+  // right. The open details card has the agent and the cost, so the row names
+  // them only while the card is folded. A narrow column wraps the facts under
+  // the source line.
   const wideHero = (
     // `group/title`: a pointer anywhere on the header shows the rename pencil.
     // A narrow column (a link preview open beside it) puts the actions under
@@ -1155,15 +1077,12 @@ export default function TaskDetailPage() {
           className="col-span-full flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
         >
           <div className="min-w-0">{sourceLine}</div>
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-            {tagsChip}
+          <div className={cn("ml-auto justify-end", HERO_FACTS)}>
             <StatusBadge status={task.status} size="md" />
-            {statusKindChip}
-            {costChip}
-            {wideModelChip}
-            {wideProfileChip}
+            {detailsCollapsed ? costText : null}
+            {wideModel}
             <FallbackHopsChip hops={task.fallbackHops} />
-            {agentChip}
+            {detailsCollapsed ? agentLink : null}
           </div>
         </div>
       </div>
@@ -1172,7 +1091,7 @@ export default function TaskDetailPage() {
 
   // NARROW HERO: compact, and it scrolls away. A back arrow and the "..."
   // menu (every action but the message box), then the title, and the source
-  // line with status, model and tags. The agent is in Details.
+  // line with status, cost and model. The agent is in Details.
   const narrowHero = (
     <div className="flex flex-col gap-1 pb-3">
       {/* Back arrow, title and the "..." menu share one row: the tabs sit a row higher. */}
@@ -1190,21 +1109,18 @@ export default function TaskDetailPage() {
         <div className="min-w-0 flex-1 pt-1.5">{renderHeading(false)}</div>
         <TaskActionsMenu model={actions} triggerRef={narrowMenuRef} />
       </div>
-      {/* One row: the source line left, the chips right. A phone too narrow
-          for both wraps the chips under it. */}
+      {/* One row: the source line left, the facts right. A phone too narrow
+          for both wraps the facts under it. */}
       <div
         data-slot="task-meta-row"
         className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"
       >
         <div className="min-w-0 max-w-full">{sourceLine}</div>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+        <div className={HERO_FACTS}>
           <StatusBadge status={task.status} size="md" />
-          {statusKindChip}
-          {costChip}
-          {narrowModelChip}
-          {narrowProfileChip}
+          {costText}
+          {modelText}
           <FallbackHopsChip hops={task.fallbackHops} />
-          {tagsChip}
         </div>
       </div>
     </div>

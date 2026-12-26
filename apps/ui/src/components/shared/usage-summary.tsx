@@ -10,6 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import type { SessionCost, UsageSummaryDailyRow, UsageSummaryTotals } from "@/api/types";
+import { SquareDot } from "@/components/shared/charts/square-dot";
 import { formatCost, formatCostChartTick } from "@/lib/cost-format";
 import { rechartsTooltipStyle } from "@/lib/recharts-tooltip-style";
 import { formatCompactNumber, formatDuration } from "@/lib/utils";
@@ -31,7 +32,7 @@ function StatCard({
         <Icon className="h-4 w-4 text-muted-foreground" />
       </div>
       <div>
-        <p className="text-[11px] text-muted-foreground uppercase tracking-wider">{label}</p>
+        <p className="text-xs text-muted-foreground">{label}</p>
         <p className="text-lg font-bold font-mono">{value}</p>
       </div>
     </div>
@@ -124,9 +125,7 @@ export function UsageSummary(props: UsageSummaryProps) {
   const isEmpty = totals ? totals.totalSessions === 0 : (costs ?? []).length === 0;
 
   if (isEmpty) {
-    return (
-      <p className="text-sm text-muted-foreground py-8 text-center">No usage data available</p>
-    );
+    return <p className="text-sm text-muted-foreground py-8 text-center">No usage yet</p>;
   }
 
   // Share of spend whose task carries a human requester, over the corrected
@@ -148,31 +147,24 @@ export function UsageSummary(props: UsageSummaryProps) {
       <div
         className={`grid gap-3 sm:grid-cols-2 ${attributedPct === null ? "lg:grid-cols-5" : "lg:grid-cols-6"}`}
       >
-        <StatCard label="Total Cost" value={formatCost(stats.totalCost)} icon={DollarSign} />
+        <StatCard label="Total cost" value={formatCost(stats.totalCost)} icon={DollarSign} />
         <StatCard label="Tokens" value={formatCompactNumber(stats.totalTokens)} icon={Coins} />
         <StatCard label="Sessions" value={String(stats.sessions)} icon={Activity} />
-        <StatCard label="Total Time" value={formatDuration(stats.totalDuration)} icon={Clock} />
-        <StatCard label="Avg/Session" value={formatCost(stats.avgCost)} icon={TrendingUp} />
+        <StatCard label="Total time" value={formatDuration(stats.totalDuration)} icon={Clock} />
+        <StatCard label="Cost per session" value={formatCost(stats.avgCost)} icon={TrendingUp} />
         {attributedPct !== null && (
           <StatCard
             label="Attributed spend"
             value={`${attributedPct.toFixed(1)}%`}
             icon={UserCheck}
-            hint={
-              `Share of spend on tasks with a named human requester, out of spend that could ` +
-              `plausibly carry one. Excludes ${formatCompactNumber(excludedTaskCount ?? 0)} ` +
-              `heartbeat / boot-triage / scheduled tasks and their self-maintenance follow-ups ` +
-              `(these have no human requester by construction, so counting them against ` +
-              `coverage would misrepresent it). The remainder of the denominator is still ` +
-              `unattributed autonomous or unmatched work.`
-            }
+            hint={`Share of the spend on tasks a named person asked for. ${formatCompactNumber(excludedTaskCount ?? 0)} heartbeat, boot and scheduled tasks and their follow-ups are left out, because no person asks for those.`}
           />
         )}
       </div>
 
-      {/* Daily Cost Chart */}
+      {/* Daily cost Chart */}
       <div className="rounded-lg border border-border p-4">
-        <p className="text-xs text-muted-foreground uppercase tracking-wider mb-3">Daily Cost</p>
+        <p className="text-xs text-muted-foreground mb-3">Daily cost</p>
         <ResponsiveContainer width="100%" height={200}>
           <LineChart data={dailyData}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
@@ -192,11 +184,11 @@ export function UsageSummary(props: UsageSummaryProps) {
               formatter={(value) => [formatCost(Number(value), { precision: 3 }), "Cost"]}
             />
             <Line
-              type="monotone"
+              type="linear"
               dataKey="cost"
               stroke="var(--color-primary)"
               strokeWidth={2}
-              dot={false}
+              dot={<SquareDot isolatedOnly={dailyData.length > 31} />}
             />
           </LineChart>
         </ResponsiveContainer>

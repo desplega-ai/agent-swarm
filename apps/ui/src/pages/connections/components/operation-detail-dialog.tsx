@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import type { ScriptConnectionOperation, ScriptConnectionTool } from "@/api/types";
-import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -84,7 +83,7 @@ function toolSnippet(slug: string, tool: ScriptConnectionTool): string {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
-      <div className="text-xs font-medium uppercase text-muted-foreground">{title}</div>
+      <h3 className="text-sm font-semibold">{title}</h3>
       {children}
     </div>
   );
@@ -105,8 +104,8 @@ function ParametersSection({ operation }: { operation: ScriptConnectionOperation
   if (!parameters.length) return null;
   return (
     <Section title="Parameters">
-      <div className="rounded-md border">
-        <div className="grid grid-cols-[1fr_90px_90px_1.2fr] gap-2 border-b bg-muted/40 px-3 py-1.5 text-xs font-medium uppercase text-muted-foreground">
+      <div>
+        <div className="grid grid-cols-[1fr_90px_90px_1.2fr] gap-2 border-b py-1.5 text-xs font-medium text-muted-foreground">
           <div>Name</div>
           <div>In</div>
           <div>Required</div>
@@ -116,16 +115,12 @@ function ParametersSection({ operation }: { operation: ScriptConnectionOperation
           {parameters.map((parameter) => (
             <div
               key={`${parameter.in}:${parameter.name}`}
-              className="grid grid-cols-[1fr_90px_90px_1.2fr] items-center gap-2 px-3 py-1.5 text-sm"
+              className="grid grid-cols-[1fr_90px_90px_1.2fr] items-center gap-2 py-1.5 text-sm"
             >
               <div className="break-all font-mono text-xs">{parameter.name}</div>
-              <div>
-                <Badge variant="outline" size="tag">
-                  {parameter.in}
-                </Badge>
-              </div>
+              <div className="text-xs text-muted-foreground">{parameter.in}</div>
               <div className="text-xs text-muted-foreground">
-                {parameter.required ? "yes" : "no"}
+                {parameter.required ? "Yes" : "No"}
               </div>
               <div className="break-all font-mono text-xs text-muted-foreground">
                 {schemaTypeLabel(parameter.schema)}
@@ -141,7 +136,7 @@ function ParametersSection({ operation }: { operation: ScriptConnectionOperation
 function UsageSnippet({ snippet }: { snippet: string }) {
   return (
     <Section title="Use in a script">
-      <div className="flex items-start justify-between gap-2 rounded-md border bg-muted/30 p-3">
+      <div className="flex items-start justify-between gap-2 rounded-md bg-muted/40 p-3">
         <pre className="min-w-0 flex-1 overflow-x-auto text-xs leading-5">{snippet}</pre>
         <CopyIconButton value={snippet} label="Copy snippet" />
       </div>
@@ -171,11 +166,8 @@ export function OperationDetailDialog({
         {subject?.kind === "operation" ? (
           <>
             <DialogHeader>
-              <DialogTitle className="flex min-w-0 flex-wrap items-center gap-2">
-                <Badge variant="outline" size="tag" className="font-mono">
-                  {subject.operation.method}
-                </Badge>
-                <span className="break-all font-mono text-sm">{subject.operation.path}</span>
+              <DialogTitle className="font-mono text-sm break-all">
+                {subject.operation.method.toUpperCase()} {subject.operation.path}
               </DialogTitle>
               <DialogDescription className="break-all text-left font-mono text-xs">
                 {subject.operation.name}
@@ -193,9 +185,9 @@ export function OperationDetailDialog({
                 {subject.operation.successStatus ? (
                   <div className="flex items-center gap-2 text-sm">
                     <span className="text-muted-foreground">Success status</span>
-                    <Badge variant="outline" size="tag">
+                    <span className="font-mono tabular-nums">
                       {subject.operation.successStatus}
-                    </Badge>
+                    </span>
                   </div>
                 ) : null}
                 {isNonEmptySchema(subject.operation.responseSchema) ? (

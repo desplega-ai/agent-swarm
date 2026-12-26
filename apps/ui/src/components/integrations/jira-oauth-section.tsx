@@ -1,4 +1,12 @@
-import { AlertCircle, Check, Copy, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  ExternalLink,
+  Link as LinkIcon,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useDisconnectJira, useJiraTrackerStatus } from "@/api/hooks/use-jira-status";
 import { openTrackerAuthorizeInNewTab } from "@/api/tracker-authorize";
@@ -16,6 +24,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 
 // ---------------------------------------------------------------------------
@@ -50,9 +59,9 @@ export function JiraOAuthSection() {
   if (isLoading) {
     return (
       <OAuthSection title="Connection">
-        <div className="p-4 animate-pulse">
-          <div className="h-5 w-32 bg-muted rounded mb-2" />
-          <div className="h-4 w-48 bg-muted rounded" />
+        <div className="space-y-2 p-4">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-4 w-64" />
         </div>
       </OAuthSection>
     );
@@ -60,20 +69,15 @@ export function JiraOAuthSection() {
 
   if (isError) {
     return (
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase text-muted-foreground tracking-wide">
-          Connection
-        </h2>
-        <Alert>
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            <p>
-              Failed to load Jira connection status:{" "}
-              {error instanceof Error ? error.message : "unknown error"}.
-            </p>
-          </AlertDescription>
-        </Alert>
-      </section>
+      <Alert>
+        <AlertCircle className="h-4 w-4" />
+        <AlertDescription>
+          <p>
+            Failed to load Jira connection status:{" "}
+            {error instanceof Error ? error.message : "unknown error"}.
+          </p>
+        </AlertDescription>
+      </Alert>
     );
   }
 
@@ -81,22 +85,16 @@ export function JiraOAuthSection() {
 
   if (data.notConfigured) {
     return (
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase text-muted-foreground tracking-wide">
-          Connection
-        </h2>
-        <Alert>
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            <p>
-              Jira integration isn't enabled on this server yet. Fill in{" "}
-              <CodeChip>JIRA_CLIENT_ID</CodeChip>, <CodeChip>JIRA_CLIENT_SECRET</CodeChip>, and{" "}
-              <CodeChip>JIRA_WEBHOOK_TOKEN</CodeChip> below, save, and restart the API to enable
-              OAuth.
-            </p>
-          </AlertDescription>
-        </Alert>
-      </section>
+      <Alert>
+        <AlertCircle className="h-4 w-4" />
+        <AlertDescription>
+          <p>
+            Jira integration is off on this server. Fill in <CodeChip>JIRA_CLIENT_ID</CodeChip>,{" "}
+            <CodeChip>JIRA_CLIENT_SECRET</CodeChip>, and <CodeChip>JIRA_WEBHOOK_TOKEN</CodeChip>{" "}
+            below, save, and restart the API to enable OAuth.
+          </p>
+        </AlertDescription>
+      </Alert>
     );
   }
 
@@ -132,7 +130,7 @@ export function JiraOAuthSection() {
               )}
               {data.cloudId && (
                 <div>
-                  cloudId: <span className="font-mono">{data.cloudId}</span>
+                  Cloud ID: <span className="font-mono">{data.cloudId}</span>
                 </div>
               )}
               {data.scope && (
@@ -146,31 +144,30 @@ export function JiraOAuthSection() {
               </div>
             </div>
           ) : (
-            "Click Authorize to connect a Jira Cloud workspace via OAuth 3LO."
+            "Opens the Atlassian consent screen in a new tab."
+          )
+        }
+        // The consent URL is fetched with the bearer on click.
+        actions={
+          data.connected ? (
+            <Button type="button" size="sm" variant="outline" onClick={handleAuthorize}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              Re-authenticate
+            </Button>
+          ) : (
+            <Button type="button" size="sm" onClick={handleAuthorize}>
+              <LinkIcon className="h-3.5 w-3.5" />
+              Connect to Jira
+              <ExternalLink className="h-3.5 w-3.5" />
+            </Button>
           )
         }
       />
 
-      {/* Authorization row. The consent URL is fetched with the bearer on click. */}
-      <OAuthSectionRow>
-        <div className="flex items-center gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={handleAuthorize}>
-            <ExternalLink className="h-3.5 w-3.5" />
-            {data.connected ? "Re-authenticate" : "Authorize"}
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Opens the Atlassian consent screen in a new tab to{" "}
-          {data.connected ? "re-authenticate" : "authorize"} the swarm with Jira via OAuth 3LO.
-        </p>
-      </OAuthSectionRow>
-
       {/* Redirect URI row */}
       {data.redirectUri && (
         <OAuthSectionRow>
-          <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-            Redirect URI
-          </div>
+          <div className="text-xs font-medium text-muted-foreground">Redirect URI</div>
           <div className="flex items-center gap-2">
             <code className="flex-1 font-mono text-xs bg-muted px-2 py-1 rounded truncate">
               {data.redirectUri}
@@ -191,7 +188,7 @@ export function JiraOAuthSection() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Paste this into your Atlassian app's Authorization callback URL — must match exactly.
+            Paste this into your Atlassian app's Authorization callback URL. It must match exactly.
           </p>
         </OAuthSectionRow>
       )}
@@ -199,9 +196,7 @@ export function JiraOAuthSection() {
       {/* Webhook URL row */}
       {data.webhookUrl && (
         <OAuthSectionRow>
-          <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-            Webhook URL
-          </div>
+          <div className="text-xs font-medium text-muted-foreground">Webhook URL</div>
           <div className="flex items-center gap-2">
             <code className="flex-1 font-mono text-xs bg-muted px-2 py-1 rounded truncate">
               {data.webhookUrl}
@@ -229,9 +224,8 @@ export function JiraOAuthSection() {
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
-              The swarm auto-registers webhooks via <CodeChip>POST</CodeChip>{" "}
-              <CodeChip>/api/trackers/jira/webhook-register</CodeChip> with a JQL filter. Treat this
-              URL like a Slack incoming-webhook URL — keep it private.
+              Keep this URL private: it carries the webhook token. To register it, call{" "}
+              <CodeChip>POST /api/trackers/jira/webhook-register</CodeChip> with a JQL filter.
             </p>
           )}
         </OAuthSectionRow>
@@ -258,8 +252,8 @@ export function JiraOAuthSection() {
                 <AlertDialogDescription>
                   This will delete all {data.webhookIds.length} registered Atlassian webhook
                   {data.webhookIds.length === 1 ? "" : "s"}, drop stored OAuth credentials, and
-                  clear cloudId / siteUrl metadata. You'll need to reconnect to use Jira again. To
-                  fully revoke the OAuth grant, also remove the app at{" "}
+                  clear the stored site. You'll need to reconnect to use Jira again. To fully revoke
+                  the OAuth grant, also remove the app at{" "}
                   <a
                     href="https://id.atlassian.com/manage/connected-apps"
                     target="_blank"
@@ -273,19 +267,18 @@ export function JiraOAuthSection() {
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={() => disconnect.mutate()}>
-                  Disconnect
+                <AlertDialogAction variant="destructive" onClick={() => disconnect.mutate()}>
+                  Disconnect Jira
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
-        ) : (
-          <span className="text-xs text-muted-foreground italic">Not connected.</span>
-        )}
+        ) : null}
         <Button
           type="button"
           size="sm"
           variant="ghost"
+          className="ml-auto"
           onClick={() => refetch()}
           disabled={isFetching}
         >

@@ -2,8 +2,8 @@
  * Sessions surface — single agent turn rendered inside the session timeline.
  *
  * No outer card chrome, no timeline spine. Each turn is a flex row of an
- * <AgentAvatar> + a content column with a single header line (agent name ·
- * time · status when not completed · hover actions) and the agent's output
+ * <AgentAvatar> + a content column with a single header line (agent name,
+ * time, status when not completed, hover actions) and the agent's output
  * rendered as Streamdown markdown directly. Vertical rhythm comes from per-
  * row `pb-*` rather than a connecting line.
  *
@@ -147,13 +147,13 @@ export function TaskCard({
           agentId={task.agentId}
           agentName={agent?.name}
           size="md"
-          className={cn("mt-0.5 shrink-0", isRunning && "ring-2 ring-primary/40 animate-pulse")}
+          className={cn("mt-0.5 shrink-0", isRunning && "ring-2 ring-primary/40")}
         />
         <div className="flex-1 min-w-0 flex flex-col gap-1.5 pb-1">
           {/* Wraps instead of squeezing: on a phone the agent name, time,
               status pill and row actions do not fit one line, and the name
               used to lose the fight ("Picat…"). */}
-          <header className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-xs">
+          <header className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 text-xs">
             {task.agentId ? (
               <Link
                 to={`/agents/${task.agentId}`}
@@ -165,9 +165,6 @@ export function TaskCard({
             ) : (
               <span className="font-medium text-muted-foreground italic truncate">Unassigned</span>
             )}
-            <span aria-hidden="true" className="text-muted-foreground">
-              ·
-            </span>
             <RelativeTime
               at={task.createdAt}
               label="Started"
@@ -179,18 +176,13 @@ export function TaskCard({
                 of chronological order (a parent's review aggregates after its
                 children finish), so the start time alone is misleading. */}
             {isTerminal && task.lastUpdatedAt && task.lastUpdatedAt !== task.createdAt ? (
-              <>
-                <span aria-hidden="true" className="hidden sm:inline text-muted-foreground">
-                  ·
-                </span>
-                <RelativeTime
-                  at={task.lastUpdatedAt}
-                  label="Finished"
-                  className="hidden sm:inline text-muted-foreground/70 whitespace-nowrap"
-                >
-                  finished {formatRelativeTime(task.lastUpdatedAt)}
-                </RelativeTime>
-              </>
+              <RelativeTime
+                at={task.lastUpdatedAt}
+                label="Finished"
+                className="hidden sm:inline text-muted-foreground whitespace-nowrap"
+              >
+                finished {formatRelativeTime(task.lastUpdatedAt)}
+              </RelativeTime>
             ) : null}
             {showPill ? <StatusBadge status={task.status} /> : null}
             <div className="ml-auto flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
@@ -213,20 +205,18 @@ export function TaskCard({
                   </Tooltip>
                   <AlertDialogContent>
                     <AlertDialogHeader>
-                      <AlertDialogTitle>Cancel Task</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        Are you sure you want to cancel this task? This action cannot be undone.
-                      </AlertDialogDescription>
+                      <AlertDialogTitle>Cancel task?</AlertDialogTitle>
+                      <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                      <AlertDialogCancel>Keep Task</AlertDialogCancel>
+                      <AlertDialogCancel>Keep task</AlertDialogCancel>
                       <AlertDialogAction
                         variant="destructive"
                         onClick={() =>
                           cancelTask.mutate({ id: task.id, reason: "Cancelled from session" })
                         }
                       >
-                        Cancel Task
+                        Cancel task
                       </AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
@@ -284,7 +274,7 @@ export function TaskCard({
           </header>
 
           {showDelegation ? (
-            <p className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground -mt-0.5">
+            <p className="text-xs text-muted-foreground -mt-0.5">
               ↳ via {parentAgent?.name ?? `${(parentAgentId ?? "").slice(0, 8)}…`}
             </p>
           ) : null}
@@ -331,7 +321,7 @@ function TaskBrief({ raw }: { raw: string }) {
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="not-italic text-[10px] font-mono uppercase tracking-wider text-muted-foreground/70 hover:text-foreground transition-colors mt-1"
+          className="not-italic text-xs font-medium text-muted-foreground hover:text-foreground transition-colors mt-1"
           aria-expanded={expanded}
         >
           {expanded ? "Show less" : "Show more"}

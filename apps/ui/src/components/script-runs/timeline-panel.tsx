@@ -3,8 +3,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ScriptRunJournalEntry } from "@/api/types";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { statusLabel } from "@/lib/status-labels";
 import { cn, formatSmartTime } from "@/lib/utils";
 import { scrollBehavior } from "../../lib/scroll-behavior";
 import { JsonView } from "./json-view";
@@ -14,9 +14,7 @@ import { buildSteps, formatDurationMs, stepTypeMeta, type TimelineStep } from ".
 function MetaItem({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-        {label}
-      </span>
+      <span className="text-xs text-muted-foreground">{label}</span>
       <span className="text-xs">{children}</span>
     </div>
   );
@@ -24,7 +22,7 @@ function MetaItem({ label, children }: { label: string; children: ReactNode }) {
 
 function ValueBlock({ label, data }: { label: string; data: unknown }) {
   if (data === null || data === undefined) {
-    return <span className="text-xs text-muted-foreground">No {label.toLowerCase()}.</span>;
+    return <span className="text-xs text-muted-foreground">No {label}</span>;
   }
   return <JsonView data={data} defaultExpandDepth={1} maxHeight="280px" />;
 }
@@ -46,17 +44,9 @@ function IoRow({
   rowRef: (el: HTMLDivElement | null) => void;
 }) {
   const isInput = kind === "input";
-  const accent = isInput ? "text-status-info-strong" : "text-status-success-strong";
-  const railSel = isInput ? "border-l-status-info" : "border-l-status-success";
   const Icon = isInput ? LogIn : LogOut;
   return (
-    <div
-      ref={rowRef}
-      className={cn(
-        "border-b border-l-2 border-l-transparent",
-        selected && `${railSel} bg-muted/40`,
-      )}
-    >
+    <div ref={rowRef} className={cn("border-b", selected && "bg-primary/5")}>
       <button
         type="button"
         onClick={onActivate}
@@ -68,16 +58,13 @@ function IoRow({
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           )}
-          <Icon className={cn("h-3.5 w-3.5 shrink-0", accent)} />
+          <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <span className="text-xs font-semibold">{isInput ? "Input" : "Output"}</span>
-          <Badge variant="outline" size="tag" className="ml-auto">
-            {isInput ? "args" : "return"}
-          </Badge>
         </div>
       </button>
       {expanded && (
         <div className="border-t bg-surface/40 px-3 py-3">
-          <ValueBlock label={isInput ? "args" : "output"} data={data} />
+          <ValueBlock label={isInput ? "input" : "output"} data={data} />
         </div>
       )}
     </div>
@@ -100,7 +87,7 @@ function StepDetails({ step, hasTiming }: { step: TimelineStep; hasTiming: boole
       <div className="flex flex-wrap gap-x-6 gap-y-2">
         <MetaItem label="Status">
           <span className={failed ? "text-status-error-strong" : "text-status-success-strong"}>
-            {entry.status}
+            {statusLabel(entry.status)}
           </span>
         </MetaItem>
         {hasTiming && (
@@ -126,9 +113,7 @@ function StepDetails({ step, hasTiming }: { step: TimelineStep; hasTiming: boole
 
       {entry.config && Object.keys(entry.config).length > 0 && (
         <div className="space-y-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Input
-          </span>
+          <h3 className="text-xs font-medium text-muted-foreground">Input</h3>
           <ValueBlock label="input" data={entry.config} />
         </div>
       )}
@@ -136,9 +121,7 @@ function StepDetails({ step, hasTiming }: { step: TimelineStep; hasTiming: boole
       {entry.result !== undefined && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Output
-            </span>
+            <h3 className="text-xs font-medium text-muted-foreground">Output</h3>
             {taskId && (
               <Link
                 to={`/tasks/${taskId}`}
@@ -184,9 +167,9 @@ function TimelineRow({
     <div
       ref={rowRef}
       className={cn(
-        "border-b border-l-2 border-l-transparent last:border-b-0",
-        selected && "border-l-primary bg-primary/5",
-        !selected && blockActive && "border-l-border bg-muted/30",
+        "border-b last:border-b-0",
+        selected && "bg-primary/5",
+        !selected && blockActive && "bg-muted/30",
       )}
     >
       <button
@@ -200,7 +183,7 @@ function TimelineRow({
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           )}
-          <span className="w-4 shrink-0 text-right font-mono text-[10px] text-muted-foreground/70">
+          <span className="w-4 shrink-0 text-right font-mono text-meta tabular-nums text-muted-foreground">
             {index + 1}
           </span>
           <Icon
@@ -213,13 +196,11 @@ function TimelineRow({
           {failed && <CircleAlert className="h-3.5 w-3.5 shrink-0 text-status-error-strong" />}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {hasTiming && (
-              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+              <span className="font-mono text-meta tabular-nums text-muted-foreground">
                 {formatDurationMs(durationMs)}
               </span>
             )}
-            <Badge variant="outline" size="tag" className={meta.badge}>
-              {meta.name}
-            </Badge>
+            <span className="text-xs text-muted-foreground">{meta.name}</span>
           </div>
         </div>
         {hasTiming && (
@@ -322,7 +303,7 @@ export function TimelinePanel({
     <div
       className={cn("flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card", className)}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2">
+      <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2">
         <h2 className="text-sm font-semibold">Timeline</h2>
         {hasTiming && (
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
@@ -337,7 +318,7 @@ export function TimelinePanel({
               onClick={() => onSelect(null)}
               className="h-7 text-xs"
             >
-              Clear
+              Clear selection
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={toggleAll} className="h-7 text-xs">
@@ -394,8 +375,8 @@ export function TimelinePanel({
       </div>
 
       {!hasTiming && journal.length > 0 && (
-        <div className="border-t px-4 py-2 text-[11px] text-muted-foreground">
-          Per-step timing wasn&rsquo;t recorded for this run.
+        <div className="border-t px-4 py-2 text-xs text-muted-foreground">
+          This run has no step times.
         </div>
       )}
     </div>
