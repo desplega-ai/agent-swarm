@@ -6,7 +6,11 @@ import {
   MARKDOWN_IMAGE_COMPONENTS,
   MARKDOWN_IMAGE_REHYPE_PLUGINS,
 } from "@/components/shared/markdown-image";
-import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
+import {
+  SwarmLinkChip,
+  useSwarmLinkOrigins,
+  useSwarmLinkPlugins,
+} from "@/components/shared/markdown-link-chip";
 import {
   citedSourceComponents,
   rehypeCitedSources,
@@ -50,5 +54,6 @@ export function useWhyMarkdown(why: string, citations: InboxItem["citations"]) {
 /** Makes a text of the inbox readable where it is one plain line. */
 export function useInboxPlainText() {
   const personOf = useSlackPerson();
-  return (text: string | null) => (text ? inboxPlainText(text, personOf) : "");
+  const origins = useSwarmLinkOrigins();
+  return (text: string | null) => (text ? inboxPlainText(text, personOf, origins) : "");
 }

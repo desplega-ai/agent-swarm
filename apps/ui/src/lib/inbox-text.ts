@@ -9,6 +9,7 @@ import {
   linkSlackPeople,
   type SlackPersonLookup,
 } from "./slack-text";
+import { linkLabel, parseSwarmLink, type SwarmLinkOrigins } from "./swarm-links";
 
 /** A citation marker or a Slack token that the length limit of the API cut in two. */
 const CUT_TOKEN =
@@ -57,8 +58,19 @@ export function saysTheSame(reason: string, question: string): boolean {
 export const isShortQuestion = (question: string) =>
   question.length <= 120 && !/https?:\/\/|\]\(|\n/.test(question.trim());
 
-/** The same text for a place that draws no links: it has no markers. */
-export function inboxPlainText(text: string, personOf: SlackPersonLookup): string {
+/** The same text for a place that draws no links: it has no markers, and links are short names. */
+export function inboxPlainText(
+  text: string,
+  personOf: SlackPersonLookup,
+  origins: SwarmLinkOrigins,
+): string {
   const unmarked = stripInvalidTaskCitations(withoutCutToken(text), []);
-  return formatSlackMentions(unmarked, (slackId) => personOf(slackId)?.name).trim();
+  const readable = formatSlackMentions(unmarked, (slackId) => personOf(slackId)?.name);
+  // The dot after an address ends the sentence.
+  return readable
+    .replace(/https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?*_~`]/g, (address) => {
+      const link = parseSwarmLink(address, origins);
+      return link ? linkLabel(link) : address;
+    })
+    .trim();
 }

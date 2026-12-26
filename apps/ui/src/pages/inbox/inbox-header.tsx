@@ -20,14 +20,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { plainText } from "@/lib/inbox-text";
-import { formatRelative } from "@/lib/relative-time";
+import { shortName } from "@/lib/inbox-names";
 import { cn } from "@/lib/utils";
-import { hasTime } from "./inbox-item";
+import { InboxRow } from "./inbox-row";
 import { Shelves, type ShelvesProps } from "./inbox-shelves";
-import { SourceMark, SourceTile, sourceLabel } from "./inbox-source";
+import { ItemMark } from "./inbox-source";
 import { focusItemAfter } from "./use-inbox-focus";
-import { useInboxPlainText } from "./use-inbox-text";
 
 /** What an item asks for: the same names and icons in the filter, the list and the details. */
 export const LANES: { id: NonNullable<InboxItem["lane"]>; label: string; icon: LucideIcon }[] = [
@@ -37,21 +35,28 @@ export const LANES: { id: NonNullable<InboxItem["lane"]>; label: string; icon: L
   { id: "outside", label: "From people", icon: Users },
 ];
 
-/** The bar at the top. It keeps its height while the items load. */
+/**
+ * The bar at the top. It keeps its height while the items load. The counter has the exact center,
+ * and Prev and Next have all the room next to it.
+ */
 export function InboxHeader({
   left,
+  prev,
   children,
+  next,
   right,
-}: {
-  left?: ReactNode;
-  children?: ReactNode;
-  right?: ReactNode;
-}) {
+}: Partial<Record<"left" | "prev" | "children" | "next" | "right", ReactNode>>) {
   return (
-    <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b px-2 md:px-4">
-      <div className="flex min-w-0 items-center">{left}</div>
-      <div className="flex min-w-0 items-center justify-center">{children}</div>
-      <div className="flex min-w-0 items-center justify-end gap-1">{right}</div>
+    <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 border-b px-2 md:px-4">
+      <div className="flex min-w-0 items-center gap-2">
+        {left}
+        {prev}
+      </div>
+      {children}
+      <div className="flex min-w-0 items-center gap-2">
+        {next}
+        <div className="ml-auto flex shrink-0 items-center gap-1">{right}</div>
+      </div>
     </header>
   );
 }
@@ -95,7 +100,7 @@ export function DetailsButton({ open, onClick }: { open: boolean; onClick: () =>
   );
 }
 
-function Step({
+export function Step({
   item,
   side,
   onClick,
@@ -104,36 +109,34 @@ function Step({
   side: "prev" | "next";
   onClick: () => void;
 }) {
-  if (!item) return <span />;
+  if (!item) return null;
   const prev = side === "prev";
+  const name = shortName(item);
   return (
     <Button
       size="sm"
       variant="ghost"
-      aria-label={`${prev ? "Previous" : "Next"}: ${item.title}`}
+      aria-label={`${prev ? "Previous" : "Next"}: ${name}`}
       aria-keyshortcuts={prev ? "K" : "J"}
       onClick={onClick}
-      className={cn(
-        "min-w-0 max-w-full max-md:h-11 max-md:min-w-11",
-        prev ? "justify-self-end" : "justify-self-start",
-      )}
+      className={cn("min-w-0 shrink max-md:h-11 max-md:min-w-11", prev && "ml-auto")}
     >
       {prev ? (
         <>
           <ChevronLeft className="@4xl/bar:hidden" />
-          <KeyHint className="@max-6xl/bar:hidden">K</KeyHint>
+          <KeyHint className="@max-6xl/bar:hidden!">K</KeyHint>
           <span className="text-muted-foreground @max-6xl/bar:hidden">Prev</span>
         </>
       ) : (
         <span className="text-muted-foreground @max-6xl/bar:hidden">Next</span>
       )}
       <span className="contents @max-4xl/bar:hidden">
-        <SourceMark source={item.source} />
-        <span className="max-w-24 truncate @6xl/bar:max-w-32 @7xl/bar:max-w-60">{item.title}</span>
+        <ItemMark item={item} />
+        <span className="min-w-0 truncate">{name}</span>
       </span>
       {prev ? null : (
         <>
-          <KeyHint className="@max-6xl/bar:hidden">J</KeyHint>
+          <KeyHint className="@max-6xl/bar:hidden!">J</KeyHint>
           <ChevronRight className="@4xl/bar:hidden" />
         </>
       )}
@@ -141,8 +144,8 @@ function Step({
   );
 }
 
-/** The counter keeps the center: Prev and Next get equal columns. */
-export function Stepper({
+/** The counter. It opens the list of all that waits, and starts with what the open item asks for. */
+export function Queue({
   items,
   truncated,
   index,
@@ -156,94 +159,13 @@ export function Stepper({
   onSelect: (index: number) => void;
   shelves: ShelvesProps;
 }) {
-  return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1">
-      <Step item={items[index - 1]} side="prev" onClick={() => onSelect(index - 1)} />
-      <Queue
-        items={items}
-        truncated={truncated}
-        index={index}
-        onSelect={onSelect}
-        shelves={shelves}
-      />
-      <Step item={items[index + 1]} side="next" onClick={() => onSelect(index + 1)} />
-    </div>
-  );
-}
-
-/**
- * A row that opens a little under the pointer: the context, and who asks. Every row opens by the
- * same height. If not, the rows below the closing one would slide away from the pointer.
- */
-function QueueRow({
-  item,
-  current,
-  open,
-  onOpen,
-  onPick,
-}: {
-  item: InboxItem;
-  current: boolean;
-  open: boolean;
-  onOpen: () => void;
-  onPick: () => void;
-}) {
-  const source = sourceLabel(item.source);
-  const readable = useInboxPlainText();
-  // Small gray text is too pale on a gray row. On a phone, no row is gray.
-  const small = cn("text-xs text-muted-foreground", (open || current) && "md:text-foreground");
-  return (
-    <button
-      type="button"
-      onClick={onPick}
-      onMouseEnter={onOpen}
-      // The popover focuses its first row when it opens: only the keyboard opens a row by focus.
-      onFocus={(event) => event.currentTarget.matches(":focus-visible") && onOpen()}
-      aria-current={current ? "true" : undefined}
-      className={cn(
-        "flex w-full cursor-pointer items-start gap-3 rounded-lg px-2.5 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-        open ? "md:bg-accent" : current && "bg-accent/50",
-      )}
-    >
-      <SourceTile source={item.source} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex h-6 items-center gap-3">
-          <span className={cn("min-w-0 flex-1 truncate", current && "font-medium")}>
-            {item.title}
-          </span>
-          {hasTime(item) ? (
-            <span className={cn(small, "shrink-0 tabular-nums")}>{formatRelative(item.at)}</span>
-          ) : null}
-        </span>
-        <span
-          className={cn(
-            "grid transition-[grid-template-rows,opacity] duration-150 ease-snappy motion-reduce:transition-none",
-            open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-          )}
-        >
-          <span className="flex flex-col gap-1 overflow-hidden">
-            {/* A row without a reason keeps the same height. */}
-            <span className="h-[1.375rem] truncate pt-0.5">{plainText(readable(item.why))}</span>
-            <span className={cn(small, "truncate pb-0.5")}>
-              {item.agent ? `${item.agent.name} in ${source}` : source}
-            </span>
-          </span>
-        </span>
-      </span>
-    </button>
-  );
-}
-
-function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof Stepper>[0]) {
   const [open, setOpen] = useState(false);
-  const [hovered, setHovered] = useState<string | null>(null);
   const wide = useMediaQuery("(min-width: 768px)");
   /** The person picked an item: the focus goes there, and not back to the counter. */
   const picked = useRef(false);
   const onOpenChange = (next: boolean) => {
     picked.current = false;
     setOpen(next);
-    setHovered(null);
   };
   const pick = () => {
     onOpenChange(false);
@@ -251,6 +173,7 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
   };
   const onCloseAutoFocus = (event: Event) => picked.current && focusItemAfter(event);
   const count = `${index + 1} of ${items.length}${truncated ? "+" : ""}`;
+  const Lane = LANES.find(({ id }) => id === items[index]?.lane)?.icon;
   const trigger = (
     <Button
       size="sm"
@@ -258,6 +181,7 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
       aria-label={`${count}, open the list`}
       className="max-md:h-11"
     >
+      {Lane ? <Lane aria-hidden className="text-muted-foreground" /> : null}
       <span className="tabular-nums">{count}</span>
       <ChevronDown />
     </Button>
@@ -272,13 +196,10 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
           {label} <span className="tabular-nums">{rows.length}</span>
         </h3>
         {rows.map((item) => (
-          <QueueRow
+          <InboxRow
             key={item.id}
             item={item}
             current={item === items[index]}
-            // A touch screen has no pointer to open a row: there each row is open.
-            open={!wide || item.id === hovered}
-            onOpen={() => setHovered(item.id)}
             onPick={() => {
               onSelect(items.indexOf(item));
               pick();
@@ -322,7 +243,7 @@ function Queue({ items, truncated, index, onSelect, shelves }: Parameters<typeof
         align="center"
         aria-label="What waits for you"
         onCloseAutoFocus={onCloseAutoFocus}
-        className="max-h-[min(44rem,75dvh)] w-[44rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl p-2 [scrollbar-gutter:auto]"
+        className="max-h-[min(50rem,calc(100dvh-8rem))] w-[52rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl p-2 [scrollbar-gutter:auto]"
       >
         {lanes}
         {under}

@@ -114,14 +114,22 @@ async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
   const name = `inbox-${Date.now()}`;
   const { id: agentId } = await api.post<{ id: string }>("/api/agents", { name, isLead: true });
   const agent = { "X-Agent-ID": agentId };
-  const run = async (title: string, end: Record<string, string>, vcs: TaskVcs[] = []) => {
-    const { id } = await api.post<{ id: string }>("/api/tasks", {
+  const run = async (
+    title: string,
+    end: Record<string, string>,
+    vcs: TaskVcs[] = [],
+    from = { source: "ui", byAgent: false },
+  ) => {
+    const task = {
       task: title,
-      source: "ui",
+      source: from.source,
       requestedByUserId: userId,
       agentId,
       routingReason: "human_pinned",
-    });
+    };
+    const { id } = from.byAgent
+      ? await callAs(swarm, agent, "POST", "/api/tasks", task)
+      : await api.post<{ id: string }>("/api/tasks", task);
     await expect
       .poll(async () => (await callAs(swarm, agent, "GET", "/api/poll")).trigger?.taskId)
       .toBe(id);
@@ -134,10 +142,14 @@ async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
     return id;
   };
   return {
+    name,
     /** The last merge request is the main one. */
     finished: (title: string, ...vcs: TaskVcs[]) =>
       run(title, { status: "completed", output: `The result of **${title}**` }, vcs),
     answered: (title: string, output: string) => run(title, { status: "completed", output }),
+    /** Another tool of the person starts it, or the lead starts it in the name of the person. */
+    answeredOverMcp: (title: string, output: string, byAgent: boolean) =>
+      run(title, { status: "completed", output }, [], { source: "mcp", byAgent }),
     failed: (title: string) =>
       run(title, { status: "failed", failureReason: `No access for ${title}` }),
     close: () => callAs(swarm, agent, "POST", "/close", {}),
@@ -177,13 +189,14 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
       }),
     });
   const mr = { iid, title, source_branch: "fix", target_branch: "main", url };
-  const say = (action: "open" | "approved" | "merge") =>
+  const states = { open: "opened", approved: "opened", merge: "merged", close: "closed" };
+  const say = (action: keyof typeof states) =>
     send("merge_request", {
       object_attributes: {
         id: iid,
         ...mr,
         description: "",
-        state: action === "merge" ? "merged" : "opened",
+        state: states[action],
         action,
         updated_at: new Date().toISOString(),
       },
@@ -196,6 +209,7 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
     vcs: { vcsProvider: "gitlab", vcsRepo: "acme/shop", vcsNumber: iid, vcsUrl: url },
     approve: async () => expect((await say("approved")).status).toBe(200),
     merge: async () => expect((await say("merge")).status).toBe(200),
+    close: async () => expect((await say("close")).status).toBe(200),
     /** Robin writes a comment. Returns its address. */
     comment: async (note: string) => {
       const [id, created_at] = [Date.now(), new Date().toISOString()];
@@ -440,6 +454,11 @@ test("a person answers what waits, one at a time, until nothing needs them", asy
     await page.keyboard.press("j");
     const agent = page.getByRole("article", { name: /waits for credentials$/ });
     await expect(agent.getByText("Missing E2E_KEY")).toBeVisible();
+    const { name } = await api.get<{ name: string }>(`/api/agents/${agentId}`);
+    await expect(agent.getByRole("link", { name, exact: true })).toHaveAttribute(
+      "href",
+      `/agents/${agentId}`,
+    );
     await expect(agent.getByRole("link", { name: "Open agent" })).toHaveAttribute(
       "href",
       `/agents/${agentId}`,
@@ -692,7 +711,6 @@ test.describe("the sources of a result", () => {
 
     await page.getByRole("button", { name: "1 of 1" }).click();
     const row = page.getByRole("dialog", { name: "What waits for you" }).getByRole("button");
-    await row.filter({ hasText: title }).hover();
     await expect(row.filter({ hasText: title })).toContainText(text);
     await clean.assertClean();
     await sessions.close();
@@ -825,6 +843,15 @@ test("the filter shows one kind of thing, and the one before is one click away",
   await page.goBack();
   await isKept();
 
+  const queue = page.getByRole("dialog", { name: "What waits for you" });
+  await page.getByRole("button", { name: "1 of 1, open the list" }).click();
+  const failed = queue.getByRole("button", {
+    name: /^Send the plan\. Dashboard, failed\. Failed /,
+  });
+  await expect(failed.getByRole("img", { name: "Failed" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(queue).toHaveCount(0);
+
   // The last problem leaves: the page says so, and Undo brings it back.
   const clear = page.getByRole("heading", { name: "Problems: all clear" });
   await page.keyboard.press("e");
@@ -832,7 +859,6 @@ test("the filter shows one kind of thing, and the one before is one click away",
   await expect(page.getByText("2 other things need you.")).toBeVisible();
   // The counter stays: it opens the list of all that waits.
   await page.getByRole("button", { name: "0 of 2, open the list" }).click();
-  const queue = page.getByRole("dialog", { name: "What waits for you" });
   await expect(queue.getByRole("button", { name: /Merge the plan/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(queue).toHaveCount(0);
@@ -870,6 +896,9 @@ test("sessions on one merge request are one item, which closes when it is merged
     const mr = await mergeRequest(api, swarm, "Fix the cart");
     await sessions.finished(first, mr.vcs);
     await sessions.finished(second, mr.vcs);
+    const dropped = await mergeRequest(api, swarm, "Drop the cart");
+    await sessions.finished("Drop the old cart", dropped.vcs);
+    await dropped.close();
     await page.goto("/inbox");
     const item = card(page, second);
     await expect(page.getByRole("button", { name: "1 of 1" })).toBeVisible();
@@ -881,14 +910,32 @@ test("sessions on one merge request are one item, which closes when it is merged
     await expect(item.getByText("Open", { exact: true })).toBeVisible();
     await expect(item.getByRole("link", { name: /^2 sessions/ })).toBeVisible();
 
+    // The merge request is what to look at first: A opens it, and the item stays.
+    const openPr = item.getByRole("link", { name: "Open PR" });
+    await expect(openPr).toHaveAttribute("href", mr.url);
+    await expect(item.getByRole("button", { name: "Done" })).toBeVisible();
+    await page.evaluate(() => {
+      window.open = (url) => {
+        document.title = `Opened ${url}`;
+        return null;
+      };
+    });
+    await page.keyboard.press("a");
+    await expect(page).toHaveTitle(`Opened ${mr.url}`);
+    await expect(item).toBeVisible();
+
     await mr.merge();
     await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible(NEXT_POLL);
-    await page.getByRole("button", { name: "1 closed" }).click();
+    await page.getByRole("button", { name: "2 closed" }).click();
     const shelf = page.getByRole("dialog", { name: "Closed" });
     await expect(shelf.getByText(`Merged just now: ${mr.name}`)).toBeVisible();
+    // The two ends look different.
+    await expect(shelf.getByRole("img", { name: "Merged" })).toBeVisible();
+    await expect(shelf.getByRole("img", { name: "Closed" })).toBeVisible();
     await shelf.getByRole("button", { name: `Bring back: ${second}` }).click();
     await expect(shelf).toHaveCount(0);
     await expect(item.getByText("Merged", { exact: true })).toBeVisible();
+    await expect(openPr).toHaveCount(0);
 
     // Done answers for both sessions.
     await page.keyboard.press("e");
@@ -899,11 +946,215 @@ test("sessions on one merge request are one item, which closes when it is merged
         const { counts } = await callAs(swarm, person, "GET", "/api/inbox");
         return counts.queue + counts.closed;
       }, NEXT_POLL)
-      .toBe(0);
+      // Only the one that was closed.
+      .toBe(1);
   } finally {
     await removeConfig(api, Object.keys(GITLAB));
     await sessions.close();
   }
+});
+
+test("a question says who asks, what it is about and when it ends", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const suffix = Date.now();
+  const [result, workflow] = [`Add a way to pay ${suffix}`, `pull-requests-that-wait-${suffix}`];
+  try {
+    const mr = await mergeRequest(api, swarm, "Pay by invoice");
+    await sessions.finished(result, mr.vcs);
+    const title = `PR stalled: acme/${mr.name}`;
+    const label = `Two checks failed. Merge it? ${mr.url}`;
+    const { id } = await api.post<{ id: string }>("/api/workflows", {
+      name: workflow,
+      definition: {
+        nodes: [
+          {
+            id: "ask",
+            type: "human-in-the-loop",
+            config: {
+              title,
+              questions: [{ id: "go", type: "approval", label, required: true }],
+              approvers: { policy: "any" },
+              timeout: { seconds: 5 * 3_600 + 600, action: "reject" },
+            },
+          },
+        ],
+      },
+    });
+    await api.post(`/api/workflows/${id}/trigger`, {});
+    await page.goto("/inbox");
+    const item = card(page, title);
+    const asker = item.getByRole("link", { name: workflow });
+    await expect(asker).toHaveAttribute("href", `/workflows/${id}`);
+    await expect(item.getByRole("img", { name: "GitLab" })).toBeVisible();
+    await expect(item.getByRole("link", { name: `${mr.name} Pay by invoice` })).toHaveAttribute(
+      "href",
+      mr.url,
+    );
+    await expect(item.getByText("Open", { exact: true })).toBeVisible();
+    await expect(item.getByText("ends in 5h")).toBeVisible();
+    await expect(page.getByText(`${workflow} continues`)).toBeVisible();
+
+    // The details say it too.
+    await page.keyboard.press("d");
+    const facts = sidePanel(page).getByRole("region", { name: "Facts" });
+    await expect(facts.getByRole("link", { name: workflow })).toBeVisible();
+    await expect(facts).toContainText(/Ends(at|tomorrow at) \d\d:\d\d/);
+
+    // A long name gets shorter in a narrow card. The end and Later keep their room.
+    const headFits = async (width: number) => {
+      await page.setViewportSize({ width, height: 844 });
+      const later = item.getByRole("button", { name: "Later" });
+      await expect(async () => {
+        const boxes = [asker, item.getByText("ends in 5h"), later, item].map((part) =>
+          part.boundingBox(),
+        );
+        const [name, end, button, whole] = (await Promise.all(boxes)).map((box) => box!);
+        expect(name!.x + name!.width).toBeLessThan(end!.x);
+        expect(end!.x + end!.width).toBeLessThan(button!.x);
+        expect(button!.x + button!.width).toBeLessThan(whole!.x + whole!.width);
+      }).toPass({ timeout: 5_000 });
+    };
+    await headFits(1024);
+    await page.keyboard.press("d");
+    await headFits(820);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    // Each row has its reason, its state and its time, without a pointer on it.
+    await page.getByRole("button", { name: "1 of 2, open the list" }).click();
+    const list = page.getByRole("dialog", { name: "What waits for you" });
+    const asked = list.getByRole("button", { name: `${title}. GitLab, open. ends in 5h.` });
+    await expect(asked).toContainText(`Pay by invoice: Two checks failed. Merge it? ${mr.name}`);
+    await expect(asked.getByRole("img", { name: "Open" })).toBeVisible();
+    await expect(asked.getByText("ends in 5h")).toBeVisible();
+    const finished = list.getByRole("button", {
+      name: new RegExp(`^${result}\\. GitLab, open\\. Finished `),
+    });
+    await expect(finished).toContainText(`${mr.name}: The result of ${result}`);
+    const heightOf = async (row: Locator) => (await row.boundingBox())?.height;
+    await expect.poll(() => heightOf(finished)).toBe(40);
+    await finished.click();
+
+    // The way back starts with what differs.
+    await expect(card(page, result)).toBeFocused();
+    const previous = page.getByRole("button", { name: `Previous: ${mr.name} PR stalled` });
+    await expect(previous).toContainText(`${mr.name} PR stalled`);
+    await page.keyboard.press("k");
+    await expect(item).toBeVisible();
+
+    // A phone has room for who asks and the end.
+    await headFits(390);
+    await expect(item.getByRole("link", { name: `${mr.name} Pay by invoice` })).toBeHidden();
+    await expect.poll(() => heightOf(asker)).toBe(44);
+    await page.getByRole("button", { name: "1 of 2, open the list" }).click();
+    await expect.poll(() => heightOf(asked)).toBe(60);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    // The swarm does not name a workflow to a role that does not see Workflows.
+    await page.route(/\/api\/inbox\?/, async (route) => {
+      const response = await route.fetch({ maxRetries: 2 });
+      const json = await response.json();
+      for (const one of json.items) if (one.asker) one.asker.name = null;
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await expect(item.getByRole("link", { name: `${mr.name} Pay by invoice` })).toBeVisible();
+    await expect(asker).toHaveCount(0);
+    await page.keyboard.press("d");
+    await expect(facts).toContainText("FromWorkflow");
+    await clean.assertClean();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("an answer for another tool is from Other tools, and work of an agent is from the swarm", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.answeredOverMcp("Count the invoices", "31 are open.", false);
+  await sessions.answeredOverMcp("Sort the invoices", "They are in order.", true);
+  await page.goto("/inbox");
+  const [byAgent, byTool] = [card(page, "Sort the invoices"), card(page, "Count the invoices")];
+  await expect(byAgent.getByRole("img", { name: "Swarm" })).toBeVisible();
+  await page.keyboard.press("d");
+  const facts = sidePanel(page).getByRole("region", { name: "Facts" });
+  await expect(facts).toContainText(`Asked by${sessions.name}`);
+  await page.keyboard.press("j");
+  await expect(byTool.getByText("Other tools", { exact: true })).toBeVisible();
+  await expect(facts).toContainText("FromOther tools");
+  await page.keyboard.press("d");
+  await page.keyboard.press("f");
+  const filter = page.getByRole("group", { name: "Filter" });
+  await expect(filter.getByRole("button", { name: "Swarm 1" })).toBeVisible();
+  await filter.getByRole("button", { name: "Other tools 1" }).click();
+  await expect(page.getByRole("button", { name: "1 of 1" })).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("MCP");
+
+  // A phone says who did it in place of that.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(byTool.getByRole("link", { name: `${sessions.name}, now` })).toBeVisible();
+  await expect(byTool.getByText("Other tools", { exact: true })).toBeHidden();
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("the plus shows only when the queue is cut, and an older server still works", async ({
+  page,
+  api,
+}) => {
+  await setFlag(api, "true");
+  await askApproval(api, "Merge the first one");
+  await askWhichName(api);
+  let isOld = false;
+  await page.route(/\/api\/inbox\?/, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const { queueTruncated, muted, ...json } = await response.json();
+    json.truncated = true;
+    if (isOld) {
+      const added = ["asker", "about", "question", "choice", "endsAt"];
+      for (const item of json.items) for (const key of added) delete item[key];
+    }
+    const body = isOld ? json : { ...json, queueTruncated, muted };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/inbox");
+  const first = card(page, "Merge the first one");
+  await expect(first).toBeVisible();
+  // What was cut is on another shelf.
+  await expect(page.getByRole("button", { name: "1 of 2, open the list" })).toBeVisible();
+  await page.keyboard.press("j");
+  const name = card(page, "Which name is best?");
+  await page.getByRole("button", { name: "2 of 2, open the list" }).click();
+  const list = page.getByRole("dialog", { name: "What waits for you" });
+  await expect(list.getByRole("button", { name: /^Which name is best/ })).toContainText("The name");
+  await page.keyboard.press("Escape");
+
+  isOld = true;
+  await page.reload();
+  await expect(name.getByText("Swarm", { exact: true })).toBeVisible();
+  await expect(name.getByRole("radio", { name: "Acme" })).toBeVisible();
+  await page.getByRole("button", { name: "2 of 2+, open the list" }).click();
+  const row = list.getByRole("button", { name: /^Merge the first one\. Swarm\. Asked/ });
+  await expect(row).toContainText("Why: Merge the first one");
+  await row.click();
+  await expect(first).toBeFocused();
+  await page.keyboard.press("a");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(receipt(page, "Approved Merge the first one")).toBeVisible();
 });
 
 test("what a person says brings a Done item back, without a reload", async ({
@@ -1452,7 +1703,8 @@ test("a long question is a text with chips, and it does not repeat its reason", 
   await ask("Merge the double one", `**What happened:** ${label}\n\nThe shop waits.`);
   await page.goto("/inbox");
   const long = card(page, "Merge the long one");
-  await expect(long.getByRole("link", { name: "shop#212" })).toHaveAttribute(
+  const question = long.getByRole("region", { name: "Your answer" });
+  await expect(question.getByRole("link", { name: "shop#212" })).toHaveAttribute(
     "href",
     "https://github.com/acme/shop/pull/212",
   );
@@ -1469,8 +1721,8 @@ test("a long question is a text with chips, and it does not repeat its reason", 
 
   // The page of the request shares the card, and keeps its look.
   await page.goto(`/approval-requests/${longId}`);
-  const question = page.getByRole("region", { name: /^The cart is slow\./ });
-  await expect(question.locator("output")).toHaveText("Needs an answer");
+  const shared = page.getByRole("region", { name: /^The cart is slow\./ });
+  await expect(shared.locator("output")).toHaveText("Needs an answer");
   await expect(page.getByText("of 1 answered")).toBeVisible();
   await expect(page.getByRole("button", { name: "Submit" })).toBeVisible();
 });
