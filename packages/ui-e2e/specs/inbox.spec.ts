@@ -856,6 +856,30 @@ test("a page that hides sends all that waits at once", async ({ page, api, seed,
   await sessions.close();
 });
 
+test("a reload does not lose what still waits", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the letter");
+  const question = await askApproval(api, "Merge the cart");
+  await page.goto("/inbox");
+  await expect(card(page, "Merge the cart")).toBeFocused();
+  await page.keyboard.press("a");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(card(page, "Write the letter")).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+
+  // Both wait for their 5 seconds. The page is gone before the server answers.
+  await page.reload();
+  const statusOf = async () => {
+    const path = `/api/approval-requests/${question}`;
+    return (await api.get<{ approvalRequest: { status: string } }>(path)).approvalRequest.status;
+  };
+  await expect.poll(statusOf).toBe("approved");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible(NEXT_POLL);
+  await sessions.close();
+});
+
 test("acts that fail come back with their reason, and Undo of the others stays", async ({
   page,
   api,

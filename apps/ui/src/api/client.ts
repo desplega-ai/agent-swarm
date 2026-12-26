@@ -710,6 +710,12 @@ export const ALL_WORKFLOW_RUNS_PER_WORKFLOW = 50;
 /** Per-workflow run reads in flight at once for the Runs tab. */
 export const ALL_WORKFLOW_RUNS_CONCURRENCY = 6;
 
+/** A write that goes on when the page closes. A browser takes at most 64 KB of these at a time. */
+function lasting(value: unknown): Pick<RequestInit, "body" | "keepalive"> {
+  const body = JSON.stringify(value);
+  return { body, keepalive: new Blob([body]).size < 64_000 };
+}
+
 class ApiClient {
   private getHeaders(config: Config = getConfig()): HeadersInit {
     const headers: HeadersInit = {
@@ -3443,7 +3449,7 @@ class ApiClient {
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify({ responses, respondedBy: claimedRespondedBy }),
+      ...lasting({ responses, respondedBy: claimedRespondedBy }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => null);
@@ -3470,7 +3476,7 @@ class ApiClient {
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify({ reason }),
+      ...lasting({ reason }),
     });
     if (!res.ok) throw new Error(`Failed to cancel approval request: ${res.status}`);
     return res.json();
@@ -4770,7 +4776,7 @@ class ApiClient {
     const res = await fetch(url, {
       method: "PATCH",
       headers: this.getHeaders(),
-      body: JSON.stringify(body),
+      ...lasting(body),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: "Failed to update inbox state" }));
