@@ -2,9 +2,12 @@
  * The search of the inbox, for the server and for the page. Capitals do not count, accents do.
  */
 
-/** The words of a search: letters and digits that stand together, in lower case. */
+/** The server looks for each word on its own: more of them cost time, and find nothing better. */
+const MAX_WORDS = 10;
+
+/** The first words of a search: letters and digits that stand together, in lower case. */
 export const searchWords = (search: string): string[] =>
-  search.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
+  [...new Set(search.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu))].slice(0, MAX_WORDS);
 
 /**
  * Whether each word is at the start of a word in one of the texts, or is the number of one of the

@@ -49,7 +49,7 @@ const getHistory = route({
       .max(200)
       .optional()
       .describe(
-        "Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search.",
+        "Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Only the first 10 different words count. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search.",
       ),
   }),
   responses: {

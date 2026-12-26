@@ -351,12 +351,12 @@ export function inboxContract(engine: ContractEngine): void {
         "<thread_context>\nRobin: Pay it\n</thread_context>\n",
       ].join("\n");
       await storage.executor.run(sql`UPDATE agent_tasks SET title = 'Blue',
-        task = ${`${before}\nMake it blue${"x".repeat(100_000)}`} WHERE id = 'new'`);
+        task = ${`${before}\nMake it blue${"x".repeat(20_000)}`} WHERE id = 'new'`);
       const requests = await repo.listSessionRequests(["old", "new", "gone"]);
       const [blue, plain] = requests.toSorted((a, b) => a.id.localeCompare(b.id));
       expect(blue).toMatchObject({ id: "new", title: "Blue" });
       expect(blue!.request).toStartWith("Make it blue");
-      expect(blue!.request).toHaveLength(100_000);
+      expect(blue!.request).toHaveLength(20_000);
       expect(plain).toEqual({ id: "old", title: null, request: "t" });
       expect(await repo.listSessionRequests([])).toEqual([]);
     });

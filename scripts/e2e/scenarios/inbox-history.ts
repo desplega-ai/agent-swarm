@@ -617,6 +617,9 @@ export const inboxHistory: Scenario = {
         // The index is not for one letter.
         ["m c t", [blue]],
         ["blue x", []],
+        // Only the first 10 different words count.
+        ["make it blue and pay for the paint blue colors zebra", []],
+        ["make it blue and pay for the paint blue colors menu zebra", [blue]],
         // Only one of the two sessions has these words.
         ["search test", ["Fix the search + Test the search"]],
         ["quiet merged ago", ["quiet, merged long ago"]],

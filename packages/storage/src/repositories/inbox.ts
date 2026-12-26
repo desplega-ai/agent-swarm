@@ -113,8 +113,8 @@ export type SessionLinkRow = InboxObject & {
 const OBJECTS_PER_KIND = 5;
 /** Ids per statement. */
 const BATCH_IDS = 200;
-/** The start of a prompt that the search index of Postgres reads. */
-const SEARCHED_CHARS = 100_000;
+/** The start of a prompt that a search compares. The text index can know more of it. */
+const SEARCHED_CHARS = 20_000;
 
 function batches<T>(ids: readonly T[]): T[][] {
   const out: T[][] = [];
