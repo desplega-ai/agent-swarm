@@ -731,7 +731,7 @@ function WorkRow({
 
 function EntryTime({ at }: { at: string }) {
   return (
-    <TraceDescription className="font-mono text-[10px] text-muted-foreground/60">
+    <TraceDescription className="text-xs text-muted-foreground tabular-nums">
       <RelativeTime at={at} focusable={false}>
         {formatRelativeTime(at)}
       </RelativeTime>
@@ -782,7 +782,7 @@ function ProgressLine({
     >
       <TraceLine status={running ? "running" : undefined} className="min-h-6 text-xs">
         <TraceIcon>
-          <MessageSquareText className="size-3 text-muted-foreground/70" />
+          <MessageSquareText className="size-3 text-muted-foreground" />
         </TraceIcon>
         <TraceTitle className="text-muted-foreground/80">{text}</TraceTitle>
         <EntryTime at={entry.at} />
@@ -809,7 +809,7 @@ function EventLine({
           {running ? (
             <CircleDot className="size-3 text-primary animate-pulse" />
           ) : (
-            <Check className="size-3 text-muted-foreground/70" />
+            <Check className="size-3 text-muted-foreground" />
           )}
         </TraceIcon>
         <TraceTitle className={cn(running && "font-medium")}>{text}</TraceTitle>

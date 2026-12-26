@@ -21,6 +21,7 @@ import type { AgentLog, AgentTask, SteeringMessage } from "@/api/types";
 import type { ToolKind } from "@/components/shared/session-log-messages";
 import { classifyTool } from "@/components/shared/session-log-viewer";
 import { isAutoReview } from "@/lib/auto-review";
+import { statusLabel } from "@/lib/status-labels";
 import { formatDuration, parseUTCDate } from "@/lib/utils";
 import type { ParsedMessage, ToolResultBlock } from "@/logs-parser";
 
@@ -75,10 +76,7 @@ export function summarizeAgentLog(log: AgentLog): string | null {
     case "task_released":
       return "Released";
     case "task_status_change": {
-      const old = log.oldValue ?? "";
-      const next = log.newValue ?? "";
-      if (!next) return null;
-      return old ? `${old} → ${next}` : next;
+      return log.newValue ? statusLabel(log.newValue) : null;
     }
     case "task_progress": {
       const v = log.newValue?.trim();
