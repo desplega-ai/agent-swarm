@@ -32,6 +32,7 @@ import {
   thingOf,
   timeLabel,
 } from "@/lib/inbox-names";
+import { type Card, isStack } from "@/lib/inbox-stacks";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
@@ -50,9 +51,9 @@ import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 import { useWhyMarkdown } from "./use-inbox-text";
 
-/** The newest session of an item, when this person may read it. */
-export function sessionOf({ seeds }: InboxItem) {
-  const seed = seeds.find((entry) => entry.startsWith("task:"));
+/** The newest session of an item, when this person may read it. A stack has many, so it has none. */
+export function sessionOf(item: Card) {
+  const seed = item.seeds.find((entry) => entry.startsWith("task:"));
   return seed ? { kind: "task", ref: seed.slice("task:".length) } : undefined;
 }
 
@@ -73,7 +74,17 @@ export interface ItemProps {
   onBringBack: () => Promise<void>;
 }
 
-export function Item({ item, act, onBringBack }: Pick<ItemProps, "item" | "act" | "onBringBack">) {
+export function Item({
+  item,
+  act,
+  onBringBack,
+  things = [item],
+}: Pick<ItemProps, "act"> &
+  Partial<Pick<ItemProps, "onBringBack">> & {
+    item: Card;
+    /** What Later takes: of a stack, the checked lines. */
+    things?: InboxItem[];
+  }) {
   const shelf = shelfOf(item);
   const session = sessionOf(item);
   const { open } = useOpenThing(session);
@@ -125,14 +136,15 @@ export function Item({ item, act, onBringBack }: Pick<ItemProps, "item" | "act" 
               focusable={!session}
               className={cn("shrink-0", ends && "text-foreground")}
             >
+              {isStack(item) ? "newest " : null}
               {ends ?? shortAgo(item.at, Date.now())}
             </RelativeTime>
           </SessionLink>
         ) : null}
         <span className="ml-auto md:pl-2">
           {shelf === "queue" ? (
-            <LaterButton title={item.title} items={[item]} act={act} />
-          ) : shelf === "later" ? (
+            <LaterButton title={item.title} items={things} act={act} />
+          ) : shelf === "later" && onBringBack ? (
             <BringBackButton
               shortcut="L"
               variant="ghost"
@@ -187,17 +199,31 @@ export function ItemAnswer({
   );
 }
 
-function AnswerBand({ bar, children }: { bar: boolean; children: ReactNode }) {
+export function AnswerBand({
+  bar,
+  sticks = false,
+  children,
+}: {
+  bar: boolean;
+  /** Under a long stack, it stays at the lower edge of the stage. */
+  sticks?: boolean;
+  children: ReactNode;
+}) {
   return (
     <section
       aria-label="Your answer"
       data-inbox-answer=""
+      data-sticks={sticks && !bar ? "" : undefined}
       className={cn(
         "overflow-hidden border-border border-t",
         bar
           ? "shrink-0 bg-background pb-[env(safe-area-inset-bottom)]"
           : // The things around the item come under it: then the bottom of the card is theirs.
             "-mx-5 -mb-5 bg-background/50 text-card-foreground group-last/item:rounded-b-[11px] group-not-last/item:border-b max-md:-mx-4 max-md:-mb-4",
+        // The lines go under it: it has the same color, and nothing shines through.
+        sticks &&
+          !bar &&
+          "sticky bottom-0 bg-card bg-linear-to-t from-background/50 to-background/50",
       )}
     >
       {children}
@@ -292,30 +318,38 @@ function placeOf(item: InboxItem) {
 }
 
 /** On a phone, the buttons share the width. */
-const ANSWERS =
+export const ANSWERS =
   "flex items-center gap-2 px-5 py-3 max-md:px-3 max-md:py-2 max-md:*:h-12 max-md:*:flex-1 max-md:*:text-[15px] md:flex-wrap";
 
 /** E is Done in Sessions too. */
-function DoneButton({
+export function DoneButton({
   items,
   act,
   main,
+  waits = false,
+  label = "Done",
 }: {
   items: InboxItem[];
   act: Act;
   /** The first button of the card, so A presses it too. */
   main: boolean;
+  /** It does not work yet, and looks so. */
+  waits?: boolean;
+  label?: string;
 }) {
-  const done = () => act(items, "Done", { status: "done" });
+  const none = items.length === 0;
+  const done = none ? undefined : () => act(items, "Done", { status: "done" });
   useInboxKeys({ a: main ? done : undefined, e: done });
   return (
     <Button
       size="sm"
-      variant={main ? "default" : "outline"}
+      variant={waits ? "secondary" : main ? "default" : "outline"}
+      disabled={none}
+      aria-disabled={waits || undefined}
       aria-keyshortcuts={main ? "A E" : "E"}
       onClick={done}
     >
-      Done <KeyHint tone={main ? "inverted" : "default"}>E</KeyHint>
+      {label} <KeyHint tone={main && !waits ? "inverted" : "default"}>E</KeyHint>
     </Button>
   );
 }
@@ -443,7 +477,7 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
 }
 
 /** What the person answered, in the words of the form. Several questions have no one answer. */
-function answerText(questions: ApprovalQuestion[], values: QuestionFlowValues) {
+export function answerText(questions: ApprovalQuestion[], values: QuestionFlowValues) {
   const approvals = questions.filter(({ type }) => type === "approval");
   if (approvals.length > 0) {
     const rejects = ({ id }: ApprovalQuestion) =>
@@ -456,27 +490,34 @@ function answerText(questions: ApprovalQuestion[], values: QuestionFlowValues) {
     : formatApprovalAnswer(question, values[question.id]).text;
 }
 
-/** "Pick one", and then the answer that goes out: "Send: Close". */
-function sendLabel(questions: ApprovalQuestion[], { values, progress }: QuestionFlowBar) {
+/** "Pick one", and then the answer that goes out: "Send: Close", or "Send to 7: Close". */
+function sendLabel(questions: ApprovalQuestion[], bar: QuestionFlowBar, to: number | undefined) {
+  const { values, progress } = bar;
+  const send = to === undefined ? "Send" : `Send to ${to}`;
   const [question] = questions;
-  if (!question || questions.length > 1 || question.type === "text") return "Send";
+  if (to === 0) return "Check a line";
+  if (!question || questions.length > 1 || question.type === "text") return send;
   if (progress.blockedReason) return selectionRange(question) ?? "Pick one";
-  if (progress.answered === 0) return "Send";
-  if (question.type === "approval") return progress.rejects ? "Send: Reject" : "Send: Approve";
-  return `Send: ${answerText(questions, values)}`;
+  if (progress.answered === 0) return send;
+  if (question.type === "approval") return `${send}: ${progress.rejects ? "Reject" : "Approve"}`;
+  return `${send}: ${answerText(questions, values)}`;
 }
 
 /** Under a question: Discard at the left, and the button that sends at the right. */
-function AnswerBar({
+export function AnswerBar({
   questions,
   bar,
+  to,
   aside,
 }: {
   questions: ApprovalQuestion[];
   bar: QuestionFlowBar;
+  /** How many things of a stack get the answer. */
+  to?: number;
   aside: ReactNode;
 }) {
   const { answered, total, blockedReason, rejects } = bar.progress;
+  const isBlocked = blockedReason || to === 0;
   return (
     <div className={cn(ANSWERS, "border-t md:flex-nowrap")}>
       {aside}
@@ -491,13 +532,13 @@ function AnswerBar({
       <Button
         size="sm"
         // It has color when there is an answer to send.
-        variant={blockedReason ? "secondary" : rejects ? "destructive" : "default"}
+        variant={isBlocked ? "secondary" : rejects ? "destructive" : "default"}
         aria-keyshortcuts="Control+Enter Meta+Enter"
         className="ml-auto min-w-0 shrink"
         onClick={bar.submit}
       >
-        <span className="truncate">{sendLabel(questions, bar)}</span>
-        {blockedReason ? null : (
+        <span className="truncate">{sendLabel(questions, bar, to)}</span>
+        {isBlocked ? null : (
           <span className="flex gap-0.5">
             <KeyHint tone="inverted">{MOD}</KeyHint>
             <KeyHint tone="inverted">↵</KeyHint>
@@ -512,7 +553,7 @@ function AnswerBar({
  * The shared form dims the options you did not pick. Here they are the content. Its text starts
  * where the title starts. On a phone, the question tabs and Approve/Reject are 44 px high.
  */
-const FORM = cn(
+export const FORM = cn(
   "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
   "md:[&_div.px-4]:px-5",
   "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",

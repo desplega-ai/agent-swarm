@@ -5,12 +5,43 @@
 
 import { Undo2, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useLayoutEffect, useRef } from "react";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type Receipt, WAIT_MS } from "./use-inbox-actions";
+
+/** Answers at the lower edge: under a long stack, and on a phone. */
+const BAND = "[data-sticks], [data-inbox-stage] + *";
+const GAP = 16;
+
+/**
+ * The lines go up when they would cover these answers. A scroll, a new card or one more line can
+ * change that, so each frame looks, as long as there is a line.
+ */
+function useFreeAnswers(isOn: boolean) {
+  const lines = useRef<HTMLOutputElement | null>(null);
+  useLayoutEffect(() => {
+    const element = lines.current;
+    if (!isOn || !element?.offsetParent) return;
+    const frame = element.offsetParent;
+    let next = 0;
+    const place = () => {
+      next = requestAnimationFrame(place);
+      // The one before can still be on its way out.
+      const answers = [...document.querySelectorAll("[data-inbox-answer]")].at(-1);
+      const band = answers?.matches(BAND) ? answers.getBoundingClientRect() : null;
+      const { bottom } = frame.getBoundingClientRect();
+      const covers = band && bottom - GAP - element.offsetHeight < band.bottom;
+      element.style.bottom = covers ? `${Math.round(bottom - band.top) + GAP / 2}px` : "";
+    };
+    place();
+    return () => cancelAnimationFrame(next);
+  }, [isOn]);
+  return lines;
+}
 
 export function Receipts({
   receipts,
@@ -27,7 +58,10 @@ export function Receipts({
   // What else happened has a line of its own: it must not take Undo away.
   const shown = [receipts.filter(({ waits }) => !waits).at(-1), acts.at(-1)];
   return (
-    <output className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-96">
+    <output
+      ref={useFreeAnswers(receipts.length > 0)}
+      className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 transition-[bottom] duration-200 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-96 motion-reduce:transition-none"
+    >
       <AnimatePresence initial={false}>
         {shown.map((receipt) =>
           receipt ? (

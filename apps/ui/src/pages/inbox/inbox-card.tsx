@@ -1,8 +1,9 @@
 import { type ReactNode, useRef } from "react";
-import type { InboxItem, InboxStory, InboxThing } from "@/api/types";
+import type { InboxStory, InboxThing } from "@/api/types";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { BorderBeam } from "@/components/shared/border-beam";
 import { stepOf } from "@/lib/inbox-names";
+import type { Card } from "@/lib/inbox-stacks";
 import { cn } from "@/lib/utils";
 import { RelatedThings } from "./inbox-source";
 import { CenterStage } from "./inbox-stage";
@@ -13,15 +14,15 @@ import { useTakesFocus } from "./use-inbox-focus";
 export function OpenCard({
   card,
   story,
-  things,
+  things = [],
   bar,
   answer,
   children,
 }: {
-  card: InboxItem;
+  card: Card;
   story: InboxStory | undefined;
   /** What stands under the answer. */
-  things: InboxThing[];
+  things?: InboxThing[];
   /** On a phone, the answer can stand at the bottom of the screen. */
   bar: boolean;
   answer: ReactNode;

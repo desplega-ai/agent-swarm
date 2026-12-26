@@ -23,34 +23,51 @@ import { useInboxKeys } from "./use-inbox-keys";
 export function DiscardButton({
   items,
   act,
+  label = "Discard",
 }: {
   /** Questions. */
   items: InboxItem[];
   act: Act;
+  label?: string;
 }) {
   const cancel = useCancelApprovalRequest();
   const [open, setOpen] = useState(false);
   const yes = useRef<HTMLButtonElement | null>(null);
   const confirmed = useRef(false);
-  useInboxKeys({ Backspace: () => setOpen(true) });
+  const none = items.length === 0;
+  useInboxKeys({ Backspace: none ? undefined : () => setOpen(true) });
 
   const discard = () =>
-    act(items, "Discarded", async ({ approval }) => {
+    // The line under it can say "7 pull requests", and those are not discarded.
+    act(items, items.length > 1 ? "Questions discarded" : "Discarded", async ({ approval }) => {
       await cancel.mutateAsync({ id: approval!.id, reason: DISCARD_REASON }).catch(() => {
         throw new Error("Not discarded. Try again.");
       });
     });
+  const [title, text] =
+    items.length > 1
+      ? [
+          `Discard ${items.length} questions?`,
+          `Nobody can answer them after this, and their ${items.length} workflow runs stop.`,
+        ]
+      : [
+          "Discard this question?",
+          items[0]?.approval?.workflowRunId
+            ? "Nobody can answer it after this, and its workflow run stops."
+            : "Nobody can answer it after this. The agent gets no answer.",
+        ];
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
       <AlertDialogTrigger asChild>
         <Button
           size="sm"
           variant="ghost"
+          disabled={none}
           aria-keyshortcuts="Backspace"
           // At the left, its text starts where the question starts.
           className="max-md:flex-none! md:first:-ml-3"
         >
-          Discard <KeyHint>Backspace</KeyHint>
+          {label} <KeyHint>Backspace</KeyHint>
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent
@@ -66,12 +83,8 @@ export function DiscardButton({
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>Discard this question?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {items[0]?.approval?.workflowRunId
-              ? "Nobody can answer it after this, and its workflow run stops."
-              : "Nobody can answer it after this. The agent gets no answer."}
-          </AlertDialogDescription>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{text}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel className="max-md:h-11">Keep</AlertDialogCancel>

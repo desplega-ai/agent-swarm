@@ -49,7 +49,8 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
         { keys: ["F"], label: "Filter" },
         { keys: ["O"], label: "Open the session" },
         { keys: ["D"], label: "Details" },
-        { keys: ["Esc"], label: "Go back to the queue, or close the side panel" },
+        { keys: ["↵"], label: "The things of a stack, one by one" },
+        { keys: ["Esc"], label: "Go back to the stack or the queue, or close the side panel" },
       ],
     },
     {
@@ -58,6 +59,7 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
         { keys: ["Q"], label: "Open or close the list" },
         { keys: ["/"], label: "Search" },
         { keys: ["↵"], label: "Open the thing" },
+        { keys: ["→", "←"], label: "Open and fold a stack" },
         { keys: ["Home", "End"], label: "First and last" },
         { keys: ["Esc"], label: "Clear the search, then close the list" },
       ],
@@ -67,6 +69,7 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
       rows: [
         { keys: ["1", "to", "9"], label: "Pick an answer" },
         { keys: [MOD, "↵"], label: "Send it" },
+        { keys: ["Space", "X"], label: "Check a line of a stack" },
         { keys: ["A"], label: "The main button. On a question, Approve" },
         { keys: ["R"], label: "Reply. On a question, Reject" },
         { keys: ["E"], label: "Done" },

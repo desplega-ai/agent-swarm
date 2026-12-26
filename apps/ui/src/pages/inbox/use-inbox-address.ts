@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import type { InboxShelf } from "@/api/types";
 import { useStableHandler } from "@/hooks/use-stable-handler";
+import { isStackId } from "@/lib/inbox-stacks";
 
 /**
  * What an address names: `/inbox?item=<id>&view=<shelf>&tab=<tab>&filter=<filter>`. Without a view
@@ -22,8 +23,9 @@ const VIEWS = ["working", "later", "closed"] as const;
 /** On a phone, what opens over the queue is a step of its own: Back and its x take it away. */
 type StepState = { inboxSteps?: number; inboxList?: boolean } | null;
 
-/** How many things lie over the queue: a thing of another shelf, the panel, the list. */
-const depthOf = ({ view, tab, list }: InboxLink) => [view, tab, list].filter(Boolean).length;
+/** How many things lie over the queue: a thing of another shelf, one of a stack, the panel, the list. */
+const depthOf = ({ view, tab, filter, list }: InboxLink) =>
+  [view, tab, list, filter && isStackId(filter)].filter(Boolean).length;
 
 /** What the address of this page names. */
 export function useInboxLink(): InboxLink {

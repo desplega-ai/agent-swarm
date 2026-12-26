@@ -5,16 +5,19 @@ import { api } from "@/api/client";
 import { inboxKey, refreshInbox } from "@/api/hooks/use-inbox";
 import { BULK_LIMIT, UNREAD_CURSOR } from "@/api/hooks/use-session-triage";
 import type { InboxItem, InboxResponse } from "@/api/types";
+import { useStableHandler } from "@/hooks/use-stable-handler";
 import { useUserLookup } from "@/hooks/use-user-name";
 import { claimedNameFor } from "@/lib/approval-format";
 import {
   backText,
   createOutbox,
   type Failure,
+  goneText,
   isFromLater,
   nameOf,
   partsByMarks,
 } from "@/lib/inbox-acts";
+import { type Card, linesOf, stackIdOf } from "@/lib/inbox-stacks";
 
 /** How long an act waits for Undo, and how long a line stays that only tells something. */
 export const WAIT_MS = 5_000;
@@ -29,13 +32,23 @@ type Mark = { status: "done" } | { status: "snoozed"; snoozeUntil: string };
 /** One call for each thing. A returned text says what happened, when it is not what the person expects. */
 type Send = (item: InboxItem) => Promise<unknown>;
 
-/** The page says `text`, takes the things out, and answers a little later. */
-export type Act = (items: InboxItem[], text: string, answer: Mark | Send) => void;
+/**
+ * The page says `text`, takes the things out, and answers a little later. `card` is where the
+ * person did it, when that is a stack.
+ */
+export type Act = (items: InboxItem[], text: string, answer: Mark | Send, card?: Card) => void;
+
+/** Things of an act are in the list again: Undo worked, or their answer did not. */
+type OnReturn = (card: Card, items: InboxItem[]) => void;
+/** Undo worked: this card opens again. */
+type OnUndo = (card: Card) => void;
 
 /** An act of this visit. */
 interface Step {
   /** Without what failed. */
   items: InboxItem[];
+  /** Undo opens it again. */
+  card: Card;
   answer: Mark | Send;
   timer: ReturnType<typeof setTimeout>;
   /** When it goes out. */
@@ -57,7 +70,7 @@ export interface Receipt {
 }
 
 /** An item that came back, and why. The key gives it a new form. */
-interface Return {
+export interface Return {
   key: number;
   error?: string;
 }
@@ -95,9 +108,14 @@ const idsOf = (items: InboxItem[]) => new Set(items.map(({ id }) => id));
  * Acts with Undo. The things of an act leave at once, and their answers go out after 5 seconds of
  * their own, or when the page hides. What fails comes back. `waiting` is all that waits on the server.
  */
-export function useInboxActions(userId: string, waiting: InboxItem[] | undefined) {
+export function useInboxActions(
+  userId: string,
+  waiting: InboxItem[] | undefined,
+  onReturn: OnReturn,
+) {
   const queryClient = useQueryClient();
   const whyLeft = useWhyLeft();
+  const returned = useStableHandler(onReturn);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [returns, setReturns] = useState<ReadonlyMap<string, Return>>(new Map());
   const [receipts, setReceipts] = useState<Receipt[]>([]);
@@ -113,11 +131,18 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
   const actions = useMemo(() => {
     const unhide = (ids: ReadonlySet<string>) =>
       setHidden((before) => new Set([...before].filter((id) => !ids.has(id))));
-    const comeBack = (item: InboxItem, error?: string) => {
+    /** Gives a card a new form. */
+    const renew = (id: string, error?: string) => {
       keys.current += 1;
       const entry = { key: keys.current, error };
-      setReturns((before) => new Map(before).set(item.id, entry));
-      unhide(idsOf([item]));
+      setReturns((before) => new Map(before).set(id, entry));
+    };
+    const comeBack = (card: Card, items: InboxItem[]) => {
+      // Their stacks start again too, without an answer: it was for the other lines.
+      const stacks = items.flatMap((item) => stackIdOf(item) ?? []);
+      for (const id of new Set([...idsOf(items), ...stacks])) renew(id);
+      unhide(idsOf(items));
+      returned(card, items);
     };
     const setLines = (next: Receipt[]) => {
       lines.current = next;
@@ -166,7 +191,7 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
       step.items = sent;
       if (sent.length === 0) steps.current = steps.current.filter((one) => one !== step);
       if (note) show({ text: note, title: nameOf(sent) });
-      if (failed.length > 0) await giveBack(failed, sent.length);
+      if (failed.length > 0) await giveBack(step.card, failed, sent.length);
       const ids = idsOf(sent);
       // An old thing can have its answer too: it leaves its shelf.
       for (const shelf of ["queue", "working", "later", "closed"] as const) {
@@ -183,7 +208,7 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
       void refreshInbox(queryClient);
     };
     /** What failed comes back with its reason. If it does not wait any more, a line says why. */
-    const giveBack = async (failed: Failure[], sent: number) => {
+    const giveBack = async (card: Card, failed: Failure[], sent: number) => {
       if (!open.current) {
         toast.error(`${nameOf(failed.map(({ item }) => item))}: ${failed[0]!.reason}`);
         return;
@@ -199,16 +224,22 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
         const item = now.get(id);
         return item ? [{ item, reason }] : [];
       });
-      for (const { item, reason } of back) comeBack(item, reason);
-      setBack((before) => [...before, ...back.map(({ item }) => item)], sent);
-      for (const { item, reason } of failed.filter((one) => !now.has(one.item.id))) {
-        unhide(idsOf([item]));
-        const text = (item.approval && (await whyLeft(item.approval.id))) || reason;
-        show({ text, title: item.title });
+      if (back.length > 0) {
+        const items = back.map(({ item }) => item);
+        comeBack(card, items);
+        for (const { item, reason } of back) renew(item.id, reason);
+        setBack((before) => [...before, ...items], sent);
       }
+      const gone = failed.filter(({ item }) => !now.has(item.id));
+      if (gone.length === 0) return;
+      const items = gone.map(({ item }) => item);
+      unhide(idsOf(items));
+      const [{ item, reason }] = gone as [Failure];
+      const why = (item.approval && (await whyLeft(item.approval.id))) || reason;
+      show({ text: goneText(sent, gone.length, why), title: nameOf(items) });
     };
     /** Takes back what the server has already. */
-    const reopen = async (step: Step, onBack: (item: InboxItem) => void) => {
+    const reopen = async (step: Step, onUndo: OnUndo) => {
       undos.current += 1;
       const undo = undos.current;
       const line = show({ text: "Bringing back", title: nameOf(step.items) });
@@ -219,19 +250,24 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
         steps.current.push({ ...step, items });
         show({ text: "Not brought back. Try again.", title: nameOf(items), tone: "error" });
       }
-      const [first] = sent;
-      if (first) await refreshInbox(queryClient);
+      if (sent.length > 0) {
+        comeBack(step.card, sent);
+        await refreshInbox(queryClient);
+      }
       close(line);
       // Z came again: its item opens, and not this one.
-      if (first && undo === undos.current) onBack(first);
+      if (sent.length > 0 && undo === undos.current) onUndo(step.card);
     };
     return {
-      act: ((items, text, answer) => {
+      act: ((items, text, answer, card = items[0]!) => {
         const ids = idsOf(items);
         setBack((back) => back.filter(({ id }) => !ids.has(id)));
         setHidden((before) => new Set([...before, ...ids]));
+        // What is left of a stack starts again.
+        if (items.length < linesOf(card).length) renew(card.id);
         const step: Step = {
           items,
+          card,
           answer,
           timer: setTimeout(() => send(step), WAIT_MS),
           until: Date.now() + WAIT_MS,
@@ -247,21 +283,20 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
       close,
       setBack,
       /**
-       * Takes the newest act back, and then the one before it. `onBack` gets its first thing when
-       * the list has it again. False: there is nothing to take back.
+       * Takes the newest act back, and then the one before it. False: there is nothing to take back.
        */
-      undo: (onBack: (item: InboxItem) => void) => {
+      undo: (onUndo: OnUndo) => {
         const step = steps.current.pop();
         if (!step) return false;
         if (!step.sent) {
           undos.current += 1;
           stop(step);
-          for (const item of step.items) comeBack(item);
-          onBack(step.items[0]!);
+          comeBack(step.card, step.items);
+          onUndo(step.card);
         } else if (typeof step.answer === "function") {
           show({ text: "Too late to take back.", title: nameOf(step.items) });
         } else {
-          void reopen(step, onBack);
+          void reopen(step, onUndo);
         }
       },
       /** Sends all that waits now. */
@@ -272,7 +307,7 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
       /** An answer did not reach the server yet. */
       isOpen: () => lines.current.some(({ waits }) => waits) || outbox.isBusy(),
     };
-  }, [queryClient, userId, whyLeft, outbox]);
+  }, [queryClient, userId, whyLeft, outbox, returned]);
 
   useEffect(() => {
     open.current = true;

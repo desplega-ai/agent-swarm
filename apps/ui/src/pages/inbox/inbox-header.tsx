@@ -19,6 +19,7 @@ import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { shortName } from "@/lib/inbox-names";
+import { type Card, isStack, linesOf } from "@/lib/inbox-stacks";
 import { cn } from "@/lib/utils";
 import { ItemMark } from "./inbox-source";
 
@@ -100,13 +101,13 @@ export function Step({
   side,
   onClick,
 }: {
-  item: InboxItem | undefined;
+  item: Card | undefined;
   side: "prev" | "next";
   onClick: () => void;
 }) {
   if (!item) return null;
   const prev = side === "prev";
-  const name = shortName(item);
+  const name = isStack(item) ? `${item.title} ${item.lines.length}` : shortName(item);
   return (
     <Button
       size="sm"
@@ -142,29 +143,41 @@ export function Step({
 /** "5 of 46", with what the open item asks for. It opens the list. */
 export function Counter({
   index,
-  count,
+  cards,
+  plus,
   icon: Icon,
   ...props
 }: {
   index: number;
-  /** With a plus when more things wait. */
-  count: string;
+  cards: Card[];
+  /** "+" when more things wait than the page has. */
+  plus: string;
   icon: LucideIcon | undefined;
 } & ComponentProps<typeof Button>) {
-  const text = `${index + 1} of ${count}`;
+  const text = `${index + 1} of ${cards.length}${plus}`;
+  const things = cards.flatMap(linesOf).length;
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      aria-label={`${text}, open the list`}
-      aria-keyshortcuts="Q"
-      className="max-md:h-11"
-      {...props}
-    >
-      {Icon ? <Icon aria-hidden className="text-muted-foreground" /> : null}
-      <span className="tabular-nums">{text}</span>
-      <ChevronDown />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`${text}, open the list`}
+          aria-keyshortcuts="Q"
+          className="max-md:h-11"
+          {...props}
+        >
+          {Icon ? <Icon aria-hidden className="text-muted-foreground" /> : null}
+          <span className="tabular-nums">{text}</span>
+          <ChevronDown />
+        </Button>
+      </TooltipTrigger>
+      {things > cards.length ? (
+        <TooltipContent>
+          {`${things}${plus} things on ${cards.length}${plus} ${cards.length === 1 ? "card" : "cards"}`}
+        </TooltipContent>
+      ) : null}
+    </Tooltip>
   );
 }
 
