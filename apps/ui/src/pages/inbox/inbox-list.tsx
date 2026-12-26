@@ -47,6 +47,8 @@ export interface ListProps {
   /** More things wait than the list has. */
   truncated: boolean;
   counts: InboxResponse["counts"];
+  /** Things with an answer that is on its way. */
+  hidden: ReadonlySet<string>;
   /** The open item. */
   current: InboxItem | undefined;
   onPick: (item: InboxItem) => void;
@@ -84,7 +86,7 @@ export function InboxList({
   });
   return (
     <ResponsiveOverlay open={open} onOpenChange={(next) => list.onStart(next ? { tab } : null)}>
-      <ResponsiveOverlayTrigger asChild>{children}</ResponsiveOverlayTrigger>
+      {children ? <ResponsiveOverlayTrigger asChild>{children}</ResponsiveOverlayTrigger> : null}
       {isOver ? (
         <ResponsiveOverlayAnchor className="pointer-events-none absolute inset-x-0 top-0" />
       ) : null}
@@ -143,6 +145,7 @@ function ListBody({
   items,
   truncated,
   counts,
+  hidden,
   current,
   onStart,
   onPick,
@@ -155,15 +158,13 @@ function ListBody({
   const scroller = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState(first);
   const isQueue = tab === "queue";
-  /** Only what waits opens in the center. */
-  const pick = isQueue ? onPick : undefined;
 
   const { data, isError, refetch } = useInbox(isQueue ? null : userId, tab);
   const isLoading = !isQueue && !data && !isError;
   const hasFailed = !data && isError;
   const groups: Group[] = isQueue
     ? LANES.map((lane) => ({ ...lane, rows: items.filter((item) => item.lane === lane.id) }))
-    : [{ id: tab, rows: data?.items ?? [] }];
+    : [{ id: tab, rows: (data?.items ?? []).filter((item) => !hidden.has(item.id)) }];
   const rows = groups.flatMap((group) => group.rows);
 
   /** Each tab starts at the open item, or at the first row. */
@@ -189,7 +190,7 @@ function ListBody({
     prev: () => moveTo(at - 1),
     first: () => moveTo(0),
     last: () => moveTo(rows.length - 1),
-    open: () => row && pick?.(row),
+    open: () => row && onPick(row),
   });
   useInboxKeys({ q: () => onStart(null) }, tree);
 
@@ -285,7 +286,7 @@ function ListBody({
                     item={item}
                     current={item.id === current?.id}
                     cursor={item === row}
-                    onPick={pick && (() => pick(item))}
+                    onPick={() => onPick(item)}
                     onBringBack={() => onBringBack(item)}
                   />
                 ))}

@@ -75,7 +75,10 @@ describe("createOutbox", () => {
 test("a line names one thing, and counts several", () => {
   expect(nameOf([thing("a")])).toBe("Write a");
   expect(nameOf([thing("a"), thing("b")])).toBe("2 things");
-  expect(backText(0, 7)).toBe("Back in the queue");
-  expect(backText(6, 1)).toBe("6 sent. 1 is back");
-  expect(backText(5, 2)).toBe("5 sent. 2 are back");
+  const inLater = { ...thing("c"), snoozeUntil: "2026-01-02T09:00:00.000Z" };
+  const waits = { ...thing("d"), lane: "review" } as InboxItem;
+  expect(backText(0, [inLater])).toBe("Back in Later");
+  expect(backText(0, [inLater, waits])).toBe("Back in the queue");
+  expect(backText(6, [waits])).toBe("6 sent. 1 is back");
+  expect(backText(5, [waits, inLater])).toBe("5 sent. 2 are back");
 });

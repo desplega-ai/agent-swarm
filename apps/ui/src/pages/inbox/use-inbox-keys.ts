@@ -49,7 +49,7 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
         { keys: ["F"], label: "Filter" },
         { keys: ["O"], label: "Open the session" },
         { keys: ["D"], label: "Details" },
-        { keys: ["Esc"], label: "Close the side panel" },
+        { keys: ["Esc"], label: "Go back to the queue, or close the side panel" },
       ],
     },
     {

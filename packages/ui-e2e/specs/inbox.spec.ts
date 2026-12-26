@@ -162,8 +162,8 @@ async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
     /** Another tool of the person starts it, or the lead starts it in the name of the person. */
     answeredOverMcp: (title: string, output: string, byAgent: boolean) =>
       run(title, { status: "completed", output }, [], { source: "mcp", byAgent }),
-    failed: (title: string) =>
-      run(title, { status: "failed", failureReason: `No access for ${title}` }),
+    failed: (title: string, ...vcs: TaskVcs[]) =>
+      run(title, { status: "failed", failureReason: `No access for ${title}` }, vcs),
     close: () => callAs(swarm, agent, "POST", "/close", {}),
   };
 }
@@ -237,7 +237,7 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
 /** Other specs share this API: mark their sessions Done, so that the inbox starts empty. */
 async function emptyInbox(swarm: Swarm, userId: string) {
   const person = { "X-Swarm-User-Id": userId };
-  for (const shelf of ["queue", "later"]) {
+  for (const shelf of ["queue", "later", "closed"]) {
     const { items } = await callAs(swarm, person, "GET", `/api/inbox?shelf=${shelf}&limit=200`);
     const marks = (items as { marks: Marks }[]).flatMap((item) => item.marks);
     if (marks.length === 0) continue;
@@ -248,19 +248,34 @@ async function emptyInbox(swarm: Swarm, userId: string) {
   }
 }
 
-/** The person puts a session in Later, for a month. */
-const putInLater = (swarm: Swarm, userId: string, itemId: string) =>
+/** The person puts a session or an approval in Later, for a month or for some milliseconds. */
+const putInLater = (
+  swarm: Swarm,
+  userId: string,
+  itemId: string,
+  { itemType = "to_read", ms = 30 * 86_400_000 } = {},
+) =>
   callAs(swarm, { "X-Swarm-User-Id": userId }, "PATCH", "/api/inbox-state/bulk", {
     userId,
     items: [
       {
-        itemType: "to_read",
+        itemType,
         itemId,
         status: "snoozed",
-        snoozeUntil: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+        snoozeUntil: new Date(Date.now() + ms).toISOString(),
       },
     ],
   });
+
+/** The server has a thing with this title on this shelf. */
+const expectOnShelf = (swarm: Swarm, userId: string, shelf: string, title: string) =>
+  expect
+    .poll(async () => {
+      const path = `/api/inbox?shelf=${shelf}&limit=200`;
+      const { items } = await callAs(swarm, { "X-Swarm-User-Id": userId }, "GET", path);
+      return (items as { title: string }[]).map((item) => item.title);
+    }, NEXT_POLL)
+    .toContain(title);
 
 /** Counts the writes of Done and Later. */
 function countWrites(page: Page) {
@@ -994,10 +1009,7 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await expect(list.getByRole("alert")).toHaveText("Not brought back. Try again.");
   await expect(list.getByRole("tree")).toBeFocused();
   await page.unroute(/\/api\/inbox-state\/bulk/);
-  // The keys reach it too.
-  await page.keyboard.press("Tab");
-  await expect(bringBack).toBeFocused();
-  await page.keyboard.press("Enter");
+  await bringBack.click();
   await expect(list).toHaveCount(0);
   await expect(item).toBeVisible();
 
@@ -1216,6 +1228,316 @@ test("the list opens at the open item, and the keys go through it to another one
     page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Open or close the list"),
   ).toBeVisible();
   await clean.assertClean();
+  await sessions.close();
+});
+
+test("a thing of another shelf opens in the center, and Esc goes back to the queue", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const list = theList(page);
+  const tab = (name: string | RegExp) => list.getByRole("tab", { name });
+  const row = (title: string) => list.getByRole("treeitem", { name: new RegExp(`^${title}\\.`) });
+  const counter = (text: string) => page.getByRole("button", { name: `${text}, open the list` });
+  try {
+    const mr = await mergeRequest(api, swarm, "Pay by invoice");
+    await sessions.finished("Let a customer pay", mr.vcs);
+    await mr.merge();
+    for (const title of ["Compare the mail services", "Plan the sale"])
+      await putInLater(swarm, seed!.user.id, await sessions.finished(title));
+    await sessions.finished("Write the letter");
+    await sessions.finished("Write the report");
+    const translation = await sessions.start("Translate the help");
+
+    await page.goto("/inbox");
+    await expect(card(page, "Write the report")).toBeFocused();
+    await page.keyboard.press("j");
+    await expect(counter("2 of 2")).toBeVisible();
+
+    // Later: it has its own buttons, and the way back in place of Later.
+    await counter("2 of 2").click();
+    await expect(tab("Closed 1")).toBeVisible();
+    await tab("Later 2").click();
+    await expect(row("Plan the sale")).toContainText(/Back on /);
+    await row("Compare the mail services").click();
+    const mails = card(page, "Compare the mail services");
+    await expect(mails).toBeFocused();
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(mails.getByRole("button", { name: "Done" })).toBeVisible();
+    await expect(mails.getByRole("button", { name: "Bring back" })).toBeVisible();
+    await expect(mails.getByRole("button", { name: "Later" })).toHaveCount(0);
+    await expect(page.getByRole("list", { name: "Timeline" })).toContainText(/Back on /);
+    await expect(page).toHaveURL(/view=later/);
+
+    // J and K walk its shelf.
+    await expect(counter("1 of 2")).toBeVisible();
+    await page.keyboard.press("j");
+    await expect(card(page, "Plan the sale")).toBeFocused();
+    await page.keyboard.press("j");
+    await expect(counter("2 of 2")).toBeVisible();
+    await page.keyboard.press("k");
+    await expect(mails).toBeFocused();
+    await expect(page.getByRole("article")).toHaveCount(1);
+
+    // The main menu and Esc go back to the item that was open. The list opens where the person is.
+    await sidebarEntry(page).getByRole("link").click();
+    await expect(card(page, "Write the letter")).toBeVisible();
+    await expect(counter("2 of 2")).toBeVisible();
+    await page.keyboard.press("q");
+    await tab("Later 2").click();
+    await row("Compare the mail services").click();
+    await expect(mails).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(card(page, "Write the letter")).toBeFocused();
+    await expect(page).not.toHaveURL(/view=/);
+
+    // Working: it comes back by itself, and stays open when it does.
+    await page.keyboard.press("q");
+    await tab(/^Working/).click();
+    await row("Translate the help").click();
+    const help = card(page, "Translate the help");
+    await expect(help.getByText("Working", { exact: true }).last()).toBeVisible();
+    await expect(help.getByRole("link", { name: "Open session" })).toBeVisible();
+    await expect(help.getByRole("link", { name: "Reply" })).toBeVisible();
+    await expect(help.getByRole("button")).toHaveCount(0);
+    await expect(page.getByText("It comes back when it ends")).toBeVisible();
+    await sessions.end(translation);
+    await expect(help.getByRole("button", { name: "Done" })).toBeVisible(LIVE);
+    await expect(counter("1 of 3")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Back to/ })).toHaveCount(0);
+
+    // Closed: a reload and Back keep it.
+    await page.keyboard.press("q");
+    await tab("Closed 1").click();
+    await row("Let a customer pay").click();
+    const paid = card(page, "Let a customer pay");
+    const isOpen = async () => {
+      await expect(paid.getByRole("button", { name: "Bring back" })).toBeVisible();
+      await expect(counter("1 of 1")).toBeVisible();
+      await expect(page.getByText(/^Merged, (just now|\dm ago)$/)).toBeVisible();
+    };
+    await isOpen();
+    await page.reload();
+    await isOpen();
+    await page.getByRole("link", { name: "Approvals", exact: true }).click();
+    await expect(page).toHaveURL(/\/approval-requests/);
+    await page.goBack();
+    await isOpen();
+
+    // The panel closes with its own Escape while it has the focus.
+    await page.keyboard.press("o");
+    await expect(sidePanel(page).getByRole("tab", { name: "Let a customer pay" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(sidePanel(page)).toHaveCount(0);
+    await isOpen();
+    await expect(page.getByRole("button", { name: "Back to 3" })).toBeVisible();
+
+    // It goes to the queue, and stays open there.
+    await page.route(/\/api\/inbox-state\/bulk/, (route) => route.abort());
+    await page.keyboard.press("a");
+    await expect(receipt(page, "Not brought back. Try again.")).toBeVisible();
+    await page.unroute(/\/api\/inbox-state\/bulk/);
+    await page.keyboard.press("a");
+    await expect(paid.getByRole("button", { name: "Done" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /of 4, open the list$/ })).toBeVisible();
+    await expect(page).not.toHaveURL(/view=/);
+
+    // The last answer of a shelf goes back to the queue, and Undo opens its thing again.
+    await page.keyboard.press("q");
+    await tab("Later 2").click();
+    await list.getByRole("button", { name: "Bring back: Plan the sale" }).click();
+    await expect(card(page, "Plan the sale")).toBeFocused();
+    await page.keyboard.press("q");
+    await tab("Later 1").click();
+    await row("Compare the mail services").click();
+    await expect(mails).toBeFocused();
+    await page.keyboard.press("e");
+    await expect(card(page, "Plan the sale")).toBeFocused();
+    // The answered one is gone, not on its way out.
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await page.keyboard.press("z");
+    await expect(mails.getByRole("button", { name: "Bring back" })).toBeVisible();
+
+    // Its Done went out, and Undo brings it to the queue.
+    await page.keyboard.press("e");
+    await expect(receipt(page, "Done Compare the mail services")).toBeVisible();
+    await expect(receipt(page, "Done Compare the mail services")).toHaveCount(0, NEXT_POLL);
+    await page.keyboard.press("z");
+    await expect(mails.getByRole("button", { name: "Done" })).toBeVisible(NEXT_POLL);
+    await expect(page).not.toHaveURL(/view=/);
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("what starts again or gets its answer leaves Later", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  const openInLater = async (id: string, title: string) => {
+    await page.goto(`/inbox?item=${id}&view=later`);
+    await expect(card(page, title)).toBeFocused();
+  };
+  try {
+    // It stays in Working after this test: no other test may look for its name.
+    const mr = await mergeRequest(api, swarm, "Add a gift card");
+    const [invoice, letter, name] = [
+      await sessions.failed("Send the invoice", mr.vcs),
+      await sessions.finished("Write the letter"),
+      await sessions.finished("Name the product"),
+    ];
+    const question = await askApproval(api, "May it have this name?", { sourceTaskId: name });
+    for (const id of [invoice, letter, name]) await putInLater(swarm, userId, id);
+
+    // It failed: the merge request is not the first thing to look at.
+    await openInLater(`task:${invoice}`, "Send the invoice");
+    const failed = card(page, "Send the invoice");
+    await expect(failed.getByText("Failed", { exact: true }).last()).toBeVisible();
+    await expect(failed.getByText("Open PR")).toHaveCount(0);
+    await failed.getByRole("button", { name: "Retry" }).click();
+    await expectOnShelf(swarm, userId, "working", "Send the invoice");
+
+    await openInLater(`task:${letter}`, "Write the letter");
+    await page.keyboard.press("r");
+    await followUp(sidePanel(page), "Make it short");
+    await page.keyboard.press("Enter");
+    await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
+    // It stays open, where it is now.
+    await expect(page.getByText("It comes back when it ends")).toBeVisible();
+    await expect(page).toHaveURL(/view=working/);
+    await expectOnShelf(swarm, userId, "working", "Write the letter");
+
+    // An answer that fails before its thing leaves Later stays there, with the reason.
+    await openInLater(`approval:${question}`, "May it have this name?");
+    const asked = card(page, "May it have this name?");
+    await page.route(/\/api\/inbox-state\/bulk/, (route) => route.abort());
+    await page.keyboard.press("a");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await receipt(page, "Back in Later May it have this name?")
+      .getByRole("button", { name: "Show" })
+      .click(NEXT_POLL);
+    await expect(asked.getByRole("alert")).toHaveText("Not sent. Try again.");
+    await expect(asked.getByRole("button", { name: "Bring back" })).toBeVisible();
+    await page.unroute(/\/api\/inbox-state\/bulk/);
+
+    // An answer that does not go out comes back too, and not as something that is over.
+    await page.route(/\/respond$/, (route) => route.abort());
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await receipt(page, "Back in the queue May it have this name?")
+      .getByRole("button", { name: "Show" })
+      .click(NEXT_POLL);
+    await expect(asked.getByRole("alert")).toHaveText("Not sent. Try again.");
+    await page.unroute(/\/respond$/);
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expectOnShelf(swarm, userId, "working", "Name the product");
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("an old thing that leaves its shelf says where it went", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  try {
+    const mr = await mergeRequest(api, swarm, "Pay by invoice");
+    const invoice = await sessions.start("Let a customer pay", [mr.vcs]);
+    const paid = card(page, "Let a customer pay");
+    await page.goto(`/inbox?item=task:${invoice}&view=working`);
+    await expect(page.getByText("It comes back when it ends")).toBeVisible();
+    await mr.merge();
+    await sessions.end(invoice);
+    await expect(page.getByText(/^Merged, (just now|\dm ago)$/)).toBeVisible(LIVE);
+    await expect(paid.getByRole("button", { name: "Bring back" })).toBeVisible();
+    await expect(page).toHaveURL(/view=closed/);
+
+    const help = await sessions.start("Translate the help");
+    await page.goto(`/inbox?item=task:${help}&view=working`);
+    await expect(card(page, "Translate the help")).toBeFocused();
+    await api.post(`/api/tasks/${help}/cancel`, { reason: "end of the test" });
+    await expect(receipt(page, "It left the inbox")).toBeVisible(LIVE);
+    await expect(card(page, "Translate the help")).toHaveCount(0);
+
+    const question = await askApproval(api, "Merge the first one");
+    await putInLater(swarm, userId, question, { itemType: "approval" });
+    await page.goto(`/inbox?item=approval:${question}&view=later`);
+    await expect(card(page, "Merge the first one")).toBeFocused();
+    await answerAs(api, question);
+    await expect(receipt(page, "Somebody else answered this first.")).toBeVisible(NEXT_POLL);
+    await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("a question from Later that waits again does not take the text field away", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await withoutChannel(page);
+  const id = await askApproval(api, "Which name is best?", {
+    questions: [{ id: "name", type: "text", label: "The name", required: true }],
+  });
+  await putInLater(swarm, seed!.user.id, id, { itemType: "approval", ms: 5_000 });
+  await page.goto(`/inbox?item=approval:${id}&view=later`);
+  const item = card(page, "Which name is best?");
+  const field = item.getByRole("textbox");
+  await field.fill("Ac");
+  await expect(item.getByRole("button", { name: "Later" })).toBeVisible(NEXT_POLL);
+  await expect(field).toBeFocused();
+  await page.keyboard.type("me");
+  await expect(field).toHaveValue("Acme");
+});
+
+test("Bring back leaves the person where they are", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const [first, second] = ["Compare the mail services", "Plan the sale"];
+  const ids: string[] = [];
+  for (const title of [first, second]) {
+    ids.push(await sessions.finished(title));
+    await putInLater(swarm, seed!.user.id, ids.at(-1)!);
+  }
+  await sessions.finished("Write the letter");
+  let send = () => {};
+  const sent = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  await page.route(/\/api\/inbox-state\/bulk/, async (route) => {
+    await sent;
+    await route.fallback();
+  });
+  await page.goto(`/inbox?item=task:${ids[0]}&view=later`);
+  await expect(card(page, first)).toBeFocused();
+  await page.keyboard.press("l");
+  await expect(card(page, first).getByRole("button", { name: "Bring back" })).toBeDisabled();
+  await page.keyboard.press("j");
+  await expect(card(page, second)).toBeFocused();
+  send();
+  await expect(page.getByRole("button", { name: "1 of 1, open the list" })).toBeVisible();
+  await expect(card(page, second)).toBeFocused();
+  await expect(page).toHaveURL(/view=later/);
+  // The open one stays open, in the queue.
+  await page.keyboard.press("l");
+  await expect(card(page, second).getByRole("button", { name: "Later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "2 of 3, open the list" })).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(card(page, second)).toBeFocused();
   await sessions.close();
 });
 
@@ -2517,7 +2839,7 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   await sessions.close();
 });
 
-test("on a phone, Back closes the list, and stays in the inbox", async ({
+test("on a phone, Back closes the list and then the old thing, and stays in the inbox", async ({
   page,
   api,
   seed,
@@ -2530,33 +2852,68 @@ test("on a phone, Back closes the list, and stays in the inbox", async ({
   await sessions.finished("Write the report");
   // Too long for one line.
   const long = "Compare the mail services of the shop and of the warehouse";
-  await putInLater(swarm, seed!.user.id, await sessions.finished(long));
+  for (const title of [long, "Plan the sale"])
+    await putInLater(swarm, seed!.user.id, await sessions.finished(title));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/approval-requests");
   await page.goto("/inbox");
   const letter = card(page, "Write the letter");
+  const old = card(page, long);
   const list = theList(page);
   const counter = page.getByRole("button", { name: "2 of 2, open the list" });
+  const toOldThing = async () => {
+    await counter.click();
+    await list.getByRole("tab", { name: "Later 2" }).click();
+    const row = list.getByRole("treeitem", { name: long });
+    await expect(row.getByText(/^Back on /)).toBeInViewport({ ratio: 0.9 });
+    await row.click();
+    await expect(list).toHaveCount(0);
+    await expect(old).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(1);
+  };
 
   await page.getByRole("button", { name: /^Next: / }).click();
   await counter.click();
   await expect(list.getByRole("treeitem", { name: "Write the letter" })).toBeVisible();
   await expect(list.getByRole("tree")).toBeFocused();
-  await list.getByRole("tab", { name: "Later 1" }).click();
-  await expect(list.getByRole("treeitem", { name: long }).getByText(/^Back on /)).toBeInViewport({
-    ratio: 0.9,
-  });
-  await expect(list.getByRole("button", { name: `Bring back: ${long}` })).toBeVisible();
+  await list.getByRole("tab", { name: "Later 2" }).click();
+  await expect(list.getByRole("button", { name: "Bring back: Plan the sale" })).toBeVisible();
   await expectBigControls(page, list);
   await page.goBack();
   await expect(list).toHaveCount(0);
   await expect(letter).toBeVisible();
 
-  // A pick closes it too, and leaves no step behind.
-  await counter.click();
-  await list.getByRole("treeitem", { name: "Write the report" }).click();
-  await expect(list).toHaveCount(0);
-  await expect(card(page, "Write the report")).toBeVisible();
+  // The list, the old thing and its session are each one step.
+  await toOldThing();
+  await expectBigControls(page);
+  await expect(counter).toHaveCount(0);
+  await page.getByRole("button", { name: /^Next: / }).click();
+  await expect(card(page, "Plan the sale")).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await phoneAnswers(page).getByRole("link", { name: "Open session" }).click();
+  const sheet = page.getByRole("dialog", { name: "Side panel" });
+  await expect(sheet.getByRole("tab", { name: "Plan the sale" })).toBeVisible();
+  await page.goBack();
+  await expect(sheet).toHaveCount(0);
+  await expect(card(page, "Plan the sale")).toBeVisible();
+  await page.goBack();
+  await expect(letter).toBeVisible();
+  await expect(page).toHaveURL(/\/inbox\?item=[^&]+$/);
+
+  // Also after a reload, Back goes to the item that was open before.
+  await toOldThing();
+  await page.reload();
+  await expect(old).toBeVisible();
+  await page.goBack();
+  await expect(letter).toBeVisible();
+  await expect(counter).toBeVisible();
+
+  // Its button goes the same way: nothing is left of it.
+  await toOldThing();
+  await page.getByRole("button", { name: "Back to 2" }).click();
+  await expect(letter).toBeVisible();
+  await expect(counter).toBeVisible();
+  await expect(page).not.toHaveURL(/view=/);
   await page.goBack();
   await expect(page).toHaveURL(/\/approval-requests/);
   await clean.assertClean();

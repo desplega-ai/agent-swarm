@@ -1,6 +1,7 @@
 /** The header of the inbox: the filter, then Prev, the queue, and Next around the exact center. */
 
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -163,6 +164,21 @@ export function Counter({
       {Icon ? <Icon aria-hidden className="text-muted-foreground" /> : null}
       <span className="tabular-nums">{text}</span>
       <ChevronDown />
+    </Button>
+  );
+}
+
+/** The way from a thing of another shelf to the item of the queue that was open before. */
+export function BackToQueue({ count, onClick }: { count: string; onClick: () => void }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      aria-keyshortcuts="Escape"
+      className="max-md:h-11"
+      onClick={onClick}
+    >
+      <ArrowLeft /> Back to {count === "0" ? "the inbox" : count} <KeyHint>Esc</KeyHint>
     </Button>
   );
 }
