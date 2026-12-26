@@ -18,7 +18,7 @@ export interface InboxLink {
 }
 
 const PARAMS = ["item", "view", "tab", "filter"] as const;
-const VIEWS = ["working", "later", "done"] as const;
+const VIEWS = ["working", "later", "muted", "done"] as const;
 
 /** On a phone, what opens over the queue is a step of its own: Back and its x take it away. */
 type StepState = { inboxSteps?: number; inboxList?: boolean } | null;

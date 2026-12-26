@@ -8,6 +8,8 @@ import {
   isStack,
   linesOf,
   lineText,
+  mutedOf,
+  muteOf,
   type Stack,
   stackIdOf,
 } from "./inbox-stacks";
@@ -262,6 +264,36 @@ describe("a stack", () => {
       text: "",
     });
   });
+});
+
+test("a muted workflow has its questions, what ends first on top, and none of its failures", () => {
+  const pr = { id: "pr", name: "pr-watch" };
+  const [goal, quiet] = [
+    { id: "goal", name: "goal-watch" },
+    { id: "quiet", name: null },
+  ];
+  const items = [
+    stalled(1),
+    stalled(2, { endsAt: "2026-01-02T00:00:00.000Z" }),
+    stalled(3, { lane: "problem" }),
+    answer("4"),
+    question("5", "Goal: a faster cart", { asker: workflow("goal") }),
+  ];
+  const idsIn = (muted: (typeof goal | typeof quiet)[], hidden: string[] = []) =>
+    mutedOf(items, muted, new Set(hidden)).map(({ title, lines }) => [
+      title,
+      ...lines.map(({ id }) => id),
+    ]);
+  expect(idsIn([])).toEqual([]);
+  expect(idsIn([quiet, pr])).toEqual([["Workflow"], ["pr-watch", "approval:2", "approval:1"]]);
+  // A mute that did not go out yet has the place that it gets from the server: the last is first.
+  const goalFirst = [
+    ["goal-watch", "approval:5"],
+    ["pr-watch", "approval:2", "approval:1"],
+  ];
+  expect(idsIn([pr], [muteOf(goal).id])).toEqual(goalFirst);
+  expect(idsIn([], [muteOf(pr).id, muteOf(goal).id])).toEqual(goalFirst);
+  expect(idsIn([goal, pr], [muteOf(goal).id])).toEqual(goalFirst);
 });
 
 test("a number has the name of what it counts", () => {

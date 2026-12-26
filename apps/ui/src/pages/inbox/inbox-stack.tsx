@@ -46,12 +46,14 @@ interface StackProps {
   /** The person did not open it: it took the place of the card before. */
   isEarly: boolean;
   act: Act;
+  /** Mutes the workflow that asks. */
+  onMute?: () => void;
   /** Shows the things one by one, from this one on. */
   onOpen: (line?: InboxItem) => void;
 }
 
 /** Many things with one answer. No answer is picked, so a second press by mistake does nothing. */
-export function OpenStack({ isEarly, act, ...props }: StackProps) {
+export function OpenStack({ isEarly, act, onMute, ...props }: StackProps) {
   const { stack, checks, onOpen } = props;
   const checked = stack.lines.filter(({ id }) => checks.get(id));
   useInboxKeys({
@@ -92,7 +94,7 @@ export function OpenStack({ isEarly, act, ...props }: StackProps) {
         </AnswerBand>
       }
     >
-      <Item item={{ ...stack, title: stack.heading }} act={act} things={checked} />
+      <Item item={{ ...stack, title: stack.heading }} act={act} onMute={onMute} things={checked} />
       <StackLines {...props} />
     </OpenCard>
   );
@@ -108,7 +110,7 @@ function StackLines({
   from,
   returns,
   onOpen,
-}: Omit<StackProps, "isEarly" | "act">) {
+}: Omit<StackProps, "isEarly" | "act" | "onMute">) {
   const { lines } = stack;
   const root = useRef<HTMLDivElement | null>(null);
   const all = unfolded || stack.lane === "blocking";

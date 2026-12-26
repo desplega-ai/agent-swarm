@@ -17,7 +17,7 @@ import {
   nameOf,
   partsByMarks,
 } from "@/lib/inbox-acts";
-import { type Card, linesOf, stackIdOf } from "@/lib/inbox-stacks";
+import { type Card, isMuted, linesOf, stackIdOf } from "@/lib/inbox-stacks";
 
 /** How long an act waits for Undo, and how long a line stays that only tells something. */
 export const WAIT_MS = 5_000;
@@ -28,8 +28,8 @@ const AT_ONCE = 4;
 
 const NOT_BACK = "Not brought back. Try again.";
 
-/** Done or Later: one write for many things. The server can take it back. */
-type Mark = { status: "done" } | { status: "snoozed"; snoozeUntil: string };
+/** Done, Later or Mute: one write for many things. The server can take it back. */
+type Mark = { status: "done" | "dismissed" } | { status: "snoozed"; snoozeUntil: string };
 
 /** One call for each thing. A returned text says what happened, when it is not what the person expects. */
 type Send = (item: InboxItem) => Promise<unknown>;
@@ -85,7 +85,7 @@ export interface Return {
 }
 
 /**
- * Writes Done, Later or "back in the queue" to all sessions, approvals and agents of the things.
+ * Writes Done, Later, Mute or "back in the queue" to all sessions, approvals and agents of the things.
  * What is back is unread, or it leaves again after a quiet day.
  */
 export async function markItems(
@@ -221,12 +221,20 @@ export function useInboxActions(
       if (note) show({ text: note, title: nameOf(sent) });
       if (failed.length > 0) await giveBack(step.card, failed, sent.length);
       const ids = idsOf(sent);
+      const mutes = sent
+        .filter(isMuted)
+        .map(({ title, marks }) => ({ id: marks[0]!.itemId, name: title }));
       // An old thing can have its answer too: it leaves its shelf.
       for (const shelf of ["queue", "working", "later"] as const) {
         const key = inboxKey(userId, shelf);
         queryClient.setQueryData<InboxResponse>(
           key,
-          (list) => list && { ...list, items: list.items.filter(({ id }) => !ids.has(id)) },
+          (list) =>
+            list && {
+              ...list,
+              items: list.items.filter(({ id }) => !ids.has(id)),
+              muted: list.muted && [...mutes, ...list.muted],
+            },
           // The rest of the list is as old as before: only an answer of the server makes it new.
           { updatedAt: queryClient.getQueryState(key)?.dataUpdatedAt },
         );
@@ -264,7 +272,10 @@ export function useInboxActions(
       unhide(idsOf(items));
       const [{ item, reason }] = gone as [Failure];
       const why = (item.approval && (await whyLeft(item.approval.id))) || reason;
-      show({ text: goneText(sent, gone.length, why), title: nameOf(items) });
+      // A mute is on no list: only this line says that it failed.
+      if (items.some(isMuted))
+        show({ text: "Not muted. Try again.", title: nameOf(items), tone: "error" });
+      else show({ text: goneText(sent, gone.length, why), title: nameOf(items) });
     };
     /** Takes back what the server has already. */
     const reopen = async (step: Step, onUndo: OnUndo) => {
@@ -329,12 +340,18 @@ export function useInboxActions(
       close,
       setBack,
       forget,
-      /** Things from Later and Done go to the queue now. What fails stays where it is. */
+      /** Things from Later and Done, and muted questions, go to the queue now. What fails stays. */
       bringBack: async (items: InboxItem[]) => {
         // Z stops here at once.
         steps.current = [...steps.current, "back" as const].slice(-MAX_STEPS);
         const ids = idsOf(items);
         setReturning(plus(ids));
+        // A mute can still wait for its 5 seconds, or be on its way: it goes first.
+        for (const step of steps.current) {
+          if (step === "back" || !step.items.some(({ id }) => ids.has(id))) continue;
+          if (!step.sent) send(step);
+          await step.sent;
+        }
         const { sent, failed } = await write(items, { status: "open" });
         const back = failed.map(({ item }) => item);
         const step = steps.current.lastIndexOf("back");
@@ -342,7 +359,8 @@ export function useInboxActions(
         forget(sent);
         for (const { id } of back) renew(id, NOT_BACK);
         setReturning(minus(idsOf(back)));
-        if (sent.length > 0) show({ text: "Back in the inbox", title: nameOf(sent), tone: "done" });
+        const text = sent.some(isMuted) ? "Unmuted" : "Back in the inbox";
+        if (sent.length > 0) show({ text, title: nameOf(sent), tone: "done" });
         if (back.length > 0) show({ text: NOT_BACK, title: nameOf(back), tone: "error" });
         // They show again when the page knows that they wait.
         await refreshQueue(queryClient, userId);
@@ -358,7 +376,7 @@ export function useInboxActions(
         if (!step) return false;
         steps.current.splice(steps.current.lastIndexOf(step), 1);
         if (step === "back") {
-          show({ text: "Bring back has no Undo." });
+          show({ text: "This has no Undo." });
         } else if (!step.sent) {
           undos.current += 1;
           stop(step);

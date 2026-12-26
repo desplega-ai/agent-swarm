@@ -84,22 +84,24 @@ async function answerAs(api: Api, id: string) {
 }
 
 /** A workflow that asks the same question about each pull request. */
-async function pullRequestWatch(api: Api, options = ["Merge it", "Close"]) {
+async function pullRequestWatch(api: Api, options = ["Merge it", "Close"], more = "") {
+  const name = `pr-watch-${Date.now()}`;
+  const trigger = { type: "object", required: ["number"] };
   const { id: workflowId } = await api.post<{ id: string }>("/api/workflows", {
-    name: `pr-watch-${Date.now()}`,
+    name,
     definition: {
       nodes: [
         {
           id: "ask",
           type: "human-in-the-loop",
+          inputSchema: { type: "object", required: ["trigger"], properties: { trigger } },
           config: {
             title: "PR stalled: acme/shop#{{trigger.number}}",
             questions: [
               {
                 id: "go",
                 type: "single-select",
-                label:
-                  "Reason {{trigger.number}}. https://github.com/acme/shop/pull/{{trigger.number}}",
+                label: `Reason {{trigger.number}}. https://github.com/acme/shop/pull/{{trigger.number}}${more}`,
                 options: options.map((label) => ({ value: label, label })),
                 required: true,
               },
@@ -119,6 +121,10 @@ async function pullRequestWatch(api: Api, options = ["Merge it", "Close"]) {
     ).approvalRequest;
   return {
     ids,
+    name,
+    workflowId,
+    /** A run without a number fails. */
+    fail: () => api.post(`/api/workflows/${workflowId}/trigger`, {}),
     /** One question for each number, the oldest first. */
     ask: async (...numbers: number[]) => {
       for (const number of numbers) {
@@ -310,9 +316,26 @@ async function mergeRequest(api: Api, swarm: Swarm, title: string) {
   };
 }
 
+/** The workflows that the person muted. */
+const mutedFor = async (swarm: Swarm, userId: string) =>
+  (await callAs(swarm, { "X-Swarm-User-Id": userId }, "GET", "/api/inbox")).muted as {
+    id: string;
+    name: string;
+  }[];
+
+/** The person mutes a workflow in another tab, or ends that. */
+const setMute = (swarm: Swarm, userId: string, itemId: string, status = "dismissed") =>
+  callAs(swarm, { "X-Swarm-User-Id": userId }, "PATCH", "/api/inbox-state", {
+    userId,
+    itemType: "workflow",
+    itemId,
+    status,
+  });
+
 /** Other specs share this API: mark their sessions Done, so that the inbox starts empty. */
 async function emptyInbox(swarm: Swarm, userId: string) {
   const person = { "X-Swarm-User-Id": userId };
+  for (const { id } of await mutedFor(swarm, userId)) await setMute(swarm, userId, id, "open");
   for (const shelf of ["queue", "later", "closed"]) {
     const { items } = await callAs(swarm, person, "GET", `/api/inbox?shelf=${shelf}&limit=200`);
     const marks = (items as { marks: Marks }[]).flatMap((item) => item.marks);
@@ -1711,6 +1734,374 @@ test("Z goes back over a stack, and a page that hides sends the answers of all i
   await sessions.close();
 });
 
+test("Mute asks first, and then the questions of the workflow are one line at the end of the list", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  await sessions.finished("Write the plan");
+  await askApproval(api, "Merge the cart");
+  const watch = await pullRequestWatch(api);
+  await watch.ask(1, 2, 3, 4);
+  await page.goto("/inbox");
+  const stack = stalledCard(page);
+  const [cart, plan] = [card(page, "Merge the cart"), card(page, "Write the plan")];
+  const list = theList(page);
+  const line = list.getByRole("treeitem", { name: /^Muted / });
+  const check = page.getByRole("alertdialog", { name: `Mute ${watch.name}?` });
+  const more = page.getByRole("button", { name: "More", exact: true });
+  const counter = (text: string) => page.getByRole("button", { name: `${text}, open the list` });
+  const filter = page.getByRole("group", { name: "Filter" });
+
+  // No workflow asks this one.
+  await hasAnswers(cart);
+  await page.keyboard.press("m");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(more).toHaveCount(0);
+
+  // Escape keeps all as it is.
+  await page.keyboard.press("j");
+  await expect(stack).toBeFocused();
+  await stack.getByRole("checkbox", { name: "shop#2" }).click();
+  await page.keyboard.press("m");
+  await expect(check).toContainText(
+    "Its questions go to one line at the end of your list. A question that nobody answers in time still ends, and its run stops.",
+  );
+  await expect(check.getByRole("button", { name: "Mute" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(check).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(counter("2 of 3")).toBeVisible();
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
+
+  // The menu says the same. All of them leave at once.
+  await more.click();
+  await page.getByRole("menuitem", { name: `Mute ${watch.name}` }).click();
+  await expect(check.getByRole("button", { name: "Mute" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(plan).toBeFocused();
+  await expect(receipt(page, `Muted ${watch.name}`)).toBeVisible();
+  await expect(counter("2 of 2")).toBeVisible();
+  await expect(filter.getByRole("button", { name: "All 2" })).toBeVisible();
+  await page.keyboard.press("q");
+  await expect(list.getByRole("group", { name: "Waiting on you 1" })).toBeVisible();
+  await expect(list.getByRole("tab", { name: "Inbox 2" })).toBeVisible();
+  await expect(line).toHaveCount(1);
+  await expect(line).toHaveAccessibleName(`Muted (4). ${watch.name}.`);
+  expect(await topOf(line)).toBeGreaterThan(
+    await topOf(list.getByRole("treeitem", { name: "Write the plan" })),
+  );
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  // The stack is gone, not on its way out.
+  await expect(page.getByRole("article")).toHaveCount(1);
+
+  // Z brings the stack back, and the line that was not checked is not checked now either.
+  await page.keyboard.press("z");
+  await expect(stack).toBeFocused();
+  await expect(counter("2 of 3")).toBeVisible();
+  await expect(linesOf(stack, true)).toHaveCount(3);
+
+  // After the 5 seconds too.
+  await page.keyboard.press("m");
+  await page.keyboard.press("Enter");
+  await expect(plan).toBeFocused();
+  await expect.poll(async () => (await mutedFor(swarm, userId)).length, NEXT_POLL).toBe(1);
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect(counter("2 of 2")).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(stack).toBeFocused();
+  await expect(counter("2 of 3")).toBeVisible();
+  expect(await mutedFor(swarm, userId)).toEqual([]);
+
+  // From one question, all of its workflow go, and Undo opens the stack.
+  await page.keyboard.press("Enter");
+  await expect(card(page, "PR stalled: acme/shop#1")).toBeFocused();
+  await page.keyboard.press("m");
+  await check.getByRole("button", { name: "Mute" }).click();
+  await expect(plan).toBeFocused();
+  await expect(page).not.toHaveURL(/filter=/);
+  await page.keyboard.press("z");
+  await expect(stack).toBeFocused();
+  await expect(counter("2 of 3")).toBeVisible();
+
+  // A reload and another tab show the same.
+  await page.keyboard.press("m");
+  await page.keyboard.press("Enter");
+  await expect(plan).toBeFocused();
+  await page.reload();
+  await expect(counter("2 of 2")).toBeVisible();
+  await page.keyboard.press("q");
+  await expect(line).toContainText(watch.name);
+  await setMute(swarm, userId, watch.workflowId, "open");
+  await expect(line).toHaveCount(0, LIVE);
+  await expect(list.getByRole("tab", { name: "Inbox 3" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+
+  await clean.assertClean();
+
+  // What does not go out comes back, and a line says so.
+  await page.keyboard.press("k");
+  await expect(stack).toBeFocused();
+  await page.route(/\/api\/inbox-state\/bulk$/, (route) => route.abort());
+  await page.keyboard.press("m");
+  await page.keyboard.press("Enter");
+  await expect(counter("2 of 2")).toBeVisible();
+  await expect(receipt(page, `Not muted. Try again. ${watch.name}`)).toBeVisible(NEXT_POLL);
+  await expect(counter("3 of 3")).toBeVisible();
+  await sessions.close();
+});
+
+test("after Mute the next card opens, also when a card before it leaves too", async ({
+  page,
+  baseURL,
+  api,
+  seed,
+}) => {
+  await setFlag(api, "true");
+  const address = `${baseURL}/pages/${seed!.pages.public.id}`;
+  const watch = await pullRequestWatch(api, undefined, `. The page: ${address}`);
+  await watch.ask(1, 2);
+  await askApproval(api, "Merge the cart");
+  await askApproval(api, "Ship the cart");
+  await page.goto("/inbox");
+  await hasAnswers(card(page, "PR stalled: acme/shop#1"));
+  await page.keyboard.press("j");
+  const second = card(page, "PR stalled: acme/shop#2");
+  // Its panel is in use: a card that leaves by itself would stay now.
+  await second.getByRole("link", { name: "e2e public page" }).click();
+  await expect(sidePanel(page).getByRole("tab", { selected: true })).toHaveText("e2e public page");
+  await second.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: `Mute ${watch.name}` }).click();
+  await page.keyboard.press("Enter");
+  await expect(card(page, "Merge the cart")).toBeVisible();
+  await expect(page.getByRole("button", { name: "1 of 2, open the list" })).toBeVisible();
+});
+
+test("a muted question opens from its line and gets its answer, and Unmute brings the others back", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  await sessions.finished("Write the plan");
+  const watch = await pullRequestWatch(api);
+  await watch.ask(1, 2, 3);
+  await setMute(swarm, userId, watch.workflowId);
+  // The first question ends soon.
+  await page.route(/\/api\/inbox\?/, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const body = await response.json();
+    const first = (body.items as { id: string; endsAt: string }[]).find(
+      ({ id }) => id === `approval:${watch.ids.get(1)}`,
+    );
+    if (first) first.endsAt = new Date(Date.now() + 5.5 * 3_600_000).toISOString();
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/inbox");
+  const plan = card(page, "Write the plan");
+  const single = (number: number) => card(page, `PR stalled: acme/shop#${number}`);
+  const list = theList(page);
+  const line = list.getByRole("treeitem", { name: /^Muted / });
+  const questions = list.getByRole("treeitem", { name: /^PR stalled/ });
+  const counter = (text: string) => page.getByRole("button", { name: `${text}, open the list` });
+  await expect(plan).toBeFocused();
+  await expect(counter("1 of 1")).toBeVisible();
+
+  // Its line has no act of its own, and nothing under it is selected before it shows.
+  await page.keyboard.press("q");
+  await expect(line).toHaveAccessibleName(`Muted (3). ${watch.name}, the first one ends in 5h.`);
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(selectBar(page)).toContainText("1 selected");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("End");
+  for (const key of ["x", "e", "l", "Backspace"]) await page.keyboard.press(key);
+  await expect(selectBar(page)).toHaveCount(0);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(line).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Enter");
+  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(questions).toHaveCount(3);
+  await expect(questions.nth(1)).toContainText("PR stalled: acme/shop#2");
+
+  // One of them opens as each other question. J and K stay with them, and Escape goes back.
+  await questions.nth(1).click();
+  await hasAnswers(single(2));
+  await expect(counter("2 of 3")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back to 1" })).toBeVisible();
+  await expect(single(2).getByRole("button", { name: "Later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
+  await page.keyboard.press("m");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page.keyboard.press("j");
+  await expect(single(3)).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(counter("3 of 3")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(plan).toBeFocused();
+  await expect(page).not.toHaveURL(/view=/);
+
+  // A link opens it there too, and it stays after a reload. The list opens at its row.
+  await page.goto(`/inbox?item=approval:${watch.ids.get(2)}`);
+  await hasAnswers(single(2));
+  await expect(page).toHaveURL(/view=muted/);
+  await page.reload();
+  await hasAnswers(single(2));
+  await page.keyboard.press("q");
+  await expect(questions.nth(1)).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+
+  // The answer goes out, and the next one opens. A new one makes no noise.
+  await page.keyboard.press("2");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(receipt(page, "Close PR stalled: acme/shop#2")).toBeVisible();
+  await expect(single(3)).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.keyboard.press("z");
+  await expect(single(2)).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(counter("2 of 3")).toBeVisible();
+  await hasAnswers(single(2));
+  await page.keyboard.press("2");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(counter("2 of 2")).toBeVisible();
+  await expect.poll(() => watch.answerOf(2), NEXT_POLL).toBe("Close");
+  await watch.ask(4);
+  await expect(counter("2 of 3")).toBeVisible(LIVE);
+  await expect(page.getByRole("button", { name: "Back to 1" })).toBeVisible();
+
+  // The search has a group for them.
+  await page.keyboard.press("/");
+  await page.keyboard.type("stalled shop#4");
+  const found = list.getByRole("group", { name: "Muted 1" });
+  await expect(found.getByRole("treeitem")).toContainText("acme/shop#4");
+  await page.keyboard.press("Enter");
+  await expect(single(4)).toBeFocused();
+
+  // Unmute brings all of them back, and the open one stays open.
+  await page.keyboard.press("q");
+  await list.getByRole("button", { name: `Unmute ${watch.name}` }).click();
+  await expect(receipt(page, `Unmuted ${watch.name}`)).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await expect(list.getByRole("tab", { name: "Inbox 4" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(single(4)).toBeVisible();
+  await expect(page).not.toHaveURL(/view=/);
+  expect(await mutedFor(swarm, userId)).toEqual([]);
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("when only muted questions wait, nothing needs the person, and a failure still does", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const [first, second] = [await pullRequestWatch(api), await pullRequestWatch(api)];
+  await first.ask(1, 3);
+  await second.ask(2);
+  await first.fail();
+  const failure = card(page, `${first.name} failed`);
+  const zero = page.getByRole("heading", { name: "Nothing needs you" });
+  const list = theList(page);
+  const lines = list.getByRole("treeitem", { name: /^Muted / });
+  await expectOnShelf(swarm, userId, "queue", `${first.name} failed`);
+  await page.goto("/inbox");
+  for (const { name } of [first, second]) {
+    await expect(page.getByRole("button", { name: "More", exact: true })).toBeVisible();
+    await page.keyboard.press("m");
+    await expect(page.getByRole("alertdialog", { name: `Mute ${name}?` })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(receipt(page, `Muted ${name}`)).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(1);
+  }
+  // Its failure stays, and a failure has no Mute.
+  await expect(failure).toBeFocused();
+  await expect(page.getByRole("button", { name: "1 of 1, open the list" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
+  await page.keyboard.press("e");
+  await expect(zero).toBeVisible();
+
+  // The list still has a line for each workflow. Unmute works also while the mute waits.
+  await page.getByRole("button", { name: "3 muted" }).click();
+  // The last mute is first, as the server sends them.
+  await expect(lines).toContainText([second.name, first.name]);
+  const questions = list.getByRole("treeitem", { name: /^PR stalled/ });
+  await expect(questions).toHaveCount(3);
+  // An act on one of them keeps the list open.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Backspace");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
+  await expect(questions).toHaveCount(2);
+  await list.getByRole("button", { name: `Unmute ${second.name}` }).click();
+  await expect(list.getByRole("group", { name: "Waiting on you 1" })).toBeVisible();
+  await expect(lines).toHaveCount(1);
+  await list.getByRole("treeitem", { name: "PR stalled: acme/shop#2" }).click();
+  await expect(card(page, "PR stalled: acme/shop#2")).toBeFocused();
+  await expect
+    .poll(async () => (await mutedFor(swarm, userId)).map(({ name }) => name), NEXT_POLL)
+    .toEqual([first.name]);
+  // The story of the open question ends with a 404 when somebody answers it.
+  await clean.assertClean();
+
+  // Without a question, the line stays: it is the place of Unmute.
+  await first.answer(1);
+  await second.answer(2);
+  await expect(zero).toBeVisible(LIVE);
+  await expect(page.getByRole("button", { name: /muted$/ })).toHaveCount(0, LIVE);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await list.getByRole("tab", { name: "Inbox 0" }).click();
+  await expect(lines).toHaveAccessibleName(`Muted (0). ${first.name}.`);
+  await list.getByRole("tree").focus();
+  await page.keyboard.press("Tab");
+  await expect(list.getByRole("button", { name: `Unmute ${first.name}` })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(lines).toHaveCount(0);
+  await expect(list.getByText("Nothing waits for you.")).toBeVisible();
+  expect(await mutedFor(swarm, userId)).toEqual([]);
+});
+
+test("with an older server, there is no Mute", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  const watch = await pullRequestWatch(api);
+  await watch.ask(1);
+  await page.route(/\/api\/inbox\?/, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const { muted, ...json } = await response.json();
+    expect(muted).toHaveLength(1);
+    await route.fulfill({ response, json });
+  });
+  await setMute(swarm, seed!.user.id, watch.workflowId);
+  await page.goto("/inbox");
+  await hasAnswers(card(page, "PR stalled: acme/shop#1"));
+  await expect(page.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
+  await page.keyboard.press("m");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page.keyboard.press("?");
+  const keys = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(keys).toContainText("Discard a question");
+  await expect(keys).not.toContainText("Mute");
+  await page.keyboard.press("Escape");
+  await expect(keys).toHaveCount(0);
+  await page.keyboard.press("q");
+  await expect(theList(page).getByRole("treeitem")).toHaveCount(1);
+});
+
 test.describe("the sources of a result", () => {
   // A tap must open the label too.
   test.use({ hasTouch: true });
@@ -1817,7 +2208,7 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await expect(list.getByText("Nothing is in Later.")).toBeVisible();
   // Z stops here, and does not take back what the person did before.
   await page.keyboard.press("z");
-  await expect(receipt(page, "Bring back has no Undo.")).toBeVisible();
+  await expect(receipt(page, "This has no Undo.")).toBeVisible();
   // The one that failed is no step: the next Z is for Later.
   const write = page.waitForRequest(/\/api\/inbox-state\/bulk$/);
   await page.keyboard.press("z");
@@ -5709,6 +6100,58 @@ test.describe("with a finger", () => {
     await page.goBack();
     await expect(list).toHaveCount(0);
     await expect(card(page, "Merge the cart")).toBeVisible();
+    await sessions.close();
+  });
+
+  test("on a phone, Mute is behind a button, and Back goes from a muted question to its row", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.finished("Write the plan");
+    const watch = await pullRequestWatch(api);
+    await watch.ask(1, 2, 3);
+    await page.goto("/inbox");
+    const list = theList(page);
+    const line = list.getByRole("treeitem", { name: "Muted (3)" });
+    const second = card(page, "PR stalled: acme/shop#2");
+    await expect(stalledCard(page)).toBeVisible();
+    await expectBigControls(page);
+    await stalledCard(page).getByRole("button", { name: "More", exact: true }).tap();
+    const entry = page.getByRole("menuitem", { name: `Mute ${watch.name}` });
+    // The menu and the dialog grow while they open.
+    await expect.poll(async () => (await boxOf(entry)).height).toBeGreaterThanOrEqual(44);
+    await entry.tap();
+    const check = page.getByRole("alertdialog", { name: `Mute ${watch.name}?` });
+    await expect(check).toContainText("one line at the end of your list");
+    await expect(() => expectBigControls(page, check)).toPass();
+    await check.getByRole("button", { name: "Mute" }).tap();
+    await expect(card(page, "Write the plan")).toBeVisible();
+    await expectFreeReceipt(page);
+
+    await page.getByRole("button", { name: "1 of 1, open the list" }).tap();
+    await expect(line).toBeVisible();
+    await expectBigControls(page, list);
+    // Its questions open under the edge of a small screen: the list scrolls to them.
+    await page.setViewportSize({ width: 360, height: 480 });
+    await line.tap();
+    await expect(list.getByRole("treeitem", { name: "PR stalled: acme/shop#3" })).toBeInViewport({
+      ratio: 1,
+    });
+    await list.getByRole("treeitem", { name: "PR stalled: acme/shop#2" }).tap();
+    await expect(second).toBeVisible();
+    await expect(phoneBar(page).getByRole("button", { name: "Back to 1" })).toBeVisible();
+    await page.goBack();
+    await expect(line).toHaveAttribute("aria-expanded", "true");
+    await line.getByRole("button", { name: "Unmute" }).tap();
+    await expect(line).toHaveCount(0);
+    await expect(list.getByRole("tab", { name: "Inbox 2" })).toBeVisible();
+    await page.goBack();
+    await expect(list).toHaveCount(0);
+    await expect(card(page, "Write the plan")).toBeVisible();
     await sessions.close();
   });
 

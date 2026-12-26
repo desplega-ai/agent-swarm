@@ -1,6 +1,6 @@
 /** What the inbox shows one at a time: single things, and stacks of things with the same answer. */
 
-import type { InboxItem } from "../api/types";
+import type { InboxItem, InboxResponse } from "../api/types";
 import { hashText } from "./comb/drafts";
 import { markOf, shortRef, sourceOf, titleWithoutRef } from "./inbox-names";
 import { plainText } from "./inbox-text";
@@ -101,6 +101,66 @@ function stackOf(id: string, lines: InboxItem[]): Stack {
 /** What ends first is first. All others keep their order after it. */
 const endOf = ({ lane, endsAt }: InboxItem) =>
   lane === "blocking" && endsAt ? Date.parse(endsAt) : Number.MAX_SAFE_INTEGER;
+
+const MUTED = "muted:";
+/** The line of a muted workflow. It is not a card: its questions open one by one. */
+export const isMuted = (card: Card): card is Stack => card.id.startsWith(MUTED);
+
+export type Workflow = NonNullable<InboxResponse["muted"]>[number];
+
+/** The workflow that asks this question. A failure of a workflow is no question. */
+export function workflowOf({ lane, asker }: InboxItem): Workflow | null {
+  if (lane !== "blocking" || asker?.kind !== "workflow" || !asker.id) return null;
+  return { id: asker.id, name: asker.name };
+}
+
+/** The mute of a workflow, with its questions. An act on it writes the mute. */
+export function muteOf({ id, name }: Workflow, lines: InboxItem[] = []): Stack {
+  const title = name ?? "Workflow";
+  return {
+    id: `${MUTED}${id}`,
+    seeds: [],
+    lane: null,
+    source: "workflow",
+    title,
+    heading: title,
+    mark: "workflow",
+    why: null,
+    agent: null,
+    at: "",
+    main: null,
+    approval: null,
+    failedTaskId: null,
+    sessionCount: 0,
+    marks: [{ itemType: "workflow", itemId: id }],
+    snoozeUntil: null,
+    closedReason: null,
+    lines,
+  };
+}
+
+/**
+ * The muted workflows with their questions, what ends first on top. One can have none. The server
+ * sends the last mute first, and does not know the ones yet that wait in `hidden`.
+ */
+export function mutedOf(
+  items: InboxItem[],
+  muted: Workflow[],
+  hidden: ReadonlySet<string>,
+): Stack[] {
+  const asking = items.flatMap((item) => workflowOf(item) ?? []);
+  const waiting = [...hidden]
+    .reverse()
+    .flatMap((mute) => asking.find(({ id }) => MUTED + id === mute) ?? []);
+  const workflows = new Map([...waiting, ...muted].map((workflow) => [workflow.id, workflow]));
+  const ordered = [...items].sort((a, b) => endOf(a) - endOf(b));
+  return [...workflows.values()].map((workflow) =>
+    muteOf(
+      workflow,
+      ordered.filter((item) => workflowOf(item)?.id === workflow.id),
+    ),
+  );
+}
 
 /**
  * The cards of the queue, lane by lane: single things, and then the stacks. `open` are the seeds of

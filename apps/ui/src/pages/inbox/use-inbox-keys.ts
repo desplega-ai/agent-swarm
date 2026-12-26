@@ -39,7 +39,9 @@ export function useInboxKeys(
 }
 
 /** The rows of the key sheet: only what works for this person. */
-export function keySheetGroups(may: { start: boolean; discard: boolean }): ShortcutGroup[] {
+export function keySheetGroups(
+  may: Record<"start" | "discard" | "mute", boolean>,
+): ShortcutGroup[] {
   return [
     {
       title: "Move",
@@ -82,6 +84,7 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
         { keys: ["E"], label: "Done" },
         { keys: ["L"], label: "Later" },
         ...(may.discard ? [{ keys: ["Backspace"], label: "Discard a question" }] : []),
+        ...(may.mute ? [{ keys: ["M"], label: "Mute the workflow that asks" }] : []),
         { keys: ["Z"], label: "Undo, step by step" },
       ],
     },

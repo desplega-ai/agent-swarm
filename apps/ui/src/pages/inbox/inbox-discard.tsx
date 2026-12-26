@@ -1,6 +1,6 @@
 /** Discard: ends a question without an answer. It always asks first, because it stops work of the team. */
 
-import { type ReactNode, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useRef, useState } from "react";
 import { useCancelApprovalRequest } from "@/api/hooks/use-approval-requests";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
@@ -62,8 +62,6 @@ export function DiscardCheck({
 }) {
   const cancel = useCancelApprovalRequest();
   const [open, setOpen] = useState(!children);
-  const yes = useRef<HTMLButtonElement | null>(null);
-  const confirmed = useRef(false);
   useInboxKeys({ Backspace: items.length > 0 ? () => setOpen(true) : undefined });
 
   const discard = () =>
@@ -83,45 +81,85 @@ export function DiscardCheck({
   // The dialog can cover the row in the list that it is about.
   const [card, other] = children ? [] : cardsOf(items, []);
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      {children ? <AlertDialogTrigger asChild>{children}</AlertDialogTrigger> : null}
+    <Check
+      open={open}
+      onOpenChange={setOpen}
+      trigger={children}
+      title={title}
+      onYes={discard}
+      onKeep={onKeep}
+      yes={{
+        children: "Discard",
+        variant: "destructive",
+        onKeyDown: (event) => {
+          // Backspace twice discards. A held key only opens the question.
+          if (event.key === "Backspace" && !event.repeat) event.currentTarget.click();
+        },
+      }}
+    >
+      {card && !other ? (
+        <span className="mb-1 block font-medium text-foreground">{card.title}</span>
+      ) : null}
+      Nobody can answer {them} after this{end}
+    </Check>
+  );
+}
+
+/** The dialog that asks before an act. Enter says yes, and Escape keeps all as it is. */
+export function Check({
+  open,
+  onOpenChange,
+  trigger,
+  title,
+  yes,
+  onYes,
+  onKeep,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  trigger?: ReactNode;
+  title: string;
+  /** The button of the act. */
+  yes: ComponentProps<typeof AlertDialogAction>;
+  onYes: () => void;
+  /** Puts the focus somewhere else than on the trigger. */
+  onKeep?: () => void;
+  children: ReactNode;
+}) {
+  const button = useRef<HTMLButtonElement | null>(null);
+  const confirmed = useRef(false);
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      {trigger ? <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger> : null}
       <AlertDialogContent
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          yes.current?.focus();
+          // After Undo, the same card can ask again.
+          confirmed.current = false;
+          button.current?.focus();
         }}
         // The item leaves after the dialog closed: only then the next item can take the focus.
         onCloseAutoFocus={(event) => {
           if (confirmed.current || onKeep) event.preventDefault();
-          if (confirmed.current) discard();
+          if (confirmed.current) onYes();
           else onKeep?.();
         }}
       >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {card && !other ? (
-              <span className="mb-1 block font-medium text-foreground">{card.title}</span>
-            ) : null}
-            Nobody can answer {them} after this{end}
-          </AlertDialogDescription>
+          <AlertDialogDescription>{children}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel className="max-md:h-11">Keep</AlertDialogCancel>
           <AlertDialogAction
-            ref={yes}
-            variant="destructive"
+            ref={button}
             className="max-md:h-11"
             onClick={() => {
               confirmed.current = true;
             }}
-            onKeyDown={(event) => {
-              // Backspace twice discards. A held key only opens the question.
-              if (event.key === "Backspace" && !event.repeat) event.currentTarget.click();
-            }}
-          >
-            Discard
-          </AlertDialogAction>
+            {...yes}
+          />
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

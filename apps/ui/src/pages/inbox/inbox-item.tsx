@@ -39,6 +39,7 @@ import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { DiscardButton } from "./inbox-discard";
 import { LaterButton } from "./inbox-later";
+import { MuteButton } from "./inbox-mute";
 import { InBar } from "./inbox-phone-bar";
 import {
   ItemTile,
@@ -73,14 +74,17 @@ export interface ItemProps {
   act: Act;
   /** From Later or Done to the queue. */
   onBringBack: () => Promise<void>;
+  /** Mutes the workflow that asks. Not there when no workflow asks, or for a muted one. */
+  onMute?: () => void;
 }
 
 export function Item({
   item,
   act,
   onBringBack,
+  onMute,
   things = [item],
-}: Pick<ItemProps, "act"> &
+}: Pick<ItemProps, "act" | "onMute"> &
   Partial<Pick<ItemProps, "onBringBack">> & {
     item: Card;
     /** What Later takes: of a stack, the checked lines. */
@@ -144,7 +148,8 @@ export function Item({
             </RelativeTime>
           </SessionLink>
         ) : null}
-        <span className="ml-auto md:pl-2">
+        <span className="ml-auto flex shrink-0 items-center md:pl-2">
+          {onMute ? <MuteButton name={item.asker?.name ?? null} onMute={onMute} /> : null}
           {shelf === "queue" ? (
             <LaterButton title={item.title} items={things} act={act} />
           ) : shelf === "later" && onBringBack ? (

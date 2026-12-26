@@ -31,7 +31,7 @@ export function Zero({ onStarted, ...list }: ListProps & { onStarted: () => void
         {mayStart ? <NewTask onStarted={onStarted} /> : null}
       </div>
       <div className="relative flex justify-center gap-1 pb-4">
-        {(["working", "later", "done"] as const).map((shelf) =>
+        {(["working", "later", "muted", "done"] as const).map((shelf) =>
           list.counts[shelf] !== 0 || list.start?.tab === shelf ? (
             <InboxList key={shelf} {...list} tab={shelf} open={list.start?.tab === shelf} isOver>
               <Button size="sm" variant="ghost" className="max-md:h-11">

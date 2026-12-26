@@ -1415,8 +1415,11 @@ export interface InboxStory extends InboxItem {
 }
 
 export type InboxShelf = "queue" | "working" | "later" | "closed";
-/** A tab of the list. Done is the history, or the shelf Closed of an older API server. */
-export type InboxTab = Exclude<InboxShelf, "closed"> | "done";
+/**
+ * A tab of the list. Done is the history, or the shelf Closed of an older API server. The muted
+ * questions have no tab: they are one line at the end of the queue.
+ */
+export type InboxTab = Exclude<InboxShelf, "closed"> | "muted" | "done";
 
 export interface InboxResponse {
   items: InboxItem[];

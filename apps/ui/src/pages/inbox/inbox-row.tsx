@@ -17,10 +17,11 @@ import {
   stepOf,
   timeLabel,
 } from "@/lib/inbox-names";
-import { type Card, contentsOf, isStack, lineText, type Stack } from "@/lib/inbox-stacks";
+import { type Card, contentsOf, isMuted, isStack, lineText, type Stack } from "@/lib/inbox-stacks";
 import type { CheckState } from "@/lib/json-render/table-selection";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { wordPattern } from "../../../../../src/utils/search-words";
+import { MutedRow } from "./inbox-mute";
 import { SelectBox, SwipeRow, type swipesOf } from "./inbox-select";
 import { ItemTile, StateMark, sourceLabel, stateOf } from "./inbox-source";
 import { useInboxPlainText } from "./use-inbox-text";
@@ -36,9 +37,12 @@ function nameOf(item: InboxItem, title: string, ends: string | null, reason: str
   return `${[title, place, ends ?? last].filter(Boolean).join(". ")}.`;
 }
 
-/** "PR stalled (7)" and its first things. A line of a stack starts with its number. */
+/**
+ * "PR stalled (7)" and its first things. A line of a stack starts with its number: the title is over
+ * it. The questions of a muted workflow can have different titles.
+ */
 function textOf(item: Card, stack: Stack | undefined, readable: (text: string | null) => string) {
-  if (stack) {
+  if (stack && !isMuted(stack)) {
     const { number, name, text } = lineText(item, stack, readable);
     return { title: [number, name].filter(Boolean).join(" "), reason: text };
   }
@@ -65,6 +69,7 @@ export function InboxRow({
   onHold,
   onAct,
   onFold,
+  onUnmute,
 }: {
   item: Card;
   /** The row is a line of this stack, under its row. */
@@ -98,9 +103,11 @@ export function InboxRow({
   onAct: (name: ActName) => void;
   /** Shows the lines of this stack, or hides them. */
   onFold: () => void;
+  onUnmute: () => void;
 }) {
-  const shelf = shelfOf(item);
   const readable = useInboxPlainText();
+  if (isMuted(item)) return <MutedRow {...{ item, id, cursor, unfolded, onFold, onUnmute }} />;
+  const shelf = shelfOf(item);
   const { title, reason: told } = textOf(item, stack, readable);
   // The search finds a thing in Done by its number too.
   const number = words.length > 0 && item.ended && item.main && shortRef(item.main);
