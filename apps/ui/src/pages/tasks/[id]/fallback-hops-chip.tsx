@@ -1,5 +1,6 @@
 import { Shuffle } from "lucide-react";
 import type { FallbackHop, ProviderErrorClass } from "@/api/types";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatSmartTime } from "@/lib/utils";
@@ -45,10 +46,15 @@ export function FallbackHopsChip({ hops }: { hops: readonly FallbackHop[] | unde
               <div className="font-mono">
                 {hop.from} → {hop.profile}
               </div>
-              <div className="text-muted-foreground">
-                {PROVIDER_ERROR_LABEL[hop.errorClass] ?? hop.errorClass} ·{" "}
-                <time dateTime={hop.at}>{formatSmartTime(hop.at)}</time>
-              </div>
+              <MetaItems
+                className="text-muted-foreground"
+                items={[
+                  PROVIDER_ERROR_LABEL[hop.errorClass] ?? hop.errorClass,
+                  <time key="at" dateTime={hop.at}>
+                    {formatSmartTime(hop.at)}
+                  </time>,
+                ]}
+              />
               {hop.skipped && hop.skipped.length > 0 ? (
                 <ul className="mt-1 text-muted-foreground">
                   {hop.skipped.map((skip) => (

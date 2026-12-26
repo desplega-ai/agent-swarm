@@ -1,14 +1,5 @@
 import type { ColDef, ICellRendererParams, RowClickedEvent } from "ag-grid-community";
-import {
-  Activity,
-  BarChart3,
-  FileText,
-  Quote,
-  Search,
-  Target,
-  Trash2,
-  TrendingUp,
-} from "lucide-react";
+import { AlertTriangle, FileText, Search, Trash2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useDeleteMemory, useMemoryList } from "@/api/hooks/use-memory";
@@ -20,6 +11,7 @@ import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import { DataGridColumnsMenu } from "@/components/shared/columns-menu";
 import { DataGrid, HIDE_WHEN_COMPACT, useDataGridColumns } from "@/components/shared/data-grid";
 import { ListPager, resolveListPage } from "@/components/shared/list-pager";
+import { AlertCallout } from "@/components/ui/alert-callout";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,7 +22,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { InfoTip } from "@/components/ui/info-tip";
@@ -49,7 +40,12 @@ import { readNumberParam, readStringParam, useUrlSearchState } from "@/hooks/use
 import { formatTokens } from "@/lib/format-tokens";
 import { cn, formatSmartTime } from "@/lib/utils";
 import { LONGTERM_ROOT, LongtermView } from "./longterm-view";
-import { formatRating, type MemoryDeleteTarget, MemoryDetailSheet } from "./memory-detail-sheet";
+import {
+  formatRating,
+  type MemoryDeleteTarget,
+  MemoryDetailSheet,
+  sentenceLabel,
+} from "./memory-detail-sheet";
 
 const ANY_AGENT = "__all__";
 const ANY_SCOPE: MemoryScopeFilter = "all";
@@ -58,15 +54,15 @@ const ANY_SOURCE = "__any__";
 type MemoryView = "longterm" | "all";
 const DEFAULT_VIEW: MemoryView = "longterm";
 const VIEW_OPTIONS = [
-  { value: "longterm", label: "Longterm", tooltip: "Keyed memories under /longterm, by folder" },
-  { value: "all", label: "All memories", tooltip: "Every memory row, with search and filters" },
+  { value: "longterm", label: "Long-term", tooltip: "Keyed memories under /longterm, by folder" },
+  { value: "all", label: "All memories", tooltip: "Every memory, with search and filters" },
 ] as const;
 
 const SOURCE_OPTIONS: { value: MemorySource; label: string }[] = [
-  { value: "manual", label: "manual" },
-  { value: "file_index", label: "file_index" },
-  { value: "session_summary", label: "session_summary" },
-  { value: "task_completion", label: "task_completion" },
+  { value: "manual", label: "Manual" },
+  { value: "file_index", label: "File index" },
+  { value: "session_summary", label: "Session summary" },
+  { value: "task_completion", label: "Task completion" },
 ];
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
 const DEFAULT_PAGE_SIZE = 50;
@@ -213,6 +209,12 @@ export default function MemoryPage() {
   );
 
   const isSemantic = data?.mode === "semantic";
+  // A draft that is not searched yet counts too: Clear filters empties the fields as well.
+  const hasFilters =
+    [draftQuery, draftPath, queryParam, pathParam].some((value) => value !== "") ||
+    [draftAgentId, agentIdParam].some((value) => value !== ANY_AGENT) ||
+    [draftScope, scopeParam].some((value) => value !== ANY_SCOPE) ||
+    [draftSource, sourceParam].some((value) => value !== ANY_SOURCE);
 
   const gridColumns = useDataGridColumns("memory-search");
   const columnDefs = useMemo<ColDef<MemoryEntry>[]>(() => {
@@ -221,8 +223,9 @@ export default function MemoryPage() {
     if (isSemantic) {
       cols.push({
         field: "similarity",
-        headerName: "Sim",
-        width: 80,
+        headerName: "Similarity",
+        width: 120,
+        type: "rightAligned",
         sort: "desc",
         valueFormatter: (p) => (typeof p.value === "number" ? p.value.toFixed(3) : ""),
       });
@@ -238,9 +241,9 @@ export default function MemoryPage() {
           <span className="flex items-center gap-1.5 min-w-0">
             <span className="font-medium truncate">{p.value}</span>
             {p.data && p.data.totalChunks > 1 && (
-              <Badge variant="outline" size="tag" className="shrink-0 font-mono">
-                chunk {p.data.chunkIndex + 1}/{p.data.totalChunks}
-              </Badge>
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                chunk {p.data.chunkIndex + 1} of {p.data.totalChunks}
+              </span>
             )}
           </span>
         ),
@@ -256,7 +259,7 @@ export default function MemoryPage() {
               {p.value}
             </span>
           ) : (
-            <span className="text-muted-foreground/40">—</span>
+            <span className="text-muted-foreground">—</span>
           ),
       },
       {
@@ -270,22 +273,14 @@ export default function MemoryPage() {
         field: "scope",
         headerName: "Scope",
         width: 90,
-        cellRenderer: (p: ICellRendererParams<MemoryEntry, string>) => (
-          <Badge variant="outline" size="tag">
-            {p.value}
-          </Badge>
-        ),
+        valueFormatter: (p) => sentenceLabel(p.value as string | null),
       },
       {
         field: "source",
         headerName: "Source",
         context: HIDE_WHEN_COMPACT,
         width: 150,
-        cellRenderer: (p: ICellRendererParams<MemoryEntry, string>) => (
-          <Badge variant="outline" size="tag">
-            {p.value}
-          </Badge>
-        ),
+        valueFormatter: (p) => sentenceLabel(p.value as string | null),
       },
       {
         field: "accessCount",
@@ -300,9 +295,9 @@ export default function MemoryPage() {
         context: HIDE_WHEN_COMPACT,
         width: 90,
         type: "rightAligned",
-        headerTooltip: "Usefulness posterior mean alpha / (alpha + beta). Muted = 0.5 prior",
+        headerTooltip: "How useful tasks found this memory, from 0 to 1. Grey: no ratings yet",
         cellRenderer: (p: ICellRendererParams<MemoryEntry, number | undefined>) => (
-          <span className={cn("tabular-nums", p.value === 0.5 && "text-muted-foreground/60")}>
+          <span className={cn("tabular-nums", p.value === 0.5 && "text-muted-foreground")}>
             {formatRating(p.value ?? undefined)}
           </span>
         ),
@@ -313,14 +308,14 @@ export default function MemoryPage() {
         context: HIDE_WHEN_COMPACT,
         width: 90,
         type: "rightAligned",
-        headerTooltip: "Estimated tokens of this row: ceil(chars / 4)",
+        headerTooltip: "Estimated from the text length, at 4 characters per token",
         valueGetter: (p) => (p.data ? Math.ceil(p.data.content.length / 4) : 0),
         valueFormatter: (p) => (typeof p.value === "number" ? formatTokens(p.value) : ""),
       },
       {
         colId: "updated",
         headerName: "Updated",
-        width: 120,
+        width: 140,
         valueGetter: (p) => p.data?.updatedAt ?? p.data?.createdAt ?? "",
         valueFormatter: (p) => (p.value ? formatSmartTime(p.value as string) : ""),
       },
@@ -408,10 +403,10 @@ export default function MemoryPage() {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[260px] max-w-md">
+            <div className="relative min-w-[200px] max-w-md flex-1">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                placeholder="Natural-language query (leave empty to browse)"
+                placeholder="Search memories…"
                 value={draftQuery}
                 onChange={(e) => setDraftQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -421,10 +416,10 @@ export default function MemoryPage() {
               />
             </div>
 
-            <div className="relative w-[240px]">
+            <div className="relative w-[180px]">
               <FileText className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                placeholder="File path contains…"
+                placeholder="Path contains…"
                 value={draftPath}
                 onChange={(e) => setDraftPath(e.target.value)}
                 onKeyDown={(e) => {
@@ -435,7 +430,7 @@ export default function MemoryPage() {
             </div>
 
             <Select value={draftAgentId} onValueChange={setDraftAgentId}>
-              <SelectTrigger className="w-[180px]">
+              <SelectTrigger className="w-[140px]">
                 <SelectValue placeholder="Agent" />
               </SelectTrigger>
               <SelectContent>
@@ -460,7 +455,7 @@ export default function MemoryPage() {
             </Select>
 
             <Select value={draftSource} onValueChange={setDraftSource}>
-              <SelectTrigger className="w-[170px]">
+              <SelectTrigger className="w-[150px]">
                 <SelectValue placeholder="Source" />
               </SelectTrigger>
               <SelectContent>
@@ -473,50 +468,33 @@ export default function MemoryPage() {
               </SelectContent>
             </Select>
 
-            <Button
-              size="sm"
-              className="gap-1.5 bg-primary hover:bg-primary/90"
-              onClick={submit}
-              disabled={isFetching}
-            >
+            <Button size="sm" className="gap-1.5" onClick={submit} disabled={isFetching}>
               {isFetching ? <Spinner className="size-3.5" /> : <Search className="h-3.5 w-3.5" />}
               Search
             </Button>
-            <Button size="sm" variant="outline" onClick={clear}>
-              Clear
-            </Button>
+            {hasFilters ? (
+              <Button size="sm" variant="outline" onClick={clear}>
+                Clear filters
+              </Button>
+            ) : null}
 
-            <div className="flex items-center gap-2 ml-auto">
-              {data && (
-                <>
-                  <Badge variant="outline" size="tag">
-                    {data.mode}
-                  </Badge>
-                  <Badge variant="outline" size="tag">
-                    {total} {data.mode === "semantic" ? "matches" : "memories"}
-                  </Badge>
-                  <Badge variant="outline" size="tag">
-                    {results.length} shown
-                  </Badge>
-                </>
-              )}
-              {error && (
-                <span className="text-sm text-status-error-strong truncate max-w-[280px]">
-                  {error instanceof Error ? error.message : "Search failed"}
-                </span>
-              )}
+            <div className="ml-auto">
               <DataGridColumnsMenu state={gridColumns} />
             </div>
           </div>
+
+          {error && (
+            <AlertCallout tone="error" icon={AlertTriangle}>
+              {error instanceof Error ? error.message : "Search failed"}
+            </AlertCallout>
+          )}
 
           <DataGrid
             rowData={results}
             columnDefs={columnDefs}
             columns={gridColumns}
             loading={isLoading || pageStale}
-            emptyMessage={
-              submitted.query ? "No matches for this query" : "No memories — try a different filter"
-            }
+            emptyMessage={hasFilters ? "No memories match these filters" : "No memories yet"}
             onRowClicked={onRowClicked}
             getRowId={(p) => p.data.id}
             pagination={false}
@@ -549,18 +527,19 @@ export default function MemoryPage() {
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Memory</AlertDialogTitle>
+            <AlertDialogTitle>
+              {deleteTarget?.chunked ? "Delete this chunk?" : "Delete this memory?"}
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {deleteTarget?.chunked ? (
                 <>
-                  Delete this chunk of <strong>{deleteTarget?.name}</strong>? This removes one chunk
-                  row and its embedding. The other chunks of the memory stay. This action cannot be
-                  undone.
+                  This removes one chunk of <strong>{deleteTarget?.name}</strong> and its embedding.
+                  The other chunks of the memory stay. This action cannot be undone.
                 </>
               ) : (
                 <>
-                  Delete <strong>{deleteTarget?.name}</strong>? This removes the memory and its
-                  embedding. This action cannot be undone.
+                  This removes <strong>{deleteTarget?.name}</strong> and its embedding. This action
+                  cannot be undone.
                 </>
               )}
             </AlertDialogDescription>
@@ -604,44 +583,32 @@ function UsefulnessSection() {
 
   return (
     <CollapsibleSection
-      title={`Usefulness — last ${stats.windowDays}d`}
-      icon={BarChart3}
+      title={`Usefulness, last ${stats.windowDays} days`}
       defaultOpen={false}
       persistKey="memory-usefulness-open"
       className="shrink-0"
-      badge={
-        <Badge variant="outline" size="tag">
-          {Math.round(citationRate * 100)}% cited
-        </Badge>
-      }
     >
       <div className="space-y-3 pt-1">
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <StatPanel
-            icon={Activity}
-            label={`Retrievals (${stats.volume.distinctMemories} memories, ${stats.volume.retrievalGroups} searches)`}
-            info="How many times memories were surfaced to tasks via memory search/get in the window, with distinct memories and search-call counts."
+            label="Retrievals"
+            detail={`${stats.volume.distinctMemories} memories, ${stats.volume.retrievalGroups} searches`}
+            info="How many times a task was shown a memory in this period."
             value={stats.volume.retrievals}
-            tone="info"
           />
           <StatPanel
-            icon={Quote}
             label="Citation rate"
-            info="Share of surfaced memories that the task then actually cited in its evidence (implicit-citation rater)."
+            info="Share of the memories shown to a task that the task then cited."
             value={`${Math.round(citationRate * 100)}%`}
-            tone="success"
           />
           <StatPanel
-            icon={TrendingUp}
-            label="Posteriors moved"
-            info="Memories whose usefulness estimate has moved off the neutral starting prior (i.e. we have at least one real signal for them), out of all memories."
-            value={`${stats.posterior.movedFromPrior} / ${stats.posterior.totalMemories}`}
-            tone="active"
+            label="Rated memories"
+            info="Memories with at least one rating, out of all memories."
+            value={`${stats.posterior.movedFromPrior} of ${stats.posterior.totalMemories}`}
           />
           <StatPanel
-            icon={Target}
-            label={`Above ${stats.threshold} posterior mean`}
-            info={`Memories whose estimated usefulness is above the ${stats.threshold} threshold — the ones the system currently considers useful.`}
+            label="Useful memories"
+            info={`Memories with a rating above ${stats.threshold}, from 0 to 1.`}
             value={stats.posterior.aboveThreshold}
           />
         </div>
@@ -649,7 +616,7 @@ function UsefulnessSection() {
         <div className="grid gap-3 lg:grid-cols-2">
           <ChartCard
             title="Citation rate by memory source"
-            info="Of the memories surfaced in the window, the share that tasks went on to cite — grouped by how the memory was created (manual, file index, session summary, task completion)."
+            info="Share of the memories shown to a task that the task then cited, by how the memory was created."
           >
             {sourceRows.length > 0 ? (
               <SharedBarChart
@@ -663,12 +630,12 @@ function UsefulnessSection() {
                 valueFormatter={formatRateAsPercent}
               />
             ) : (
-              <ChartEmpty>No implicit-citation ratings in window</ChartEmpty>
+              <ChartEmpty>No citations in this period</ChartEmpty>
             )}
           </ChartCard>
           <ChartCard
-            title="Retrievals by arm"
-            info="Search retrievals grouped by which retrieval strategy surfaced them (hybrid, fts, vec, graph; legacy = older rows without provenance) — total vs how many were then cited."
+            title="Retrievals by search method"
+            info="Which search method found the memory, and how many of those the task then cited. Legacy: older rows with no method recorded."
           >
             {armRows.length > 0 ? (
               <SharedBarChart
@@ -683,7 +650,7 @@ function UsefulnessSection() {
                 axisFormatter={formatCompactCount}
               />
             ) : (
-              <ChartEmpty>No retrievals in window</ChartEmpty>
+              <ChartEmpty>No retrievals in this period</ChartEmpty>
             )}
           </ChartCard>
         </div>
@@ -692,7 +659,7 @@ function UsefulnessSection() {
   );
 }
 
-/** "task_completion" → "task completion" — human-readable chart labels. */
+/** "task_completion" → "task completion", for chart labels. */
 function prettyLabel(value: string): string {
   return value.replaceAll("_", " ");
 }
@@ -740,7 +707,7 @@ function ChartCard({
 
 function ChartEmpty({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-2 flex h-[190px] items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
+    <div className="mx-2 flex h-[190px] items-center justify-center rounded-md bg-muted/40 text-sm text-muted-foreground">
       {children}
     </div>
   );

@@ -10,13 +10,8 @@ import { Combobox } from "@/components/shared/combobox";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -147,10 +142,12 @@ export function CreateTaskDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !isPending && onOpenChange(next)}>
-      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+      <DialogContent
+        className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        aria-describedby={undefined}
+      >
         <DialogHeader className="shrink-0 px-5 pt-6 pb-5 text-left sm:px-6">
           <DialogTitle>Create task</DialogTitle>
-          <DialogDescription>Describe the work. Choose an agent to handle it.</DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto px-5 pb-5 sm:px-6">
           <ComposerDock
@@ -214,7 +211,10 @@ export function CreateTaskDialog({
               <fieldset disabled={isPending} className="grid grid-cols-1 gap-4 pt-4 sm:grid-cols-2">
                 {repoOptions.length > 0 && (
                   <div className="space-y-2 sm:col-span-2">
-                    <Label htmlFor={`${fieldsId}-repo`}>Repository</Label>
+                    <div className="flex items-center gap-1.5">
+                      <Label htmlFor={`${fieldsId}-repo`}>Repository</Label>
+                      <InfoTip content="The agent works in this repo and reads its CLAUDE.md." />
+                    </div>
                     <Combobox
                       id={`${fieldsId}-repo`}
                       options={repoOptions}
@@ -227,9 +227,6 @@ export function CreateTaskDialog({
                       clearLabel="None"
                       triggerClassName="w-full"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      The agent works in this repo and reads its CLAUDE.md.
-                    </p>
                   </div>
                 )}
                 <div className="space-y-2">
@@ -294,11 +291,15 @@ export function CreateTaskDialog({
                       {form.dependsOn.map((depId) => {
                         const depTask = availableDeps.find((t) => t.id === depId);
                         return (
-                          <Badge key={depId} variant="outline" size="tag" className="gap-1">
-                            #{depId.slice(0, 8)}{" "}
-                            {depTask ? taskListTitle(depTask).slice(0, 20) : ""}
+                          <Badge key={depId} variant="outline" className="max-w-full gap-1.5">
+                            {depTask ? (
+                              <span className="max-w-64 truncate">{taskListTitle(depTask)}</span>
+                            ) : (
+                              <span className="font-mono">#{depId.slice(0, 8)}</span>
+                            )}
                             <button
                               type="button"
+                              className="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                               aria-label={`Remove dependency ${depId.slice(0, 8)}`}
                               onClick={() =>
                                 setForm({
@@ -317,7 +318,7 @@ export function CreateTaskDialog({
                   <div className="space-y-1">
                     <Input
                       id={`${fieldsId}-dependencies`}
-                      placeholder="Search pending/running tasks..."
+                      placeholder="Search pending and running tasks…"
                       value={depSearch}
                       onChange={(e) => setDepSearch(e.target.value)}
                     />
@@ -336,7 +337,7 @@ export function CreateTaskDialog({
                           >
                             <StatusBadge status={t.status} />
                             <span className="truncate flex-1">{taskListTitle(t)}</span>
-                            <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                            <span className="shrink-0 font-mono text-xs text-muted-foreground">
                               #{t.id.slice(0, 8)}
                             </span>
                           </button>
@@ -349,7 +350,7 @@ export function CreateTaskDialog({
             </AnimatedReveal>
           </div>
         </div>
-        <div className="flex shrink-0 flex-col items-start gap-1 border-t border-border-subtle bg-muted/30 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-6">
+        <div className="flex shrink-0 items-center gap-2 border-t border-border-subtle bg-muted/30 px-5 py-4 sm:px-6">
           <Button
             type="button"
             variant="outline"
@@ -364,7 +365,7 @@ export function CreateTaskDialog({
             <MessageSquare className="size-4" />
             Start as a session
           </Button>
-          <p className="text-xs text-muted-foreground">Your text opens as an unsent draft.</p>
+          <InfoTip content="Opens your text as an unsent draft." />
         </div>
       </DialogContent>
     </Dialog>

@@ -37,9 +37,9 @@ export function FeedbackConfirmDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         {pending ? (
-          <ol className="max-h-64 space-y-2 overflow-auto text-sm">
+          <ol className="max-h-64 divide-y divide-border-subtle overflow-auto text-sm">
             {pending.payload.comments.map((c, i) => (
-              <li key={i} className="rounded-md border border-border px-3 py-2">
+              <li key={i} className="py-2">
                 <p className="truncate font-mono text-[11px] text-muted-foreground">
                   {i + 1}. {String(c.selector)}
                 </p>
@@ -47,8 +47,8 @@ export function FeedbackConfirmDialog({
               </li>
             ))}
             {pending.payload.note ? (
-              <li className="rounded-md border border-border px-3 py-2">
-                <p className="font-mono text-[11px] text-muted-foreground">Overall note</p>
+              <li className="py-2">
+                <p className="text-xs text-muted-foreground">Overall note</p>
                 <p className="whitespace-pre-wrap break-words">{String(pending.payload.note)}</p>
               </li>
             ) : null}

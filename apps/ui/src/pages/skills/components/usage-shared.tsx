@@ -17,6 +17,13 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { rechartsTooltipStyle } from "@/lib/recharts-tooltip-style";
 import { cn, parseUTCDate } from "@/lib/utils";
 
+export const SKILL_TYPE_LABEL: Record<string, string> = { personal: "Personal", remote: "Remote" };
+export const SKILL_SCOPE_LABEL: Record<string, string> = {
+  global: "Global",
+  swarm: "Swarm",
+  agent: "Agent",
+};
+
 export const USAGE_WINDOW_OPTIONS = [
   { value: "7d", label: "7d", tooltip: "Last 7 days" },
   { value: "30d", label: "30d", tooltip: "Last 30 days" },
@@ -41,7 +48,7 @@ export function UsageWindowControl({
   return (
     <SegmentedControl
       size={size}
-      aria-label="Usage window"
+      aria-label="Usage period"
       value={value}
       onValueChange={onChange}
       options={USAGE_WINDOW_OPTIONS}
@@ -56,7 +63,7 @@ export function formatCount(value: number): string {
 }
 
 export function formatPercent(part: number, whole: number): string {
-  if (whole <= 0) return "n/a";
+  if (whole <= 0) return "—";
   const pct = (part / whole) * 100;
   return pct > 0 && pct < 1 ? "<1%" : `${Math.round(pct)}%`;
 }
@@ -167,7 +174,7 @@ export function DailyUsageChart({
   return (
     <Card className="gap-4 py-5">
       <CardHeader className="px-5">
-        <CardTitle>{title}</CardTitle>
+        <CardTitle className="text-sm font-semibold">{title}</CardTitle>
       </CardHeader>
       <CardContent className="px-2 sm:px-5">
         <ResponsiveContainer width="100%" height={200}>
@@ -176,14 +183,14 @@ export function DailyUsageChart({
             <XAxis
               dataKey="date"
               tickFormatter={(date: string) => formatLocalDay(date)}
-              tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
+              tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }}
               tickLine={false}
               interval="preserveStartEnd"
               minTickGap={24}
             />
             <YAxis
               allowDecimals={false}
-              tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
+              tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }}
               tickLine={false}
               axisLine={false}
               width={40}
@@ -201,7 +208,7 @@ export function DailyUsageChart({
 }
 
 const TOP_ROWS = 8;
-const RANK_GRID = "grid grid-cols-[minmax(0,1fr)_3rem_4rem] items-center gap-x-3 px-1.5";
+const RANK_GRID = "grid grid-cols-[minmax(0,1fr)_3rem_4rem] items-center gap-x-3";
 const NUMBER = "text-right font-mono tabular-nums whitespace-nowrap";
 
 export interface RankedCountRow {
@@ -215,22 +222,17 @@ export interface RankedCountRow {
   hint?: string;
 }
 
-/**
- * A ranked count list: name, share of the listed total, and count. The share
- * fills the row background as a bar. Shows the top rows, then a toggle for all.
- */
+/** A ranked count list: name, share of the listed total, and count. Shows the top rows, then a toggle for all. */
 export function RankedCountCard({
   title,
   nameLabel,
   countLabel,
   rows,
-  emptyMessage,
 }: {
   title: string;
   nameLabel: string;
   countLabel: string;
   rows: RankedCountRow[];
-  emptyMessage: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const total = rows.reduce((sum, row) => sum + row.count, 0);
@@ -239,68 +241,57 @@ export function RankedCountCard({
   return (
     <Card className="min-w-0 gap-3 py-5">
       <CardHeader className="px-5">
-        <CardTitle>{title}</CardTitle>
+        <CardTitle className="text-sm font-semibold">{title}</CardTitle>
       </CardHeader>
       <CardContent className="px-5">
-        {rows.length === 0 ? (
-          <p className="py-4 text-center text-sm text-muted-foreground">{emptyMessage}</p>
-        ) : (
-          <>
-            <div
-              className={cn(
-                RANK_GRID,
-                "whitespace-nowrap border-b border-border-subtle pb-2 text-xs text-muted-foreground",
-              )}
-            >
-              <span>{nameLabel}</span>
-              <span className="text-right">Share</span>
-              <span className="text-right">{countLabel}</span>
-            </div>
-            <ol className="divide-y divide-border-subtle">
-              {visible.map((row) => {
-                const share = total > 0 ? (row.count / total) * 100 : 0;
-                return (
-                  <li key={row.key} className={cn(RANK_GRID, "relative isolate py-2 text-sm")}>
-                    <span
-                      aria-hidden
-                      className="absolute inset-y-1 left-0 -z-10 rounded-sm bg-muted"
-                      style={{ width: `${share}%` }}
-                    />
-                    <span
-                      title={row.hint ?? row.name}
-                      className={cn(
-                        "truncate",
-                        row.muted ? "italic text-muted-foreground" : "font-medium",
-                      )}
-                    >
-                      {row.href ? (
-                        <Link to={row.href} className="hover:underline">
-                          {row.name}
-                        </Link>
-                      ) : (
-                        row.name
-                      )}
-                    </span>
-                    <span className={cn(NUMBER, "text-xs text-muted-foreground")}>
-                      {share > 0 && share < 1 ? "<1%" : `${Math.round(share)}%`}
-                    </span>
-                    <span className={NUMBER}>{formatCount(row.count)}</span>
-                  </li>
-                );
-              })}
-            </ol>
-            {rows.length > TOP_ROWS ? (
-              <Button
-                variant="ghost"
-                size="xs"
-                className="mt-2 text-muted-foreground"
-                onClick={() => setExpanded((value) => !value)}
-              >
-                {expanded ? `Show top ${TOP_ROWS}` : `Show all ${rows.length}`}
-              </Button>
-            ) : null}
-          </>
-        )}
+        <div
+          className={cn(
+            RANK_GRID,
+            "whitespace-nowrap border-b border-border-subtle pb-2 text-xs text-muted-foreground",
+          )}
+        >
+          <span>{nameLabel}</span>
+          <span className="text-right">Share</span>
+          <span className="text-right">{countLabel}</span>
+        </div>
+        <ol className="divide-y divide-border-subtle">
+          {visible.map((row) => {
+            const share = total > 0 ? (row.count / total) * 100 : 0;
+            return (
+              <li key={row.key} className={cn(RANK_GRID, "py-2 text-sm")}>
+                <span
+                  title={row.hint ?? row.name}
+                  className={cn(
+                    "truncate",
+                    row.muted ? "italic text-muted-foreground" : "font-medium",
+                  )}
+                >
+                  {row.href ? (
+                    <Link to={row.href} className="hover:underline">
+                      {row.name}
+                    </Link>
+                  ) : (
+                    row.name
+                  )}
+                </span>
+                <span className={cn(NUMBER, "text-xs text-muted-foreground")}>
+                  {share > 0 && share < 1 ? "<1%" : `${Math.round(share)}%`}
+                </span>
+                <span className={NUMBER}>{formatCount(row.count)}</span>
+              </li>
+            );
+          })}
+        </ol>
+        {rows.length > TOP_ROWS ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="mt-2 text-muted-foreground"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? `Show top ${TOP_ROWS}` : `Show all ${rows.length}`}
+          </Button>
+        ) : null}
       </CardContent>
     </Card>
   );

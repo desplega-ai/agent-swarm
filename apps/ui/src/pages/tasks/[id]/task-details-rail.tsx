@@ -20,7 +20,7 @@ import { RelativeTime } from "@/components/shared/relative-time";
 import { SessionId } from "@/components/shared/session-id";
 import { TaskAttachmentsSection } from "@/components/shared/task-attachments-section";
 import { TaskCreatorLink } from "@/components/shared/task-creator";
-import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
+import { taskSourceLabel } from "@/components/shared/task-source-mark";
 import { MiddleTruncation } from "@/components/ui/middle-truncation";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -33,7 +33,7 @@ import { formatTokens } from "@/lib/format-tokens";
 import { progressBarTone } from "@/lib/percent-progress-tone";
 import { githubOrigin, withoutLinkedUrls } from "@/lib/swarm-links";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
-import { taskDisplayEffort } from "@/lib/task-model-resolution";
+import { taskDisplayEffort, taskDisplayProfile } from "@/lib/task-model-resolution";
 import { cn, formatElapsed, formatSmartTime, parseUTCDate } from "@/lib/utils";
 import type { CallUsageTotals } from "@/logs-parser";
 import { type RailComposition, RequestCompositionSection } from "./request-composition-section";
@@ -79,7 +79,7 @@ function firstStartedAt(logs: AgentLog[] | undefined): string | null {
   return first;
 }
 
-/** "claude · stock 2.1.289 · sdk": provider, variant, version and transport. */
+/** "claude, stock 2.1.289, sdk": provider, variant, version and transport. */
 function harnessLine(task: TaskWithLogs): string | null {
   if (!task.provider) return null;
   const version = task.harnessVariantMeta?.version;
@@ -90,7 +90,7 @@ function harnessLine(task: TaskWithLogs): string | null {
   if (task.providerMeta && "transport" in task.providerMeta && task.providerMeta.transport) {
     parts.push(String(task.providerMeta.transport));
   }
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 interface CostStats {
@@ -163,6 +163,9 @@ function turnsText(task: TaskWithLogs, stats: CostStats): string | null {
 
 /** The card's padding for each section, and for the collapsible ones. */
 const SECTION_PAD = "px-4 py-3";
+
+/** A few short facts in one value cell, set apart by space. */
+const VALUE_FACTS = "flex flex-wrap items-center gap-x-3";
 
 /** A collapsible section's title, in the same style as a section heading. */
 const SECTION_TOGGLE_TITLE = "text-meta font-medium normal-case tracking-normal";
@@ -508,12 +511,6 @@ interface TaskDetailsRailProps {
 }
 
 /**
- * Everything about a task that is not its outcome or its log: who, where
- * from, when, how much, its files, context use, and the technical ids. One
- * card of sections, after T3 Code's thread details card. The wide layout
- * shows it next to the column; the narrow layout shows it in the Details tab.
- */
-/**
  * A poll lands a whole new progress line; reveal it word by word while the
  * task runs. Its own component, so each reveal step re-renders only the line.
  */
@@ -521,6 +518,12 @@ function RevealedText({ text, live }: { text: string; live: boolean }) {
   return useRevealText(text, live);
 }
 
+/**
+ * Everything about a task that is not its outcome or its log: who, when, how
+ * much, its files, context use, and the technical ids. One card of sections,
+ * after T3 Code's thread details card. The wide layout shows it next to the
+ * column; the narrow layout shows it in the Details tab.
+ */
 export function TaskDetailsRail({
   task,
   agentName,
@@ -555,6 +558,7 @@ export function TaskDetailsRail({
       ? latestSnapshot.contextFormula
       : null;
   const harness = harnessLine(task);
+  const profile = taskDisplayProfile(task);
   const metadata = parseTaskMetadata(task);
   const fileCount = withoutLinkedUrls(task.attachments ?? [], task.output).length;
 
@@ -628,14 +632,6 @@ export function TaskDetailsRail({
               )}
             </RailRow>
           ) : null}
-          {task.source ? (
-            <RailRow label="Source">
-              <span className="inline-flex items-center gap-1.5">
-                <TaskSourceMark source={task.source} className="text-muted-foreground" />
-                {taskSourceLabel(task.source)}
-              </span>
-            </RailRow>
-          ) : null}
           {metadata.known.map((row) => (
             <RailRow key={row.key} label={row.label} mono>
               {/* The value is the caller's text: a long one scrolls. */}
@@ -661,25 +657,31 @@ export function TaskDetailsRail({
             </RailRow>
           ) : stats ? (
             <RailRow label="Cost" mono>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span
-                    // biome-ignore lint/a11y/noNoninteractiveTabindex: focus opens the tooltip, so keyboard users can read the exact cost
-                    tabIndex={0}
-                    className={cn(
-                      "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                      NARROW_INLINE_TARGET,
-                    )}
-                  >
-                    {formatCost(stats.totalCost, { precision: 2 })}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="left">
-                  {formatCost(stats.totalCost, { precision: 4 })}
-                </TooltipContent>
-              </Tooltip>
-              {acus != null ? ` · ${acus.toFixed(2)} ACUs` : turns ? ` · ${turns}` : null}
-              {stats.sessions > 1 ? ` · ${stats.sessions} sessions` : null}
+              <span className={VALUE_FACTS}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      // biome-ignore lint/a11y/noNoninteractiveTabindex: focus opens the tooltip, so keyboard users can read the exact cost
+                      tabIndex={0}
+                      className={cn(
+                        "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                        NARROW_INLINE_TARGET,
+                      )}
+                    >
+                      {formatCost(stats.totalCost, { precision: 2 })}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side="left">
+                    {formatCost(stats.totalCost, { precision: 4 })}
+                  </TooltipContent>
+                </Tooltip>
+                {acus != null ? (
+                  <span>{acus.toFixed(2)} ACUs</span>
+                ) : turns ? (
+                  <span>{turns}</span>
+                ) : null}
+                {stats.sessions > 1 ? <span>{stats.sessions} sessions</span> : null}
+              </span>
             </RailRow>
           ) : null}
         </dl>
@@ -688,14 +690,7 @@ export function TaskDetailsRail({
       <SourceControlSection task={task} />
 
       {fileCount > 0 ? (
-        <RailSection
-          title={
-            <>
-              Attachments
-              <span className="font-mono tabular-nums">{fileCount}</span>
-            </>
-          }
-        >
+        <RailSection title="Attachments">
           <TaskAttachmentsSection
             taskId={task.id}
             attachments={task.attachments}
@@ -707,14 +702,7 @@ export function TaskDetailsRail({
       ) : null}
 
       {task.dependsOn && task.dependsOn.length > 0 ? (
-        <RailSection
-          title={
-            <>
-              Dependencies
-              <span className="font-mono tabular-nums">{task.dependsOn.length}</span>
-            </>
-          }
-        >
+        <RailSection title="Dependencies">
           <ul className="space-y-1">
             {task.dependsOn.map((depId) => (
               <li key={depId}>
@@ -784,7 +772,7 @@ export function TaskDetailsRail({
             </RailRow>
           ) : null}
           {task.swarmVersion ? (
-            <RailRow label="Version" mono>
+            <RailRow label="Swarm version" mono>
               <span title={`agent-swarm ${task.swarmVersion} at task creation`}>
                 v{task.swarmVersion}
               </span>
@@ -814,8 +802,13 @@ export function TaskDetailsRail({
               </span>
             </RailRow>
           ) : null}
+          {profile ? (
+            <RailRow label="Model profile" mono>
+              {profile}
+            </RailRow>
+          ) : null}
           {stats ? (
-            <RailRow label="Cost" mono>
+            <RailRow label="Exact cost" mono>
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 {formatCost(stats.totalCost, { precision: 4 })}
                 <CostSourceBadge
@@ -833,13 +826,18 @@ export function TaskDetailsRail({
           ) : null}
           {stats && !isDevin ? (
             <RailRow label="Tokens" mono>
-              {formatTokens(stats.inputTokens)} in · {formatTokens(stats.outputTokens)} out
+              <span className={VALUE_FACTS}>
+                <span>{formatTokens(stats.inputTokens)} in</span>
+                <span>{formatTokens(stats.outputTokens)} out</span>
+              </span>
             </RailRow>
           ) : null}
           {stats && !isDevin && (stats.cacheReadTokens > 0 || stats.cacheWriteTokens > 0) ? (
             <RailRow label="Cache" mono>
-              {formatTokens(stats.cacheReadTokens)} read · {formatTokens(stats.cacheWriteTokens)}{" "}
-              write
+              <span className={VALUE_FACTS}>
+                <span>{formatTokens(stats.cacheReadTokens)} read</span>
+                <span>{formatTokens(stats.cacheWriteTokens)} written</span>
+              </span>
             </RailRow>
           ) : null}
           {contextFormula ? (
@@ -852,8 +850,13 @@ export function TaskDetailsRail({
               <RelativeTime at={task.finishedAt}>{formatSmartTime(task.finishedAt)}</RelativeTime>
             </RailRow>
           ) : null}
+          {/* What ended the run: the agent's own call, an error, a person.
+              Older rows have no kind. */}
+          {task.statusKind ? (
+            <RailRow label="Ended by">{task.statusKind.replaceAll("_", " ")}</RailRow>
+          ) : null}
           {task.dir ? (
-            <RailRow label="Dir">
+            <RailRow label="Directory">
               <MiddleTruncation className="font-mono">{task.dir}</MiddleTruncation>
             </RailRow>
           ) : null}
@@ -867,9 +870,10 @@ export function TaskDetailsRail({
               </Link>
             </RailRow>
           ) : null}
-          {task.taskType ? (
-            <RailRow label="Type" mono>
-              {task.taskType}
+          {task.taskType ? <RailRow label="Type">{task.taskType}</RailRow> : null}
+          {task.tags && task.tags.length > 0 ? (
+            <RailRow label="Tags">
+              <span className="block max-h-42 overflow-y-auto">{task.tags.join(", ")}</span>
             </RailRow>
           ) : null}
           {task.priority !== undefined ? (
@@ -877,11 +881,7 @@ export function TaskDetailsRail({
               P{task.priority}
             </RailRow>
           ) : null}
-          {task.source ? (
-            <RailRow label="Source" mono>
-              {task.source}
-            </RailRow>
-          ) : null}
+          {task.source ? <RailRow label="Source">{taskSourceLabel(task.source)}</RailRow> : null}
         </dl>
         {/* Caller-supplied keys the UI has no row for, as the caller wrote them. */}
         {metadata.rest.length > 0 ? (

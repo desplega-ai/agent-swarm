@@ -1,10 +1,11 @@
-import { ArrowLeft, Lock, Network, SearchX } from "lucide-react";
+import { ArrowLeft, Lock, SearchX } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useTaskLineage } from "@/api/hooks/use-tasks";
 import { BetaTag } from "@/components/shared/beta-tag";
 import { EmptyState } from "@/components/shared/empty-state";
+import { MetaItems } from "@/components/shared/meta-items";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
@@ -74,22 +75,20 @@ export default function TaskLineagePage() {
                 <ArrowLeft />
               </Link>
             </Button>
-            <Network aria-hidden className="size-4 text-muted-foreground" />
             <span className="text-base font-semibold">Lineage</span>
             <BetaTag tooltip="Experimental: every task this one belongs to, and who started whom" />
           </span>
         }
         description={
-          <span className="font-mono text-xs tabular-nums">
-            {[
+          <MetaItems
+            className="text-xs tabular-nums"
+            items={[
               `${summary.tasks} task${summary.tasks === 1 ? "" : "s"}`,
               `${summary.agents} agent${summary.agents === 1 ? "" : "s"}`,
-              summary.live > 0 ? `${summary.live} live` : null,
+              summary.live > 0 ? `${summary.live} not finished` : null,
               summary.costUsd > 0 ? cardCost(summary.costUsd) : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
+            ]}
+          />
         }
       />
       {data?.truncated ? (

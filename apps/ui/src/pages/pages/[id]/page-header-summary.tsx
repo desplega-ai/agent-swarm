@@ -14,7 +14,7 @@ function PageHeaderSummaryDetails({
   return (
     <>
       {description ? <p className="break-words">{description}</p> : null}
-      {slug ? <p className="break-all font-mono opacity-80">slug: {slug}</p> : null}
+      {slug ? <p className="break-all font-mono">{slug}</p> : null}
     </>
   );
 }
@@ -57,7 +57,7 @@ export function PageHeaderSummary({
               {slug ? (
                 <span
                   className={cn(
-                    "min-w-0 truncate font-mono text-xs text-muted-foreground/70",
+                    "min-w-0 truncate font-mono text-xs text-muted-foreground",
                     // With a description the slug yields first and hides on phones.
                     description && "max-w-[40%] shrink-[2] max-sm:hidden",
                   )}

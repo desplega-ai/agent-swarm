@@ -1,5 +1,5 @@
 import type { ColDef, RowClickedEvent } from "ag-grid-community";
-import { Eye, Globe, KeyRound, Lock, type LucideIcon } from "lucide-react";
+import { Globe } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAgents } from "@/api/hooks/use-agents";
@@ -17,7 +17,6 @@ import { FilterField, FiltersPopover } from "@/components/shared/filters-popover
 import { ListFilterBar } from "@/components/shared/list-filter-bar";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { SearchBox } from "@/components/shared/search-box";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -35,35 +34,8 @@ import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { matchesSearchTerms, searchText } from "@/lib/list-search";
 import { extensionHref, pageExtensionName } from "@/lib/managed-assets";
-import { cn, formatSmartTime } from "@/lib/utils";
-
-/**
- * Color tone per auth mode. `public` is neutral (no gate), `authed` uses
- * the info-blue token, `password` uses the warning-orange token to flag the
- * extra unlock step. Translucent fills + `*-strong` text for legibility on
- * card surfaces — matches the status-token convention from apps/ui/docs/theming.md.
- */
-const authModeClass: Record<PageAuthMode, string> = {
-  public: "border-status-neutral/40 bg-status-neutral/10 text-status-neutral-strong",
-  authed: "border-status-info/40 bg-status-info/10 text-status-info-strong",
-  password: "border-status-warning/40 bg-status-warning/10 text-status-warning-strong",
-};
-
-const authModeIcon: Record<PageAuthMode, LucideIcon> = {
-  public: Globe,
-  authed: Lock,
-  password: KeyRound,
-};
-
-function AuthBadge({ mode }: { mode: PageAuthMode }) {
-  const Icon = authModeIcon[mode];
-  return (
-    <Badge variant="outline" size="tag" className={cn("gap-1", authModeClass[mode])}>
-      <Icon className="size-3" />
-      {mode}
-    </Badge>
-  );
-}
+import { formatSmartTime } from "@/lib/utils";
+import { PAGE_ACCESS_LABEL } from "./page-access";
 
 /** The owner of a page in words: its agent, or the extension that installed it. */
 function pageOwnerName(page: PageListItem, agentNameById: ReadonlyMap<string, string>): string {
@@ -73,13 +45,13 @@ function pageOwnerName(page: PageListItem, agentNameById: ReadonlyMap<string, st
 function PageOwner({ page }: { page: PageListItem }) {
   const canSeeHref = useCanSeeHref();
   const extensionName = pageExtensionName(page.agentId);
-  if (!extensionName) return <AgentLink agentId={page.agentId} />;
+  if (!extensionName) return <AgentLink agentId={page.agentId} className="font-sans" />;
   const href = page.managedBy && extensionHref(page.managedBy.extensionId);
   if (!href || !canSeeHref(href)) {
     return <span className="truncate text-xs text-muted-foreground">{extensionName}</span>;
   }
   return (
-    <Link to={href} className="truncate font-mono text-xs text-primary hover:underline">
+    <Link to={href} className="truncate text-xs text-primary hover:underline">
       {extensionName}
     </Link>
   );
@@ -209,7 +181,9 @@ export default function PagesListingPage() {
         flex: 2,
         minWidth: 200,
         cellRenderer: (params: { value: string | undefined }) => (
-          <span className="text-muted-foreground">{params.value || "—"}</span>
+          <span title={params.value} className="truncate text-muted-foreground">
+            {params.value || "—"}
+          </span>
         ),
       },
       {
@@ -229,27 +203,20 @@ export default function PagesListingPage() {
       },
       {
         field: "authMode",
-        headerName: "Auth",
+        headerName: "Access",
         width: 120,
         getQuickFilterText: () => "",
-        cellRenderer: (params: { value: PageAuthMode }) => {
-          return <AuthBadge mode={params.value} />;
-        },
+        valueFormatter: (params: { value?: PageAuthMode | null }) =>
+          params.value ? PAGE_ACCESS_LABEL[params.value] : "",
       },
       {
         field: "viewCount",
         headerName: "Views",
         width: 90,
+        type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
         getQuickFilterText: () => "",
-        cellRenderer: (params: { value: number | undefined }) => {
-          const count = params.value ?? 0;
-          return (
-            <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
-              <Eye className="size-3" />
-              {count}
-            </span>
-          );
-        },
+        valueFormatter: (params) => String(params.value ?? 0),
       },
       {
         field: "updatedAt",
@@ -290,7 +257,6 @@ export default function PagesListingPage() {
       },
       {
         defaultValues: { auth: "all", contentType: "all", agent: "all" },
-        replace: false,
         reset: ["pagesPage"],
       },
     );
@@ -318,7 +284,7 @@ export default function PagesListingPage() {
             value={search}
             onChange={(value) => {
               setPhoneLimit(PHONE_PAGE_STEP);
-              setParam("search", value, { replace: false, reset: ["pagesPage"] });
+              setParam("search", value, { reset: ["pagesPage"] });
             }}
             placeholder="Search pages…"
             ariaLabel="Search pages"
@@ -334,44 +300,42 @@ export default function PagesListingPage() {
               ) : undefined
             }
           >
-            <FilterField label="Auth mode">
+            <FilterField label="Access">
               <Select
                 value={authFilter}
                 onValueChange={(value) =>
                   setParam("auth", value, {
                     defaultValue: "all",
-                    replace: false,
                     reset: ["pagesPage"],
                   })
                 }
               >
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Auth" />
+                  <SelectValue placeholder="Access" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All auth modes</SelectItem>
-                  <SelectItem value="public">Public</SelectItem>
-                  <SelectItem value="authed">Authenticated</SelectItem>
-                  <SelectItem value="password">Password</SelectItem>
+                  <SelectItem value="all">Any access</SelectItem>
+                  <SelectItem value="public">{PAGE_ACCESS_LABEL.public}</SelectItem>
+                  <SelectItem value="authed">{PAGE_ACCESS_LABEL.authed}</SelectItem>
+                  <SelectItem value="password">{PAGE_ACCESS_LABEL.password}</SelectItem>
                 </SelectContent>
               </Select>
             </FilterField>
-            <FilterField label="Content type">
+            <FilterField label="Format">
               <Select
                 value={contentTypeFilter}
                 onValueChange={(value) =>
                   setParam("contentType", value, {
                     defaultValue: "all",
-                    replace: false,
                     reset: ["pagesPage"],
                   })
                 }
               >
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Content type" />
+                  <SelectValue placeholder="Format" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All content types</SelectItem>
+                  <SelectItem value="all">All formats</SelectItem>
                   <SelectItem value="text/html">HTML</SelectItem>
                   <SelectItem value="application/json">JSON</SelectItem>
                 </SelectContent>
@@ -383,7 +347,6 @@ export default function PagesListingPage() {
                 onValueChange={(value) =>
                   setParam("agent", value, {
                     defaultValue: "all",
-                    replace: false,
                     reset: ["pagesPage"],
                   })
                 }
@@ -408,7 +371,6 @@ export default function PagesListingPage() {
                 checked={favoritesOnly}
                 onCheckedChange={(checked) =>
                   setParam("favorites", checked ? "true" : "", {
-                    replace: false,
                     reset: ["pagesPage"],
                   })
                 }
@@ -419,10 +381,8 @@ export default function PagesListingPage() {
       ) : (
         <ListFilterBar
           searchValue={search}
-          onSearchChange={(value) =>
-            setParam("search", value, { replace: false, reset: ["pagesPage"] })
-          }
-          searchPlaceholder="Search title, description, or agent…"
+          onSearchChange={(value) => setParam("search", value, { reset: ["pagesPage"] })}
+          searchPlaceholder="Search pages…"
           hasActiveFilters={hasActiveFilters}
           onClear={clearFilters}
         >
@@ -431,19 +391,18 @@ export default function PagesListingPage() {
             onValueChange={(value) =>
               setParam("auth", value, {
                 defaultValue: "all",
-                replace: false,
                 reset: ["pagesPage"],
               })
             }
           >
             <SelectTrigger className="w-[140px]">
-              <SelectValue placeholder="Auth" />
+              <SelectValue placeholder="Access" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All auth modes</SelectItem>
-              <SelectItem value="public">Public</SelectItem>
-              <SelectItem value="authed">Authenticated</SelectItem>
-              <SelectItem value="password">Password</SelectItem>
+              <SelectItem value="all">Any access</SelectItem>
+              <SelectItem value="public">{PAGE_ACCESS_LABEL.public}</SelectItem>
+              <SelectItem value="authed">{PAGE_ACCESS_LABEL.authed}</SelectItem>
+              <SelectItem value="password">{PAGE_ACCESS_LABEL.password}</SelectItem>
             </SelectContent>
           </Select>
           <Select
@@ -451,16 +410,15 @@ export default function PagesListingPage() {
             onValueChange={(value) =>
               setParam("contentType", value, {
                 defaultValue: "all",
-                replace: false,
                 reset: ["pagesPage"],
               })
             }
           >
             <SelectTrigger className="w-[160px]">
-              <SelectValue placeholder="Content type" />
+              <SelectValue placeholder="Format" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All content types</SelectItem>
+              <SelectItem value="all">All formats</SelectItem>
               <SelectItem value="text/html">HTML</SelectItem>
               <SelectItem value="application/json">JSON</SelectItem>
             </SelectContent>
@@ -470,7 +428,6 @@ export default function PagesListingPage() {
             onChange={(value) =>
               setParam("agent", value, {
                 defaultValue: "all",
-                replace: false,
                 reset: ["pagesPage"],
               })
             }
@@ -486,7 +443,6 @@ export default function PagesListingPage() {
             value={favoritesOnly ? "favorites" : "all"}
             onValueChange={(value) =>
               setParam("favorites", value === "favorites" ? "true" : "", {
-                replace: false,
                 reset: ["pagesPage"],
               })
             }
@@ -506,7 +462,7 @@ export default function PagesListingPage() {
         <EmptyState
           icon={Globe}
           title="No pages yet"
-          description="Pages are created via the create_page MCP tool. See the built-in “pages” skill for the agent contract."
+          description="Ask an agent for a report or a dashboard, and it shows up here."
           entity="page"
           fullPage
         />
@@ -534,9 +490,9 @@ export default function PagesListingPage() {
               key={page.id}
               to={`/pages/${page.id}`}
               title={page.title}
-              status={page.authMode === "authed" ? null : <AuthBadge mode={page.authMode} />}
               meta={[
                 page.description,
+                page.authMode === "authed" ? null : PAGE_ACCESS_LABEL[page.authMode],
                 contentTypeLabel(page.contentType),
                 agentNameById.has(page.agentId) || pageExtensionName(page.agentId)
                   ? pageOwnerName(page, agentNameById)

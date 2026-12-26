@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, Pencil, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAgent, useUpdateAgentName, useUpdateAgentProfile } from "@/api/hooks/use-agents";
 import { useSessionCosts } from "@/api/hooks/use-costs";
 import { useAgentMcpServers, useUninstallMcpServer } from "@/api/hooks/use-mcp-servers";
@@ -12,7 +12,6 @@ import type {
   AgentSkill,
   AgentTask,
   McpServerWithInstallInfo,
-  SessionCost,
 } from "@/api/types";
 import { AgentActivityGraph } from "@/components/shared/agent-activity-graph";
 import { AgentAvatar as AgentAvatarDisc } from "@/components/shared/agent-avatar";
@@ -22,6 +21,7 @@ import { AgentSlackIconField } from "@/components/shared/agent-slack-icon-field"
 import { AgentStatusBadge } from "@/components/shared/agent-status-badge";
 import { BetaTag } from "@/components/shared/beta-tag";
 import { HarnessCell } from "@/components/shared/harness-cell";
+import { ListPager, resolveListPage } from "@/components/shared/list-pager";
 import { MediaIconField } from "@/components/shared/media-icon-field";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -41,7 +41,6 @@ import {
   QuickStat,
   QuickStats,
 } from "@/components/ui/detail-page-layout";
-import { DefinitionList, InfoRow } from "@/components/ui/info-row";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -56,11 +55,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readNumberParam, readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { resolveAgentIcon } from "@/lib/agent-icon";
-import { formatCost } from "@/lib/cost-format";
 import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { taskListTitle } from "@/lib/task-title";
 import { useCan } from "@/lib/use-can";
-import { cn, formatRelativeTime, formatSmartTime } from "@/lib/utils";
+import { cn, formatSmartTime } from "@/lib/utils";
 import { CredentialsPanel } from "./credentials-panel";
 import { RuntimeInstancesSection } from "./runtime-instances-section";
 import { WorkerTokenControl } from "./worker-token-dialog";
@@ -92,16 +90,6 @@ const DOCUMENT_FIELDS: Array<{ field: MdField; tab: string; label: string }> = [
   { field: "setupScript", tab: "setup", label: "Setup script" },
   { field: "heartbeatMd", tab: "heartbeat", label: "HEARTBEAT.md" },
 ];
-
-/** A tab label with its count, e.g. `Skills (12)`, or `Skills (... loading)`. */
-function tabLabel(name: string, loading: boolean, value: number | string): string {
-  return `${name} (${loading ? "... loading" : value})`;
-}
-
-/** The Usage tab's Total Cost: the sum over the sessions it loads. */
-function totalCostUsd(costs: SessionCost[]): number {
-  return costs.reduce((sum, cost) => sum + cost.totalCostUsd, 0);
-}
 
 function MarkdownDocumentEditor({
   field,
@@ -172,7 +160,7 @@ function MarkdownDocumentEditor({
           autoFocus
         />
       ) : value ? (
-        <pre className="rounded-md border border-border/50 bg-muted/30 p-3 text-xs font-mono leading-relaxed text-foreground/80 max-md:whitespace-pre-wrap max-md:break-words md:overflow-auto md:max-h-[60vh]">
+        <pre className="rounded-md border border-border/50 bg-muted/30 p-3 text-xs font-mono leading-relaxed text-foreground max-md:whitespace-pre-wrap max-md:break-words md:overflow-auto md:max-h-[60vh]">
           {value}
         </pre>
       ) : (
@@ -192,33 +180,84 @@ function EmptyPanel({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Skill and MCP server rows: name and badges wrap, the action stays right. */
+/** One setting or fact of the profile card, labelled as the runtime settings label theirs. */
+function ProfileField({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5 text-sm">
+      <div className="font-medium leading-none">{label}</div>
+      <div className="text-pretty">{children}</div>
+    </div>
+  );
+}
+
+/** The skills or MCP servers of the agent, as rows of one card. */
+function InstalledList({
+  loading,
+  empty,
+  children,
+}: {
+  loading: boolean;
+  /** Shown when the loaded list has no rows. */
+  empty: string;
+  children: React.ReactNode[];
+}) {
+  if (loading) return <Skeleton className="h-48 w-full rounded-xl" />;
+  if (children.length === 0) return <EmptyPanel>{empty}</EmptyPanel>;
+  return (
+    <Card className="gap-0 overflow-hidden py-0">
+      <ul className="divide-y divide-border-subtle">{children}</ul>
+    </Card>
+  );
+}
+
+/** One skill or MCP server: the name opens its page. */
 function InstalledItemRow({
+  to,
   name,
   description,
-  badges,
-  action,
+  active,
+  onUninstall,
 }: {
+  to: string;
   name: string;
   description?: string | null;
-  badges: React.ReactNode;
-  action: React.ReactNode;
+  active: boolean;
+  onUninstall: () => void;
 }) {
   return (
-    <Card className="gap-0 py-0">
-      <CardContent className="flex items-center gap-3 p-3">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <p className="font-medium text-sm break-words">{name}</p>
-            {badges}
-          </div>
-          {description ? (
-            <p className="text-xs text-muted-foreground line-clamp-2">{description}</p>
-          ) : null}
+    <li className="flex items-center gap-3 px-4 py-3">
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Link
+            to={to}
+            className="rounded-sm text-sm font-medium break-words text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            {name}
+          </Link>
+          {active ? null : (
+            <Badge
+              variant="outline"
+              size="tag"
+              className="border-status-neutral/30 text-status-neutral-strong"
+            >
+              Inactive
+            </Badge>
+          )}
         </div>
-        <div className="shrink-0">{action}</div>
-      </CardContent>
-    </Card>
+        {description ? (
+          <p className="line-clamp-2 text-xs text-muted-foreground">{description}</p>
+        ) : null}
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="shrink-0 text-muted-foreground hover:text-foreground"
+        aria-label={`Uninstall ${name}`}
+        onClick={onUninstall}
+      >
+        Uninstall
+      </Button>
+    </li>
   );
 }
 
@@ -283,27 +322,38 @@ export default function AgentDetailPage() {
     return f;
   }, [id, taskStatus, taskSearch, taskPage]);
 
-  // The tab queries run on mount, in parallel, so each tab label shows its
-  // count before the tab is opened. Opening a tab reads the same cache.
-  const { data: tasksData, isLoading: tasksLoading } = useTasks(taskFilters);
+  // Each tab reads its rows when it opens.
+  const { data: tasksData, isLoading: tasksLoading } = useTasks(taskFilters, {
+    enabled: activeTab === "tasks",
+    keepPreviousData: true,
+  });
   const { data: agentCosts, isLoading: agentCostsLoading } = useSessionCosts({
     agentId: id,
     limit: 1000,
+    enabled: activeTab === "usage",
   });
-  const { data: agentSkillsData, isLoading: agentSkillsLoading } = useAgentSkills(id!);
+  const { data: agentSkillsData, isLoading: agentSkillsLoading } = useAgentSkills(
+    id!,
+    activeTab === "skills",
+  );
   const uninstallSkill = useUninstallSkill();
   const agentSkillsList = agentSkillsData?.skills ?? [];
-  const { data: agentMcpServersData, isLoading: agentMcpServersLoading } = useAgentMcpServers(id!);
+  const { data: agentMcpServersData, isLoading: agentMcpServersLoading } = useAgentMcpServers(
+    id!,
+    activeTab === "mcp-servers",
+  );
   const uninstallMcpServer = useUninstallMcpServer();
   const agentMcpServersList = agentMcpServersData?.servers ?? [];
 
-  const taskTotal = tasksData?.total ?? 0;
-  const taskTotalPages = Math.max(1, Math.ceil(taskTotal / PAGE_SIZE));
-
+  // A stale `?taskPage=` moves to a real page once the total is known.
+  const { page: taskListPage, stale: taskPageStale } = resolveListPage(
+    taskPage,
+    PAGE_SIZE,
+    tasksData?.total,
+  );
   useEffect(() => {
-    const lastPage = Math.max(0, taskTotalPages - 1);
-    if (taskPage > lastPage) setParam("taskPage", lastPage, { defaultValue: "0" });
-  }, [setParam, taskPage, taskTotalPages]);
+    if (taskPageStale) setParam("taskPage", taskListPage, { defaultValue: "0" });
+  }, [setParam, taskListPage, taskPageStale]);
 
   function startEditing() {
     setEditName(agent?.name ?? "");
@@ -340,15 +390,16 @@ export default function AgentDetailPage() {
   const taskColumns = useTasksColumns({
     storageKey: "agent-detail-tasks",
     hiddenColumns: ["agent"],
-    defaultHiddenColumns: ["cost", "deps", "tags"],
+    defaultHiddenColumns: ["cost", "source", "type", "deps", "tags"],
     defaultHiddenForNewColumns: ["cost"],
   });
 
   if (isLoading) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-64 w-full" />
+        <Skeleton className="h-9 w-64 max-w-full" />
+        <Skeleton className="h-9 w-full max-w-xl" />
+        <Skeleton className="h-64 w-full rounded-xl" />
       </div>
     );
   }
@@ -445,16 +496,10 @@ export default function AgentDetailPage() {
             <TabsTrigger value="profile">Profile</TabsTrigger>
             <TabsTrigger value="credentials">Credentials</TabsTrigger>
             <TabsTrigger value="documents">Documents</TabsTrigger>
-            <TabsTrigger value="tasks">{tabLabel("Tasks", tasksLoading, taskTotal)}</TabsTrigger>
-            <TabsTrigger value="skills">
-              {tabLabel("Skills", agentSkillsLoading, agentSkillsList.length)}
-            </TabsTrigger>
-            <TabsTrigger value="mcp-servers">
-              {tabLabel("MCP Servers", agentMcpServersLoading, agentMcpServersList.length)}
-            </TabsTrigger>
-            <TabsTrigger value="usage">
-              {tabLabel("Usage", agentCostsLoading, formatCost(totalCostUsd(agentCosts ?? [])))}
-            </TabsTrigger>
+            <TabsTrigger value="tasks">Tasks</TabsTrigger>
+            <TabsTrigger value="skills">Skills</TabsTrigger>
+            <TabsTrigger value="mcp-servers">MCP servers</TabsTrigger>
+            <TabsTrigger value="usage">Usage</TabsTrigger>
           </TabsList>
         </div>
 
@@ -464,22 +509,9 @@ export default function AgentDetailPage() {
               <div className="space-y-4">
                 <Card className="gap-0 py-0">
                   <CardContent className="p-4">
-                    <DefinitionList>
-                      {/* An unreported harness rendered a lone "—" right above
-                          the Runtime harness picker. */}
-                      {agent.harnessProvider && (
-                        <InfoRow label="Harness">
-                          <HarnessCell
-                            harnessProvider={agent.harnessProvider}
-                            credStatus={agent.credStatus}
-                            claudeTransport={agent.claudeTransport}
-                          />
-                        </InfoRow>
-                      )}
-                      <InfoRow label="Runtime">
-                        <AgentRuntimeSettings agent={agent} />
-                      </InfoRow>
-                      <InfoRow label="Avatar">
+                    <div className="space-y-5">
+                      <AgentRuntimeSettings agent={agent} />
+                      <ProfileField label="Avatar">
                         <MediaIconField
                           value={agent.avatar}
                           fallback={resolveAgentIcon(null, {
@@ -491,12 +523,12 @@ export default function AgentDetailPage() {
                           uploadPrefix={`/agents/${agent.id}/avatar`}
                           onSave={saveAvatar}
                         />
-                      </InfoRow>
-                      <InfoRow label="Slack icon">
+                      </ProfileField>
+                      <ProfileField label="Slack icon">
                         <AgentSlackIconField agent={agent} />
-                      </InfoRow>
+                      </ProfileField>
                       {runtimePools.open && (
-                        <InfoRow
+                        <ProfileField
                           label={
                             <span className="inline-flex items-center gap-2">
                               Runtime pool
@@ -505,30 +537,22 @@ export default function AgentDetailPage() {
                           }
                         >
                           <AgentRuntimePoolSelect agent={agent} />
-                        </InfoRow>
+                        </ProfileField>
                       )}
                       {agent.description && (
-                        <InfoRow label="Description">{agent.description}</InfoRow>
+                        <ProfileField label="Description">{agent.description}</ProfileField>
                       )}
                       {agent.capabilities && agent.capabilities.length > 0 && (
-                        <InfoRow label="Capabilities">
-                          <div className="flex flex-wrap gap-1 mt-1">
-                            {agent.capabilities.map((cap) => (
-                              <Badge key={cap} variant="outline" size="tag">
-                                {cap}
-                              </Badge>
-                            ))}
-                          </div>
-                        </InfoRow>
+                        <ProfileField label="Capabilities">
+                          {agent.capabilities.join(", ")}
+                        </ProfileField>
                       )}
-                      <InfoRow label="Joined">{formatSmartTime(agent.createdAt)}</InfoRow>
-                      <InfoRow label="Last update">{formatSmartTime(agent.lastUpdatedAt)}</InfoRow>
-                    </DefinitionList>
+                    </div>
                   </CardContent>
                 </Card>
                 <Card className="gap-0 py-0">
                   <CardContent className="space-y-3 p-4">
-                    <h3 className="font-medium text-sm">Task activity</h3>
+                    <h3 className="text-sm font-semibold">Task activity</h3>
                     <AgentActivityGraph agentId={agent.id} />
                   </CardContent>
                 </Card>
@@ -538,16 +562,24 @@ export default function AgentDetailPage() {
             rail={
               <DetailPageRail>
                 <QuickStats>
-                  <QuickStat label="Status" value={agent.status} />
                   {agent.harnessProvider && (
-                    <QuickStat label="Harness" value={agent.harnessProvider} mono />
+                    <QuickStat
+                      label="Harness"
+                      value={
+                        <HarnessCell
+                          harnessProvider={agent.harnessProvider}
+                          credStatus={agent.credStatus}
+                          claudeTransport={agent.claudeTransport}
+                        />
+                      }
+                    />
                   )}
                   {(agent.capacity || agent.maxTasks != null) && (
                     <QuickStat
                       label="Capacity"
                       value={
                         agent.capacity
-                          ? `${agent.capacity.current} / ${agent.capacity.max}`
+                          ? `${agent.capacity.current} of ${agent.capacity.max}`
                           : `Max ${agent.maxTasks}`
                       }
                       mono
@@ -580,11 +612,7 @@ export default function AgentDetailPage() {
                 return (
                   <TabsTrigger key={tab} value={tab} className="gap-1.5">
                     {label}
-                    {empty && (
-                      <span className="text-[9px] uppercase tracking-wide text-muted-foreground/60">
-                        empty
-                      </span>
-                    )}
+                    {empty && <span className="text-xs text-muted-foreground">empty</span>}
                   </TabsTrigger>
                 );
               })}
@@ -650,9 +678,9 @@ export default function AgentDetailPage() {
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Statuses</SelectItem>
+                <SelectItem value="all">All statuses</SelectItem>
                 <SelectItem value="pending">Pending</SelectItem>
-                <SelectItem value="in_progress">In Progress</SelectItem>
+                <SelectItem value="in_progress">In progress</SelectItem>
                 <SelectItem value="completed">Completed</SelectItem>
                 <SelectItem value="failed">Failed</SelectItem>
                 <SelectItem value="cancelled">Cancelled</SelectItem>
@@ -681,7 +709,7 @@ export default function AgentDetailPage() {
                   to={`/tasks/${task.id}`}
                   title={taskListTitle(task)}
                   status={<StatusBadge status={task.status} />}
-                  meta={[formatRelativeTime(task.createdAt)]}
+                  meta={[formatSmartTime(task.createdAt)]}
                 />
               ))}
             </MobileList>
@@ -696,140 +724,56 @@ export default function AgentDetailPage() {
             />
           )}
 
-          <div className="flex items-center justify-between shrink-0 text-sm text-muted-foreground">
-            <span>
-              {taskTotal > 0
-                ? `${taskPage * PAGE_SIZE + 1}–${Math.min((taskPage + 1) * PAGE_SIZE, taskTotal)} of ${taskTotal}`
-                : "0 tasks"}
-            </span>
-            <div className="flex items-center gap-1">
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-8 w-8"
-                disabled={taskPage === 0}
-                onClick={() => setParam("taskPage", taskPage - 1, { defaultValue: "0" })}
-                aria-label="Previous page"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </Button>
-              <span className="px-2 text-xs">
-                Page {taskPage + 1} of {taskTotalPages}
-              </span>
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-8 w-8"
-                disabled={taskPage >= taskTotalPages - 1}
-                onClick={() => setParam("taskPage", taskPage + 1, { defaultValue: "0" })}
-                aria-label="Next page"
-              >
-                <ArrowLeft className="h-4 w-4 rotate-180" />
-              </Button>
-            </div>
-          </div>
+          <ListPager
+            page={taskListPage}
+            pageSize={PAGE_SIZE}
+            total={tasksData?.total ?? 0}
+            pageSizeOptions={[PAGE_SIZE]}
+            onPageChange={(next) => setParam("taskPage", next, { defaultValue: "0" })}
+            onPageSizeChange={() => {}}
+            emptyLabel="0 tasks"
+          />
         </TabsContent>
 
         <TabsContent value="skills" className="mt-2 md:mt-4 md:overflow-y-auto">
-          {agentSkillsList.length === 0 ? (
-            <EmptyPanel>No skills installed for this agent.</EmptyPanel>
-          ) : (
-            <div className="space-y-2">
-              {agentSkillsList.map((skill: AgentSkill) => (
-                <InstalledItemRow
-                  key={skill.id}
-                  name={skill.name}
-                  description={skill.description}
-                  badges={
-                    <>
-                      <Badge variant="outline" size="tag">
-                        {skill.type}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        size="tag"
-                        className={
-                          skill.isActive
-                            ? "border-status-success/30 text-status-success-strong"
-                            : "border-status-neutral/30 text-status-neutral-strong"
-                        }
-                      >
-                        {skill.isActive ? "Active" : "Inactive"}
-                      </Badge>
-                    </>
-                  }
-                  action={
-                    <Button
-                      variant="destructive-outline"
-                      size="sm"
-                      onClick={() => uninstallSkill.mutate({ skillId: skill.id, agentId: id! })}
-                    >
-                      Uninstall
-                    </Button>
-                  }
-                />
-              ))}
-            </div>
-          )}
+          <InstalledList loading={agentSkillsLoading} empty="No skills installed for this agent.">
+            {agentSkillsList.map((skill: AgentSkill) => (
+              <InstalledItemRow
+                key={skill.id}
+                to={`/skills/${skill.id}`}
+                name={skill.name}
+                description={skill.description}
+                active={skill.isActive}
+                onUninstall={() => uninstallSkill.mutate({ skillId: skill.id, agentId: id! })}
+              />
+            ))}
+          </InstalledList>
         </TabsContent>
 
         <TabsContent value="mcp-servers" className="mt-2 md:mt-4 md:overflow-y-auto">
-          {agentMcpServersList.length === 0 ? (
-            <EmptyPanel>No MCP servers installed for this agent.</EmptyPanel>
-          ) : (
-            <div className="space-y-2">
-              {agentMcpServersList.map((server: McpServerWithInstallInfo) => (
-                <InstalledItemRow
-                  key={server.id}
-                  name={server.name}
-                  description={server.description || server.transport}
-                  badges={
-                    <>
-                      <Badge
-                        variant="outline"
-                        size="tag"
-                        className={
-                          server.transport === "stdio"
-                            ? "border-action-default/30 text-action-default"
-                            : server.transport === "http"
-                              ? "border-action-delegate-to-agent/30 text-action-delegate-to-agent"
-                              : "border-action-script/30 text-action-script"
-                        }
-                      >
-                        {server.transport}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        size="tag"
-                        className={
-                          server.isActive
-                            ? "border-status-success/30 text-status-success-strong"
-                            : "border-status-neutral/30 text-status-neutral-strong"
-                        }
-                      >
-                        {server.isActive ? "Active" : "Inactive"}
-                      </Badge>
-                    </>
-                  }
-                  action={
-                    <Button
-                      variant="destructive-outline"
-                      size="sm"
-                      onClick={() =>
-                        uninstallMcpServer.mutate({ serverId: server.id, agentId: id! })
-                      }
-                    >
-                      Uninstall
-                    </Button>
-                  }
-                />
-              ))}
-            </div>
-          )}
+          <InstalledList
+            loading={agentMcpServersLoading}
+            empty="No MCP servers installed for this agent."
+          >
+            {agentMcpServersList.map((server: McpServerWithInstallInfo) => (
+              <InstalledItemRow
+                key={server.id}
+                to={`/integrations/tools/mcp-servers/${server.id}`}
+                name={server.name}
+                description={server.description || server.transport}
+                active={server.isActive}
+                onUninstall={() => uninstallMcpServer.mutate({ serverId: server.id, agentId: id! })}
+              />
+            ))}
+          </InstalledList>
         </TabsContent>
 
         <TabsContent value="usage" className="mt-4">
-          <UsageSummary costs={agentCosts ?? []} daysBack={30} />
+          {agentCostsLoading ? (
+            <Skeleton className="h-64 w-full rounded-xl" />
+          ) : (
+            <UsageSummary costs={agentCosts ?? []} daysBack={30} />
+          )}
         </TabsContent>
       </Tabs>
     </div>
