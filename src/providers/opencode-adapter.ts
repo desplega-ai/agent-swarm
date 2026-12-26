@@ -47,11 +47,13 @@ import {
   TOOLS_MD_PATH,
   WORKSPACE_CLAUDE_MD_PATH,
 } from "../utils/profile-paths";
+import type { EffectiveModelLimits } from "../utils/provider-model-limits";
 import { snapshotCatalogRows } from "../utils/runtime-model-catalog";
 import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
 import { isTaskClosingCall } from "../utils/task-close";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
 import { OpenRouterBilling } from "./opencode-billing";
+import { prepareOpencodeModelLimits, reconcileOpencodeModelLimits } from "./opencode-model-limits";
 import { type OpencodeNativeSettings, resolveOpencodeNativeConfig } from "./opencode-native-config";
 import {
   createOpencodeSwarmPlugin,
@@ -697,6 +699,7 @@ export class OpencodeSession implements ProviderSession {
     private readonly cwd: string,
     private readonly appliedReasoningEffort: ReasoningEffort | null = null,
     private readonly billing?: OpenRouterBilling,
+    private readonly effectiveLimits?: Readonly<EffectiveModelLimits>,
   ) {
     this.completionPromise = new Promise<ProviderResult>((resolve) => {
       this.completionResolve = resolve;
@@ -704,7 +707,11 @@ export class OpencodeSession implements ProviderSession {
     this.ownedSessions.add(_sessionId);
     this.observeContextBound = createContextBoundNote({
       threshold: contextBoundNoteThreshold(swarm.env ?? process.env),
-      model: () => this.model,
+      model: () => (this.effectiveLimits ? undefined : this.model),
+      window: () =>
+        this.effectiveLimits?.contextBasis === "fallback"
+          ? undefined
+          : this.effectiveLimits?.context,
       canDeliver: () => !this.completed && !this.aborted && this.rootActive,
       // A steer is promoted at the next step boundary mid-work; `resume: false`
       // leaves an idle session idle. Same route as OpenCode's own Plan reminder.
@@ -890,7 +897,10 @@ export class OpencodeSession implements ProviderSession {
         const contextUsed = t.input + t.cache.read + t.cache.write + t.output;
         void this.observeContextBound(t.input + t.cache.read + t.cache.write);
         this.composition?.observeUsage(t.input + t.cache.read + t.cache.write, this.model);
-        const contextTotal = getContextWindowSize(this.model || "default");
+        const contextTotal = getContextWindowSize(
+          this.model || "default",
+          this.effectiveLimits?.context,
+        );
         if (contextTotal > 0 && contextUsed > 0) {
           this.emit({
             type: "context_usage",
@@ -1564,6 +1574,14 @@ export class OpencodeAdapter implements ProviderAdapter {
 
     applyOpenRouterBaseUrlOverride(opencodeConfig, env);
 
+    const prepared = await prepareOpencodeModelLimits(
+      opencodeConfig,
+      config,
+      env.PROVIDER_MODEL_DISCOVERY,
+      splicedKey,
+    );
+    let effectiveLimits: Readonly<EffectiveModelLimits> | undefined;
+
     const swarm: SwarmHooksConfig = {
       apiUrl: config.apiUrl,
       apiKey: config.apiKey,
@@ -1647,6 +1665,8 @@ export class OpencodeAdapter implements ProviderAdapter {
     }
 
     try {
+      if (prepared)
+        effectiveLimits = await reconcileOpencodeModelLimits(host, prepared, config.cwd);
       const created = await host.sessions.create({
         location: { directory: config.cwd },
         agent: nativeAgent ?? SWARM_AGENT_NAME,
@@ -1666,9 +1686,15 @@ export class OpencodeAdapter implements ProviderAdapter {
       config.cwd,
       appliedReasoningEffort,
       billing,
+      effectiveLimits,
     );
     session.emitSessionInit(
-      opencodeVersion ? { version: opencodeVersion } : undefined,
+      {
+        ...(opencodeVersion ? { version: opencodeVersion } : {}),
+        ...(effectiveLimits
+          ? { modelLimits: { ...effectiveLimits, ...prepared?.observation } }
+          : {}),
+      },
       nativeAgent !== undefined ? { nativeAgent } : undefined,
     );
     if (config.runnerSessionId && taskId) {

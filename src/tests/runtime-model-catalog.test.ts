@@ -11,6 +11,7 @@ import {
 import {
   refreshRuntimeModelCatalog,
   resetRuntimeModelCatalogForTests,
+  runtimeCatalogModel,
   setRuntimeModelCatalog,
 } from "../utils/runtime-model-catalog";
 
@@ -24,7 +25,7 @@ const liveCatalog = {
       [NEW_CODEX]: {
         id: NEW_CODEX,
         cost: { input: 3, output: 12 },
-        limit: { context: 2_000_000 },
+        limit: { context: 2_000_000, output: 128000 },
         release_date: "2099-01-01",
         reasoning: true,
       },
@@ -46,6 +47,20 @@ const liveCatalog = {
 afterEach(() => resetRuntimeModelCatalogForTests());
 
 describe("runtime model catalog", () => {
+  test("a live row without input retains the same model's snapshot ceiling; live input wins", () => {
+    const id = "openai/gpt-5";
+    const read = () => runtimeCatalogModel("openrouter", id)?.limit;
+    const input = read()?.input;
+    expect(input).toBeGreaterThan(0);
+    for (const limit of [
+      { context: 400000, output: 64000 },
+      { context: 400000, input: 160000 },
+    ]) {
+      setRuntimeModelCatalog({ openrouter: { id: "openrouter", models: { [id]: { id, limit } } } });
+      expect(read()).toEqual({ input, ...limit });
+    }
+  });
+
   test("a model unknown to the snapshot becomes listed, priced and windowed once the live catalog has it", () => {
     expect(listCodexModels()).not.toContain(NEW_CODEX);
     expect(getCodexModelPricing(NEW_CODEX)).toBeUndefined();
@@ -81,6 +96,10 @@ describe("runtime model catalog", () => {
     }) as unknown as typeof fetch;
     expect(await refreshRuntimeModelCatalog({ apiUrl: "http://x", fetchImpl: ok })).toBe(true);
     expect(url).toBe("http://x/api/models-catalog");
+    expect(runtimeCatalogModel("openai", NEW_CODEX)?.limit).toEqual({
+      context: 2000000,
+      output: 128000,
+    });
     expect(getCodexModelPricing(NEW_CODEX)?.inputPerMillion).toBe(3);
   });
 });

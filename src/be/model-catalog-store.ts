@@ -449,7 +449,14 @@ function toCatalogModel(modelId: string, facts: ModelCatalogFacts): CatalogModel
     id: modelId,
     ...(facts.name ? { name: facts.name } : {}),
     ...(cost ? { cost } : {}),
-    ...(facts.contextWindow != null ? { limit: { context: facts.contextWindow } } : {}),
+    ...(facts.contextWindow != null || facts.maxOutput != null
+      ? {
+          limit: {
+            ...(facts.contextWindow != null ? { context: facts.contextWindow } : {}),
+            ...(facts.maxOutput != null ? { output: facts.maxOutput } : {}),
+          },
+        }
+      : {}),
     ...(facts.releaseDate ? { release_date: facts.releaseDate } : {}),
     ...(facts.status ? { status: facts.status } : {}),
     ...(reasoning != null ? { reasoning } : {}),
@@ -494,6 +501,7 @@ function catalogModelToFacts(model: CatalogModel): ModelCatalogFacts {
   return {
     name: model.name ?? null,
     contextWindow: model.limit?.context ?? null,
+    maxOutput: model.limit?.output ?? null,
     releaseDate: model.release_date ?? null,
     status: model.status ?? null,
     reasoning: model.reasoning ?? null,

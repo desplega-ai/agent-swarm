@@ -34,7 +34,7 @@ const LIVE_CACHE: ModelsDevCache = {
         id: "test-vendor/test-model-live-only",
         name: "Test Model (live only)",
         cost: { input: 0.5, output: 1.5, cache_read: 0.1 },
-        limit: { context: 256_000 },
+        limit: { context: 256_000, input: 240_000, output: 16_000 },
         reasoning: true,
         reasoning_options: [
           { type: "effort", values: ["low", "medium", "high"] },
@@ -60,7 +60,7 @@ describe("buildModelsCatalog", () => {
       id: "test-vendor/test-model-live-only",
       name: "Test Model (live only)",
       cost: { input: 0.5, output: 1.5, cache_read: 0.1 },
-      limit: { context: 256_000 },
+      limit: { context: 256_000, input: 240_000, output: 16_000 },
       reasoning: true,
       reasoning_options: [{ type: "effort", values: ["low", "medium", "high"] }],
     });
