@@ -1271,7 +1271,7 @@ test("of a stack, only what fails comes back checked, with its reason, and someb
   await line(1).getByRole("checkbox").click();
   // The same for a thing with an answer of its own, one by one.
   await line(2).getByRole("button").click();
-  await expect(failed).toBeFocused();
+  await hasAnswers(failed);
   await page.keyboard.press("1");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.keyboard.press("Escape");
@@ -2193,6 +2193,7 @@ test("what starts again or gets its answer leaves Later", async ({ page, api, se
     // An answer that fails before its thing leaves Later stays there, with the reason.
     await openInLater(`approval:${question}`, "May it have this name?");
     const asked = card(page, "May it have this name?");
+    await hasAnswers(asked);
     await page.route(/\/api\/inbox-state\/bulk/, (route) => route.abort());
     await page.keyboard.press("a");
     await page.keyboard.press("ControlOrMeta+Enter");
@@ -2949,7 +2950,7 @@ test("Undo of an answer that went out shows it in Done, when it left", async ({
   const page = await (await asUser(seed!.user.id)).open();
   await page.goto("/inbox");
   for (const title of ["Which logo is best?", "Which name is best?"]) {
-    await expect(card(page, title)).toBeFocused();
+    await hasAnswers(card(page, title));
     const sent = page.waitForResponse(/\/respond$/, NEXT_POLL);
     await page.keyboard.press("1");
     await page.keyboard.press("ControlOrMeta+Enter");
