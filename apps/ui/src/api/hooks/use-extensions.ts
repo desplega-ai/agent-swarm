@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { notifyManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type {
   Extension,
@@ -183,10 +183,14 @@ export function useDeleteExtension(id: string) {
         list?.map((item) => (item.installed?.id === id ? { ...item, installed: null } : item)),
       );
       invalidate();
-      // The record is gone; drop its per-id caches instead of refetching a 404.
-      queryClient.removeQueries({ queryKey: ["extension", id] });
-      queryClient.removeQueries({ queryKey: ["extension-versions", id] });
-      queryClient.removeQueries({ queryKey: ["extension-runs", id] });
+      // The record is gone; drop its per-id caches instead of refetching a 404. Only after the
+      // lists above redraw the page: a part that still shows the extension and redraws first
+      // would create the removed query again and ask for the 404.
+      notifyManager.schedule(() => {
+        queryClient.removeQueries({ queryKey: ["extension", id] });
+        queryClient.removeQueries({ queryKey: ["extension-versions", id] });
+        queryClient.removeQueries({ queryKey: ["extension-runs", id] });
+      });
     },
   });
 }
