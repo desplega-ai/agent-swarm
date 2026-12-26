@@ -4700,10 +4700,14 @@ class ApiClient {
    * What left the inbox. With `q`, only what has all its words. Null when there is no such route, as
    * on an older API server.
    */
-  async fetchInboxHistory(cursor?: string, q?: string): Promise<InboxHistoryResponse | null> {
+  async fetchInboxHistory(
+    cursor?: string,
+    q?: string,
+    signal?: AbortSignal,
+  ): Promise<InboxHistoryResponse | null> {
     const query = new URLSearchParams({ ...(cursor && { cursor }), ...(q && { q }) });
     const url = `${this.getBaseUrl()}/api/inbox/history?${query}`;
-    const res = await fetch(url, { headers: this.getHeaders() });
+    const res = await fetch(url, { headers: this.getHeaders(), signal });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Failed to load the history of the inbox: ${res.status}`);
     return res.json();

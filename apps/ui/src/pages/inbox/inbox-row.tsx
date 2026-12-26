@@ -16,6 +16,7 @@ import {
   hasTime,
   reasonOf,
   shelfOf,
+  shortRef,
   sourceOf,
   stepOf,
   timeLabel,
@@ -56,6 +57,7 @@ export function InboxRow({
   current,
   cursor,
   words,
+  byRequest,
   onPick,
   onFold,
   onBringBack,
@@ -75,6 +77,8 @@ export function InboxRow({
   cursor: boolean;
   /** Words of the search, to mark. */
   words: readonly string[];
+  /** The words are only in its request, which the row does not show. */
+  byRequest: boolean;
   onPick: () => void;
   /** Shows the lines of this stack, or hides them. */
   onFold: () => void;
@@ -86,7 +90,11 @@ export function InboxRow({
   const readable = useInboxPlainText();
   const hasFailed = state === "failed";
   const { title, reason: told } = textOf(item, stack, readable);
-  const reason = hasFailed ? "Not brought back. Try again." : told;
+  // The search finds a thing in Done by its number too.
+  const number = words.length > 0 && item.ended && item.main && shortRef(item.main);
+  const reason = hasFailed
+    ? "Not brought back. Try again."
+    : [told, number, byRequest && "found in the request"].filter(Boolean).join(", ");
   const ends = endsSoon(item, Date.now());
   // In Later, its time is when it comes back, and in Done when it left.
   const at = item.ended?.at ?? item.at;

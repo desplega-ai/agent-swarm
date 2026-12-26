@@ -148,6 +148,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   /** An old thing that is on no shelf any more. */
   const [gone, setGone] = useState("");
   const [list, setList] = useState<ListStart | null>(link?.list ? { tab: view } : null);
+  /** The thing that opened last from the list, and the search that found it. */
+  const searched = useRef({ id: "", text: "" });
   const panel = useInboxPanel(link);
   const { tabOf, tabOfLink } = useTabRules();
   const [frame, frameWidth] = useElementWidth<HTMLDivElement>();
@@ -327,8 +329,11 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       // From one by one, Back and the main menu go to the stack.
       if (oneByOne && to !== filter && (isBack || !item)) onFilter(to || ALL);
       setView(on ?? "queue");
-      // From an old thing, Back opens the list again, at its row.
-      const start: ListStart = isBack ? { tab: view, row: selected?.id } : { tab: on ?? "queue" };
+      // From an old thing, Back opens the list again, at its row and with its search.
+      const { id, text } = searched.current;
+      const start: ListStart = isBack
+        ? { tab: view, row: selected?.id, text: id === selected?.id ? text : "" }
+        : { tab: on ?? "queue" };
       setList(list ? { ...start, overEmpty: !on && queue.length === 0 } : null);
       if (!tab) panel.close();
       else if (item && !isBack) panel.show([item], tab, null);
@@ -501,8 +506,9 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     hasHistory,
     hidden,
     current: selected,
-    onPick: (item) => {
+    onPick: (item, text = "") => {
       setList(null);
+      searched.current = { id: item.id, text };
       const stack = queue.find((card): card is Stack => isStack(card) && card.lines.includes(item));
       if (stack) openLines(stack, item);
       else show(item);
