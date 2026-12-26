@@ -1,12 +1,14 @@
-/** Many things of the list at once: the checkboxes, and the bar with the acts. */
+/** Many things of the list at once: the checkboxes, the bar with the acts, and the same acts as a swipe. */
 
 import { AlarmClock, Archive, type LucideIcon, Trash2, Undo2, X } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { BarButton } from "@/components/sessions-v2/mobile/mobile-bulk-bar";
-import { keepTreeFocus } from "@/components/sessions-v2/sidebar/tree-row";
+import { SwipeAction } from "@/components/sessions-v2/mobile/mobile-tree-row";
+import { keepTreeFocus, TreeRow } from "@/components/sessions-v2/sidebar/tree-row";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { useTouchRow } from "@/hooks/use-touch-row";
 import type { ActName, Taken } from "@/lib/inbox-acts";
 import type { CheckState } from "@/lib/json-render/table-selection";
 import { cn } from "@/lib/utils";
@@ -27,6 +29,82 @@ function actOf(name: ActName, taken: Taken, all: number) {
   const { label, ...act } = ACTS[name];
   const hasNumber = length > 0 && length !== all;
   return { ...act, name, label: hasNumber ? `${label} ${length}` : label };
+}
+
+/** What a swipe does with the things of a row. A stack says how many. */
+export function swipesOf(taken: Taken) {
+  const first = (names: ActName[]) => {
+    const name = names.find((one) => taken[one].length > 0);
+    return name && actOf(name, taken, 1);
+  };
+  return { left: first(["done", "discard", "back"]), right: first(["later", "back"]) };
+}
+
+/** A row that a finger moves. The act shows behind it, and a hold starts the selection. */
+export function SwipeRow({
+  swipes,
+  selecting,
+  onAct,
+  onHold,
+  className,
+  children,
+  ...row
+}: ComponentProps<typeof TreeRow> & {
+  /** Null: no finger, or nothing to do with the row. */
+  swipes: ReturnType<typeof swipesOf> | null;
+  selecting: boolean;
+  onAct: (name: ActName) => void;
+  onHold: () => void;
+}) {
+  const { swipe, handlers } = useTouchRow({
+    enabled: swipes !== null && !selecting,
+    // Discard asks first.
+    leaves: swipes?.left !== undefined && swipes.left.name !== "discard",
+    onSwipe: (side) => {
+      const act = swipes?.[side];
+      if (act) onAct(act.name);
+    },
+    onHold: swipes ? onHold : undefined,
+  });
+  const act = swipe.side && swipes?.[swipe.side];
+  /** The row stays where it is when nothing is behind it. */
+  const moves = swipes && (act || !swipe.side);
+  return (
+    <TreeRow
+      {...row}
+      {...handlers}
+      onPointerMove={(event) => {
+        handlers.onPointerMove(event);
+        // The sheet around the list moves with a finger too.
+        if (swipe.side) event.stopPropagation();
+      }}
+      className={cn(
+        className,
+        swipes && "touch-pan-y overflow-hidden [-webkit-touch-callout:none]",
+      )}
+    >
+      {act ? (
+        <SwipeAction
+          swipe={swipe}
+          icon={act.icon}
+          label={act.label}
+          className={cn(
+            swipe.armed && act.name === "discard" && "bg-status-error text-status-error-foreground",
+          )}
+        />
+      ) : null}
+      <span
+        style={moves ? swipe.style : undefined}
+        className={cn(
+          "relative flex h-full min-w-0 flex-1 items-center gap-3 px-2.5",
+          // It covers the act behind it.
+          swipe.side && "bg-background",
+        )}
+      >
+        {children}
+      </span>
+    </TreeRow>
+  );
 }
 
 /** What shows there turns into a checkbox under the pointer, and while the person selects. */
