@@ -85,7 +85,7 @@ export function DiscardButton({
           "aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:active:scale-100",
         )}
       >
-        <Trash2 />
+        <Trash2 className="max-sm:hidden" />
         Discard
       </Button>
       <AlertDialogContent>
@@ -219,12 +219,13 @@ export function SubmitBar({
                 aria-keyshortcuts="Control+Enter Meta+Enter"
                 variant={progress.rejects ? "destructive" : "default"}
                 className={cn(
-                  "h-11 shrink-0 gap-2 px-5 sm:h-9",
+                  "h-11 shrink-0 gap-2 px-4 sm:h-9 sm:px-5",
                   customLabel && "ml-auto",
                   "aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:active:scale-100",
                 )}
               >
-                <Send />
+                {/* On a phone the progress text needs this width. */}
+                <Send className="max-sm:hidden" />
                 {label}
                 <span className="ml-0.5 hidden gap-0.5 [@media(hover:hover)_and_(pointer:fine)]:inline-flex">
                   <KeyHint tone="inverted">{MOD}</KeyHint>

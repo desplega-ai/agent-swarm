@@ -85,10 +85,10 @@ export function SwarmConfigSection() {
       {
         field: "key",
         headerName: "Key",
-        width: 200,
+        width: 250,
         minWidth: 140,
         cellRenderer: (params: { value: string }) => (
-          <span className="font-mono select-text">{params.value}</span>
+          <span className="font-mono truncate select-text">{params.value}</span>
         ),
       },
       {
