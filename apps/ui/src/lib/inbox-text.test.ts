@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TaskCitation } from "../../../../src/utils/task-citations";
-import { inboxMarkdown, inboxPlainText } from "./inbox-text";
+import { inboxMarkdown, inboxPlainText, isShortQuestion, saysTheSame } from "./inbox-text";
 
 const source = (index: number, over: Partial<TaskCitation> = {}): TaskCitation => ({
   index,
@@ -15,7 +15,13 @@ const people = (id: string) => (id === "U123" ? { id: "p1", name: "Robin" } : un
 
 const markdown = (text: string, citations: TaskCitation[] = []) =>
   inboxMarkdown(text, citations, people);
-const plain = (text: string) => inboxPlainText(text, people);
+const plain = (text: string) =>
+  inboxPlainText(text, people, {
+    dashboard: "https://swarm.test",
+    configuredDashboard: null,
+    agentFsLive: "https://fs.test",
+    agentFsApi: null,
+  });
 
 describe("inboxMarkdown", () => {
   test("a claim gets one check, and another source gets a reference, with or without a link", () => {
@@ -86,8 +92,39 @@ describe.each([
   });
 });
 
-test("a plain line has no link marks", () => {
-  expect(plain("Ask <@U123|Robin B>: <https://example.com/a|the plan>")).toBe(
-    "Ask @Robin B: the plan",
-  );
+describe("saysTheSame", () => {
+  const reason =
+    "**What happened:** A worker stopped before a change.\n\n**What you need to decide:** Say whether it may go on.\n\nPick one option.";
+  test.each([
+    [
+      "each sentence is there, after a heading",
+      "A worker stopped before a change. Say whether it may go on.",
+      true,
+    ],
+    ["a whole line, without its dot", "Pick one option", true],
+    ["one sentence is new", "A worker stopped before a change. Robin waits.", false],
+    ["only a part of a sentence", "before a change", false],
+    ["another question", "May it go on?", false],
+  ])("%s", (_name, question, expected) => {
+    expect(saysTheSame(reason, question)).toBe(expected);
+  });
+});
+
+test("a question is short without a link, a line break or many words", () => {
+  expect(isShortQuestion("Merge now?\n")).toBe(true);
+  expect(isShortQuestion("Merge https://example.com/1?")).toBe(false);
+  expect(isShortQuestion("Merge [this](/pages/1)?")).toBe(false);
+  expect(isShortQuestion("Merge now?\nThe checks are green.")).toBe(false);
+  expect(isShortQuestion("a".repeat(121))).toBe(false);
+});
+
+test.each([
+  ["Ask <@U123|Robin B>: <https://example.com/a|the plan>", "Ask @Robin B: the plan"],
+  ["Closed https://github.com/acme/shop/pull/242.", "Closed shop#242."],
+  ["(https://github.com/acme/shop/issues/7) waits", "(shop#7) waits"],
+  ["See https://swarm.test/pages/cfd9bc4bc838487ea7cde4708dfb4dc1!", "See Page cfd9bc4b!"],
+  ["See https://fs.test/file/~/org-1/drive-1/plan.md", "See plan.md"],
+  ["See https://example.com/a?b=1, please", "See https://example.com/a?b=1, please"],
+])("a plain line has no link marks: %j", (text, expected) => {
+  expect(plain(text)).toBe(expected);
 });

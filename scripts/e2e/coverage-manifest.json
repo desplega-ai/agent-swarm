@@ -1071,6 +1071,10 @@
       "description": "GET /api/inbox brings finished work back, also after Done, when another person comments on its PR or file, approves the PR or asks for changes; a bot, the swarm and the person who looks do not count, and the same delivery again changes nothing; a workflow whose newest run failed is one problem until it works again or the person marks it Done, and only for a role that sees Workflows; the inbox channel tells every signed-in person that something changed, at most once per second and without any data, and nobody can publish on it",
       "scenarios": ["inbox-people"]
     },
+    "inbox-history": {
+      "description": "GET /api/inbox/history has what left the inbox of a person, the last one first, and `ended` tells how: Done by hand, answered, discarded, taken back, not answered in time, merged, closed, or quiet, with who did it and the picked answer; all sessions of one PR are one row; what waits again, private work and questions of others, and questions of a muted workflow that somebody else ended are not in it; pages of any size have no gap and no double, also at one time; the unread mark brings an item back for longer than a quiet day; ended=true opens one old item, which is a 404 without it; q finds what has all its words, in any order, each at the start of a word of the title, the first prompt or the question, or as the number of the linked PR, with the same answer on both engines for capitals, accents and the signs of a search language, at most 30 items with truncated",
+      "scenarios": ["inbox-history"]
+    },
     "links-by-hand": {
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]

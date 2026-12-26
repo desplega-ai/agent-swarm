@@ -1,57 +1,118 @@
 import { useEffect, useRef } from "react";
-import { useLocation, useNavigationType, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
+import type { InboxShelf } from "@/api/types";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 
-/** What an address names: `/inbox?item=<id>&tab=<tab>`. Without a tab, the panel is closed. */
+/**
+ * What an address names: `/inbox?item=<id>&view=<shelf>&tab=<tab>&filter=<filter>`. Without a view
+ * it is the queue, and without a tab the panel is closed.
+ */
 export interface InboxLink {
-  item: string;
+  item: string | null;
+  view: Exclude<InboxShelf, "queue"> | null;
   tab: string | null;
+  filter: string | null;
+  /** The list is open. Only a step of a phone knows it, and no address. */
+  list: boolean;
 }
 
-/** The thing that the address of this page names. */
-export function useInboxLink(): InboxLink | null {
+const PARAMS = ["item", "view", "tab", "filter"] as const;
+const VIEWS = ["working", "later", "closed"] as const;
+
+/** On a phone, what opens over the queue is a step of its own: Back and its x take it away. */
+type StepState = { inboxSteps?: number; inboxList?: boolean } | null;
+
+/** How many things lie over the queue: a thing of another shelf, the panel, the list. */
+const depthOf = ({ view, tab, list }: InboxLink) => [view, tab, list].filter(Boolean).length;
+
+/** What the address of this page names. */
+export function useInboxLink(): InboxLink {
   const [params] = useSearchParams();
+  const { state } = useLocation();
   const item = params.get("item");
-  return item ? { item, tab: params.get("tab") || null } : null;
+  return {
+    item,
+    view: VIEWS.find((view) => view === params.get("view")) ?? null,
+    tab: item && params.get("tab"),
+    filter: params.get("filter"),
+    list: (state as StepState)?.inboxList === true,
+  };
 }
 
 /**
- * Writes the open item and its tab to the address, so that a link, a reload and Back open the
- * same view. `view` is null while the page does not know it yet. `onLink` runs when the person
- * goes to another address of this page.
+ * Writes the view of the page to the address, so that a link, a reload and Back open the same one.
+ * `view` is null while the page does not know it yet.
  */
 export function useInboxAddress(
-  view: Partial<InboxLink> | null,
-  onLink: (link: InboxLink | null) => void,
+  view: InboxLink | null,
+  /**
+   * The person goes to another address of this page, or back a step. The address of that step can
+   * name a question that is over.
+   */
+  onLink: (link: InboxLink, isBack: boolean) => void,
+  /** What opens covers the page: Back closes it, and stays in the inbox. */
+  covers: boolean,
 ) {
   const [params, setParams] = useSearchParams();
-  const { key, pathname } = useLocation();
+  const { key, pathname, state } = useLocation();
   const type = useNavigationType();
+  const navigate = useNavigate();
   const link = useInboxLink();
-
-  const seen = useRef(key);
-  const arrive = useStableHandler(() => onLink(link));
-  useEffect(() => {
-    if (seen.current === key) return;
-    seen.current = key;
-    // A replaced address is our own.
-    if (type !== "REPLACE") arrive();
-  }, [key, type, arrive]);
+  const steps = (state as StepState)?.inboxSteps ?? 0;
+  /** Our own step is on its way: the address is not there yet. */
+  const stepping = useRef<"open" | "close" | null>(null);
 
   const write = useStableHandler(() => {
     // Another page loads already.
-    if (window.location.pathname !== pathname) return;
+    if (!view || stepping.current || window.location.pathname !== pathname) return;
     const next = new URLSearchParams(params);
-    for (const name of ["item", "tab"] as const) {
-      const value = view?.[name];
+    for (const name of PARAMS) {
+      const value = view[name];
       if (value) next.set(name, value);
       else next.delete(name);
     }
-    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+    if (next.toString() === params.toString() && view.list === link.list) return;
+    const more = depthOf(view) - depthOf(link);
+    const step = (inboxSteps: number): StepState => ({ inboxSteps, inboxList: view.list });
+    if (more < 0 && steps > 0) {
+      stepping.current = "close";
+      void navigate(-Math.min(-more, steps));
+    } else if (more > 0 && covers) {
+      stepping.current = "open";
+      setParams(next, { state: step(steps + 1) });
+    } else setParams(next, { replace: true, state: step(steps) });
   });
-  const [ready, item, tab] = [view !== null, view?.item, view?.tab];
+
+  const seen = useRef({ key, steps });
+  const arrive = useStableHandler((isBack: boolean) => {
+    // A replaced address is our own.
+    const isOwn = stepping.current !== null || type === "REPLACE";
+    stepping.current = null;
+    // The view can be further than our own step.
+    if (isOwn) write();
+    else onLink(link, isBack && view !== null);
+  });
+  useEffect(() => {
+    const before = seen.current;
+    if (before.key === key) return;
+    seen.current = { key, steps };
+    arrive(steps < before.steps);
+  }, [key, steps, arrive]);
+
+  // Back can come before the page shows our step. The router then says nothing: the address is the
+  // same as before.
+  const onPop = useStableHandler(() => {
+    if (stepping.current !== "open" || !view) return;
+    stepping.current = null;
+    onLink(link, true);
+  });
+  useEffect(() => {
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [onPop]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new view writes the address.
   useEffect(() => {
-    if (ready) write();
-  }, [ready, item, tab, write]);
+    write();
+  }, [view?.item, view?.view, view?.tab, view?.filter, view?.list, view === null, write]);
 }

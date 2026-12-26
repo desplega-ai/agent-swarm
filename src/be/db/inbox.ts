@@ -2,6 +2,7 @@
  * Reads what the sessions of an inbox are about (the PR, the issue, the page and so on), and what
  * people said about it.
  */
+import { TASK_FTS_COMPLETE } from "@desplega/storage";
 import {
   isVcsObject,
   mainObjectOf,
@@ -23,6 +24,10 @@ export const JOINING = RELATION_NAMES.filter((name) => RELATIONS[name].joins);
 const STATE_VERBS = ["opened", "ready", "reopened", "closed", "merged"];
 const CHECK_VERBS = ["checks-passed", "checks-failed"];
 const PERSON_VERBS = ["commented", "approved", "changes-requested"];
+/** The most sessions that a search takes from the index. */
+const SEARCH_HITS = 5000;
+/** The most words that a search asks the index for: each one is a read of it. */
+const INDEXED_WORDS = 6;
 /** The kinds with a name that the session groups can look up too. */
 const NAMED_KINDS = ["app", "page", "schedule", "script", "workflow"] as const;
 
@@ -120,6 +125,23 @@ export async function describeThings(things: SessionObject[]): Promise<Map<strin
 }
 
 /**
+ * The names of people, by their id, their email or their name: an answer over the shared key tells
+ * only one of the last two. `userId` is "You".
+ */
+export async function personNames(userId: string, keys: string[]): Promise<Map<string, string>> {
+  const people = await getStorage().repos.inbox.listPersonNames(keys);
+  return new Map(
+    keys.flatMap((key) => {
+      const person =
+        people.find(({ id }) => id === key) ??
+        people.find(({ email }) => email === key) ??
+        people.find(({ name }) => name === key);
+      return person ? [[key, person.id === userId ? "You" : person.name]] : [];
+    }),
+  );
+}
+
+/**
  * What another person said last on each of the things since `since`. A thing on which `userId`
  * was the last one to say something is not in it: they answered already.
  */
@@ -171,6 +193,35 @@ export async function newestPersonEvents(
     }),
   );
   return new Map(found.flat());
+}
+
+/**
+ * `hits`: the newest sessions that can have all the words, or nothing when the index can not tell.
+ * The caller compares the texts. `refs`: the pull requests and issues with one of the words as
+ * their number, by session. `truncated`: more can exist, also while the index is not complete.
+ */
+export async function findSessions(words: string[]) {
+  const { inbox, tasks } = getStorage().repos;
+  const limit = SEARCH_HITS + 1;
+  // The index is slow for one letter, because too many words start with it.
+  const indexed = words
+    .filter((word) => word.length > 1)
+    .toSorted((a, b) => b.length - a.length)
+    .slice(0, INDEXED_WORDS);
+  const numbers = words.filter((word) => /^\d+$/.test(word));
+  const [hits, linked, indexedThrough] = await Promise.all([
+    indexed.length > 0 ? tasks.searchRootTasks(indexed, limit) : undefined,
+    inbox.listNumberedSessions(numbers, JOINING, limit),
+    tasks.getTaskFtsIndexedThrough(),
+  ]);
+  const refs = new Map<string, string[]>();
+  for (const { id, ref } of linked) refs.set(id, [...(refs.get(id) ?? []), ref]);
+  return {
+    hits,
+    refs,
+    truncated:
+      hits?.length === limit || linked.length === limit || indexedThrough !== TASK_FTS_COMPLETE,
+  };
 }
 
 const unique = <T extends { kind: string; ref: string }>(objects: T[]) => [

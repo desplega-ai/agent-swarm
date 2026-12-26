@@ -110,7 +110,7 @@ Slack · GitHub · GitLab · Azure DevOps · Bitbucket · Linear · Jira · Agen
 ## Docs and resources
 
 - [Getting Started](https://docs.agent-swarm.dev/docs/getting-started) · [Architecture](https://docs.agent-swarm.dev/docs/architecture/overview) · [Playbooks](https://docs.agent-swarm.dev/docs/playbooks) · [CLI](https://docs.agent-swarm.dev/docs/reference/cli) · [Environment Variables](https://docs.agent-swarm.dev/docs/reference/environment-variables) · [API Reference](https://docs.agent-swarm.dev/docs/api-reference) · [Release Notes](https://docs.agent-swarm.dev/docs/releases)
-- [Agent Templates](https://templates.agent-swarm.dev) · [Orchestration Patterns](./docs/orchestration-patterns.md) · [TypeScript SDK](./packages/agent-swarm-sdk/README.md) · [Public Ranking](https://agent-swarm.dev/ranking) ([how to opt in](https://docs.agent-swarm.dev/docs/reference/telemetry#public-ranking))
+- [Agent Templates](https://templates.agent-swarm.dev) · [Orchestration Patterns](./docs/orchestration-patterns.md) · [Shared Context](./docs/shared-context-patterns.md) · [Self-Hosting in Production](./docs/self-hosting-production.md) · [TypeScript SDK](./packages/agent-swarm-sdk/README.md) · [Public Ranking](https://agent-swarm.dev/ranking) ([how to opt in](https://docs.agent-swarm.dev/docs/reference/telemetry#public-ranking))
 - Help and enterprise support: [contact@desplega.sh](mailto:contact@desplega.sh) · [Discord](https://discord.gg/KZgfyyDVZa)
 
 ## Contributing

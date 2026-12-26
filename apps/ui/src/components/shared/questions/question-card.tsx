@@ -51,6 +51,11 @@ export const QuestionCard = forwardRef<
     onActivate: () => void;
     /** Inside a host card (one question per tab): no border, no index badge. */
     plain?: boolean;
+    /**
+     * In place of the label, the description and the status icon. Null: the host shows the question
+     * already.
+     */
+    text?: ReactNode;
     children?: ReactNode;
   }
 >(function QuestionCard(
@@ -68,6 +73,7 @@ export const QuestionCard = forwardRef<
     keyHint,
     onActivate,
     plain = false,
+    text,
     children,
   },
   ref,
@@ -75,9 +81,18 @@ export const QuestionCard = forwardRef<
   const titleId = `q-${question.id}-title`;
   const open = collapsed !== true;
   const range = question.type === "multi-select" ? selectionRange(question) : null;
+  const hasChips = !question.required || range || keyHint;
+  const headless = text === null && !hasChips;
   const body = (
-    <div className={cn("flex flex-col gap-3 px-4 pb-4", !plain && "sm:pl-[3.25rem]")}>
-      {question.description ? (
+    <div
+      className={cn(
+        "flex flex-col gap-3 px-4 pb-4",
+        !plain && "sm:pl-[3.25rem]",
+        // The focus ring of the first answer needs some room: the reveal cuts what is outside.
+        headless ? "pt-4" : plain && "pt-1",
+      )}
+    >
+      {question.description && text === undefined ? (
         <div className={cn("prose-chat max-w-prose text-sm text-muted-foreground", WRAP)}>
           <Streamdown
             components={MARKDOWN_IMAGE_COMPONENTS}
@@ -96,7 +111,7 @@ export const QuestionCard = forwardRef<
     <section
       ref={ref}
       tabIndex={-1}
-      aria-labelledby={titleId}
+      aria-labelledby={text === undefined ? titleId : undefined}
       data-question-index={index}
       onFocusCapture={(event) => {
         if (event.target.matches(":focus-visible")) onActivate();
@@ -110,7 +125,9 @@ export const QuestionCard = forwardRef<
       )}
     >
       {beam ? <BorderBeam /> : null}
-      <div className="flex items-start gap-3 px-4 py-3">
+      <div
+        className={cn("flex items-start gap-3 px-4 py-3", plain && "pb-2", headless && "hidden")}
+      >
         {plain ? null : (
           <span
             aria-hidden
@@ -125,10 +142,14 @@ export const QuestionCard = forwardRef<
           </span>
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div id={titleId} className={cn("text-sm font-semibold leading-snug [&_p]:my-0", WRAP)}>
-            <Streamdown>{normalizeNewlines(question.label)}</Streamdown>
-          </div>
-          {!question.required || range || keyHint ? (
+          {text === undefined ? (
+            <div id={titleId} className={cn("text-sm font-semibold leading-snug [&_p]:my-0", WRAP)}>
+              <Streamdown>{normalizeNewlines(question.label)}</Streamdown>
+            </div>
+          ) : (
+            text
+          )}
+          {hasChips ? (
             <div className="flex flex-wrap items-center gap-1.5">
               {!question.required ? <SetupChip>Optional</SetupChip> : null}
               {range ? <SetupChip>{range}</SetupChip> : null}
@@ -137,8 +158,8 @@ export const QuestionCard = forwardRef<
           ) : null}
           {collapsed ? <AnswerView question={question} response={answer} compact /> : null}
         </div>
-        <span className="mt-1 flex shrink-0 items-center gap-1">
-          <StatusIcon tone={statusTone} label={statusLabel} />
+        <span className="mt-1 flex shrink-0 items-center gap-1 empty:hidden">
+          {text === undefined ? <StatusIcon tone={statusTone} label={statusLabel} /> : null}
           {collapsed !== null ? (
             <button
               type="button"

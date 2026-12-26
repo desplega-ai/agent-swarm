@@ -5112,12 +5112,114 @@
               "name"
             ]
           },
+          "asker": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "workflow",
+                  "tool",
+                  "agent"
+                ]
+              },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "name"
+            ],
+            "description": "Who asked for it: a workflow, another tool of this person (over MCP), or an agent in the name of this person. Null for all others. A workflow has no name for a person who does not see Workflows."
+          },
+          "question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The start of the first question that waits"
+          },
+          "choice": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "questionId": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "single-select",
+                  "boolean",
+                  "approval"
+                ]
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "label"
+                  ]
+                },
+                "description": "Empty for `boolean` and `approval`"
+              }
+            },
+            "required": [
+              "questionId",
+              "type",
+              "options"
+            ],
+            "description": "The answers to pick from, when one pick of one person answers all of it"
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the question ends without an answer. Null when it waits forever."
+          },
           "at": {
             "type": "string",
             "description": "When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. For something a person said: when they said it."
           },
           "main": {
             "$ref": "#/components/schemas/InboxThing"
+          },
+          "about": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InboxThing"
+              },
+              {
+                "description": "The one pull request or issue that the text of a question names. Only for a question without a session. It has a title only when this person can read a session about it."
+              }
+            ]
           },
           "approval": {
             "type": [
@@ -5164,7 +5266,8 @@
                     "to_read",
                     "to_start_template",
                     "notification",
-                    "workflow_run"
+                    "workflow_run",
+                    "workflow"
                   ]
                 },
                 "itemId": {
@@ -5176,7 +5279,7 @@
                 "itemId"
               ]
             },
-            "description": "The inbox-state rows that belong to this item"
+            "description": "The inbox-state rows that belong to this item. Empty in the history when it can not come back."
           },
           "snoozeUntil": {
             "type": [
@@ -5194,6 +5297,50 @@
               "closed",
               null
             ]
+          },
+          "ended": {
+            "type": "object",
+            "properties": {
+              "how": {
+                "type": "string",
+                "enum": [
+                  "done",
+                  "answered",
+                  "discarded",
+                  "withdrawn",
+                  "expired",
+                  "merged",
+                  "closed",
+                  "quiet"
+                ],
+                "description": "`withdrawn`: the workflow or the agent that asked ended it. `quiet`: it left by itself after some quiet time."
+              },
+              "at": {
+                "type": "string",
+                "description": "When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity."
+              },
+              "by": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "\"You\", a name, or null when nobody is known"
+              },
+              "answer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The label of the picked answer, or the text, when it was one question"
+              }
+            },
+            "required": [
+              "how",
+              "at",
+              "by",
+              "answer"
+            ],
+            "description": "How it left the inbox. Only in the history, and with `ended=true`."
           }
         },
         "required": [
@@ -5204,8 +5351,13 @@
           "title",
           "why",
           "agent",
+          "asker",
+          "question",
+          "choice",
+          "endsAt",
           "at",
           "main",
+          "about",
           "approval",
           "failedTaskId",
           "sessionCount",
@@ -5502,7 +5654,8 @@
               "to_read",
               "to_start_template",
               "notification",
-              "workflow_run"
+              "workflow_run",
+              "workflow"
             ]
           },
           "itemId": {
@@ -34636,11 +34789,156 @@
                     "truncated": {
                       "type": "boolean",
                       "description": "True when more needs exist than this answer counts or lists"
+                    },
+                    "queueTruncated": {
+                      "type": "boolean",
+                      "description": "True when a read of the queue was cut, or when `limit` cut its list. What people said on older Done work does not count."
+                    },
+                    "muted": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      },
+                      "description": "The workflows that this person muted, the last one first. Their questions stay in the queue and in its count. Mute one with `PATCH /api/inbox-state`, the type `workflow` and the status `dismissed`. The status `open` ends it."
                     }
                   },
                   "required": [
                     "items",
                     "counts",
+                    "truncated",
+                    "queueTruncated",
+                    "muted"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or the request acts for no person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agents have no inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/history": {
+      "get": {
+        "summary": "List what left the inbox of one person",
+        "description": "What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.",
+        "tags": [
+          "Inbox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "`nextCursor` of the page before. Not for a search."
+            },
+            "required": false,
+            "description": "`nextCursor` of the page before. Not for a search.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50,
+              "description": "At most 30 with `q`"
+            },
+            "required": false,
+            "description": "At most 30 with `q`",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Only the first 10 different words count. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search."
+            },
+            "required": false,
+            "description": "Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Only the first 10 different words count. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search.",
+            "name": "q",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, the last one that left first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InboxItem"
+                      },
+                      "description": "Each with `ended`, the last one that left first. A failed workflow has the id of its run."
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null at the end. A page can have fewer items than `limit`, also none."
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "True when unread work on something that closed can be missing. With `q`: when more can match."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor",
                     "truncated"
                   ]
                 }
@@ -34715,6 +35013,20 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` also finds an item of `GET /api/inbox/history`, with `ended`"
+            },
+            "required": false,
+            "description": "`true` also finds an item of `GET /api/inbox/history`, with `ended`",
+            "name": "ended",
+            "in": "query"
           }
         ],
         "responses": {
@@ -34815,7 +35127,8 @@
                 "to_read",
                 "to_start_template",
                 "notification",
-                "workflow_run"
+                "workflow_run",
+                "workflow"
               ]
             },
             "required": false,
@@ -34895,7 +35208,8 @@
                       "to_read",
                       "to_start_template",
                       "notification",
-                      "workflow_run"
+                      "workflow_run",
+                      "workflow"
                     ]
                   },
                   "itemId": {
@@ -35030,7 +35344,8 @@
                             "to_read",
                             "to_start_template",
                             "notification",
-                            "workflow_run"
+                            "workflow_run",
+                            "workflow"
                           ]
                         },
                         "itemId": {

@@ -11660,6 +11660,93 @@ export interface paths {
                             };
                             /** @description True when more needs exist than this answer counts or lists */
                             truncated: boolean;
+                            /** @description True when a read of the queue was cut, or when `limit` cut its list. What people said on older Done work does not count. */
+                            queueTruncated: boolean;
+                            /** @description The workflows that this person muted, the last one first. Their questions stay in the queue and in its count. Mute one with `PATCH /api/inbox-state`, the type `workflow` and the status `dismissed`. The status `open` ends it. */
+                            muted: {
+                                id: string;
+                                name: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Validation error, or the request acts for no person */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agents have no inbox */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what left the inbox of one person
+         * @description What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description `nextCursor` of the page before. Not for a search. */
+                    cursor?: string;
+                    /** @description At most 30 with `q` */
+                    limit?: number;
+                    /** @description Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Only the first 10 different words count. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search. */
+                    q?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page, the last one that left first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Each with `ended`, the last one that left first. A failed workflow has the id of its run. */
+                            items: components["schemas"]["InboxItem"][];
+                            /** @description Null at the end. A page can have fewer items than `limit`, also none. */
+                            nextCursor: string | null;
+                            /** @description True when unread work on something that closed can be missing. With `q`: when more can match. */
+                            truncated: boolean;
                         };
                     };
                 };
@@ -11713,7 +11800,10 @@ export interface paths {
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description `true` also finds an item of `GET /api/inbox/history`, with `ended` */
+                    ended?: "true" | "false";
+                };
                 header?: never;
                 path: {
                     kind: "task" | "approval" | "agent" | "workflow";
@@ -11791,7 +11881,7 @@ export interface paths {
                 query: {
                     userId: string;
                     status?: "open" | "snoozed" | "dismissed" | "done";
-                    itemType?: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+                    itemType?: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                 };
                 header?: never;
                 path?: never;
@@ -11847,7 +11937,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+                        itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                         itemId: string;
                         /** @enum {string} */
                         status: "open" | "snoozed" | "dismissed" | "done";
@@ -11934,7 +12024,7 @@ export interface paths {
                         userId: string;
                         items: {
                             /** @enum {string} */
-                            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+                            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                             itemId: string;
                             /** @enum {string} */
                             status: "open" | "snoozed" | "dismissed" | "done";
@@ -37148,9 +37238,32 @@ export interface components {
                 id: string;
                 name: string;
             } | null;
+            /** @description Who asked for it: a workflow, another tool of this person (over MCP), or an agent in the name of this person. Null for all others. A workflow has no name for a person who does not see Workflows. */
+            asker: {
+                /** @enum {string} */
+                kind: "workflow" | "tool" | "agent";
+                id: string | null;
+                name: string | null;
+            } | null;
+            /** @description The start of the first question that waits */
+            question: string | null;
+            /** @description The answers to pick from, when one pick of one person answers all of it */
+            choice: {
+                questionId: string;
+                /** @enum {string} */
+                type: "single-select" | "boolean" | "approval";
+                /** @description Empty for `boolean` and `approval` */
+                options: {
+                    value: string;
+                    label: string;
+                }[];
+            } | null;
+            /** @description When the question ends without an answer. Null when it waits forever. */
+            endsAt: string | null;
             /** @description When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. For something a person said: when they said it. */
             at: string;
             main: components["schemas"]["InboxThing"];
+            about: components["schemas"]["InboxThing"] & unknown;
             approval: {
                 id: string;
                 workflowRunId: string | null;
@@ -37158,15 +37271,29 @@ export interface components {
             /** @description The failed task of a session, when the person may start it again */
             failedTaskId: string | null;
             sessionCount: number;
-            /** @description The inbox-state rows that belong to this item */
+            /** @description The inbox-state rows that belong to this item. Empty in the history when it can not come back. */
             marks: {
                 /** @enum {string} */
-                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                 itemId: string;
             }[];
             snoozeUntil: string | null;
             /** @enum {string|null} */
             closedReason: "merged" | "closed" | null;
+            /** @description How it left the inbox. Only in the history, and with `ended=true`. */
+            ended?: {
+                /**
+                 * @description `withdrawn`: the workflow or the agent that asked ended it. `quiet`: it left by itself after some quiet time.
+                 * @enum {string}
+                 */
+                how: "done" | "answered" | "discarded" | "withdrawn" | "expired" | "merged" | "closed" | "quiet";
+                /** @description When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity. */
+                at: string;
+                /** @description "You", a name, or null when nobody is known */
+                by: string | null;
+                /** @description The label of the picked answer, or the text, when it was one question */
+                answer: string | null;
+            };
         };
         /** @description What the sessions of this item are about. Sessions with the same main thing are one item. */
         InboxThing: {
@@ -37225,7 +37352,7 @@ export interface components {
             id: string;
             userId: string;
             /** @enum {string} */
-            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run";
+            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
             itemId: string;
             /** @enum {string} */
             status: "open" | "snoozed" | "dismissed" | "done";

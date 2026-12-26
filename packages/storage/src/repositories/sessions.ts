@@ -1,6 +1,17 @@
-import { nowIso } from "../dialect";
+import { epochMs, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { EMPTY, type SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  EMPTY,
+  type HistoryPage,
+  type HistoryPlace,
+  type SqlQuery,
+  sql,
+  sqlBefore,
+  sqlIdent,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 import type { TaskRow } from "./tasks";
 
 /** One task of a root chain (`t.*`) with the summed session cost of that task. */
@@ -418,6 +429,19 @@ export type SessionSummarySpec = {
   excludesTriaged?: boolean;
 };
 
+/**
+ * When the user marked the session `r` Done, by the inbox row `s`. Migration 237 wrote a new Done
+ * row for each session that was quiet for 7 days. Nobody pressed Done on these.
+ */
+export const MARKED_DONE_AT = sql`CASE
+  WHEN s."createdAt" = s."doneAt"
+    AND ${epochMs(sql`s."doneAt"`)} - ${epochMs(sql`r."lastActivityAt"`)} >= 604800000 THEN NULL
+  WHEN s.status IN ('done', 'dismissed')
+    THEN COALESCE(s."doneAt", s."dismissedAt", s."lastUpdatedAt") END`;
+
+/** A Done session and when it left. `byHand` is 1 when the user marked it, else 0. */
+export type DoneSessionRow = HistoryPlace & { byHand: number };
+
 export type SessionPageMemberRow = {
   root_id: string;
   id: string | null;
@@ -770,6 +794,15 @@ export interface SessionsRepository {
     spec: SessionSummarySpec,
     page: { snoozeFirst: boolean; limit: number; offset: number; slim?: boolean },
   ): Promise<T[]>;
+  /**
+   * The rows that `spec` matches, the last one that left first: by the Done mark of the viewer, or
+   * by the last activity of a session that has none.
+   */
+  listDoneSessions(
+    rules: SessionTreeRules,
+    spec: SessionSummarySpec,
+    page: HistoryPage,
+  ): Promise<DoneSessionRow[]>;
   /**
    * Chain tasks of the roots with requester name and output preview, newest
    * activity first, then newest created, then id descending.
@@ -1426,6 +1459,19 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
             ORDER BY ${order("page")} LIMIT ${page.limit} OFFSET ${page.offset}) a
       ${this.sessionPageJoin()} agent_tasks r ON r.id = a.root_id
       ORDER BY ${order("a")}`);
+  }
+
+  listDoneSessions(
+    rules: SessionTreeRules,
+    spec: SessionSummarySpec,
+    { before, limit }: HistoryPage,
+  ): Promise<DoneSessionRow[]> {
+    const at = sql`COALESCE("doneAt", "lastActivityAt")`;
+    return this.db.query<DoneSessionRow>(sql`
+      SELECT root_id AS id, ${at} AS at, CASE WHEN "doneAt" IS NULL THEN 0 ELSE 1 END AS "byHand"
+      FROM (${this.sessionSummarySql(rules, spec)}) done
+      WHERE ${sqlBefore(at, sql`root_id`, before)}
+      ORDER BY at DESC, id DESC LIMIT ${limit}`);
   }
 
   /** The task list's slim columns on the root alias `r` (the `task` cut is per engine). */

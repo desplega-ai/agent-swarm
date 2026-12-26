@@ -195,8 +195,8 @@ describe("approval sweeps", () => {
       expect(row!.resolutionReason).toBe(REASON_7);
     });
 
-    test("does nothing when the setting is 0", async () => {
-      process.env[KEY] = "0";
+    test.each(["0", "999999999999"])("does nothing when the setting is %s", async (days) => {
+      process.env[KEY] = days;
       const id = await makeRequest({ ageDays: 8 });
 
       expect((await autoCancelStaleApprovalRequests()).cancelled).toEqual([]);

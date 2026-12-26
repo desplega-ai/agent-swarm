@@ -64,7 +64,8 @@ export function CenterStage({
     const all = content.getBoundingClientRect();
     const above = box.top - all.top;
     const fits = box.height <= room - edge * 2;
-    const center = fits ? (room - box.height) / 2 : edge;
+    // Whole pixels: a scroll has no halves, so the item would move a little when the story comes.
+    const center = fits ? Math.round((room - box.height) / 2) : edge;
     // Room to bring the item to its place, also when little stands around it.
     const before = Math.max(edge, center - above);
     const after = Math.max(edge, room - center - (all.bottom - box.top));
@@ -188,7 +189,7 @@ export function CenterStage({
   }, [target, stop]);
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div data-inbox-stage="" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scroller}
         className="min-h-0 flex-1 scroll-py-11 overflow-y-auto overscroll-contain [--fade:2.5rem] [mask-image:linear-gradient(to_bottom,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] max-md:scroll-py-4 max-md:[--fade:0.75rem] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"

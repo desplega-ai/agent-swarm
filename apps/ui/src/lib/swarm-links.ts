@@ -10,6 +10,7 @@
 // Relative imports only: `bun:test` runs this from the repo root.
 
 import { appUrlToCombPath, liveUrlToCombPath } from "./comb/links";
+import { shortId } from "./short-id";
 
 export interface SwarmLinkOrigins {
   /** The dashboard's own origin (the address bar). Root-relative links resolve against it. */
@@ -418,6 +419,14 @@ export function githubLabel(link: Extract<SwarmLink, { type: "github" }>): strin
   if (link.kind === "commit") return `${link.repo}@${(link.sha ?? "").slice(0, 7)}`;
   if (link.kind === "repo") return `${link.owner}/${link.repo}`;
   return `${link.repo}#${link.number}`;
+}
+
+/** The short name of any link, from its address alone: `shop#482`, `plan.md`, `Page cfd9bc4b`. */
+export function linkLabel(link: SwarmLink): string {
+  if (link.type === "github") return githubLabel(link);
+  if (link.type === "external") return link.label;
+  if (link.type === "dashboard") return `${DASHBOARD_ROUTES[link.route]} ${shortId(link.id)}`;
+  return link.name ?? "Shared file";
 }
 
 /** The hover text of a GitHub link: the full `owner/repo#N`. */

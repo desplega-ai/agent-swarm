@@ -51,7 +51,7 @@ export function SnoozeMenuItems({
   const now = new Date();
   return (
     <>
-      <DropdownMenuLabel className="text-meta font-medium tracking-wide text-muted-foreground uppercase">
+      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
         Later until
       </DropdownMenuLabel>
       {snoozeOptions(now).map((option) => {

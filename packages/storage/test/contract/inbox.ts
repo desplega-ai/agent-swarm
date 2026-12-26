@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { type InboxRepository, type NewLink, type Storage, sql } from "../../src";
+import {
+  type HistoryPlace,
+  type InboxRepository,
+  type NewLink,
+  type Storage,
+  sql,
+} from "../../src";
 import type { ContractEngine } from "./env";
 
 const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}T10:00:00.000Z`;
@@ -229,21 +235,61 @@ export function inboxContract(engine: ContractEngine): void {
       expect((await repo.listFailedWorkflows(day(5), 1)).map((row) => row.id)).toEqual(["sync"]);
 
       // By their id, however old they are.
-      const standing = await repo.listStandingFailures([
+      const failures = await repo.listFailures([
         ...["report-2", "report-3", "report-4", "sync-1", "old-1", "good-1", "good-2"],
       ]);
-      expect(standing.map((row) => row.runId).toSorted()).toEqual(["old-1", "report-3", "sync-1"]);
-      expect(standing.find((row) => row.id === "old")).toEqual({
+      expect(failures.map((row) => [row.runId, row.stands]).toSorted()).toEqual([
+        ["good-1", 0],
+        ["old-1", 1],
+        ["report-2", 0],
+        ["report-3", 1],
+        ["sync-1", 1],
+      ]);
+      expect(failures.find((row) => row.id === "old")).toEqual({
         id: "old",
         name: "The old",
         runId: "old-1",
         error: "old-1 broke",
         failedAt: day(2),
+        stands: 1,
       });
-      expect(await repo.listStandingFailures([])).toEqual([]);
+      expect(await repo.listFailures([])).toEqual([]);
     });
 
-    test("the sessions of an object that the person can read, the last active one first", async () => {
+    test("things and runs that a person marked Done, page by page", async () => {
+      await storage.executor.run(
+        sql`INSERT INTO users (id, name) VALUES ('me', 'Me'), ('them', 'Them')`,
+      );
+      const mark = (itemId: string, itemType: string, status: string, n: number, userId = "me") =>
+        storage.executor.run(sql`
+          INSERT INTO inbox_item_state ("userId", "itemType", "itemId", status, "doneAt",
+            "dismissedAt", "createdAt", "lastUpdatedAt")
+          VALUES (${userId}, ${itemType}, ${itemId}, ${status},
+            ${status === "done" ? day(n) : null}, ${status === "dismissed" ? day(n) : null},
+            ${day(1)}, ${day(20)})`);
+      await mark("page p1", "to_read", "done", 3);
+      await mark("page p2", "to_read", "dismissed", 5);
+      await mark("page p3", "to_read", "done", 3);
+      await mark("page p4", "to_read", "open", 6);
+      await mark("session", "to_read", "done", 7);
+      await mark("run-1", "workflow_run", "done", 4);
+      await mark("flow", "workflow", "dismissed", 8);
+      await mark("page p5", "to_read", "done", 9, "them");
+
+      expect(await repo.listDoneMarks("me", "to_read", { before: null, limit: 1 })).toEqual([
+        { id: "page p2", at: day(5) },
+      ]);
+      const list = async (before: HistoryPlace | null, type = "to_read", ids?: string[]) =>
+        (await repo.listDoneMarks("me", type, { before, limit: 9 }, ids)).map(({ id }) => id);
+      expect(await list(null)).toEqual(["page p2", "page p3", "page p1"]);
+      expect(await list({ at: day(5), id: "page p2" })).toEqual(["page p3", "page p1"]);
+      expect(await list({ at: day(3), id: "page p3" })).toEqual(["page p1"]);
+      expect(await list(null, "workflow_run")).toEqual(["run-1"]);
+      expect(await list(null, "to_read", ["page p1", "page p4", "page p5"])).toEqual(["page p1"]);
+      expect(await list(null, "to_read", [])).toEqual([]);
+    });
+
+    test("the sessions of objects that the person can read, the last active one first", async () => {
       await storage.executor.run(
         sql`INSERT INTO users (id, name) VALUES ('me', 'Me'), ('them', 'Them')`,
       );
@@ -264,13 +310,55 @@ export function inboxContract(engine: ContractEngine): void {
       await task("attached", { owner: "me" });
       await link("attached", pull(1), { relation: "attached" });
 
-      expect(await repo.listObjectSessions(pull(1), JOINS, "me", 9)).toEqual([
-        "new",
-        "nobody",
-        "old",
-      ]);
-      expect(await repo.listObjectSessions(pull(1), JOINS, "me", 1)).toEqual(["new"]);
-      expect(await repo.listObjectSessions(pull(2), JOINS, "me", 9)).toEqual([]);
+      await task("other", { owner: "me" });
+      await link("other", page("p1"));
+
+      const list = (objects: Parameters<typeof repo.listObjectSessions>[0], limit = 9) =>
+        repo.listObjectSessions(objects, JOINS, "me", limit);
+      expect(await list([pull(1)])).toEqual(["new", "nobody", "old"]);
+      expect(await list([pull(1)], 1)).toEqual(["new"]);
+      expect(await list([pull(1), page("p1"), pull(1)])).toEqual(["new", "nobody", "old", "other"]);
+      expect(await list([pull(2)])).toEqual([]);
+      expect(await list([])).toEqual([]);
+    });
+
+    test("the sessions on a pull request or an issue with a number, and what they were asked", async () => {
+      await task("old");
+      await task("child", { parent: "old" });
+      await task("new");
+      await link("old", pull(12), { createdAt: day(1) });
+      await link("child", { ...pull(12), kind: "issue" }, { createdAt: day(2) });
+      await link("new", { ...pull(3), ref: "gitlab|acme/web#12" }, { createdAt: day(3) });
+      await link("new", pull(212), { createdAt: day(4) });
+      await link("new", pull(5), { relation: "attached" });
+      await link("new", page("p#7"));
+
+      const list = async (numbers: string[], limit = 9) =>
+        (await repo.listNumberedSessions(numbers, JOINS, limit)).map(({ id, ref }) => [id, ref]);
+      const [ours, theirs] = [
+        ["old", pull(12).ref],
+        ["new", "gitlab|acme/web#12"],
+      ];
+      expect(await list(["12"])).toEqual([theirs, ours]);
+      expect(await list(["212", "12"])).toEqual([["new", pull(212).ref], theirs, ours]);
+      expect(await list(["12"], 1)).toEqual([theirs]);
+      expect(await list(["2", "5", "7"])).toEqual([]);
+      expect(await list([])).toEqual([]);
+
+      const before = [
+        "<sibling_tasks_in_progress>\nPay it</sibling_tasks_in_progress>\n",
+        "[chat] Telegram, direct message from Robin",
+        "<thread_context>\nRobin: Pay it\n</thread_context>\n",
+      ].join("\n");
+      await storage.executor.run(sql`UPDATE agent_tasks SET title = 'Blue',
+        task = ${`${before}\nMake it blue${"x".repeat(20_000)}`} WHERE id = 'new'`);
+      const requests = await repo.listSessionRequests(["old", "new", "gone"]);
+      const [blue, plain] = requests.toSorted((a, b) => a.id.localeCompare(b.id));
+      expect(blue).toMatchObject({ id: "new", title: "Blue" });
+      expect(blue!.request).toStartWith("Make it blue");
+      expect(blue!.request).toHaveLength(20_000);
+      expect(plain).toEqual({ id: "old", title: null, request: "t" });
+      expect(await repo.listSessionRequests([])).toEqual([]);
     });
 
     test("the newest tasks of sessions, with who asked and the start of the prompt", async () => {
@@ -384,13 +472,16 @@ export function inboxContract(engine: ContractEngine): void {
       expect(await ids([], 9)).toEqual([]);
     });
 
-    test("names of people, by id and by the name at a provider", async () => {
+    test("names of people, by id, email or name, and by the name at a provider", async () => {
       await storage.executor.run(
-        sql`INSERT INTO users (id, name) VALUES ('me', 'Me'), ('them', 'Them')`,
+        sql`INSERT INTO users (id, name, email) VALUES ('me', 'Me', NULL), ('them', 'Them', 'them@example.test')`,
       );
       await storage.repos.users.insertExternalId("me", "github", "octocat");
       await storage.repos.users.insertExternalId("them", "gitlab", "octocat");
-      expect(await repo.listPersonNames(["them", "gone"])).toEqual([{ id: "them", name: "Them" }]);
+      const them = { id: "them", name: "Them", email: "them@example.test" };
+      for (const key of Object.values(them)) {
+        expect(await repo.listPersonNames([key, "gone"])).toEqual([them]);
+      }
       expect(await repo.listPersonNames([])).toEqual([]);
       expect(await repo.listPeopleByLogin("github", ["octocat", "nobody"])).toEqual([
         { login: "octocat", userId: "me", name: "Me" },

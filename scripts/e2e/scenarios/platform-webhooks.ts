@@ -525,18 +525,28 @@ export const platformWebhooks: Scenario = {
         !(await requestReview(2, head("a"))),
         "a request on a head under review opens no task",
       );
-      expect(await requestReview(3, head("a")), "a run on #2 does not cover #3 at the same head");
       await reviewRun(4, head("a"), { sideEffects: true });
-      expect(await requestReview(4, head("b")), "a request on a new head opens a task");
       await reviewRun(5, head("c"), {});
-      expect(await requestReview(5, head("c")), "a run that posts nothing does not cover #5");
       const finished = await reviewRun(6, head("d"), { sideEffects: true });
       expectStatus(
         await ctx.api("POST", `/api/workflow-runs/${finished}/cancel`, { body: {} }),
         [200],
         "end the review run of #6",
       );
-      expect(await requestReview(6, head("d")), "a request after the run ended opens a task");
+      // A request with no run waits 7 s for one, so send these together.
+      const [otherPr, newHead, silentRun, endedRun, lateRun] = await Promise.all([
+        requestReview(3, head("a")),
+        requestReview(4, head("b")),
+        requestReview(5, head("c")),
+        requestReview(6, head("d")),
+        requestReview(7, head("e")),
+        Bun.sleep(1_500).then(() => reviewRun(7, head("e"), { sideEffects: true })),
+      ]);
+      expect(otherPr, "a run on #2 does not cover #3 at the same head");
+      expect(newHead, "a request on a new head opens a task");
+      expect(silentRun, "a run that posts nothing does not cover #5");
+      expect(endedRun, "a request after the run ended opens a task");
+      expect(!lateRun, "a run that starts during the wait covers #7");
 
       for (const login of [strangerLogin, memberLogin]) {
         await ctx.api("DELETE", `/api/kv/_/integration:unmapped:github/${login}:meta`);

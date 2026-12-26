@@ -308,6 +308,17 @@ export class SqliteTasksRepository extends BaseTasksRepository {
     return terms.length === 2 ? sql`(${terms[0]!} OR ${terms[1]!})` : sql`(${terms[0]!})`;
   }
 
+  async searchRootTasks(words: readonly string[], limit: number): Promise<string[]> {
+    const match = words.map(buildTaskFtsMatch).join(" AND ");
+    // The narrow summaries tell which hits are roots: a task row is long.
+    const rows = await this.db.query<{ id: string }>(sql`
+      SELECT t.id FROM agent_tasks_fts f CROSS JOIN agent_tasks t ON t.rowid = f.rowid
+      CROSS JOIN session_summaries s ON s."rootId" = t.id
+      WHERE agent_tasks_fts MATCH ${match}
+      ORDER BY f.rowid DESC LIMIT ${limit}`);
+    return rows.map(({ id }) => id);
+  }
+
   listTaskDescendants(startId: string, maxDepth: number, limit: number): Promise<TaskLineageRow[]> {
     // LIMIT inside the recursive CTE stops the walk itself, not just the output.
     return this.db.query<TaskLineageRow>(sql`

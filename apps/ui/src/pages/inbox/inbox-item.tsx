@@ -1,49 +1,55 @@
 /** The open item: what is asked, why, and the answer. */
 
 import { ArrowRight, MessageSquare } from "lucide-react";
-import { useIsPresent } from "motion/react";
-import type { ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
 import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useWhoami } from "@/api/hooks/use-whoami";
-import type { ApprovalQuestion, InboxItem, InboxThing } from "@/api/types";
+import type { ApprovalQuestion, InboxItem } from "@/api/types";
+import { shortAgo } from "@/components/sessions-v2/sidebar/session-row";
 import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
-import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
-import { KeyHint } from "@/components/shared/questions/keyboard";
+import {
+  QuestionFlow,
+  type QuestionFlowBar,
+  type QuestionFlowValues,
+} from "@/components/shared/question-flow";
+import { KeyHint, MOD } from "@/components/shared/questions/keyboard";
 import { RelativeTime } from "@/components/shared/relative-time";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
+import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
+import {
+  askerOf,
+  endsSoon,
+  hasTime,
+  needOf,
+  runOf,
+  shelfOf,
+  sourceOf,
+  thingOf,
+  timeLabel,
+} from "@/lib/inbox-names";
+import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import { DiscardButton } from "./inbox-discard";
 import { LaterButton } from "./inbox-later";
 import {
+  ItemTile,
   MainLink,
-  SourceTile,
   StateLabel,
   sourceLabel,
   ThingLink,
   useOpenThing,
 } from "./inbox-source";
-import { type Act, markItem } from "./use-inbox-actions";
+import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 import { useWhyMarkdown } from "./use-inbox-text";
-
-export const TIME_LABEL = {
-  blocking: "Asked",
-  problem: "Failed",
-  review: "Finished",
-  outside: "Happened",
-};
-
-/** An agent without credentials has no start: its time is only its last report. */
-export function hasTime({ id }: InboxItem) {
-  return !id.startsWith("agent:");
-}
 
 /** The newest session of an item, when this person may read it. */
 export function sessionOf({ seeds }: InboxItem) {
@@ -64,60 +70,85 @@ export interface ItemProps {
   /** Why the last answer did not work. */
   error?: string;
   act: Act;
+  /** From Later or Closed to the queue. */
+  onBringBack: () => Promise<void>;
 }
 
-export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | "act">) {
+export function Item({ item, act, onBringBack }: Pick<ItemProps, "item" | "act" | "onBringBack">) {
+  const shelf = shelfOf(item);
   const session = sessionOf(item);
   const { open } = useOpenThing(session);
   useInboxKeys({ o: session && open });
+  const asker = askerOf(item);
+  const thing = thingOf(item);
+  // The agent shows when the line names nothing else.
+  const agent = asker || thing ? null : item.agent;
+  const ends = endsSoon(item, Date.now());
   return (
     <div className="flex flex-col gap-3 max-md:gap-2">
       <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
-        <SourceTile source={item.source} />
-        {item.main ? (
-          <MainLink main={item.main} />
-        ) : (
-          <SessionLink session={session} className="shrink-0">
-            {sourceLabel(item.source)}
-          </SessionLink>
+        <ItemTile item={item} />
+        {asker ? (
+          <MainLink
+            thing={asker}
+            className={cn(thing && "@2xl/item:max-w-1/3 @2xl/item:shrink-0")}
+          />
+        ) : null}
+        {asker || thing ? null : (
+          // A phone has room for the agent or for the place.
+          <span className={cn("shrink-0", agent && "max-md:hidden")}>
+            {sourceLabel(sourceOf(item))}
+          </span>
         )}
-        <StateLabel
-          state={item.lane === "problem" ? "failed" : item.main?.state}
-          compact={item.main !== null}
-        />
+        {/* A narrow card has room for who asks, or for the thing and its state. */}
+        <span className={cn("contents", asker && thing && "@max-2xl/item:hidden")}>
+          {thing ? <MainLink thing={thing} /> : null}
+          <StateLabel item={item} />
+        </span>
         {hasTime(item) ? (
           <SessionLink
-            // Next to the main thing, this is the way to the session.
-            session={item.main ? session : undefined}
+            session={session}
             className={cn(
-              "text-muted-foreground",
-              item.main ? "shrink-0" : "min-w-0 truncate",
+              "flex gap-1 text-muted-foreground",
+              agent ? "min-w-0" : "shrink-0",
               // On a phone the name of the main thing needs the room. Only a question has no
               // other button that opens the session.
               item.main && !item.approval && "max-md:hidden",
             )}
           >
-            {/* On a phone the line has room for the time only. */}
-            <span className="max-md:hidden">
-              {item.main || !item.agent ? null : `${item.agent.name}, `}
-              {item.sessionCount > 1 ? `${item.sessionCount} sessions, ` : null}
-            </span>
+            {agent ? <span className="truncate">{agent.name},</span> : null}
+            {item.sessionCount > 1 ? (
+              <span className="@max-2xl/item:hidden">{item.sessionCount} sessions,</span>
+            ) : null}
             <RelativeTime
-              at={item.at}
-              label={TIME_LABEL[item.lane ?? "blocking"]}
-              focusable={!item.main || !session}
-            />
+              at={(ends && item.endsAt) || item.at}
+              label={ends ? "Ends" : timeLabel(item)}
+              focusable={!session}
+              className={cn("shrink-0", ends && "text-foreground")}
+            >
+              {ends ?? shortAgo(item.at, Date.now())}
+            </RelativeTime>
           </SessionLink>
         ) : null}
         <span className="ml-auto md:pl-2">
-          <LaterButton
-            title={item.title}
-            onLater={(snoozeUntil) =>
-              act(item, `Back ${wakePhrase(snoozeUntil, new Date())}`, () =>
-                markItem(userId, item, { status: "snoozed", snoozeUntil }),
-              )
-            }
-          />
+          {shelf === "queue" ? (
+            <LaterButton
+              title={item.title}
+              onLater={(snoozeUntil) =>
+                act([item], `Later, back ${wakePhrase(snoozeUntil, new Date())}`, {
+                  status: "snoozed",
+                  snoozeUntil,
+                })
+              }
+            />
+          ) : shelf === "later" ? (
+            <BringBackButton
+              shortcut="L"
+              variant="ghost"
+              className="-mr-2.5 max-md:h-11"
+              onBringBack={onBringBack}
+            />
+          ) : null}
         </span>
       </div>
       <h1 className="text-2xl font-semibold text-balance wrap-anywhere max-md:text-xl max-md:leading-snug">
@@ -125,7 +156,7 @@ export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
       </h1>
       {/* The line above names the main thing already. */}
       {item.why && item.why !== item.main?.title ? (
-        <Why text={item.why} citations={item.citations} />
+        <Prose text={item.why} citations={item.citations} />
       ) : null}
     </div>
   );
@@ -135,9 +166,16 @@ export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
  * The answer is the band at the bottom of the card. On a phone, buttons stand at the bottom of the
  * screen, always in the same place. A form stays in the card, with its question.
  */
-export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps & { bar: boolean }) {
-  const session = sessionOf(item);
-  const place = placeOf(item);
+export function ItemAnswer({
+  item,
+  userId,
+  draft,
+  error,
+  act,
+  onBringBack,
+  bar,
+}: ItemProps & { bar: boolean }) {
+  const shelf = shelfOf(item);
   return (
     <section
       aria-label="Your answer"
@@ -155,25 +193,38 @@ export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps &
           {error}
         </p>
       ) : null}
-      {item.approval ? (
-        <ApprovalAnswer item={item} approvalId={item.approval.id} draft={draft} act={act} />
-      ) : place ? (
-        <PlaceAnswer item={item} userId={userId} place={place} session={session} act={act} />
-      ) : session ? (
-        <SessionAnswer item={item} userId={userId} session={session} act={act} />
-      ) : item.agent ? (
+      {shelf === "working" || shelf === "closed" ? (
+        <OldAnswer item={item} onBringBack={shelf === "closed" ? onBringBack : undefined} />
+      ) : item.approval ? (
+        <ApprovalAnswer item={item} approval={item.approval} draft={draft} act={act} />
+      ) : item.agent && !hasTime(item) ? (
         <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
-      ) : null}
+      ) : (
+        <ThingAnswer item={item} userId={userId} act={act} />
+      )}
     </section>
   );
 }
 
 /** Media shows in place. A file or a page of the swarm opens in the side panel. */
-function Why({ text, citations }: { text: string; citations: InboxItem["citations"] }) {
+function Prose({
+  text,
+  citations,
+  strong,
+}: {
+  text: string;
+  citations?: InboxItem["citations"];
+  strong?: boolean;
+}) {
   const markdown = useWhyMarkdown(text, citations);
   if (!markdown.children) return null;
   return (
-    <div className="prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere">
+    <div
+      className={cn(
+        "prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere",
+        strong && "font-semibold",
+      )}
+    >
       <Streamdown {...markdown} />
     </div>
   );
@@ -197,7 +248,7 @@ function SessionLink({
       onClick={onClick}
       aria-keyshortcuts="O"
       className={cn(
-        "rounded-sm outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/60 max-md:flex max-md:h-11 max-md:items-center",
+        "rounded-sm outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/60 max-md:h-11 max-md:leading-11",
         className,
       )}
     >
@@ -207,7 +258,7 @@ function SessionLink({
 }
 
 /** The one button of an item whose answer is on another page. */
-function LinkAnswer({ to, children }: { to: string; children: string }) {
+function LinkAnswer({ to, children, aside }: { to: string; children: string; aside?: ReactNode }) {
   const navigate = useNavigate();
   useInboxKeys({ a: () => navigate(to) });
   return (
@@ -219,66 +270,59 @@ function LinkAnswer({ to, children }: { to: string; children: string }) {
           <KeyHint tone="inverted">A</KeyHint>
         </Link>
       </Button>
+      {aside}
     </div>
   );
 }
 
-/** Where to look at what a person said, and at a run that failed. Its answer is only Done. */
-function placeOf({ lane, main, marks, source }: InboxItem) {
-  const run = marks.find(({ itemType }) => itemType === "workflow_run");
+/** Where to look first: at a run that failed, at what a person said, or at an open pull request. */
+function placeOf(item: InboxItem) {
+  const { main, source } = item;
+  const run = runOf(item);
   if (run) {
-    const thing = { kind: "workflow-run", ref: run.itemId, title: null, url: null, state: null };
+    const thing = { kind: "workflow-run", ref: run, title: null, url: null, state: null };
     return { thing, label: "Open run" };
   }
-  if (lane !== "outside" || !main) return null;
-  return {
-    thing: main,
-    label: main.kind === "file" ? "Open file" : `Open on ${sourceLabel(source)}`,
-  };
+  if (item.lane === "outside" && main) {
+    const label = main.kind === "file" ? "Open file" : `Open on ${sourceLabel(source)}`;
+    return { thing: main, label };
+  }
+  const isOpenPr =
+    main?.kind === "pull-request" && main.state !== "merged" && main.state !== "closed";
+  return needOf(item) === "review" && isOpenPr ? { thing: main, label: "Open PR" } : null;
 }
 
 /** On a phone, the buttons share the width. */
 const ANSWERS =
   "flex items-center gap-2 px-5 py-3 max-md:px-3 max-md:py-2 max-md:*:h-12 max-md:*:flex-1 max-md:*:text-[15px] md:flex-wrap";
 
-function PlaceAnswer({
+/** E is Done in Sessions too. */
+function DoneButton({
   item,
-  userId,
-  place: { thing, label },
-  session,
   act,
-}: Pick<ItemProps, "item" | "userId" | "act"> & {
-  place: { thing: InboxThing; label: string };
-  session: ReturnType<typeof sessionOf>;
+  main,
+}: Pick<ItemProps, "item" | "act"> & {
+  /** The first button of the card, so A presses it too. */
+  main: boolean;
 }) {
-  const { to, open } = useOpenThing(thing);
-  const done = () => act(item, "Marked done", () => markItem(userId, item, { status: "done" }));
-  const hasAddress = to !== "" || thing.url !== null;
-  useInboxKeys({ a: hasAddress ? open : undefined, r: done, e: done });
+  const done = () => act([item], "Done", { status: "done" });
+  useInboxKeys({ a: main ? done : undefined, e: done });
   return (
-    <div className={ANSWERS}>
-      {hasAddress ? (
-        <Button asChild size="sm">
-          <ThingLink thing={thing} aria-keyshortcuts="A">
-            {label} <KeyHint tone="inverted">A</KeyHint>
-          </ThingLink>
-        </Button>
-      ) : null}
-      <Button
-        size="sm"
-        variant={hasAddress ? "outline" : "default"}
-        aria-keyshortcuts="R E"
-        onClick={done}
-      >
-        Done <KeyHint tone={hasAddress ? "default" : "inverted"}>R</KeyHint>
-      </Button>
-      {session ? <OpenSession session={session} /> : null}
-    </div>
+    <Button
+      size="sm"
+      variant={main ? "default" : "outline"}
+      aria-keyshortcuts={main ? "A E" : "E"}
+      onClick={done}
+    >
+      Done <KeyHint tone={main ? "inverted" : "default"}>E</KeyHint>
+    </Button>
   );
 }
 
+type Session = NonNullable<ReturnType<typeof sessionOf>>;
+
 /** At the end of the answers. */
-function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessionOf>> }) {
+function OpenSession({ session }: { session: Session }) {
   const { to, onClick } = useOpenThing(session);
   return (
     <Button
@@ -295,86 +339,186 @@ function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessi
   );
 }
 
-/** A result: it is good, or it needs a change. A problem: try again, or close it. */
-function SessionAnswer({
+function Reply({ session }: { session: Session }) {
+  const { to, open, onClick } = useOpenThing(session, { write: true });
+  useInboxKeys({ r: open });
+  return (
+    <Button asChild size="sm" variant="outline">
+      <Link to={to} onClick={onClick} aria-keyshortcuts="R">
+        Reply <KeyHint>R</KeyHint>
+      </Link>
+    </Button>
+  );
+}
+
+function BringBackButton({
+  shortcut,
+  onBringBack,
+  className,
+  ...props
+}: { shortcut: "A" | "L"; onBringBack: () => Promise<void> } & ComponentProps<typeof Button>) {
+  const [sends, setSends] = useState(false);
+  const send = () => {
+    if (sends) return;
+    setSends(true);
+    void onBringBack().finally(() => setSends(false));
+  };
+  useInboxKeys({ [shortcut.toLowerCase()]: send });
+  return (
+    <Button
+      size="sm"
+      aria-keyshortcuts={shortcut}
+      // Not `disabled`: it keeps the focus for a second try.
+      aria-disabled={sends}
+      className={cn("aria-disabled:opacity-50", className)}
+      onClick={send}
+      {...props}
+    >
+      Bring back <KeyHint tone={shortcut === "A" ? "inverted" : "default"}>{shortcut}</KeyHint>
+    </Button>
+  );
+}
+
+/** What works now, or what closed: nothing waits for an answer. */
+function OldAnswer({
   item,
-  userId,
-  session,
-  act,
-}: Pick<ItemProps, "item" | "userId" | "act"> & {
-  session: NonNullable<ReturnType<typeof sessionOf>>;
-}) {
-  const change = useOpenThing(session, { write: true });
-  const mayStart = useCan("task.create.own");
-  const done = () => act(item, "Marked done", () => markItem(userId, item, { status: "done" }));
-  const { failedTaskId } = item;
-  const retry =
-    failedTaskId && mayStart
-      ? () =>
-          act(item, "Started again", async () =>
-            api.createTask(buildRetryInput(await api.fetchTask(failedTaskId), userId)),
-          )
-      : undefined;
-  const problem = item.lane === "problem";
-  // E is Done in Sessions too.
-  useInboxKeys({
-    a: problem ? retry : done,
-    r: problem ? done : change.open,
-    e: done,
-  });
+  onBringBack,
+}: Pick<ItemProps, "item"> & Partial<Pick<ItemProps, "onBringBack">>) {
+  const session = sessionOf(item);
+  const { to, open, onClick } = useOpenThing(session);
+  useInboxKeys({ a: onBringBack ? undefined : open });
   return (
     <div className={ANSWERS}>
-      {problem ? (
-        <>
-          {retry ? (
-            <Button size="sm" aria-keyshortcuts="A" onClick={retry}>
-              Retry <KeyHint tone="inverted">A</KeyHint>
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant={retry ? "outline" : "default"}
-            aria-keyshortcuts="R E"
-            onClick={done}
-          >
-            Done <KeyHint tone={retry ? "default" : "inverted"}>R</KeyHint>
-          </Button>
-        </>
+      {onBringBack ? (
+        <BringBackButton shortcut="A" onBringBack={onBringBack} />
       ) : (
-        <>
-          <Button size="sm" aria-keyshortcuts="A E" onClick={done}>
-            Looks good <KeyHint tone="inverted">A</KeyHint>
-          </Button>
-          <Button asChild size="sm" variant="outline">
-            <Link to={change.to} onClick={change.onClick} aria-keyshortcuts="R">
-              Ask for a change <KeyHint>R</KeyHint>
-            </Link>
-          </Button>
-        </>
+        <Button asChild size="sm">
+          <Link to={to} onClick={onClick} aria-keyshortcuts="A O">
+            Open session <KeyHint tone="inverted">A</KeyHint>
+          </Link>
+        </Button>
       )}
-      <OpenSession session={session} />
+      {session ? <Reply session={session} /> : null}
+      {session && onBringBack ? <OpenSession session={session} /> : null}
     </div>
   );
 }
 
+/** An item is done, or its session gets a reply. What to look at comes first, else Retry. */
+function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | "act">) {
+  const session = sessionOf(item);
+  const place = placeOf(item);
+  const { to, open } = useOpenThing(place?.thing);
+  const hasPlace = place && (to || place.thing.url);
+  const mayStart = useCan("task.create.own");
+  const { failedTaskId } = item;
+  const retry =
+    needOf(item) === "problem" && failedTaskId && mayStart
+      ? () =>
+          act([item], "Started again", async () =>
+            api.createTask(buildRetryInput(await api.fetchTask(failedTaskId), userId)),
+          )
+      : undefined;
+  const first = hasPlace ? open : retry;
+  useInboxKeys({ a: first });
+  return (
+    <div className={ANSWERS}>
+      {hasPlace ? (
+        <Button asChild size="sm">
+          <ThingLink thing={place.thing} aria-keyshortcuts="A">
+            {place.label} <KeyHint tone="inverted">A</KeyHint>
+          </ThingLink>
+        </Button>
+      ) : retry ? (
+        <Button size="sm" aria-keyshortcuts="A" onClick={retry}>
+          Retry <KeyHint tone="inverted">A</KeyHint>
+        </Button>
+      ) : null}
+      <DoneButton item={item} act={act} main={!first} />
+      {session && item.lane !== "outside" ? <Reply session={session} /> : null}
+      {session ? <OpenSession session={session} /> : null}
+    </div>
+  );
+}
+
+/** What the person answered, in the words of the form. Several questions have no one answer. */
 function answerText(questions: ApprovalQuestion[], values: QuestionFlowValues) {
   const approvals = questions.filter(({ type }) => type === "approval");
-  if (approvals.length === 0) return "Answered";
-  const rejects = ({ id }: ApprovalQuestion) =>
-    (values[id] as { approved?: boolean } | undefined)?.approved === false;
-  return approvals.some(rejects) ? "Rejected" : "Approved";
+  if (approvals.length > 0) {
+    const rejects = ({ id }: ApprovalQuestion) =>
+      (values[id] as { approved?: boolean } | undefined)?.approved === false;
+    return approvals.some(rejects) ? "Rejected" : "Approved";
+  }
+  const [question] = questions;
+  return !question || questions.length > 1 || question.type === "text"
+    ? "Answered"
+    : formatApprovalAnswer(question, values[question.id]).text;
+}
+
+/** "Pick one", and then the answer that goes out: "Send: Close". */
+function sendLabel(questions: ApprovalQuestion[], { values, progress }: QuestionFlowBar) {
+  const [question] = questions;
+  if (!question || questions.length > 1 || question.type === "text") return "Send";
+  if (progress.blockedReason) return selectionRange(question) ?? "Pick one";
+  if (progress.answered === 0) return "Send";
+  if (question.type === "approval") return progress.rejects ? "Send: Reject" : "Send: Approve";
+  return `Send: ${answerText(questions, values)}`;
+}
+
+/** Under a question: Discard at the left, and the button that sends at the right. */
+function AnswerBar({
+  questions,
+  bar,
+  aside,
+}: {
+  questions: ApprovalQuestion[];
+  bar: QuestionFlowBar;
+  aside: ReactNode;
+}) {
+  const { answered, total, blockedReason, rejects } = bar.progress;
+  return (
+    <div className={cn(ANSWERS, "border-t md:flex-nowrap")}>
+      {aside}
+      {total > 1 ? (
+        <span
+          aria-live="polite"
+          className="text-sm text-muted-foreground tabular-nums max-md:h-auto! max-md:flex-none!"
+        >
+          {answered} of {total} answered
+        </span>
+      ) : null}
+      <Button
+        size="sm"
+        // It has color when there is an answer to send.
+        variant={blockedReason ? "secondary" : rejects ? "destructive" : "default"}
+        aria-keyshortcuts="Control+Enter Meta+Enter"
+        className="ml-auto min-w-0 shrink"
+        onClick={bar.submit}
+      >
+        <span className="truncate">{sendLabel(questions, bar)}</span>
+        {blockedReason ? null : (
+          <span className="flex gap-0.5">
+            <KeyHint tone="inverted">{MOD}</KeyHint>
+            <KeyHint tone="inverted">↵</KeyHint>
+          </span>
+        )}
+      </Button>
+    </div>
+  );
 }
 
 function ApprovalAnswer({
   item,
-  approvalId,
+  approval,
   draft,
   act,
-}: Pick<ItemProps, "item" | "draft" | "act"> & { approvalId: string }) {
-  const { data: request, isError } = useSessionApprovalRequest(approvalId);
+}: Pick<ItemProps, "item" | "draft" | "act"> & {
+  approval: NonNullable<InboxItem["approval"]>;
+}) {
+  const { data: request, isError } = useSessionApprovalRequest(approval.id);
   const whoami = useWhoami(true);
-  const answer = useApprovalAnswer(approvalId);
-  const isPresent = useIsPresent();
+  const answer = useApprovalAnswer();
+  const mayDiscard = useCan("approval.cancel.any");
   const { users, policy } = request?.approvers ?? {};
   const eachMustAnswer = policy === "all" && !!users?.length;
   if (request ? eachMustAnswer && whoami.isPending : !isError) {
@@ -388,32 +532,47 @@ function ApprovalAnswer({
   }
   // The shared key answers as "operator". That never counts when each listed person must answer.
   const uncounted = eachMustAnswer && whoami.data?.kind === "operator";
+  const discard = mayDiscard ? <DiscardButton item={item} approval={approval} act={act} /> : null;
   if (!request || uncounted || !hasInlineForm(request)) {
-    return <LinkAnswer to={`/approval-requests/${approvalId}`}>Open the request</LinkAnswer>;
+    return (
+      <LinkAnswer to={`/approval-requests/${approval.id}`} aside={discard}>
+        Open the request
+      </LinkAnswer>
+    );
   }
-  const [first, ...others] = request.questions;
+  const { questions } = request;
+  const [first, ...others] = questions;
   return (
     // The shared form dims the options you did not pick. Here they are the content.
     <div
       className={cn(
         "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
         // Its text starts where the title starts.
-        "[&_[role=progressbar]+div]:px-4 md:[&_div.px-4]:px-5 md:[&_[role=progressbar]+div]:px-5",
+        "md:[&_div.px-4]:px-5",
         // On a phone, the question tabs and Approve/Reject are 44 px high.
         "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",
       )}
     >
       <QuestionFlow
         embedded
-        // The only form of the page. One that leaves does not take the keys of the next one.
-        alwaysListens={isPresent}
+        // The only form of the page.
+        alwaysListens
         // The item shows the description of the first question as its reason.
         questions={first ? [{ ...first, description: undefined }, ...others] : []}
         initialValues={draft.values}
         onChange={draft.onChange}
+        renderQuestion={({ label, description }) =>
+          others.length === 0 && item.why && saysTheSame(item.why, label) ? null : (
+            <>
+              <Prose text={label} strong={isShortQuestion(label)} />
+              {description ? <Prose text={description} /> : null}
+            </>
+          )
+        }
+        renderBar={(bar) => <AnswerBar questions={questions} bar={bar} aside={discard} />}
         onSubmit={(values) => {
-          act(item, answerText(request.questions, values), async () => {
-            const { status } = await answer(values);
+          act([item], answerText(questions, values), async () => {
+            const { status } = await answer(approval.id, values);
             return status === "pending" ? "Answered. Other people must answer too." : undefined;
           });
           // The item leaves now: the form keeps its look until it is gone.

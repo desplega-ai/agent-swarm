@@ -1,7 +1,14 @@
-import { SESSION_TEXT_CHARS, type SessionNewestTaskRow } from "@desplega/storage";
+import {
+  type FailedWorkflowRow,
+  SESSION_TEXT_CHARS,
+  type SessionNewestTaskRow,
+} from "@desplega/storage";
+import { effectiveSource } from "../assets/source-key";
+import { approvalRequestAutoCancellationDays } from "../be/approval-sweeps";
 import { type ApprovalRequest, listApprovalRequests, listInboxState } from "../be/db";
 import { getAgentNamesByIds, listCredentialWaits } from "../be/db/agents";
 import {
+  describeThings,
   type MainObject,
   mainObjectsOf,
   newestPersonEvents,
@@ -24,23 +31,24 @@ import {
 import { getStorage } from "../be/storage";
 import { getTaskCitationsForTasks, TaskCitationSchema } from "../be/task-citations";
 import {
+  type ApprovalQuestion,
   type ApproversShape,
   approverRoleNames,
   isListedApprover,
 } from "../http/approval-requests";
-import { userApprovalResponder } from "../http/person-responder";
-import { OBJECT_KINDS } from "../links/refs";
-import { isRbacEnabled } from "../rbac";
+import { type ApprovalResponder, userApprovalResponder } from "../http/person-responder";
+import { OBJECT_KINDS, objectRefsInText, RELATION_NAMES } from "../links/refs";
+import { decide, isRbacEnabled } from "../rbac";
 import type { DashboardSectionId } from "../rbac/sections";
 import type { RbacPrincipal } from "../rbac/types";
 import { type InboxItemState, InboxItemTypeSchema } from "../types";
 import { citedIndices, type TaskCitation } from "../utils/task-citations";
 import { z } from "../utils/zod-openapi";
 import { ontologyRunReadError } from "../workflows/ontology-access";
-import { groupByMain, objectKey, sourceOfObject } from "./threads";
+import { groupByMain, isVcsObject, objectKey, sourceOfObject } from "./threads";
 
 /** The most rows one read of the inbox loads per kind of need. */
-const READ_LIMIT = 200;
+export const READ_LIMIT = 200;
 /** Missing keys an item names. The others are a number, as on Home. */
 const NAMED_KEYS = 3;
 /** A failed session that the person looked at stays a problem for this long. */
@@ -95,6 +103,31 @@ export const InboxItemSchema = z
         "What the `[citation:N]` markers in `why` cite. Only there when it cites something.",
       ),
     agent: z.object({ id: z.string(), name: z.string() }).nullable(),
+    asker: z
+      .object({
+        kind: z.enum(["workflow", "tool", "agent"]),
+        id: z.string().nullable(),
+        name: z.string().nullable(),
+      })
+      .nullable()
+      .describe(
+        "Who asked for it: a workflow, another tool of this person (over MCP), or an agent in the name of this person. Null for all others. A workflow has no name for a person who does not see Workflows.",
+      ),
+    question: z.string().nullable().describe("The start of the first question that waits"),
+    choice: z
+      .object({
+        questionId: z.string(),
+        type: z.enum(["single-select", "boolean", "approval"]),
+        options: z
+          .array(z.object({ value: z.string(), label: z.string() }))
+          .describe("Empty for `boolean` and `approval`"),
+      })
+      .nullable()
+      .describe("The answers to pick from, when one pick of one person answers all of it"),
+    endsAt: z
+      .string()
+      .nullable()
+      .describe("When the question ends without an answer. Null when it waits forever."),
     at: z
       .string()
       .describe(
@@ -102,6 +135,9 @@ export const InboxItemSchema = z
       ),
     main: InboxThingSchema.nullable().describe(
       "What the sessions of this item are about. Sessions with the same main thing are one item.",
+    ),
+    about: InboxThingSchema.nullable().describe(
+      "The one pull request or issue that the text of a question names. Only for a question without a session. It has a title only when this person can read a session about it.",
     ),
     approval: z.object({ id: z.string(), workflowRunId: z.string().nullable() }).nullable(),
     failedTaskId: z
@@ -111,9 +147,40 @@ export const InboxItemSchema = z
     sessionCount: z.number().int(),
     marks: z
       .array(z.object({ itemType: InboxItemTypeSchema, itemId: z.string() }))
-      .describe("The inbox-state rows that belong to this item"),
+      .describe(
+        "The inbox-state rows that belong to this item. Empty in the history when it can not come back.",
+      ),
     snoozeUntil: z.string().nullable(),
     closedReason: z.enum(["merged", "closed"]).nullable(),
+    ended: z
+      .object({
+        how: z
+          .enum([
+            "done",
+            "answered",
+            "discarded",
+            "withdrawn",
+            "expired",
+            "merged",
+            "closed",
+            "quiet",
+          ])
+          .describe(
+            "`withdrawn`: the workflow or the agent that asked ended it. `quiet`: it left by itself after some quiet time.",
+          ),
+        at: z
+          .string()
+          .describe(
+            "When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity.",
+          ),
+        by: z.string().nullable().describe('"You", a name, or null when nobody is known'),
+        answer: z
+          .string()
+          .nullable()
+          .describe("The label of the picked answer, or the text, when it was one question"),
+      })
+      .optional()
+      .describe("How it left the inbox. Only in the history, and with `ended=true`."),
   })
   .openapi("InboxItem");
 
@@ -126,14 +193,25 @@ export const InboxSchema = z.object({
     closed: z.number().int(),
   }),
   truncated: z.boolean().describe("True when more needs exist than this answer counts or lists"),
+  queueTruncated: z
+    .boolean()
+    .describe(
+      "True when a read of the queue was cut, or when `limit` cut its list. What people said on older Done work does not count.",
+    ),
+  muted: z
+    .array(z.object({ id: z.string(), name: z.string().nullable() }))
+    .describe(
+      "The workflows that this person muted, the last one first. Their questions stay in the queue and in its count. Mute one with `PATCH /api/inbox-state`, the type `workflow` and the status `dismissed`. The status `open` ends it.",
+    ),
 });
 
 type Shelf = z.infer<typeof InboxShelfSchema>;
 export type InboxItem = z.infer<typeof InboxItemSchema>;
+export type Ended = NonNullable<InboxItem["ended"]>;
 type SessionRows = { rows: SessionPageRow[]; truncated: boolean };
 
 /** One thing that can need the person: a session, an approval without one, an agent, a workflow. */
-type Need = {
+export type Need = {
   /** The root task of a session. For the others, the id of their item. */
   id: string;
   /** `done`: by hand, or Sessions did it by itself after some quiet hours. */
@@ -145,8 +223,9 @@ type Need = {
 type Asks = { asks: { id: string; item: InboxItem }[]; truncated: boolean };
 
 /** What belongs together, and where it shows. */
-type Thread = {
-  shelf: Shelf;
+export type Thread = {
+  /** `done` is only for the history: such a thread is on no shelf. */
+  shelf: Shelf | "done";
   lane: InboxItem["lane"];
   /** The need that gives the item its text. */
   lead: Need;
@@ -159,6 +238,7 @@ type Thread = {
   said?: PersonEvent;
   /** When the thread comes back, if its own needs do not tell it. */
   wakesAt?: string;
+  ended?: Ended;
 };
 
 type Marks = ReadonlyMap<string, InboxItemState>;
@@ -176,6 +256,11 @@ export type InboxViewer = {
 /** The fields that approvals, credentials and workflows share or do not use. */
 const BASE_ITEM = {
   lane: "blocking",
+  asker: null,
+  about: null,
+  question: null,
+  choice: null,
+  endsAt: null,
   main: null,
   approval: null,
   failedTaskId: null,
@@ -195,14 +280,16 @@ export async function sectionsOf(userId: string) {
   return (section: DashboardSectionId) => !sections || sections.includes(section);
 }
 
+export type Shows = Awaited<ReturnType<typeof sectionsOf>>;
+
 /** All threads of one person. With `rootIds`, only these sessions are read. */
-async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
+export async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   const { userId } = viewer;
   const shows = await sectionsOf(userId);
   const sessions = (filter: SessionFilters) =>
     shows("sessions") ? sessionRows(userId, { ...filter, rootIds }) : NO_ROWS;
   const [approvals, credentials, workflows, mine, failed, snoozed, done] = await Promise.all([
-    shows("approvals") ? approvalAsks(viewer, shows("sessions")) : NO_ASKS,
+    shows("approvals") ? approvalAsks(viewer, shows) : NO_ASKS,
     shows("agents") ? credentialAsks() : NO_ASKS,
     shows("workflows") ? workflowAsks(viewer) : NO_ASKS,
     sessions({ tree: true, mine: true, triage: "open" }),
@@ -234,7 +321,7 @@ async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
     const main = mains.get(group[0]!.id);
     return threadOf(group, main, main && people.get(objectKey(main)), marks, userId) ?? [];
   });
-  return { threads, approvals, credentials, workflows, mine, failed, snoozed, done };
+  return { threads, approvals, credentials, workflows, mine, failed, snoozed, done, shows };
 }
 
 /**
@@ -247,18 +334,20 @@ export async function inboxFor(
   viewer: InboxViewer,
   { shelf, limit }: { shelf: Shelf; limit: number },
 ): Promise<z.infer<typeof InboxSchema>> {
-  const { threads, approvals, credentials, workflows, mine, failed, snoozed, done } =
+  const { threads, approvals, credentials, workflows, mine, failed, snoozed, done, shows } =
     await readThreads(viewer);
   const onShelf = (name: Shelf) => threads.filter((thread) => thread.shelf === name);
 
   const shown = inOrder(onShelf(shelf), shelf);
   const items = await threadItems(viewer, shown.slice(0, limit));
-  // The oldest Done session that was read: older ones can only be on things that closed long ago.
-  const oldestDone = done.rows.at(-1)?.__lastActivityAt ?? "";
-  const cutsDone = done.truncated && oldestDone > daysAgo(CLOSED_DAYS);
+  // An older Done session is on something that closed long ago, and an older failure is no problem.
+  const cutsDone = leavesOut(done, CLOSED_DAYS);
   const asks = [approvals, credentials, workflows];
+  const cutsQueue =
+    leavesOut(failed, PROBLEM_DAYS) || [...asks, mine].some((read) => read.truncated);
+  const cutsList = items.length < shown.length;
   const cut = {
-    queue: cutsDone || [...asks, mine, failed].some((read) => read.truncated),
+    queue: cutsDone || cutsQueue,
     working: mine.truncated,
     later: cutsDone || [...asks, snoozed].some((read) => read.truncated),
     closed: cutsDone || mine.truncated,
@@ -271,8 +360,30 @@ export async function inboxFor(
       later: onShelf("later").length,
       closed: onShelf("closed").length,
     },
-    truncated: cut[shelf] || items.length < shown.length,
+    truncated: cut[shelf] || cutsList,
+    queueTruncated: cutsQueue || (shelf === "queue" && cutsList),
+    muted: await mutedWorkflows(viewer.userId, shows("workflows")),
   };
+}
+
+/** Whether the read, newest first, left out sessions of the last days. */
+const leavesOut = ({ rows, truncated }: SessionRows, days: number) =>
+  truncated && rows.at(-1)!.__lastActivityAt > daysAgo(days);
+
+/** What this person muted, without the workflows that do not exist any more. */
+async function mutedWorkflows(userId: string, showsNames: boolean) {
+  const marks = await listInboxState({ userId, itemType: "workflow", status: "dismissed" });
+  const names = await workflowNames(marks.map((mark) => mark.itemId));
+  return marks.flatMap(({ itemId: id }) => {
+    const name = names.get(id);
+    return name === undefined ? [] : { id, name: showsNames ? name : null };
+  });
+}
+
+async function workflowNames(ids: string[]): Promise<ReadonlyMap<string, string | null>> {
+  if (ids.length === 0) return new Map();
+  const rows = await getStorage().repos.sessions.listResourceNames("workflow", ids);
+  return new Map(rows.map(({ id, name }) => [id, name]));
 }
 
 /** The item with the need `seed`, as in the list, when it is about one of these sessions or none. */
@@ -282,11 +393,13 @@ export async function inboxItemWith(
   rootIds: string[],
 ): Promise<InboxItem | undefined> {
   const { threads } = await readThreads(viewer, rootIds);
-  const thread = threads.find(({ needs }) => needs.some((need) => seedsOf(need).includes(seed)));
+  const thread = threads.find(
+    ({ shelf, needs }) => shelf !== "done" && needs.some((need) => seedsOf(need).includes(seed)),
+  );
   return thread && (await threadItems(viewer, [thread]))[0];
 }
 
-const seedsOf = ({ id, ask }: Need) => ask?.seeds ?? [`task:${id}`];
+export const seedsOf = ({ id, ask }: Need) => ask?.seeds ?? [`task:${id}`];
 
 const newestFirst = (rows: SessionPageRow[]) =>
   rows.toSorted((a, b) => b.__lastActivityAt.localeCompare(a.__lastActivityAt));
@@ -350,7 +463,7 @@ async function marksOf(
   return new Map(rows.map((row) => [row.itemId, row]));
 }
 
-const closedAt = ({ state, stateAt }: MainObject) =>
+export const closedAt = ({ state, stateAt }: MainObject) =>
   state === "merged" || state === "closed" ? stateAt : null;
 
 const isPutAway = (mark: InboxItemState | undefined) =>
@@ -410,7 +523,12 @@ function threadOf(
   // Done by hand: it left the inbox before its thing closed.
   const isQuiet = ({ id, state, row }: Need) =>
     state === "done" && row && isFinished(row) && !isPutAway(marks.get(id));
-  const thread = (shelf: Shelf, lane: InboxItem["lane"], lead: Need, at?: string): Thread => ({
+  const thread = (
+    shelf: Thread["shelf"],
+    lane: InboxItem["lane"],
+    lead: Need,
+    at?: string,
+  ): Thread => ({
     shelf,
     lane,
     lead,
@@ -445,7 +563,10 @@ function threadOf(
     }
     if (finished) return thread("queue", "review", finished);
   }
-  return news ?? (later[0] ? thread("later", null, later[0]) : null);
+  if (news) return news;
+  if (later[0]) return thread("later", null, later[0]);
+  // Its thing closed long ago, but Sessions does not count it as Done: only the history has it.
+  return closed && finished ? thread("done", null, finished, closed) : null;
 }
 
 const SAID: Record<string, string> = {
@@ -455,7 +576,7 @@ const SAID: Record<string, string> = {
 };
 
 /** "shop#482", or "shop!482" for a merge request on GitLab. */
-function shortRef({ kind, ref }: MainObject): string {
+export function shortRef({ kind, ref }: MainObject): string {
   const name = ref.split("/").at(-1)!;
   return kind === "pull-request" && ref.startsWith("gitlab|") ? name.replace("#", "!") : name;
 }
@@ -484,6 +605,10 @@ function isWorking(row: SessionPageRow): boolean {
   return row.__openTasks > 0 || row.__pendingApproval > 0;
 }
 
+/** Whether the inbox can show the session. A cancelled one waits for nobody. */
+export const canWait = (row: SessionPageRow, userId: string) =>
+  isWorking(row) || isFinished(row) || (row.__latestStatus === "failed" && isOwn(row, userId));
+
 const isFinished = (row: SessionPageRow) => !isWorking(row) && row.__latestStatus === "completed";
 
 /** The session of this person, or of nobody. */
@@ -506,7 +631,7 @@ async function sessionRows(userId: string, filter: SessionFilters): Promise<Sess
   return { rows: rows.slice(0, READ_LIMIT), truncated: rows.length > READ_LIMIT };
 }
 
-async function threadItems(viewer: InboxViewer, threads: Thread[]): Promise<InboxItem[]> {
+export async function threadItems(viewer: InboxViewer, threads: Thread[]): Promise<InboxItem[]> {
   const roots = threads.flatMap(({ lead }) => (lead.ask ? [] : [lead.id]));
   const newest = roots.length
     ? await getStorage().repos.sessions.listSessionNewestTasks(roots)
@@ -517,18 +642,23 @@ async function threadItems(viewer: InboxViewer, threads: Thread[]): Promise<Inbo
     const cites = !text && row && showsOutput(row) && citedIndices(output ?? "").size > 0;
     return (cites && outputTaskId) || [];
   });
+  const askers = threads.flatMap(({ lead }) => lead.row?.creatorAgentId ?? []);
   const [names, citations] = await Promise.all([
-    getAgentNamesByIds(newest.flatMap((task) => task.agentId ?? [])),
+    getAgentNamesByIds([...newest.flatMap((task) => task.agentId ?? []), ...askers]),
     getTaskCitationsForTasks(citing),
   ]);
 
   return threads.map((thread): InboxItem => {
-    const { shelf, lane, lead, main, at, text, said } = thread;
+    const { shelf, lane, lead, main, at, text, said, ended } = thread;
     const item = lead.ask ?? sessionItem(viewer, lead.row!, tasks.get(lead.id), names, citations);
     const needs = [lead, ...thread.needs.filter((need) => need !== lead)];
     const marks = said ? [] : needs.flatMap((need) => need.ask?.marks ?? [sessionMark(need.id)]);
-    // "Back" from the Closed shelf also marks the thing: its sessions alone do not say why.
-    if ((shelf === "closed" || said) && main) marks.push(sessionMark(objectKey(main)));
+    // "Back" also marks a thing that closed, or that a person talked about: its sessions alone do
+    // not say why. Any other thing would bring its old comments back too.
+    const isBack = shelf === "closed" || (shelf === "done" && !lead.ask);
+    if (main && (said || (isBack && (text || closedAt(main))))) {
+      marks.push(sessionMark(objectKey(main)));
+    }
     return {
       ...item,
       ...text,
@@ -536,22 +666,23 @@ async function threadItems(viewer: InboxViewer, threads: Thread[]): Promise<Inbo
       at,
       source: (main && sourceOfObject(main)) ?? item.source,
       seeds: needs.flatMap(seedsOf),
-      main: main
-        ? {
-            kind: main.kind,
-            ref: main.ref,
-            title: main.title,
-            url: said?.url ?? main.url,
-            state: main.state,
-          }
-        : null,
+      main: main ? thingOf(main, said?.url ?? main.url) : null,
       sessionCount: needs.reduce((sum, need) => sum + (need.ask?.sessionCount ?? 1), 0),
       marks,
       snoozeUntil: shelf === "later" ? wakeOf(thread) : null,
       closedReason: shelf === "closed" && main?.state !== "open" ? (main?.state ?? null) : null,
+      ...(ended ? { ended } : {}),
     };
   });
 }
+
+const thingOf = ({ kind, ref, title, state }: MainObject, url: string | null) => ({
+  kind,
+  ref,
+  title,
+  url,
+  state,
+});
 
 const sessionMark = (itemId: string): InboxItem["marks"][number] => ({
   itemType: "to_read",
@@ -571,18 +702,30 @@ function sessionItem(
   const cited = citations.get(task?.outputTaskId ?? "")?.filter(({ index }) => used.has(index));
   const agentName = task?.agentId ? names.get(task.agentId) : undefined;
   const failed = row.__latestStatus === "failed" && !isWorking(row);
-  const mayRetry = row.requestedByUserId === viewer.userId || viewer.changesOwnerless;
+  const isMine = row.requestedByUserId === viewer.userId;
+  const mayRetry =
+    (isMine || viewer.changesOwnerless) &&
+    decide({ principal: viewer.principal, verb: "task.create.own", source: "http" }).allow;
+  const source = effectiveSource(row.key, row.source, row.taskType);
   return {
     ...BASE_ITEM,
     id: `task:${row.id}`,
-    source: row.source,
+    source,
     title: root.title?.trim() || root.task,
     why,
     ...(cited?.length ? { citations: cited } : {}),
     agent: task?.agentId && agentName ? { id: task.agentId, name: agentName } : null,
+    asker: isMine && source === "mcp" ? mcpAsker(row.creatorAgentId, names) : null,
     failedTaskId: failed && mayRetry ? (task?.id ?? null) : null,
   };
 }
+
+/** Agents and the other tools of a person both start work over MCP. Only an agent has an id. */
+const mcpAsker = (agentId: string | null, names: ReadonlyMap<string, string>) => ({
+  kind: agentId ? ("agent" as const) : ("tool" as const),
+  id: agentId,
+  name: names.get(agentId ?? "") ?? null,
+});
 
 /** The `why` of the session is its result, and not a step or a reason. */
 const showsOutput = (row: SessionPageRow) => !isWorking(row) && row.__latestStatus !== "failed";
@@ -623,23 +766,44 @@ async function withSnoozes(userId: string, asks: Asks["asks"]): Promise<Asks["as
   });
 }
 
-async function approvalAsks(viewer: InboxViewer, showsSessions: boolean): Promise<Asks> {
+async function approvalAsks(viewer: InboxViewer, shows: Shows): Promise<Asks> {
   const person = await userApprovalResponder(viewer.userId);
   if (!person.ok) return NO_ASKS;
 
   const rows = await listApprovalRequests({ status: "pending", limit: READ_LIMIT + 1 });
-  const pending = rows.slice(0, READ_LIMIT);
-  const roles = await approverRoleNames(person.responder, pending);
   const now = new Date();
-  const answerable = pending.filter(
+  const pending = rows.slice(0, READ_LIMIT);
+  const open = pending.filter(
     (request) =>
       (!request.expiresAt || new Date(request.expiresAt) > now) &&
-      !request.approvals?.some((vote) => viewer.voteKeys.includes(vote.responder)) &&
-      isListedApprover(request.approvers as ApproversShape, person.responder, roles),
+      !request.approvals?.some((vote) => viewer.voteKeys.includes(vote.responder)),
+  );
+  const found = await questionAsks(viewer.userId, person.responder, shows, open);
+  // One item per session: it shows the oldest question, then the next one.
+  const groups = Map.groupBy(found, ({ id, rootId }) => rootId ?? id);
+  const asks = [...groups].map(([id, group]) => {
+    const { item, rootId } = group[0]!;
+    if (!rootId) return { id, item };
+    const seeds = [...group.flatMap((ask) => ask.item.seeds), `task:${rootId}`];
+    return { id, item: { ...item, seeds, sessionCount: 1, marks: [sessionMark(rootId)] } };
+  });
+  return { asks, truncated: rows.length > READ_LIMIT };
+}
+
+/** Those of the requests that the person may answer, the oldest first. `rootId`: who asked. */
+export async function questionAsks(
+  userId: string,
+  responder: ApprovalResponder,
+  shows: Shows,
+  asked: ApprovalRequest[],
+): Promise<{ id: string; item: InboxItem; rootId?: string }[]> {
+  const roles = await approverRoleNames(responder, asked);
+  const answerable = asked.filter(({ approvers }) =>
+    isListedApprover(approvers as ApproversShape, responder, roles),
   );
 
   const { tasks, roots, readableRoots } = await sourceSessions(
-    viewer.userId,
+    userId,
     answerable.flatMap((request) => request.sourceTaskId ?? []),
   );
   const mine = answerable.filter((request) => {
@@ -657,40 +821,115 @@ async function approvalAsks(viewer: InboxViewer, showsSessions: boolean): Promis
     const root = request.sourceTaskId ? roots.get(request.sourceTaskId) : undefined;
     return root && readableRoots.has(root.id) ? root.id : undefined;
   };
+  const sessionOf = (request: ApprovalRequest) =>
+    shows("sessions") ? readableRoot(request) : undefined;
   // Oldest first. The rows come newest first with ties in insertion order, which a stable sort keeps.
   const oldestFirst = mine.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
-  // One item per session: it shows the oldest question, then the next one.
-  const groups = Map.groupBy(
-    oldestFirst,
-    (request) => (showsSessions && readableRoot(request)) || request.id,
-  );
-  const asks = [...groups].map(([key, requests]) => {
-    const request = requests[0]!;
+  const [askers, abouts] = await Promise.all([
+    askingWorkflows(mine, shows("workflows")),
+    // A question of a session is about the main thing of the session.
+    thingsInText(
+      userId,
+      mine.filter((request) => !sessionOf(request)),
+      shows("sessions"),
+    ),
+  ]);
+  return oldestFirst.map((request) => {
     const root = readableRoot(request);
-    const session = key === root ? root : undefined;
-    const startedIn = root ? tasks.get(root)?.source : undefined;
+    const started = root ? tasks.get(root) : undefined;
     const agentId = tasks.get(request.sourceTaskId ?? "")?.agentId;
     const agentName = agentId ? names.get(agentId) : undefined;
-    const [firstQuestion] = request.questions as { description?: string }[];
+    const [firstQuestion] = questionsOf(request);
     const item: InboxItem = {
       ...BASE_ITEM,
       id: `approval:${request.id}`,
-      seeds: [
-        ...requests.map(({ id }) => `approval:${id}`),
-        ...(session ? [`task:${session}`] : []),
-      ],
-      source: startedIn ?? (request.workflowRunId ? "workflow" : "swarm"),
+      seeds: [`approval:${request.id}`],
+      source: started
+        ? effectiveSource(started.key, started.source, started.taskType)
+        : request.workflowRunId
+          ? "workflow"
+          : "swarm",
       title: request.title,
       why: firstQuestion?.description ?? null,
       agent: agentId && agentName ? { id: agentId, name: agentName } : null,
+      asker: askers.get(request.workflowRunId ?? "") ?? null,
+      about: abouts.get(request.id) ?? null,
+      question: firstQuestion?.label.slice(0, SESSION_TEXT_CHARS) ?? null,
+      choice: choiceOf(request),
+      endsAt: endOf(request),
       at: request.createdAt,
       approval: { id: request.id, workflowRunId: request.workflowRunId },
-      sessionCount: session ? 1 : 0,
-      marks: [session ? sessionMark(session) : { itemType: "approval", itemId: request.id }],
+      marks: [{ itemType: "approval", itemId: request.id }],
     };
-    return { id: key, item };
+    return { id: request.id, item, rootId: sessionOf(request) };
   });
-  return { asks, truncated: rows.length > READ_LIMIT };
+}
+
+export const questionsOf = (request: ApprovalRequest) => request.questions as ApprovalQuestion[];
+
+/** The workflows whose runs ask the questions, by the id of the run. */
+async function askingWorkflows(
+  requests: ApprovalRequest[],
+  showsNames: boolean,
+): Promise<ReadonlyMap<string, InboxItem["asker"]>> {
+  const runIds = requests.flatMap(({ workflowRunId }) => workflowRunId ?? []);
+  if (runIds.length === 0) return new Map();
+  const runs = await getStorage().repos.workflows.listRunSummariesByIds(runIds);
+  const names = showsNames ? await workflowNames(runs.map((run) => run.workflowId)) : new Map();
+  return new Map(
+    runs.map(({ id, workflowId }) => [
+      id,
+      { kind: "workflow", id: workflowId, name: names.get(workflowId) ?? null },
+    ]),
+  );
+}
+
+/**
+ * The one pull request or issue that the text of each question names, by the id of the request. Its
+ * title is only for a person who can read a session about it. Its state is for everybody, as in
+ * `POST /api/vcs/link-states`.
+ */
+async function thingsInText(
+  userId: string,
+  requests: ApprovalRequest[],
+  showsSessions: boolean,
+): Promise<ReadonlyMap<string, InboxItem["about"]>> {
+  const named = requests.flatMap((request) => {
+    const texts = questionsOf(request).flatMap(({ label, description }) => [label, description]);
+    const [ref, ...others] = objectRefsInText([request.title, ...texts].join("\n")).filter(
+      isVcsObject,
+    );
+    return ref && others.length === 0 ? { ...ref, url: ref.url ?? null, id: request.id } : [];
+  });
+  const { inbox } = getStorage().repos;
+  const [things, sessions] = await Promise.all([
+    describeThings(named),
+    showsSessions ? inbox.countObjectSessions(named, RELATION_NAMES, userId, 1) : [],
+  ]);
+  const known = new Set(sessions.filter((row) => row.sessions > 0).map(objectKey));
+  return new Map(
+    named.map((ref) => {
+      const thing = thingOf(things.get(objectKey(ref))!, ref.url);
+      return [ref.id, known.has(objectKey(ref)) ? thing : { ...thing, title: null }];
+    }),
+  );
+}
+
+function choiceOf(request: ApprovalRequest): InboxItem["choice"] {
+  const [question, ...others] = questionsOf(request);
+  const { policy } = request.approvers as ApproversShape;
+  if (!question || others.length > 0 || policy !== "any") return null;
+  const { id: questionId, type, options = [] } = question;
+  if (type === "boolean" || type === "approval") return { questionId, type, options: [] };
+  if (type !== "single-select") return null;
+  return { questionId, type, options: options.map(({ value, label }) => ({ value, label })) };
+}
+
+/** Its own time limit, else the day on which the sweep cancels it. */
+function endOf({ expiresAt, createdAt }: ApprovalRequest): string | null {
+  if (expiresAt) return expiresAt;
+  const days = approvalRequestAutoCancellationDays();
+  return days ? new Date(Date.parse(createdAt) + days * 86_400_000).toISOString() : null;
 }
 
 /** The given tasks and their session roots, with the roots that `userId` may read. */
@@ -739,10 +978,11 @@ async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
   const [recent, fromLater] = await Promise.all([
     inbox.listFailedWorkflows(daysAgo(FAILED_RUN_DAYS), FAILED_RUN_LIMIT + 1),
     laterIds(userId, "workflow_run", FAILED_RUN_DAYS).then((runIds) =>
-      inbox.listStandingFailures(runIds.slice(0, FAILED_RUN_LIMIT)),
+      inbox.listFailures(runIds.slice(0, FAILED_RUN_LIMIT)),
     ),
   ]);
-  const shown = [...recent.slice(0, FAILED_RUN_LIMIT), ...fromLater];
+  const standing = fromLater.filter(({ stands }) => stands === 1);
+  const shown = [...recent.slice(0, FAILED_RUN_LIMIT), ...standing];
   const rows = [...new Map(shown.map((row) => [row.runId, row])).values()];
   if (rows.length === 0) return NO_ASKS;
   const marks = await listInboxState({
@@ -752,24 +992,32 @@ async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
   });
   const putAway = new Set(marks.filter(isPutAway).map((mark) => mark.itemId));
   const open = rows.filter((row) => !putAway.has(row.runId));
-  const asks = await Promise.all(
-    open.map(async ({ id, name, runId, error, failedAt }) => {
+  const asks = await failureAsks(principal, open);
+  return { asks, truncated: recent.length > FAILED_RUN_LIMIT };
+}
+
+export const failureTitle = (workflow: string) => `${workflow} failed`;
+
+/** The items of failed runs, in the order of the runs. */
+export function failureAsks(principal: RbacPrincipal, failures: FailedWorkflowRow[]) {
+  return Promise.all(
+    failures.map(async ({ id, name, runId, error, failedAt }) => {
       const item: InboxItem = {
         ...BASE_ITEM,
         lane: "problem",
         id: `workflow:${id}`,
         seeds: [`workflow:${id}`],
         source: "workflow",
-        title: `${name} failed`,
+        title: failureTitle(name),
         why: error && (await readsRun(principal, runId)) ? error.split("\n")[0]! : null,
         agent: null,
+        asker: { kind: "workflow", id, name },
         at: failedAt,
         marks: [{ itemType: "workflow_run", itemId: runId }],
       };
       return { id: item.id, item };
     }),
   );
-  return { asks, truncated: recent.length > FAILED_RUN_LIMIT };
 }
 
 /** An error can repeat the row or task that started the run, so it has the access rule of the run. */

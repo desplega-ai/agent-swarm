@@ -1124,6 +1124,54 @@ export function workflowsContract(engine: ContractEngine): void {
       expect(summaries[0]).toMatchObject({ status: "pending", created_by: null, createdAt: T2 });
     });
 
+    test("settled approvals: the last one that ended first, page by page", async () => {
+      const settle = async (id: string, status: string, now: string, resolvedBy: string | null) => {
+        await repo.insertApproval(approval(id, { now: T0 }));
+        await repo.resolveApproval(
+          id,
+          { status, responses: null, approvals: null, resolvedBy, resolutionReason: null, now },
+          false,
+        );
+      };
+      await settle("a", "approved", T1, "u1");
+      await settle("b", "cancelled", T1, null);
+      await settle("c", "timeout", T2, null);
+      await settle("at-once", "rejected", T0, "u1");
+      await repo.insertApproval(approval("pending"));
+      // Cancelled from its start: nobody could answer it.
+      await repo.insertApproval(approval("born", { status: "cancelled", resolvedAt: T0 }));
+
+      const list = async (before: { at: string; id: string } | null, limit = 9) =>
+        (await repo.listSettledApprovals({ before, limit })).map(({ id }) => id);
+      expect(await list(null)).toEqual(["c", "b", "a", "at-once"]);
+      expect(await list(null, 2)).toEqual(["c", "b"]);
+      expect(await list({ at: T1, id: "b" })).toEqual(["a", "at-once"]);
+      expect(await list({ at: T0, id: "at-once" })).toEqual([]);
+    });
+
+    test("settled approvals with all the words, in the title or in the first question", async () => {
+      const ask = async (id: string, title: string, ...labels: string[]) => {
+        const questions = JSON.stringify(labels.map((label) => ({ id: "q", type: "text", label })));
+        await repo.insertApproval(approval(id, { now: T0, title, questions }));
+        const end = { responses: null, approvals: null, resolvedBy: "u1", resolutionReason: null };
+        await repo.resolveApproval(id, { ...end, status: "approved", now: T1 }, false);
+      };
+      await ask("a", "Shop closed", 'May the "Écran" go?', "Which type?");
+      await ask("b", "The ÉCRAN of the SHOP", "100% sure?");
+      await ask("c", "The menu");
+
+      const list = async (words: string[], limit = 9) =>
+        (await repo.listSettledApprovals({ before: null, limit }, words)).map(({ id }) => id);
+      expect(await list(["écran", "shop"])).toEqual(["b", "a"]);
+      expect(await list(["go", "closed"])).toEqual(["a"]);
+      expect(await list(["100"])).toEqual(["b"]);
+      expect(await list(["shop"], 1)).toEqual(["b"]);
+      // Not in the second question, and not in the names of the fields.
+      expect(await list(["type"])).toEqual([]);
+      expect(await list(["label"])).toEqual([]);
+      expect(await list([])).toEqual(["c", "b", "a"]);
+    });
+
     test("approval lists put a NULL createdAt last; a non-array questions value counts 0", async () => {
       await repo.insertApproval(approval("no-date", { now: T2 }));
       await repo.insertApproval(approval("dated", { now: T0, questions: '{"q":1}' }));

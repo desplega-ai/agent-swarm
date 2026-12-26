@@ -1291,7 +1291,8 @@ export type InboxItemType =
   | "to_read"
   | "to_start_template"
   | "notification"
-  | "workflow_run";
+  | "workflow_run"
+  | "workflow";
 
 /** Something the inbox names: a pull request, a file, a session, an app and so on. */
 export interface InboxThing {
@@ -1315,6 +1316,24 @@ export interface InboxItem {
   /** What the `[citation:N]` markers in `why` cite. An older API server does not send it. */
   citations?: TaskCitation[];
   agent: { id: string; name: string } | null;
+  /**
+   * Who started it: a workflow, another tool of the person, or an agent in the name of the person.
+   * An older API server does not send this field, nor the next four.
+   */
+  asker?: { kind: "workflow" | "tool" | "agent"; id: string | null; name: string | null } | null;
+  /** The one pull request or issue that the text of a question names. */
+  about?: InboxThing | null;
+  /** The start of the first question. */
+  question?: string | null;
+  /** The answers to pick from, when one pick answers all of it. */
+  choice?: {
+    questionId: string;
+    type: "single-select" | "boolean" | "approval";
+    /** Empty for `boolean` and `approval`. */
+    options: { value: string; label: string }[];
+  } | null;
+  /** When the question ends without an answer. */
+  endsAt?: string | null;
   /** When the need started, or the last activity of a session or an agent. */
   at: string;
   main: InboxThing | null;
@@ -1325,6 +1344,23 @@ export interface InboxItem {
   marks: { itemType: InboxItemType; itemId: string }[];
   snoozeUntil: string | null;
   closedReason: "merged" | "closed" | null;
+  /** How it left the inbox. Only in the history. */
+  ended?: {
+    how:
+      | "done"
+      | "answered"
+      | "discarded"
+      | "withdrawn"
+      | "expired"
+      | "merged"
+      | "closed"
+      | "quiet";
+    at: string;
+    /** "You" is the person of the request. */
+    by: string | null;
+    /** The label of the picked answer, or the text. */
+    answer: string | null;
+  };
 }
 
 export type InboxVerb =
@@ -1366,8 +1402,8 @@ export interface InboxEvent {
   detail: string | null;
 }
 
-/** The story of an item (`GET /api/inbox/items/{kind}/{id}`). */
-export interface InboxStory {
+/** An item with its story (`GET /api/inbox/items/{kind}/{id}`). */
+export interface InboxStory extends InboxItem {
   /** The newest 100, the oldest first. */
   events: InboxEvent[];
   eventsTruncated: boolean;
@@ -1384,6 +1420,19 @@ export interface InboxResponse {
   items: InboxItem[];
   counts: Record<InboxShelf, number>;
   /** More things wait than the response counts or lists. */
+  truncated: boolean;
+  /** The same for the queue alone. An older API server does not send it, nor `muted`. */
+  queueTruncated?: boolean;
+  /** The workflows that this person muted. */
+  muted?: { id: string; name: string | null }[];
+}
+
+/** One page of `GET /api/inbox/history`, the last one that left first. */
+export interface InboxHistoryResponse {
+  items: InboxItem[];
+  /** Null at the end. A page can be short or empty before that. */
+  nextCursor: string | null;
+  /** Unread work on something that closed can be missing. */
   truncated: boolean;
 }
 

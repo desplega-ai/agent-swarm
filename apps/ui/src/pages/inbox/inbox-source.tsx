@@ -1,39 +1,42 @@
 /** Where an item comes from, the thing it is about, and the things around it. */
 
 import {
-  AppWindow,
+  Bell,
   CalendarClock,
-  CircleDot,
   FileCode,
   FileText,
-  Folder,
-  GitPullRequest,
   Globe,
+  KeyRound,
+  LayoutGrid,
   LinkIcon,
   type LucideIcon,
   MessageCircleQuestion,
   MessageSquare,
+  Terminal,
   Workflow,
 } from "lucide-react";
 import { createContext, type MouseEvent, type ReactNode, useContext, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { InboxThing } from "@/api/types";
+import type { InboxItem, InboxThing } from "@/api/types";
+import { FileKindIcon } from "@/components/comb/file-icon";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
-import {
-  TASK_STATUS_TEXT,
-  TaskStatusIcon,
-  type TaskStatusVariant,
-} from "@/components/shared/task-status-icon";
+import { TASK_STATUS_TEXT, TaskStatusIcon } from "@/components/shared/task-status-icon";
+import { markOf, needOf, providerOf, shelfOf, shortRef, thingOf } from "@/lib/inbox-names";
 import { isPlainClick } from "@/lib/link-preview";
+import { VCS_STATE_LOOKS } from "@/lib/status-marks";
 import { cn } from "@/lib/utils";
 
-/** The places that are no task source, or that the task lists show without a name of their own. */
+/** What has another name or mark here than in the task lists, or is no task source. */
 const PLACES: Record<string, { label: string; icon?: LucideIcon; logo?: string }> = {
-  app: { label: "Apps", icon: AppWindow },
+  alert: { label: "Alert", icon: Bell },
+  app: { label: "Apps", icon: LayoutGrid },
   "azure-devops": { label: "Azure DevOps", logo: "/integration-logos/microsoft.svg" },
-  file: { label: "Files", icon: Folder },
+  credentials: { label: "Credentials", icon: KeyRound },
+  file: { label: "Files", icon: FileText },
+  mcp: { label: "Other tools", icon: Terminal },
   page: { label: "Pages", icon: Globe },
+  question: { label: "Question", icon: MessageCircleQuestion },
 };
 
 export function sourceLabel(source: string): string {
@@ -47,21 +50,33 @@ export function SourceMark({ source, className }: { source: string; className?: 
   return <TaskSourceMark source={source} className={className} />;
 }
 
-/** The provider's logo on a tile. */
-export function SourceTile({ source }: { source: string }) {
+/** What the item is about, without its tile. */
+export function ItemMark({ item }: { item: InboxItem }) {
+  if (item.main?.kind !== "file") return <SourceMark source={markOf(item)} />;
+  return <FileKindIcon name={item.main.ref} isFolder={false} className="size-3.5 text-current" />;
+}
+
+/** Its border says whether it needs you, or has a thing to look at. A plain answer has none. */
+export function ItemTile({ item }: { item: InboxItem }) {
+  const isPlain = needOf(item) === "review" && !item.main;
   return (
     <span
       role="img"
-      aria-label={sourceLabel(source)}
-      className="flex size-6 shrink-0 items-center justify-center rounded-md border bg-card text-foreground"
+      aria-label={sourceLabel(markOf(item))}
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-md",
+        isPlain ? "text-muted-foreground" : "border bg-card text-foreground",
+        item.lane === "blocking" && "border-primary/60",
+      )}
     >
-      <SourceMark source={source} />
+      <ItemMark item={item} />
     </span>
   );
 }
 
 /** The dashboard page of each kind that the swarm stores itself. */
 const ROUTES: Record<string, string> = {
+  agent: "/agents",
   app: "/apps",
   "app-query": "/apps",
   "app-row": "/apps",
@@ -88,24 +103,17 @@ export function pathOf({ kind, ref }: ThingId): string | null {
   return route ? `${route}/${encodeURIComponent(ref.split("/")[0] ?? "")}` : null;
 }
 
-/** "shop#482", or "shop!482" for a merge request on GitLab. Nothing for a thing without a number. */
-export function shortRef({ kind, ref }: InboxThing): string | null {
-  if (kind !== "pull-request" && kind !== "issue") return null;
-  // github|acme/shop#482, linear|SHOP-218
-  const name = ref.slice(Math.max(ref.lastIndexOf("/"), ref.indexOf("|")) + 1);
-  return kind === "pull-request" && ref.startsWith("gitlab|") ? name.replace("#", "!") : name;
-}
-
-const APP = { label: "App", icon: AppWindow };
-const KINDS: Record<string, { label: string; icon: LucideIcon }> = {
+const APP = { label: "App", icon: LayoutGrid };
+/** Without an icon: a file shows its type, and the others show the logo of their provider. */
+const KINDS: Record<string, { label: string; icon?: LucideIcon }> = {
   app: APP,
   "app-query": APP,
   "app-row": APP,
   approval: { label: "Question", icon: MessageCircleQuestion },
-  file: { label: "File", icon: FileText },
-  issue: { label: "Issue", icon: CircleDot },
+  file: { label: "File" },
+  issue: { label: "Issue" },
   page: { label: "Page", icon: Globe },
-  "pull-request": { label: "Pull request", icon: GitPullRequest },
+  "pull-request": { label: "Pull request" },
   schedule: { label: "Schedule", icon: CalendarClock },
   script: { label: "Script", icon: FileCode },
   task: { label: "Session", icon: MessageSquare },
@@ -204,15 +212,33 @@ export function ThingLink({
   );
 }
 
-/** The thing the item is about. */
-export function MainLink({ main }: { main: InboxThing }) {
+/** Who asks, or the thing the item is about. */
+export function MainLink({ thing, className }: { thing: InboxThing; className?: string }) {
   return (
     <ThingLink
-      thing={main}
-      className="min-w-0 truncate max-md:h-11 max-md:leading-11 [&:is(a):hover]:underline [&:is(a):hover]:underline-offset-4"
+      thing={thing}
+      className={cn(
+        "min-w-0 truncate max-md:h-11 max-md:leading-11 [&:is(a):hover]:underline [&:is(a):hover]:underline-offset-4",
+        className,
+      )}
     >
-      <ThingText thing={main} />
+      <ThingText thing={thing} />
     </ThingLink>
+  );
+}
+
+function ThingIcon({ thing }: { thing: InboxThing }) {
+  const { icon: Icon, label } = kindOf(thing.kind);
+  return (
+    <span role="img" aria-label={label} className="flex shrink-0 text-muted-foreground">
+      {Icon ? (
+        <Icon aria-hidden className="size-4" />
+      ) : thing.kind === "file" ? (
+        <FileKindIcon name={thing.ref} isFolder={false} />
+      ) : (
+        <SourceMark source={providerOf(thing)} className="size-4" />
+      )}
+    </span>
   );
 }
 
@@ -226,15 +252,13 @@ export function ThingChip({
   className: string;
   children?: ReactNode;
 }) {
-  const { icon: Icon, label } = kindOf(thing.kind);
-  const state = STATES[thing.state ?? ""];
   return (
     <ThingLink thing={thing} className={cn(className, "[&:is(a):hover]:bg-accent/60")}>
-      <Icon role="img" aria-label={label} className="size-4 shrink-0 text-muted-foreground" />
+      <ThingIcon thing={thing} />
       <span className="truncate">
         <ThingText thing={thing} />
       </span>
-      {state ? <TaskStatusIcon {...state} className="size-3.5 shrink-0" /> : null}
+      <ThingState thing={thing} />
       {children}
     </ThingLink>
   );
@@ -273,29 +297,51 @@ export function RelatedThings({ things }: { things: InboxThing[] }) {
   );
 }
 
-const STATES: Record<string, { variant: TaskStatusVariant; label: string }> = {
-  open: { variant: "pending", label: "Open" },
-  merged: { variant: "done", label: "Merged" },
-  closed: { variant: "cancelled", label: "Closed" },
-  failed: { variant: "failed", label: "Failed" },
-};
+/** Open, merged or closed, when the swarm knows it. */
+function stateLook({ kind, state }: InboxThing) {
+  const looks = VCS_STATE_LOOKS[kind === "issue" ? "issue" : "pull"];
+  return state ? looks[state as keyof typeof looks] : undefined;
+}
 
-export function StateLabel({
-  state,
-  compact,
-}: {
-  state: string | null | undefined;
-  /** Only the icon on a phone. */
-  compact: boolean;
-}) {
-  const look = state && STATES[state];
+function ThingState({ thing }: { thing: InboxThing }) {
+  const look = stateLook(thing);
+  if (!look) return null;
+  const { icon: Icon, label, tone } = look;
+  return <Icon role="img" aria-label={label} className={cn("size-3.5 shrink-0", tone)} />;
+}
+
+/** A problem, or something that works now. For the others, their pull request or issue says it. */
+function ownState(item: InboxItem) {
+  if (needOf(item) === "problem")
+    return { label: "Failed", variant: "failed", tone: TASK_STATUS_TEXT.failed } as const;
+  if (shelfOf(item) === "working")
+    return { label: "Working", variant: "active", tone: TASK_STATUS_TEXT.active } as const;
+  return null;
+}
+
+/** The state of an item, with its name and its color. */
+export function stateOf(item: InboxItem) {
+  const thing = thingOf(item);
+  return ownState(item) ?? (thing && stateLook(thing));
+}
+
+export function StateMark({ item }: { item: InboxItem }) {
+  const thing = thingOf(item);
+  const own = ownState(item);
+  if (own) return <TaskStatusIcon variant={own.variant} label={own.label} className="size-3.5" />;
+  return thing ? <ThingState thing={thing} /> : null;
+}
+
+/** The same with its name. Next to a thing, a narrow card has room for the icon only. */
+export function StateLabel({ item }: { item: InboxItem }) {
+  const look = stateOf(item);
   if (!look) return null;
   return (
-    <span
-      className={cn("flex shrink-0 items-center gap-1.5 text-xs", TASK_STATUS_TEXT[look.variant])}
-    >
-      <TaskStatusIcon variant={look.variant} className="size-3.5" />
-      <span className={cn(compact && "max-md:sr-only")}>{look.label}</span>
+    <span className={cn("flex shrink-0 items-center gap-1.5 text-xs", look.tone)}>
+      <span aria-hidden>
+        <StateMark item={item} />
+      </span>
+      <span className={cn(thingOf(item) && "@max-2xl/item:sr-only")}>{look.label}</span>
     </span>
   );
 }

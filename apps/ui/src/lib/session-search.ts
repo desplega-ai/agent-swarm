@@ -219,12 +219,21 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\
 
 /**
  * Cut `text` where any free word matches (case-insensitive), so a search
- * result can mark the match (SPEC R6). No words: one plain piece.
+ * result can mark the match (SPEC R6). No words: one plain piece. `patternOf`
+ * says where a word can match.
  */
-export function splitMatches(text: string, words: readonly string[]): TextPiece[] {
-  const terms = words.map((word) => word.trim()).filter(Boolean);
+export function splitMatches(
+  text: string,
+  words: readonly string[],
+  patternOf = escapeRegExp,
+): TextPiece[] {
+  // The longest one first: "pay" would cut the mark of "payment" short.
+  const terms = words
+    .map((word) => word.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
   if (terms.length === 0 || !text) return [{ text, match: false }];
-  const pattern = new RegExp(`(${terms.map(escapeRegExp).join("|")})`, "gi");
+  const pattern = new RegExp(`(${terms.map((term) => patternOf(term)).join("|")})`, "giu");
   // A split on one capture group puts each match at an odd index.
   return text
     .split(pattern)

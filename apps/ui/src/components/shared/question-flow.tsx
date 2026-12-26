@@ -1,5 +1,5 @@
 import { Check, CircleAlert } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { ApprovalQuestion, ApprovalRequest } from "@/api/types";
 import { FadeIn } from "@/components/shared/fade-in";
@@ -14,11 +14,19 @@ import { optionValues, QuestionField } from "@/components/shared/questions/quest
 import { SubmitBar } from "@/components/shared/questions/submit-bar";
 import type { StatusTone } from "@/components/shared/status-icon";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { answerHint, answerProgress, isAnswered } from "@/lib/approval-format";
+import { type AnswerProgress, answerHint, answerProgress, isAnswered } from "@/lib/approval-format";
 import { type DetailShortcut, isTypingTarget, matchDetailShortcut } from "@/lib/approval-shortcuts";
 import { cn } from "@/lib/utils";
 
 export type QuestionFlowValues = Record<string, unknown>;
+
+/** What a host needs to draw the bar with the button that sends. */
+export interface QuestionFlowBar {
+  values: QuestionFlowValues;
+  progress: AnswerProgress;
+  /** While an answer is missing, this goes to its question. */
+  submit: () => void;
+}
 
 /** SubmitBar hides Discard for any request that is not pending. */
 const NO_DISCARD: Pick<ApprovalRequest, "status" | "workflowRunId"> = {
@@ -64,6 +72,8 @@ export function QuestionFlow({
   submitLabel,
   embedded = false,
   alwaysListens = false,
+  renderQuestion,
+  renderBar,
 }: {
   questions: ApprovalQuestion[];
   /** Pre-filled answers (for example a website from the email domain). Read on mount. */
@@ -89,10 +99,17 @@ export function QuestionFlow({
    */
   embedded?: boolean;
   /**
-   * The answer keys also work while the pointer and the focus are somewhere else on the page. The
-   * keys that move (J, K, arrows, Space, O) stay with the page then.
+   * The answer keys also work while the pointer and the focus are somewhere else on the page. J, K,
+   * Up and Down always stay with the page, and Left, Right, Space and O do so then.
    */
   alwaysListens?: boolean;
+  /**
+   * Draws the text of a question in place of its label, its description and its marks. Null when
+   * the host shows it already. A screen reader then hears "Your answer" as the name of the answers.
+   */
+  renderQuestion?: (question: ApprovalQuestion) => ReactNode;
+  /** Draws the bar in place of the `SubmitBar`. */
+  renderBar?: (bar: QuestionFlowBar) => ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
   const finePointer = useFinePointer();
@@ -108,6 +125,7 @@ export function QuestionFlow({
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const isNear = hovered || focusWithin;
+  const isPresent = useIsPresent();
   const cards = useRef<(HTMLElement | null)[]>([]);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -188,6 +206,7 @@ export function QuestionFlow({
     if (near && near !== rootRef.current) return false;
     if (alwaysListens && !focusWithin && isTypingTarget(document.activeElement)) return false;
     if (!isNear && !ANSWER_KEYS.has(action.type)) return false;
+    if (alwaysListens && (action.type === "next" || action.type === "prev")) return false;
     const n = questions.length;
     const question = questions[targetIndex];
     switch (action.type) {
@@ -273,10 +292,11 @@ export function QuestionFlow({
   };
 
   // The flow's own dialog or popover (the identity modal, the bell) does not block its keys.
+  // On its way out, a flow does not take the keys of the next one.
   useKeyboardShortcuts(
     matchDetailShortcut,
     onShortcut,
-    !submitted && (isNear || alwaysListens),
+    isPresent && !submitted && (isNear || alwaysListens),
     rootRef,
   );
 
@@ -291,7 +311,7 @@ export function QuestionFlow({
     const label = answered
       ? "Answered"
       : (hint ?? (question.required ? "Needs an answer" : "Optional"));
-    const hintText = showKeys ? keyHintFor(question) : null;
+    const hintText = showKeys && !renderQuestion ? keyHintFor(question) : null;
     return (
       <QuestionCard
         key={question.id}
@@ -313,15 +333,17 @@ export function QuestionFlow({
         hint={hint}
         keyHint={hintText ? <KeyHint className="px-1.5">{hintText}</KeyHint> : null}
         onActivate={() => setActiveIndex(index)}
+        text={renderQuestion?.(question)}
       >
         <QuestionField
-          question={question}
+          question={renderQuestion ? { ...question, label: "Your answer" } : question}
           value={response}
           onChange={(value) => answer(index, value, false)}
           disabled={submitting}
           cursor={focused ? (cursors[question.id] ?? -1) : -1}
           pickRef={pickers.refFor(question.id)}
-          showKeys={showKeys}
+          // The bar of the host shows the key that sends a text.
+          showKeys={showKeys && !(renderBar && question.type === "text")}
           onSubmitShortcut={handleSubmit}
         />
       </QuestionCard>
@@ -373,7 +395,8 @@ export function QuestionFlow({
   return (
     <div
       ref={rootRef}
-      data-question-flow=""
+      // The next flow must not find one that is on its way out, still under the pointer.
+      data-question-flow={isPresent ? "" : undefined}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       onFocus={() => setFocusWithin(true)}
@@ -396,17 +419,21 @@ export function QuestionFlow({
                 {questionsView}
                 {footer}
               </FadeIn>
-              <SubmitBar
-                request={NO_DISCARD}
-                progress={progress}
-                submitting={submitting}
-                discarding={false}
-                error={error}
-                onSubmit={handleSubmit}
-                onDiscard={() => {}}
-                label={submitLabel}
-                embedded={embedded}
-              />
+              {renderBar ? (
+                renderBar({ values: responses, progress, submit: handleSubmit })
+              ) : (
+                <SubmitBar
+                  request={NO_DISCARD}
+                  progress={progress}
+                  submitting={submitting}
+                  discarding={false}
+                  error={error}
+                  onSubmit={handleSubmit}
+                  onDiscard={() => {}}
+                  label={submitLabel}
+                  embedded={embedded}
+                />
+              )}
             </>
           )}
         </motion.div>

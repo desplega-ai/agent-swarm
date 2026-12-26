@@ -379,6 +379,19 @@ export function buildTaskFtsMatch(search: string): string | null {
   return `"${search.replaceAll('"', '""')}"*`;
 }
 
+/**
+ * How a text can write a word: in small letters, in capitals, or with a capital at its start.
+ * Postgres and LIKE fold only a to z, so a word such as "éclair" has more than one form.
+ */
+export function caseForms(word: string): string[] {
+  // The small letter of "İ" is two signs, and only `normalize` makes one capital of them again.
+  const capitals = word.toUpperCase().normalize();
+  const forms = [word, capitals, word.charAt(0).toUpperCase() + word.slice(1)];
+  return [
+    ...new Set(forms.map((form) => form.replace(/[A-Z]/g, (letter) => letter.toLowerCase()))),
+  ];
+}
+
 /** Normalized list filters (`src/` resolves keys and prefix patterns first). */
 export type TaskListFilters = {
   statuses?: readonly string[];
@@ -829,7 +842,16 @@ export type ConcurrentTaskRow = {
 
 type TaskLinkRow = Pick<
   TaskRow,
-  "id" | "requestedByUserId" | "agentId" | "source" | "status" | "title" | "task" | "lastUpdatedAt"
+  | "id"
+  | "key"
+  | "requestedByUserId"
+  | "agentId"
+  | "source"
+  | "taskType"
+  | "status"
+  | "title"
+  | "task"
+  | "lastUpdatedAt"
 >;
 
 export interface TasksRepository {
@@ -1044,6 +1066,11 @@ export interface TasksRepository {
   hasChildOutside(ids: readonly string[]): Promise<boolean>;
 
   // ---- agent_tasks_fts ----
+  /**
+   * The newest sessions with each of the words (`searchWords`) at the start of a word in the title
+   * or in the text of their root task. SQLite does not see accents, so it can find some more.
+   */
+  searchRootTasks(words: readonly string[], limit: number): Promise<string[]>;
   /** The backfill watermark, or null when the state row is missing. */
   getTaskFtsIndexedThrough(): Promise<number | null>;
   /**
@@ -2456,6 +2483,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
 
   // ---- agent_tasks_fts ----
 
+  abstract searchRootTasks(words: readonly string[], limit: number): Promise<string[]>;
   /** The FTS state table is SQLite-specific (FTS5 backfill). */
   abstract getTaskFtsIndexedThrough(): Promise<number | null>;
   /** Writes FTS5 rows keyed by `rowid`. */
@@ -4242,7 +4270,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
     for (let i = 0; i < ids.length; i += 500) {
       rows.push(
         ...(await this.db.query<TaskLinkRow>(sql`
-        SELECT id, "requestedByUserId", "agentId", source, status, title, substr(task, 1, 200) AS task, "lastUpdatedAt"
+        SELECT id, "key", "requestedByUserId", "agentId", source, "taskType", status, title,
+          substr(task, 1, 200) AS task, "lastUpdatedAt"
         FROM agent_tasks WHERE id IN (${sqlList(ids.slice(i, i + 500))})`)),
       );
     }

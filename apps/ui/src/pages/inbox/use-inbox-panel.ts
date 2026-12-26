@@ -9,6 +9,7 @@ import { focusQuietly } from "@/components/sessions-v2/pane/quiet-focus";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { isTypingTarget } from "@/lib/approval-shortcuts";
 import type { InboxLink } from "./use-inbox-address";
+import { focusItem } from "./use-inbox-focus";
 
 export const DETAILS = "details";
 
@@ -39,9 +40,9 @@ function withTab(before: ItemTabs | undefined, seeds: string[], tab: string): It
 export function useInboxPanel(link: InboxLink | null) {
   /** With less room, the panel is a sheet over the page. */
   const inline = useMediaQuery("(min-width: 1024px)");
-  const [open, setOpen] = useState(link?.tab != null);
+  const [open, setOpen] = useState(Boolean(link?.tab));
   const [items, setItems] = useState<ItemTabs[]>(
-    link?.tab != null ? [withTab(undefined, [link.item], link.tab)] : [],
+    link?.item && link.tab ? [withTab(undefined, [link.item], link.tab)] : [],
   );
   const [focus, setFocus] = useState<PanelFocus | null>(null);
   /** What had the focus when the panel opened, or before a new tab took it. */
@@ -56,10 +57,7 @@ export function useInboxPanel(link: InboxLink | null) {
     opener.current = null;
     if (from instanceof HTMLElement && from.isConnected && from !== document.body)
       focusQuietly(from);
-    else
-      [...document.querySelectorAll<HTMLElement>("[data-inbox-card]")]
-        .at(-1)
-        ?.focus({ preventScroll: true });
+    else focusItem();
   };
   const show = (seeds: string[], tab: string, focus: PanelFocus | null) => {
     if (!isInPanel(document.activeElement)) opener.current = document.activeElement;

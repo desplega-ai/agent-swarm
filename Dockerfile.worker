@@ -198,7 +198,7 @@ ENV PATH="/home/worker/.local/bin:$PATH"
 # Install pi-mono CLI (alternative harness, selected via HARNESS_PROVIDER=pi)
 # PI_PACKAGE_DIR tells pi-mono where to find its package.json at runtime
 # (needed because bun --compile makes process.execPath resolve to the binary location)
-ARG PI_CODING_AGENT_VERSION=1.11.0
+ARG PI_CODING_AGENT_VERSION=1.12.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
@@ -949,9 +949,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1798200054-gda733e
-ARG AMP_SHA512_AMD64=93e1b01ec71a24b013d513d4db206aba1337028e779ddd86d61848edc0badf8f75e618af875f1cd688b70df92fd85e3a8bba843b60087df062e1c2d2092a81ea
-ARG AMP_SHA512_ARM64=87f26a4b471581646d14cfb171b28e9cc0a7e1290c8d14ca9e7b187c83f6425553f561bea06c4d9d0bdc978575c36f431139572c8fda35a77a5d0b09ec726081
+ARG AMP_VERSION=0.0.1798257650-gc3bb75
+ARG AMP_SHA512_AMD64=e845bca9410b7507067b5fa8845a929fbd768ccf05860baa9d6ad455696a4f47686482424de499e33e531b1ac47e06327c6ad2b248a92ff13dc7f60eadfc4539
+ARG AMP_SHA512_ARM64=31d5b8fab26b5ed1d66577e7dc722fe6fb0ccd69869206ac90f12844f38b73e57536af6386591830f2ca0f89c720516870241fa845dc4bf5b7943605bb40c581
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \

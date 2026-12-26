@@ -895,6 +895,57 @@ export function sessionsContract(engine: ContractEngine): void {
       ]);
     });
 
+    test("done sessions: by their mark, else by their last activity, page by page", async () => {
+      await storage.executor.run(sql`INSERT INTO users (id, name) VALUES ('u1', 'U')`);
+      const day = (n: number) => `2026-11-${String(n).padStart(2, "0")}T10:00:00.000Z`;
+      const root = async (id: string, active: string, mark?: [status: string, at: string]) => {
+        await insertRoot(id, `shared/task:${id}/`, { requestedByUserId: "u1", createdAt: active });
+        await storage.executor.run(
+          sql`UPDATE agent_tasks SET status = 'completed', "lastUpdatedAt" = ${active} WHERE id = ${id}`,
+        );
+        if (!mark) return;
+        const [status, at] = mark;
+        await storage.executor.run(sql`
+          INSERT INTO inbox_item_state ("userId", "itemType", "itemId", status, "doneAt",
+            "dismissedAt", "lastReadAt", "createdAt", "lastUpdatedAt")
+          VALUES ('u1', 'to_read', ${id}, ${status}, ${status === "done" ? at : null},
+            ${status === "dismissed" ? at : null}, ${status === "open" ? at : null}, ${at}, ${at})`);
+      };
+      await root("quiet-a", day(5));
+      await root("quiet-b", day(5));
+      await root("read", day(9), ["open", day(10)]);
+      await root("marked", day(6), ["done", day(12)]);
+      // The cleanup of migration 237 wrote such rows: nobody marked it.
+      await root("cleaned", day(1), ["done", day(13)]);
+      await root("put-away", day(2), ["dismissed", day(5)]);
+      // These wait: the unread mark holds, and the last one is new.
+      await root("back", day(4), ["open", "1970-01-01T00:00:00.000Z"]);
+      await root("new", day(20));
+
+      const inbox = summary("u1").read!.inbox;
+      const spec: SessionSummarySpec = {
+        ...summary("u1", { marked: { triage: "done", userId: "u1", orInbox: inbox } }),
+        triage: "done",
+      };
+      expect(await repo.listDoneSessions(RULES, spec, { before: null, limit: 9 })).toEqual([
+        { id: "marked", at: day(12), byHand: 1 },
+        { id: "read", at: day(9), byHand: 0 },
+        { id: "quiet-b", at: day(5), byHand: 0 },
+        { id: "quiet-a", at: day(5), byHand: 0 },
+        { id: "put-away", at: day(5), byHand: 1 },
+        { id: "cleaned", at: day(1), byHand: 0 },
+      ]);
+      const after = async (before: { at: string; id: string }, limit = 9) =>
+        (await repo.listDoneSessions(RULES, spec, { before, limit })).map(({ id }) => id);
+      expect(await after({ at: day(9), id: "read" }, 1)).toEqual(["quiet-b"]);
+      expect(await after({ at: day(5), id: "quiet-b" })).toEqual([
+        "quiet-a",
+        "put-away",
+        "cleaned",
+      ]);
+      expect(await after({ at: day(1), id: "cleaned" })).toEqual([]);
+    });
+
     test("session tree filters and read states agree on summaries and the legacy chain walk", async () => {
       await storage.executor.run(sql`INSERT INTO users (id, name) VALUES ('u1', 'U'), ('u2', 'V')`);
       const task = (

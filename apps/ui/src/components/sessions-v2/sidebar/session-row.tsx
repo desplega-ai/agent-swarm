@@ -85,9 +85,18 @@ export function ActivityMark({ activity }: { activity: Activity }) {
 }
 
 /** A title with the search words marked (search results), else the plain title. */
-export function MatchedTitle({ title, words }: { title: string; words?: readonly string[] }) {
+export function MatchedTitle({
+  title,
+  words,
+  patternOf,
+}: {
+  title: string;
+  words?: readonly string[];
+  /** Where a word can match. */
+  patternOf?: (word: string) => string;
+}) {
   if (!words?.length) return title;
-  return splitMatches(title, words).map((piece, i) =>
+  return splitMatches(title, words, patternOf).map((piece, i) =>
     piece.match ? (
       <mark key={i} className="rounded-xs bg-primary/25 text-inherit">
         {piece.text}

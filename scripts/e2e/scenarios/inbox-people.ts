@@ -368,6 +368,7 @@ export const inboxPeople: Scenario = {
         lane: "problem",
         source: "workflow",
         title: `nightly-${ctx.nonce} failed`,
+        asker: { kind: "workflow", id: nightly, name: `nightly-${ctx.nonce}` },
         marks: [{ itemType: "workflow_run", itemId: runId }],
       });
       await expectItem(flow, failure(await run(false)), "the first failure");
@@ -534,6 +535,15 @@ export const inboxPeople: Scenario = {
       await tells("a failed workflow", () => run(false));
       await tells("a comment", () => say(comment("robin")));
       await tells("Done", async () => mark(await itemOf(seed), DONE));
+      const unread = { status: "open", lastReadAt: "1970-01-01T00:00:00.000Z" };
+      const session = { marks: [{ itemType: "to_read", itemId: work }] };
+      await tells("Bring back", () => mark(session, unread));
+      await tells("unread for a list of sessions", async () => {
+        const body = { action: "unread", triage: "done" };
+        const triage = await ctx.api("POST", "/api/session-triage", { headers: asUser(ana), body });
+        expectStatus(triage, [200], "bring all sessions back");
+        expect(Number(asRecord(triage.json).updated) > 0, `no session: ${triage.text}`);
+      });
       await tells("Done for a list of sessions", async () => {
         const body = { action: "done", triage: "inbox" };
         const triage = await ctx.api("POST", "/api/session-triage", { headers: asUser(ana), body });

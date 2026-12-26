@@ -25,6 +25,7 @@ The full recipe, the env table, and the CI notes live in [LOCAL_TESTING.md](../.
 | `boot/manifest.ts` | both | The `SeedManifest` type. |
 | `global-setup.ts` | Node | Static server for `apps/ui/dist` on a free port (`E2E_UI_URL`), remote seeding. |
 | `fixtures/index.ts` | Node | `swarm`, `seed`, `api`, `clean`, plus the `baseURL` and `storageState` overrides. |
+| `fixtures/feedback.ts` | Node | A stub of the feedback endpoint, and the feedback popup that opens by itself. |
 | `specs/` | Node | `home`, the route smoke (`routes.ts` + `smoke.spec.ts`), `tasks`, `configuration`, `pages`, and `sessions-v2` (desktop tests on `chromium`, the phone test on `mobile-iphone`). |
 | `reporter/summary.ts` | Node | Writes `test-results/summary.json`, including `titlePath` (the describe-block path plus the test's own title) and `attachments` (each attachment's name, contentType, and path). |
 | `reporter/comment.ts` | Node | Turns summaries into the sticky PR comment. |

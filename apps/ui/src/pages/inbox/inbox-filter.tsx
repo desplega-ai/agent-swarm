@@ -3,14 +3,7 @@
  * there is room, stands the filter you had before, so a switch between two is one click.
  */
 
-import {
-  Eye,
-  Inbox as InboxIcon,
-  type LucideIcon,
-  ShieldQuestion,
-  TriangleAlert,
-  Users,
-} from "lucide-react";
+import { Inbox as InboxIcon } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import {
   type KeyboardEvent,
@@ -24,27 +17,26 @@ import type { InboxItem } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsPhone } from "@/hooks/use-mobile";
+import { useStableHandler } from "@/hooks/use-stable-handler";
+import { isTypingTarget } from "@/lib/approval-shortcuts";
+import { sourceOf } from "@/lib/inbox-names";
 import { cn } from "@/lib/utils";
+import { LANES } from "./inbox-header";
 import { SourceMark, sourceLabel } from "./inbox-source";
+import { useTakesFocus } from "./use-inbox-focus";
 import { useInboxKeys } from "./use-inbox-keys";
 
 /** A lane, a source, or `all`. */
 export type Filter = string;
 export const ALL: Filter = "all";
 
-/** What an item asks for. */
-const KINDS: Record<string, { label: string; icon: LucideIcon }> = {
-  blocking: { label: "Approvals", icon: ShieldQuestion },
-  problem: { label: "Problems", icon: TriangleAlert },
-  review: { label: "Reviews", icon: Eye },
-  outside: { label: "People", icon: Users },
-};
+const laneOf = (filter: Filter) => LANES.find(({ id }) => id === filter);
 
 export const matches = (item: InboxItem, filter: Filter) =>
-  filter === ALL || item.lane === filter || item.source === filter;
+  filter === ALL || item.lane === filter || sourceOf(item) === filter;
 
 const labelOf = (filter: Filter) =>
-  filter === ALL ? "All" : (KINDS[filter]?.label ?? sourceLabel(filter));
+  filter === ALL ? "All" : (laneOf(filter)?.label ?? sourceLabel(filter));
 
 interface Option {
   id: Filter;
@@ -59,13 +51,11 @@ function optionsOf(items: InboxItem[], inUse: Filter[]): Option[] {
     count: items.filter((item) => matches(item, id)).length,
   });
   // A source without items stays while it is in use: you just answered its last item.
-  const kept = inUse.filter((id) => id !== ALL && !KINDS[id]);
-  const sources = new Set([...items.map((item) => item.source), ...kept]);
+  const kept = inUse.filter((id) => id !== ALL && !laneOf(id));
+  const sources = new Set([...items.map(sourceOf), ...kept]);
   return [
     option(ALL, <InboxIcon className="size-4" aria-hidden />),
-    ...Object.entries(KINDS).map(([id, { icon: Icon }]) =>
-      option(id, <Icon className="size-4" aria-hidden />),
-    ),
+    ...LANES.map(({ id, icon: Icon }) => option(id, <Icon className="size-4" aria-hidden />)),
     ...[...sources]
       .map((id) => option(id, <SourceMark source={id} className="size-4" />))
       .sort((a, b) => b.count - a.count),
@@ -91,7 +81,7 @@ export function InboxFilter({
   onFilter: (filter: Filter) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [previous, setPrevious] = useState<Filter | null>(null);
+  const [previous, setPrevious] = useState<Filter | null>(filter === ALL ? null : ALL);
   const calm = useReducedMotion();
   const rowHeight = useIsPhone() ? 44 : 32;
   const root = useRef<HTMLFieldSetElement | null>(null);
@@ -102,10 +92,10 @@ export function InboxFilter({
 
   const options = optionsOf(items, [filter, previous ?? ALL]);
   const current = options.find(({ id }) => id === filter);
-  const before = previous === filter ? undefined : options.find(({ id }) => id === previous);
+  const before = options.find(({ id, count }) => id === previous && id !== filter && count > 0);
   // The current one stays under the pointer, and the rest opens below it.
   const rows = options.filter((option) => option !== current);
-  const split = rows.findIndex(({ id }) => id !== ALL && !KINDS[id]);
+  const split = rows.findIndex(({ id }) => id !== ALL && !laneOf(id));
 
   useLayoutEffect(() => {
     const element = pill.current;
@@ -126,6 +116,36 @@ export function InboxFilter({
     return () => document.removeEventListener("pointerdown", onDown);
   }, [open]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    // The rows of a closed list can not hold the focus.
+    if (!open && root.current?.querySelector("[data-filter-row]:focus"))
+      button.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  /** Moves the focus to the next row, or to the next one that starts with `letter`. */
+  const move = useStableHandler((by: 1 | -1, letter: string) => {
+    const all = [...(root.current?.querySelectorAll<HTMLElement>("[data-filter-row]") ?? [])];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const rows = all.map((_, step) => all.at((at + by * (step + 1)) % all.length));
+    rows.find((row) => row?.dataset.filterRow?.toLowerCase().startsWith(letter))?.focus();
+  });
+  useEffect(() => {
+    if (!open) return;
+    // The open list takes letters, numbers, Backspace and Cmd+Enter. The item behind it does not
+    // hear them.
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (isTypingTarget(event.target)) return;
+      const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
+      const takes = hasModifier
+        ? event.key === "Enter"
+        : /^([\p{L}\d]|Backspace)$/u.test(event.key);
+      if (!takes) return;
+      event.preventDefault();
+      if (event.key.length === 1) move(1, event.key.toLowerCase());
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, move]);
 
   const later = (next: boolean, delay: number) => {
     window.clearTimeout(timer.current);
@@ -134,8 +154,6 @@ export function InboxFilter({
   const close = () => {
     window.clearTimeout(timer.current);
     setOpen(false);
-    // The rows can not hold the focus any more.
-    button.current?.focus({ preventScroll: true });
   };
   const pick = (id: Filter) => {
     close();
@@ -145,7 +163,7 @@ export function InboxFilter({
   useInboxKeys({
     f: () => {
       button.current?.focus();
-      setOpen(!open);
+      setOpen(true);
     },
   });
   const onKeyDown = (event: KeyboardEvent) => {
@@ -157,16 +175,14 @@ export function InboxFilter({
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     setOpen(true);
-    const buttons = [...(root.current?.querySelectorAll<HTMLElement>("[data-filter-row]") ?? [])];
-    const at = buttons.indexOf(document.activeElement as HTMLElement);
-    buttons.at((at + (event.key === "ArrowDown" ? 1 : -1)) % buttons.length)?.focus();
+    move(event.key === "ArrowDown" ? 1 : -1, "");
   };
   const plus = truncated ? "+" : "";
   const content = ({ id, icon, count }: Option) => (
     <>
       {icon}
       <span className={cn(!open && "@max-2xl/bar:sr-only")}>{labelOf(id)}</span>
-      <span className="text-muted-foreground tabular-nums">
+      <span className="tabular-nums">
         {count}
         {plus}
       </span>
@@ -182,7 +198,7 @@ export function InboxFilter({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
-      className="flex min-w-0 items-center gap-1 text-sm"
+      className="flex shrink-0 items-center gap-1 text-sm"
     >
       <span className="relative h-8 shrink-0 max-md:h-11">
         {/* Keeps the place of the pill, and gives its width. */}
@@ -238,7 +254,7 @@ export function InboxFilter({
             <button
               ref={button}
               type="button"
-              data-filter-row
+              data-filter-row={labelOf(current.id)}
               data-inbox-filter
               aria-expanded={open}
               aria-keyshortcuts="F"
@@ -258,7 +274,7 @@ export function InboxFilter({
               <motion.button
                 key={option.id}
                 type="button"
-                data-filter-row
+                data-filter-row={labelOf(option.id)}
                 tabIndex={open ? 0 : -1}
                 aria-hidden={!open}
                 onClick={() => pick(option.id)}
@@ -270,6 +286,8 @@ export function InboxFilter({
                 }}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-md px-2.5 text-left whitespace-nowrap outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset [&>span:last-child]:ml-auto",
+                  // Small gray text is too pale on gray.
+                  "[&>span:last-child]:text-muted-foreground hover:[&>span:last-child]:text-foreground",
                   open ? "cursor-pointer" : "pointer-events-none",
                   index === split &&
                     split > 0 &&
@@ -292,7 +310,7 @@ export function InboxFilter({
               initial={calm ? false : { opacity: 0, x: -8 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-              aria-label={`Back to ${labelOf(before.id)}, ${before.count}${plus}`}
+              aria-label={`Previous filter: ${labelOf(before.id)}, ${before.count}${plus}`}
               onClick={() => pick(before.id)}
               className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 @max-3xl/bar:hidden"
             >
@@ -303,7 +321,7 @@ export function InboxFilter({
               </span>
             </motion.button>
           </TooltipTrigger>
-          <TooltipContent>Back to {labelOf(before.id)}</TooltipContent>
+          <TooltipContent>Previous filter: {labelOf(before.id)}</TooltipContent>
         </Tooltip>
       ) : null}
     </fieldset>
@@ -322,7 +340,12 @@ export function NoMatch({
   onClear: () => void;
 }) {
   return (
-    <div data-no-match className="m-auto flex flex-col items-center gap-3 p-6 text-center">
+    <div
+      ref={useTakesFocus<HTMLDivElement>()}
+      data-no-match
+      tabIndex={-1}
+      className="m-auto flex flex-col items-center gap-3 p-6 text-center outline-none"
+    >
       <h1 className="text-xl font-semibold">{labelOf(filter)}: all clear</h1>
       <p className="text-[15px]">
         {count} other {count === 1 ? "thing needs" : "things need"} you.

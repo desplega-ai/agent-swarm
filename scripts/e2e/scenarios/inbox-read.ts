@@ -8,6 +8,12 @@ import {
   registerWorker,
   retireAgent,
 } from "./core-helpers";
+import {
+  createWorkflow,
+  deleteWorkflowQuietly,
+  triggerWorkflow,
+  waitForApproval,
+} from "./workflow-helpers";
 
 const QUESTION = {
   id: "go",
@@ -15,6 +21,16 @@ const QUESTION = {
   label: "Go?",
   description: "The first question says why.",
 };
+const PICK = {
+  id: "next",
+  type: "single-select",
+  label: "What now?",
+  options: [
+    { value: "review", label: "Review it", description: "Robin looks at it" },
+    { value: "close", label: "Close" },
+  ],
+};
+const WEEK = 7 * 86_400_000;
 
 /**
  * `GET /api/inbox` gives one person what waits for them: the approvals they can answer, then
@@ -68,6 +84,20 @@ export const inboxRead: Scenario = {
       approvers: { users: [userA, userB], policy: "all" },
     });
     const mine = [forA, forB, inSession, forAll, quorum];
+    const watch = await createWorkflow(ctx, "pr-watch", {
+      nodes: [
+        {
+          id: "ask",
+          type: "human-in-the-loop",
+          config: {
+            title: `PR stalled ${ctx.nonce}`,
+            questions: [PICK],
+            approvers: { policy: "any" },
+            timeout: { seconds: 3600, action: "reject" },
+          },
+        },
+      ],
+    });
     /** The approvals of this run in a person's inbox, in the order of the inbox. */
     const waiting = async (headers: Record<string, string>, query = "", apiKey?: string) =>
       asRecords(await inbox(headers, query, apiKey), "items")
@@ -122,8 +152,17 @@ export const inboxRead: Scenario = {
           asRecord(item.agent).id === workerId &&
           asRecord(item.approval).id === inSession &&
           Bun.deepEquals(item.seeds, [`approval:${inSession}`, `task:${sessionOfB}`]) &&
-          Bun.deepEquals(item.marks, [{ itemType: "to_read", itemId: sessionOfB }]),
+          Bun.deepEquals(item.marks, [{ itemType: "to_read", itemId: sessionOfB }]) &&
+          item.question === QUESTION.label &&
+          Bun.deepEquals(item.choice, { questionId: "go", type: "approval", options: [] }) &&
+          Date.parse(String(item.endsAt)) === Date.parse(String(item.at)) + WEEK &&
+          item.asker === null &&
+          item.about === null,
         `an item of a session: ${JSON.stringify(item)}`,
+      );
+      expect(
+        items.find(({ id }) => id === `approval:${quorum}`)?.choice === null,
+        "one pick does not answer a question for two people",
       );
       const alone = items.find(({ id }) => id === `approval:${forAll}`);
       expect(
@@ -145,7 +184,10 @@ export const inboxRead: Scenario = {
       expect(
         agentItem?.title === `core-inbox-${ctx.nonce} waits for credentials` &&
           agentItem.why === "Missing KEY_A, KEY_B, KEY_C, +1" &&
-          agentItem.approval === null,
+          agentItem.approval === null &&
+          ["asker", "about", "question", "choice", "endsAt"].every(
+            (name) => agentItem[name] === null,
+          ),
         `an agent without credentials: ${JSON.stringify(agentItem)}`,
       );
       expect(
@@ -161,6 +203,7 @@ export const inboxRead: Scenario = {
       expect(
         asRecords(cutBody, "items").length === 1 &&
           cutBody.truncated === true &&
+          cutBody.queueTruncated === true &&
           Number(asRecord(cutBody.counts).queue) === total,
         `a limit cuts the list and not the count: ${JSON.stringify(cutBody.counts)}`,
       );
@@ -207,6 +250,79 @@ export const inboxRead: Scenario = {
         `a requester gets no approval: ${JSON.stringify(readerInbox)}`,
       );
 
+      // A question of a workflow. A role without Workflows does not get its name.
+      const role = `inbox-approvals-${ctx.nonce}`;
+      const created = await ctx.api("POST", "/api/rbac/roles", {
+        body: { name: role, areas: { approvals: "manage" }, sections: ["approvals"] },
+      });
+      expectStatus(created, [201], "create a role without Workflows");
+      const outsider = await createUserWithRole("inbox-outsider", role);
+      const { runId } = await triggerWorkflow(ctx, watch);
+      const request = await waitForApproval(ctx, runId);
+      mine.push(String(request.id));
+      const asked = `approval:${request.id}`;
+      for (const [user, name] of [
+        [userA, `pr-watch-${ctx.nonce}`],
+        [outsider, null],
+      ] as const) {
+        const question = asRecords(await inbox(asUser(user)), "items").find(
+          ({ id }) => id === asked,
+        );
+        expect(
+          question?.source === "workflow" &&
+            Bun.deepEquals(question.asker, { kind: "workflow", id: watch, name }) &&
+            question.why === null &&
+            question.question === PICK.label &&
+            Bun.deepEquals(question.choice, {
+              questionId: "next",
+              type: "single-select",
+              options: PICK.options.map(({ value, label }) => ({ value, label })),
+            }) &&
+            question.endsAt === request.expiresAt,
+          `a question of a workflow, with the name ${name}: ${JSON.stringify(question)}`,
+        );
+        const story = await ctx.api("GET", `/api/inbox/items/approval/${request.id}`, {
+          headers: asUser(user),
+        });
+        expectStatus(story, [200], "read the question of a workflow");
+        expect(
+          Bun.deepEquals(asRecord(story.json).next, [`${name ?? "Workflow"} continues`]),
+          `what follows its answer: ${JSON.stringify(asRecord(story.json).next)}`,
+        );
+      }
+
+      // To mute the workflow changes the inbox of one person, and only `muted`.
+      const mute = async (user: string, status: string) =>
+        expectStatus(
+          await ctx.api("PATCH", "/api/inbox-state", {
+            headers: asUser(user),
+            body: { userId: user, itemType: "workflow", itemId: watch, status },
+          }),
+          [200],
+          `write ${status}`,
+        );
+      const expectMuted = async (user: string, expected: unknown[], why: string) => {
+        const { muted } = await inbox(asUser(user));
+        expect(Bun.deepEquals(muted, expected), `${why}: ${JSON.stringify(muted)}`);
+      };
+      const named = { id: watch, name: `pr-watch-${ctx.nonce}` };
+      const loud = await inbox(asUser(userA));
+      await mute(userA, "dismissed");
+      const quiet = await inbox(asUser(userA));
+      expect(
+        Bun.deepEquals(quiet, { ...loud, muted: [named] }),
+        `a mute changes more than itself: ${JSON.stringify(quiet)}`,
+      );
+      await expectMuted(userB, [], "the mute of A for B");
+      await mute(outsider, "dismissed");
+      await expectMuted(outsider, [{ id: watch, name: null }], "a mute without Workflows");
+      await mute(userA, "open");
+      await expectMuted(userA, [], "after Unmute");
+      await expectMuted(outsider, [{ id: watch, name: null }], "after Unmute by A");
+      await mute(userA, "dismissed");
+      await deleteWorkflowQuietly(ctx, watch);
+      await expectMuted(userA, [], "a workflow that does not exist any more");
+
       // Only a person has an inbox.
       expectStatus(await ctx.api("GET", "/api/inbox"), [400], "the key without a person");
       expectStatus(await ctx.api("GET", "/api/inbox", { agentId: workerId }), [403], "an agent");
@@ -220,6 +336,7 @@ export const inboxRead: Scenario = {
       for (const id of mine) {
         await ctx.api("POST", `/api/approval-requests/${id}/cancel`, { body: {} });
       }
+      await deleteWorkflowQuietly(ctx, watch);
       await cancelQuietly(ctx, sessionOfB);
       await retireAgent(ctx, workerId);
     }

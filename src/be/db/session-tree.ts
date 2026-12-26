@@ -1,4 +1,6 @@
 import type {
+  DoneSessionRow,
+  HistoryPage,
   SessionGroupSpec,
   SessionInboxScope,
   SessionReadStateSpec,
@@ -377,6 +379,18 @@ export function listSessionPageRows(
   });
 }
 
+/** The ids of the sessions that are Done, by hand or by themselves, the last one that left first. */
+export function listDoneSessions(
+  opts: SessionFilters,
+  page: HistoryPage,
+): Promise<DoneSessionRow[]> {
+  return sessionsRepo().listDoneSessions(
+    treeRules(),
+    summarySpec({ ...opts, triage: "done" }),
+    page,
+  );
+}
+
 /** True when a row of the session summary for `opts` has read state `read`. */
 export async function hasReadSession(opts: SessionFilters): Promise<boolean> {
   return sessionsRepo().hasReadSession(treeRules(), summarySpec(opts));
@@ -650,7 +664,7 @@ export async function getSessionTree(
 export type SessionListTriage = "done" | "inbox" | "read" | "unread";
 
 /** The read cursor of "unread". The dashboard and the my-swarm app write the same value. */
-const UNREAD_CURSOR = "1970-01-01T00:00:00.000Z";
+export const UNREAD_CURSOR = "1970-01-01T00:00:00.000Z";
 
 /**
  * Apply one triage action to every session a sidebar list shows `userId`
@@ -700,6 +714,6 @@ export async function triageSessionList(
           ? { kind: "value", value: UNREAD_CURSOR }
           : undefined,
   });
-  if (written > 0 && (action === "done" || action === "inbox")) publishInboxChanged();
+  if (written > 0 && action !== "read") publishInboxChanged();
   return written;
 }

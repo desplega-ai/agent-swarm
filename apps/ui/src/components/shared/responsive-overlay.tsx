@@ -33,7 +33,7 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from "@/components/ui/drawer";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
@@ -79,6 +79,11 @@ export function ResponsiveOverlayTrigger(props: ComponentProps<typeof PopoverTri
   return <PopoverTrigger {...props} />;
 }
 
+/** The popover opens at this element, and not at its trigger. Put it after the trigger. */
+export function ResponsiveOverlayAnchor(props: ComponentProps<typeof PopoverAnchor>) {
+  return useOverlayKind() === "popover" ? <PopoverAnchor {...props} /> : null;
+}
+
 export function ResponsiveOverlayContent({
   title,
   className,
@@ -89,6 +94,7 @@ export function ResponsiveOverlayContent({
   showCloseButton,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onEscapeKeyDown,
   onKeyDown,
   "aria-label": ariaLabel,
   children,
@@ -106,12 +112,14 @@ export function ResponsiveOverlayContent({
   showCloseButton?: boolean;
   onOpenAutoFocus?: (event: Event) => void;
   onCloseAutoFocus?: (event: Event) => void;
+  /** Runs before Escape closes it. A handled Escape does not. */
+  onEscapeKeyDown?: (event: globalThis.KeyboardEvent) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   "aria-label"?: string;
   children: ReactNode;
 }) {
   const kind = useOverlayKind();
-  const focus = { onOpenAutoFocus, onCloseAutoFocus, onKeyDown };
+  const focus = { onOpenAutoFocus, onCloseAutoFocus, onEscapeKeyDown, onKeyDown };
   // A drag that closes the drawer can start on a row: the click that ends it runs nothing.
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
 
