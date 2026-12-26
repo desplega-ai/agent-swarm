@@ -454,6 +454,7 @@ export function IdentityForm({
       <FadeIn key="details" className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">{email.trim()} is new on this swarm.</p>
         <QuestionFlow
+          beam
           questions={detailQuestions(stage.askWebsite)}
           initialValues={{ name: pendingIdentity?.name?.trim() || nameFromEmail(email) }}
           onSubmit={create}

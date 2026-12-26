@@ -9,6 +9,7 @@ import type { InboxItem, InboxResponse, InboxShelf } from "@/api/types";
 import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
 import { LinkPreviewOpener, LinkPreviewScope } from "@/components/link-preview/link-preview-state";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
+import { BorderBeam } from "@/components/shared/border-beam";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { ShortcutSheet } from "@/components/shared/questions/keyboard";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -542,7 +543,7 @@ function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   // The line shows a thing with events already.
   const told = new Set(story?.events.map(({ thing }) => `${thing.kind}:${thing.ref}`));
   const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));
-  /** It does not wait: the card has a plain border. */
+  /** It does not wait: the card has a plain border, and the light is only for what needs you. */
   const step = stepOf(item);
   return (
     <>
@@ -559,6 +560,8 @@ function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
                 !step && "border-primary/40",
               )}
             >
+              {/* The same light as on a question that waits for you. */}
+              {step ? null : <BorderBeam />}
               {/* Ties the card to its mark on the line. */}
               <span
                 aria-hidden

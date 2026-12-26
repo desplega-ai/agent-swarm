@@ -53,7 +53,8 @@ function keyHintFor(question: ApprovalQuestion) {
 /**
  * The Approvals answer flow (`pages/approval-requests/[id]/page.tsx`) for
  * short in-product forms: the QuestionCard + QuestionField stack,
- * J/K/1-9/Enter keys, the SubmitBar with its ticking counter, and a fade swap to `done` once `onSubmit` resolves.
+ * J/K/1-9/Enter keys, the SubmitBar with its ticking counter, and a fade swap
+ * to `done` once `onSubmit` resolves.
  *
  * Keys listen only while the pointer or focus is inside the flow, because
  * several flows can be mounted at once. Focus wins over hover: a hovered flow
@@ -69,6 +70,7 @@ export function QuestionFlow({
   onChange,
   foldAnswered,
   submitLabel,
+  beam = false,
   embedded = false,
   alwaysListens = false,
   renderQuestion,
@@ -92,6 +94,11 @@ export function QuestionFlow({
   foldAnswered?: boolean;
   /** The submit button text. Unset, it reads "Submit answers" (or "Submit and reject"). */
   submitLabel?: string;
+  /**
+   * The swarm waits on these answers: the amber border beam marks the first open
+   * question. Leave it off on an optional form.
+   */
+  beam?: boolean;
   /**
    * Inside a host card: one question per tab (no strip for a single question),
    * flat question bodies, and the submit bar as the card footer.
@@ -322,6 +329,7 @@ export function QuestionFlow({
         statusTone={tone}
         statusLabel={label}
         focused={focused}
+        beam={beam && !embedded && !submitting && index === firstOpenIndex}
         plain={embedded}
         collapsed={collapsed}
         onToggleCollapsed={() =>

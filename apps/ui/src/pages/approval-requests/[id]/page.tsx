@@ -373,6 +373,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
         statusTone={tone}
         statusLabel={label}
         focused={focused}
+        beam={editing && !submitting && index === firstOpenIndex}
         collapsed={collapsed}
         onToggleCollapsed={() =>
           setCollapsedOverride((prev) => ({ ...prev, [question.id]: !collapsed }))

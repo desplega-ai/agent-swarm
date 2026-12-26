@@ -232,6 +232,12 @@ export interface ComposerDockProps {
    */
   fullWidth?: boolean;
   /**
+   * Optional layer inside the rounded card, drawn above its border (for
+   * example a `BorderBeam`). Must be absolutely positioned and ignore pointer
+   * events. The sessions surfaces pass nothing.
+   */
+  decoration?: React.ReactNode;
+  /**
    * A bottom bar (the task page's narrow layout). The box is one line until
    * it gets focus, or while it holds a draft or files. Its buttons are 44 px
    * touch targets.
@@ -332,6 +338,7 @@ export function ComposerDock({
   extraActions,
   autoFocus,
   fullWidth,
+  decoration,
   bar = false,
   touch = false,
   className,
@@ -515,6 +522,7 @@ export function ComposerDock({
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
+        {decoration}
         {hasCitations && citations ? (
           <fieldset
             aria-label="Cited excerpts"

@@ -3,6 +3,7 @@ import { forwardRef, type ReactNode } from "react";
 import { Streamdown } from "streamdown";
 import type { ApprovalQuestion } from "@/api/types";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
+import { BorderBeam } from "@/components/shared/border-beam";
 import {
   MARKDOWN_IMAGE_COMPONENTS,
   MARKDOWN_IMAGE_REHYPE_PLUGINS,
@@ -19,6 +20,7 @@ import { AnswerView, WRAP } from "./answer-view";
  * puts the title inside a <button>, and a link inside a button is invalid.
  *
  * - `focused`: the keyboard cursor (amber outline + ring).
+ * - `beam`: the first question still waiting on you (amber border beam).
  * - `collapsed`: an answered card folds to its header plus the answer.
  *
  * Activation re-renders the stack: keycaps move into this card, it unfolds,
@@ -37,6 +39,7 @@ export const QuestionCard = forwardRef<
     statusTone: StatusTone;
     statusLabel: string;
     focused: boolean;
+    beam: boolean;
     /** Null: not collapsible. */
     collapsed: boolean | null;
     onToggleCollapsed: () => void;
@@ -61,6 +64,7 @@ export const QuestionCard = forwardRef<
     statusTone,
     statusLabel,
     focused,
+    beam,
     collapsed,
     onToggleCollapsed,
     answer,
@@ -119,6 +123,7 @@ export const QuestionCard = forwardRef<
         !plain && (focused ? "border-primary/60 ring-2 ring-primary/20" : "border-border"),
       )}
     >
+      {beam ? <BorderBeam /> : null}
       <div
         className={cn("flex items-start gap-3 px-4 py-3", plain && "pb-2", headless && "hidden")}
       >
