@@ -46,6 +46,7 @@ const DOCS_ANCHOR: Record<ChatSdkAdapterName, string> = {
   discord: "discord",
   teams: "microsoft-teams",
   rocketchat: "rocketchat",
+  lark: "feishu-and-lark",
 };
 
 const SLACK_SCOPES = [
@@ -230,6 +231,30 @@ function steps(adapter: ChatSdkAdapterName, { docsUrl, inviteUrl }: StepContext)
         <>
           Optional: to let agents read thread history (<CodeChip>chat-read-thread</CodeChip>), grant
           the app the Microsoft Graph <CodeChip>Chat.Read.*</CodeChip> permission.
+        </>,
+      ];
+    case "lark":
+      return [
+        <>
+          Create a custom app in{" "}
+          <ExternalLink href="https://open.feishu.cn/app">Feishu</ExternalLink> or{" "}
+          <ExternalLink href="https://open.larksuite.com/app">Lark</ExternalLink> and enable the
+          bot.
+        </>,
+        <>
+          Grant permission to read direct messages and group @mentions and to send messages as the
+          bot.
+        </>,
+        <>
+          Select the matching region here and save the App ID and App Secret to start the
+          connection.
+        </>,
+        <>
+          In Events &amp; callbacks, select long connection and subscribe to{" "}
+          <CodeChip>im.message.receive_v1</CodeChip>. No public URL is needed.
+        </>,
+        <>
+          Publish the app, then send the bot a direct message or add it to a group and @mention it.
         </>,
       ];
     case "rocketchat":

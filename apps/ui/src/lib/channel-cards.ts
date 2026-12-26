@@ -1,6 +1,6 @@
 // Connect › Channels: the channel cards and their state.
 //
-// Telegram, Discord, Teams and Rocket.Chat are adapters of the `chat-sdk` integration;
+// Telegram, Discord, Teams, Feishu / Lark and Rocket.Chat are adapters of the `chat-sdk` integration;
 // their state is the adapter's `connected` flag from
 // `GET /api/integrations/chat/status`. Slack exists twice: the socket-mode
 // `slack` integration and the Chat SDK `slack` adapter. One card covers both.
@@ -10,7 +10,14 @@ import type { ChatSdkAdapterName } from "./chat-sdk-fields";
 import { INTEGRATIONS } from "./integrations-catalog";
 import { deriveIntegrationStatus, type EnvPresence } from "./integrations-status";
 
-export type ChannelId = "slack" | "telegram" | "discord" | "teams" | "rocketchat" | "kapso";
+export type ChannelId =
+  | "slack"
+  | "telegram"
+  | "discord"
+  | "teams"
+  | "rocketchat"
+  | "lark"
+  | "kapso";
 
 /** `configured`: saved, but not running (the detail says why). */
 export type ChannelChip = "connected" | "configured" | "none";
@@ -101,6 +108,17 @@ export const CHANNEL_DEFS: ChannelDef[] = [
     adapter: "rocketchat",
   },
   {
+    id: "lark",
+    name: "Feishu / Lark",
+    description: "Message the bot or mention it in a group. No public webhook needed.",
+    needs: "App ID and app secret",
+    href: chatSdkAdapterHref("lark"),
+    keywords: ["chat sdk", "飞书", "feishu", "lark", "websocket"],
+    more: true,
+    beta: "Tested with fixtures only.",
+    adapter: "lark",
+  },
+  {
     id: "kapso",
     name: "WhatsApp",
     description: "Message the Lead through a Kapso number.",
@@ -186,6 +204,7 @@ export function deriveChannelStates(input: {
     discord: adapterChannelState(chatSdk, "discord"),
     teams: adapterChannelState(chatSdk, "teams"),
     rocketchat: adapterChannelState(chatSdk, "rocketchat"),
+    lark: adapterChannelState(chatSdk, "lark"),
     kapso: integrationChannelState(catalogStatus("kapso")),
   };
 }

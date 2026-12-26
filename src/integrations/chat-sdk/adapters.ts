@@ -3,6 +3,7 @@ import type { Adapter, Logger } from "chat";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { type ChatSdkAdapterName, type ResolvedAdapterConfig, readApiUrlOverrides } from "./config";
 import { isTelegramReplyToBot, type TelegramRawMessage } from "./facts";
+import { createSwarmLarkAdapter } from "./lark";
 import { withInfoFilter } from "./logger";
 import {
   type DiscordGatewayMessage,
@@ -35,6 +36,7 @@ const DEFAULT_API_URLS: Record<ChatSdkAdapterName, string> = {
   discord: "https://discord.com/api/v10",
   teams: "",
   rocketchat: "",
+  lark: "",
 };
 
 /**
@@ -68,10 +70,16 @@ export function resolveAdapterApiUrl(name: ChatSdkAdapterName): string {
  * `bun build --compile` bundles it (a computed specifier is not bundled).
  * `apiUrl` comes only from the env-only `CHAT_SDK_API_URL_OVERRIDES`.
  */
+export interface LoadAdapterOptions {
+  onConnectionChange?: (connected: boolean, reason?: string) => void;
+  isStopping?: () => boolean;
+}
+
 export async function loadAdapter(
   name: ChatSdkAdapterName,
   config: ResolvedAdapterConfig,
   logger: Logger,
+  options?: LoadAdapterOptions,
 ): Promise<Adapter> {
   const apiUrl = resolveAdapterApiUrl(name);
   const base = { ...config, apiUrl, logger };
@@ -173,6 +181,27 @@ export async function loadAdapter(
         ...(teamsWebhookVerifier ? { webhookVerifier: teamsWebhookVerifier } : {}),
         ...(teamsToken ? { token: teamsToken } : {}),
       } as Parameters<typeof createTeamsAdapter>[0]);
+    }
+    case "lark": {
+      // Unlike Teams, Lark requires a concrete ID. Never fall back to ambient LARK_* credentials.
+      const appId = typeof config.appId === "function" ? await config.appId() : config.appId;
+      if (
+        typeof appId !== "string" ||
+        !appId ||
+        typeof config.appSecret !== "string" ||
+        !config.appSecret
+      ) {
+        throw new Error("Feishu / Lark requires an app ID and app secret");
+      }
+      return createSwarmLarkAdapter({
+        appId,
+        appSecret: config.appSecret,
+        domain: config.domain === "lark" ? "lark" : "feishu",
+        userName: typeof config.userName === "string" ? config.userName : DEFAULT_BOT_USER_NAME,
+        logger,
+        onConnectionChange: options?.onConnectionChange,
+        isStopping: options?.isStopping,
+      });
     }
     case "rocketchat": {
       const { createRocketChatAdapter } = await import("./rocketchat");
