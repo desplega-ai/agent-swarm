@@ -4281,7 +4281,8 @@ test.describe("with a finger", () => {
     await receipt(page, "Done Write the long report").getByRole("button", { name: "Undo" }).tap();
     await expect(card(page, "Write the long report")).toBeVisible();
 
-    // The keyboard of a phone makes the visible part of the page smaller, and can move it.
+    // The keyboard of a phone makes the visible part of the page smaller, and can move it. In Safari
+    // `innerHeight` gets smaller too: it is that part and the bars over the keys.
     await expect(answers).toHaveCount(1);
     await answers.getByRole("link", { name: "Reply" }).tap();
     const panel = page.getByRole("dialog", { name: "Side panel" });
@@ -4290,8 +4291,10 @@ test.describe("with a finger", () => {
       panel.getByRole("textbox", { name: "Follow up" }),
     ];
     for (const edge of edges) await expect(edge).toBeVisible();
-    const keyboard = (box: { offsetTop: number; height: number }) =>
+    const keyboard = (box: { offsetTop: number; height: number; scale?: number }) =>
       page.evaluate((to) => {
+        const innerHeight = Math.min(664, to.height + 85);
+        Object.defineProperty(window, "innerHeight", { value: innerHeight, configurable: true });
         for (const [key, value] of Object.entries(to))
           Object.defineProperty(window.visualViewport, key, { value, configurable: true });
         window.visualViewport!.dispatchEvent(new Event("resize"));
@@ -4304,8 +4307,11 @@ test.describe("with a finger", () => {
       expect(box.y).toBeGreaterThanOrEqual(89);
       expect(box.y + box.height).toBeLessThanOrEqual(90 + 341);
     }
-    await keyboard({ offsetTop: 0, height: 664 });
-    await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 0, height: 664 });
+    // A zoom is no keyboard.
+    for (const box of [{ height: 664 }, { height: 332, scale: 2 }]) {
+      await keyboard({ offsetTop: 0, ...box });
+      await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 0, height: 664 });
+    }
 
     // Another page zooms as before.
     await page.goto("/tasks");

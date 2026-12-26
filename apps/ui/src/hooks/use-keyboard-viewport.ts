@@ -20,7 +20,10 @@ export function useKeyboardViewport() {
     const viewport = window.visualViewport;
     if (!viewport) return;
     const update = () => {
-      const keyboard = window.innerHeight - viewport.height > KEYBOARD_MIN_HEIGHT;
+      // Safari on iOS 27 shrinks `innerHeight` with the keyboard too. The page itself keeps its height.
+      const full = Math.max(window.innerHeight, document.documentElement.clientHeight);
+      // A zoom also makes the box smaller.
+      const keyboard = full - viewport.height * viewport.scale > KEYBOARD_MIN_HEIGHT;
       setBox((prev) => {
         if (!keyboard) return null;
         if (prev && prev.top === viewport.offsetTop && prev.height === viewport.height) return prev;
