@@ -32,7 +32,7 @@ import {
 import { filterToolGroups, type ToolGroup } from "@/lib/tools-search";
 import { ScriptConnectionsPanel } from "@/pages/connections/page";
 import { McpServersPanel } from "@/pages/mcp-servers/page";
-import { ConnectPhoneTitle, ConnectSearch } from "./connect-shell";
+import { ConnectSearch } from "./connect-shell";
 
 function catalogDefs(ids: readonly string[]): IntegrationDef[] {
   return ids.flatMap((id) => INTEGRATIONS.filter((def) => def.id === id));
@@ -115,7 +115,6 @@ export default function ToolsPage() {
       }
       className="flex flex-1 min-h-0 flex-col gap-3"
     >
-      <ConnectPhoneTitle title="Tools" />
       {tab === "connections" || tab === "oauth-apps" ? (
         <ScriptConnectionsPanel tab={tab} leading={tabList} trailing={advanced} />
       ) : tab === "mcp" ? (

@@ -684,7 +684,7 @@ export default function WorkflowDetailPage() {
           <ListPager
             page={runsListPage}
             pageSize={runsPageSize}
-            total={runsData?.page.total ?? 0}
+            total={runsData?.page.total}
             pageSizeOptions={RUNS_PAGE_SIZE_OPTIONS}
             onPageChange={(next) => setParam("workflowRunsPage", next, { defaultValue: "0" })}
             onPageSizeChange={(size) =>

@@ -367,7 +367,6 @@ export default function MemoryPage() {
   );
 
   const results = data?.results ?? [];
-  const total = data?.total ?? 0;
 
   // Same stale-page correction as Tasks. Waits for the total, so a deep link
   // to page 3 is not reset to page 0 before the first response lands.
@@ -503,7 +502,7 @@ export default function MemoryPage() {
           <ListPager
             page={listPage}
             pageSize={pageSize}
-            total={total}
+            total={data?.total}
             pageSizeOptions={PAGE_SIZE_OPTIONS}
             onPageChange={(next) => setParam("page", next, { defaultValue: "0" })}
             onPageSizeChange={(size) =>

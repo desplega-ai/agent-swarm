@@ -13,8 +13,8 @@ export interface ListPagerProps {
   /** Zero-based page index. */
   page: number;
   pageSize: number;
-  /** Total rows across every page. */
-  total: number;
+  /** Total rows across every page. Undefined while the first response loads: no range, no zero. */
+  total: number | undefined;
   pageSizeOptions: readonly number[];
   onPageChange: (page: number) => void;
   onPageSizeChange: (pageSize: number) => void;
@@ -70,7 +70,7 @@ export function ListPager({
   touch = false,
   className,
 }: ListPagerProps) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const totalPages = Math.max(1, Math.ceil((total ?? 0) / pageSize));
   // Wraps rather than overflows: with five-digit totals on a phone the range
   // and the controls do not fit one row, so the controls drop below it and
   // stay right-aligned (ml-auto) instead of pushing Next off-screen.
@@ -84,7 +84,7 @@ export function ListPager({
       )}
     >
       <span className="whitespace-nowrap text-xs tabular-nums @md:text-sm">
-        {formatPagerRange(page, pageSize, total) ?? emptyLabel}
+        {total === undefined ? null : (formatPagerRange(page, pageSize, total) ?? emptyLabel)}
       </span>
       <div className="ml-auto flex items-center gap-1.5 @md:gap-2">
         {/* One page size gives the reader nothing to pick: no select. */}

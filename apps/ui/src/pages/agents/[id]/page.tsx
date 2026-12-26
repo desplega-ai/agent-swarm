@@ -727,7 +727,7 @@ export default function AgentDetailPage() {
           <ListPager
             page={taskListPage}
             pageSize={PAGE_SIZE}
-            total={tasksData?.total ?? 0}
+            total={tasksData?.total}
             pageSizeOptions={[PAGE_SIZE]}
             onPageChange={(next) => setParam("taskPage", next, { defaultValue: "0" })}
             onPageSizeChange={() => {}}

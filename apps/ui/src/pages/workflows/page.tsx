@@ -209,6 +209,7 @@ export default function WorkflowsPage() {
         headerName: "Saved (30d)",
         context: HIDE_WHEN_COMPACT,
         width: 130,
+        type: "numericColumn",
         // Sorts by the p50; workflows without a saving sort below every amount.
         valueGetter: (params) =>
           params.data ? (savingsById.get(params.data.id)?.savingUsd.p50 ?? null) : null,

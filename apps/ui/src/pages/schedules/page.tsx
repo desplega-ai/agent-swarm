@@ -297,6 +297,7 @@ export default function SchedulesPage() {
         headerName: "Saved (30d)",
         context: HIDE_WHEN_COMPACT,
         width: 130,
+        type: "numericColumn",
         // Sorts by the p50; schedules without a saving sort below every amount.
         valueGetter: (params) => {
           const row = params.data ? savingsBySchedule.get(params.data.id) : undefined;

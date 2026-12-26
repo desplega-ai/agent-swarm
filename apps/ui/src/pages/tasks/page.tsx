@@ -231,7 +231,6 @@ export default function TasksPage() {
     });
   }
 
-  const total = tasksData?.total ?? 0;
   const { page: listPage, stale: pageStale } = useStalePageCorrection(
     page,
     pageSize,
@@ -501,7 +500,7 @@ export default function TasksPage() {
       <ListPager
         page={listPage}
         pageSize={pageSize}
-        total={total}
+        total={tasksData?.total}
         pageSizeOptions={PAGE_SIZE_OPTIONS}
         onPageChange={(next) => setParam("page", String(next), false)}
         onPageSizeChange={(size) => setParam("pageSize", String(size))}

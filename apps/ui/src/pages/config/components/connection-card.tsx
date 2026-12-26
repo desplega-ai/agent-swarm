@@ -44,8 +44,8 @@ export function ConnectionCard({
   }
 
   return (
-    <Card>
-      <CardContent className="flex items-center gap-4 py-4">
+    <Card className="py-4">
+      <CardContent className="flex items-center gap-4">
         <div className="flex-1 min-w-0 space-y-1">
           <div className="flex items-center gap-2">
             <span className="font-medium truncate">{connection.name}</span>

@@ -29,7 +29,7 @@ import {
   matchChannels,
 } from "@/lib/channel-cards";
 import { getPresenceKeys, INTEGRATIONS } from "@/lib/integrations-catalog";
-import { ConnectPhoneTitle, ConnectSearch, ConnectToolbar } from "./connect-shell";
+import { ConnectSearch, ConnectToolbar } from "./connect-shell";
 
 /** Env keys that can make the socket-mode Slack or Kapso card connected. */
 const PRESENCE_KEYS = INTEGRATIONS.filter(
@@ -60,7 +60,6 @@ export default function ChannelsPage() {
 
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-y-auto gap-4">
-      <ConnectPhoneTitle title="Channels" />
       <ConnectToolbar>
         <ConnectSearch placeholder="Search channels" />
         <ConnectChannelMenu />

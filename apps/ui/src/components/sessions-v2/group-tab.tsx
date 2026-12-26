@@ -206,7 +206,6 @@ function GroupList({
     // Never across a scope change: the kept page could hold all-users rows.
     placeholderData: keepPrevious,
   });
-  const total = list.data?.total ?? 0;
   // A kept page past the end of a list that shrank moves back to its last page.
   const shown = resolveListPage(
     page,
@@ -350,7 +349,7 @@ function GroupList({
   ];
   const filterLabel = options.find((option) => option.value === filter)?.label ?? "All";
   const searchPlaceholder = `Search ${section ? title : "this group"}`;
-  const count = list.data ? total : undefined;
+  const count = list.data?.total;
   // Search mode on a phone: the icon opened the field, or it holds text.
   const searching = searchOpen || text !== "";
 
@@ -495,7 +494,7 @@ function GroupList({
       <ListPager
         page={shown.page}
         pageSize={PAGE_SIZE}
-        total={total}
+        total={count}
         pageSizeOptions={PAGE_SIZES}
         onPageChange={(next) => setState((prev) => ({ ...prev, filter, page: next }))}
         onPageSizeChange={() => {}}

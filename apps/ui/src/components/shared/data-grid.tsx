@@ -595,7 +595,7 @@ export function DataGrid<TData>({
         <ListPager
           page={pager.page}
           pageSize={pager.pageSize}
-          total={pager.total}
+          total={loading && pager.total === 0 ? undefined : pager.total}
           pageSizeOptions={paginationPageSizeSelector}
           className={pagerClassName}
           onPageChange={(page) => gridRef.current?.api?.paginationGoToPage(page)}

@@ -49,11 +49,6 @@ export function matchIntegrations(defs: IntegrationDef[], search: string): Integ
   );
 }
 
-/** The page name on phones only: on wider screens the breadcrumb carries it. */
-export function ConnectPhoneTitle({ title }: { title: string }) {
-  return <h1 className="text-lg font-semibold tracking-tight md:hidden">{title}</h1>;
-}
-
 /** The search input bound to `?search`. */
 export function ConnectSearch({
   placeholder,
