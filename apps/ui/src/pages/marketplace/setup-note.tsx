@@ -138,7 +138,7 @@ function SetupPrompt({ prompt, summary }: { prompt: string; summary: ReactNode }
         <ChevronRight
           aria-hidden="true"
           className={cn(
-            "size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:text-foreground",
+            "size-4 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground",
             open && "rotate-90",
           )}
         />

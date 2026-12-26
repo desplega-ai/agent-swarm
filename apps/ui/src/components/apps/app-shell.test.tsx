@@ -223,7 +223,7 @@ test("full mode frames the app under a slim bar with exit and open-chromeless li
     frame?.querySelector('[data-testid="full-screen-frame-body"] [data-testid="app-shell"]'),
   ).not.toBeNull();
   const exit = frame?.querySelector('a[aria-label="Exit full screen"]');
-  const open = frame?.querySelector('a[aria-label="Open chromeless in a new tab"]');
+  const open = frame?.querySelector('a[aria-label="Open embed view in a new tab"]');
   expect(exit?.getAttribute("href")).toBe("/");
   expect(open?.getAttribute("href")).toBe("/?mode=chromeless");
   expect(open?.getAttribute("target")).toBe("_blank");
@@ -246,7 +246,7 @@ test("default view: the app's icon buttons carry an accessible name and no nativ
     el.getAttribute("aria-label"),
   );
   expect(labels).toEqual(
-    expect.arrayContaining(["Open full", "Copy chromeless link", "Refresh app", "App settings"]),
+    expect.arrayContaining(["Full screen", "Copy embed link", "Refresh app", "App settings"]),
   );
   expect(header?.querySelector("[title]")).toBeNull();
 });

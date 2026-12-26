@@ -42,7 +42,7 @@ export const ProfileCard = forwardRef<
             agent-swarm.dev
           </span>
         </div>
-        <div className="mt-5 flex items-center gap-2.5 font-mono text-meta uppercase tracking-[0.14em]">
+        <div className="mt-5 flex items-center gap-2.5 text-xs font-medium">
           <span className="truncate">{hideNames ? "Persona" : `${person.name}'s persona`}</span>
           <span className="h-px min-w-6 flex-1 bg-primary-foreground/20" />
           {swarmName && !hideNames ? <span className="truncate">{swarmName}</span> : null}

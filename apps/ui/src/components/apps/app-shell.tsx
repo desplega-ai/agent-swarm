@@ -148,7 +148,7 @@ export function AppShell({
         className={cn(
           className,
           active
-            ? "bg-accent font-medium text-foreground shadow-[inset_2px_0_0_var(--color-primary)]"
+            ? "bg-accent text-foreground"
             : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
         )}
       >
@@ -243,7 +243,7 @@ export function AppShell({
                       <DropdownMenuItem
                         key={item.name}
                         onSelect={() => onNavigate(item.href)}
-                        className={cn(item.name === highlighted && "bg-muted font-medium")}
+                        className={cn(item.name === highlighted && "bg-muted")}
                         aria-current={item.name === activePage ? "page" : undefined}
                       >
                         <Icon aria-hidden className="size-4" />

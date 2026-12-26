@@ -134,11 +134,7 @@ export function FirstTaskComposer({
     // The identity card and the composer span the setup column, like the other steps.
     <div className="flex w-full flex-col items-center gap-4">
       {needsIdentity ? (
-        <SetupCard
-          title="Who is sending this?"
-          description="The swarm attributes tasks to this user."
-          className="w-full"
-        >
+        <SetupCard title="Who is sending this?" className="w-full">
           <IdentityForm surface="setup" autoFocus={false} />
         </SetupCard>
       ) : null}

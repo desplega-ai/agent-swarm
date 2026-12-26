@@ -241,7 +241,7 @@ export function PoolKeysList({
     rows = (
       <ul
         aria-label={`${label}: saved keys`}
-        className="divide-y divide-border-subtle rounded-md border border-border"
+        className="divide-y divide-border-subtle rounded-md bg-muted/40"
       >
         {pool.keys.map((key) => (
           <PoolKeyRow

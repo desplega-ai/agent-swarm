@@ -1,4 +1,4 @@
-import { CheckCheck, Eraser, type LucideIcon, PenLine, Sparkles, Wrench } from "lucide-react";
+import { BookOpen, CheckCheck, Eraser, type LucideIcon, PenLine, Wrench } from "lucide-react";
 import { type CSSProperties, useId } from "react";
 import { BigNumber, Caption, CountUp, Kicker, Reveal } from "../parts";
 import type { DreamingFacts } from "../types";
@@ -68,7 +68,7 @@ export function DreamingSlide({
     { key: "created", Icon: PenLine, value: dreaming.memoriesCreated, label: "memories written" },
     { key: "edited", Icon: Wrench, value: dreaming.memoriesEdited, label: "memories fixed" },
     { key: "forgotten", Icon: Eraser, value: dreaming.memoriesForgotten, label: "memories let go" },
-    { key: "skills", Icon: Sparkles, value: dreaming.skillChanges, label: "skills improved" },
+    { key: "skills", Icon: BookOpen, value: dreaming.skillChanges, label: "skills improved" },
   ];
   return (
     <>

@@ -465,7 +465,7 @@ export function Stories({
                 {paused && autoAdvance ? (
                   <span
                     className={cn(
-                      "mr-1 font-mono text-[10px] uppercase tracking-[0.08em]",
+                      "mr-1 text-meta",
                       amber ? "text-primary-foreground" : "text-muted-foreground",
                     )}
                   >
@@ -584,7 +584,7 @@ export function Stories({
         </section>
       </motion.div>
 
-      <div className="flex shrink-0 items-center gap-1.5 font-mono text-meta text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-1.5 text-meta text-muted-foreground">
         <KeyButton label="Previous slide" disabled={index === 0} onClick={prev}>
           ←
         </KeyButton>
@@ -593,8 +593,7 @@ export function Stories({
         </KeyButton>
         <span>or tap a side</span>
         {!autoAdvance ? null : (
-          <span className="hidden items-center gap-1.5 sm:inline-flex">
-            <span aria-hidden="true">·</span>
+          <span className="ml-1.5 hidden items-center gap-1.5 sm:inline-flex">
             <Kbd aria-hidden="true">Space</Kbd>
             <span>to pause</span>
           </span>

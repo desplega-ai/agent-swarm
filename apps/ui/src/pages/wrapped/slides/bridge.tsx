@@ -175,7 +175,7 @@ export function BridgeSlide({
           ) : null}
         </ul>
       </Reveal>
-      <p className="mt-2 shrink-0 truncate text-center font-mono text-meta text-muted-foreground">
+      <p className="mt-2 shrink-0 truncate text-center text-xs text-muted-foreground">
         {selected ? `Tap right for ${selected.name}'s year.` : "Tap right to skip to the receipt."}
       </p>
     </>

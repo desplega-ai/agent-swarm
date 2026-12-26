@@ -1,12 +1,12 @@
 import {
   AtSign,
+  Cpu,
   Ellipsis,
   Flame,
   Github,
   type LucideIcon,
   Newspaper,
   Search,
-  Sparkles,
   Ticket,
   Users,
 } from "lucide-react";
@@ -39,16 +39,16 @@ import {
 import { cn } from "@/lib/utils";
 import type { StepProps } from "../step-contract";
 
-const TILE: Record<AcquisitionSource, { icon: LucideIcon; hint: string }> = {
-  search: { icon: Search, hint: "Google, Bing, ..." },
-  github: { icon: Github, hint: "A repo or a star" },
-  social: { icon: AtSign, hint: "A post or a thread" },
-  colleague: { icon: Users, hint: "Someone told you" },
-  newsletter: { icon: Newspaper, hint: "An issue or an episode" },
-  event: { icon: Ticket, hint: "A talk or a booth" },
-  ai_assistant: { icon: Sparkles, hint: "ChatGPT, Claude, ..." },
-  hacker_news: { icon: Flame, hint: "A post or a comment" },
-  other: { icon: Ellipsis, hint: "Tell us where" },
+const TILE_ICON: Record<AcquisitionSource, LucideIcon> = {
+  search: Search,
+  github: Github,
+  social: AtSign,
+  colleague: Users,
+  newsletter: Newspaper,
+  event: Ticket,
+  ai_assistant: Cpu,
+  hacker_news: Flame,
+  other: Ellipsis,
 };
 
 /**
@@ -145,7 +145,7 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
         className="grid gap-2 sm:grid-cols-3"
       >
         {options.map((option) => {
-          const { icon: Icon, hint } = TILE[option.value];
+          const Icon = TILE_ICON[option.value];
           const selected = pick === option.value;
           return (
             <label
@@ -175,19 +175,8 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
                 }}
                 className="sr-only"
               />
-              <span
-                aria-hidden
-                className={cn(
-                  "flex size-8 shrink-0 items-center justify-center rounded-md border",
-                  selected ? "border-primary/60 text-primary" : "text-muted-foreground",
-                )}
-              >
-                <Icon className="size-4" />
-              </span>
-              <span className="flex min-w-0 flex-col">
-                <span className={cn("text-sm", selected && "font-medium")}>{option.label}</span>
-                <span className="truncate text-xs text-muted-foreground">{hint}</span>
-              </span>
+              <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 text-sm">{option.label}</span>
             </label>
           );
         })}

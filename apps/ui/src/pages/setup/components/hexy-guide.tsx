@@ -61,28 +61,28 @@ export const SETUP_CREW: Record<OnboardingStepId, CrewMember> = {
   source: {
     id: "marketer",
     name: "Marketer",
-    tip: "One tap tells us which channels reach teams like yours.",
+    tip: "Your answer helps us find more teams like yours.",
     poses: ["done"],
   },
   // Ops holds the keys and the checklist.
   ai: {
     id: "ops",
     name: "Ops",
-    tip: "One verified key is enough. A worker checks each key you save.",
+    tip: "A worker checks each key you save.",
     poses: ["busy", "done"],
   },
   // The coder is the agent whose model you pick.
   agents: {
     id: "coder",
     name: "Coder",
-    tip: "Optimal fits most swarms. Change a level later in the agent settings.",
+    tip: "You can change a level later in the agent settings.",
     poses: ["done"],
   },
   // The researcher finds past work.
   memory: {
     id: "researcher",
     name: "Researcher",
-    tip: "Memory search finds past work by meaning, not only by keyword.",
+    tip: "You can add a key later in Connect.",
     poses: ["busy", "done"],
   },
   // The marketer speaks in your team's channels.
@@ -103,7 +103,7 @@ export const SETUP_CREW: Record<OnboardingStepId, CrewMember> = {
   first_task: {
     id: "tester",
     name: "Tester",
-    tip: "Send a goal, not steps. The lead plans it and gives parts to workers.",
+    tip: "Describe the result you want. The lead plans it and gives parts to workers.",
     poses: ["done"],
   },
 };
@@ -385,9 +385,7 @@ export function HexyGuide({
   const content = (
     <>
       <div className="relative rounded-2xl border border-border bg-card px-3.5 py-2.5 shadow-sm">
-        <p className="font-mono text-meta uppercase tracking-[0.12em] text-muted-foreground">
-          {member.name}
-        </p>
+        <p className="text-xs font-medium text-muted-foreground">{member.name}</p>
         <p aria-live="polite" className="mt-1 text-[0.8125rem] leading-snug text-foreground">
           {shownText}
         </p>

@@ -64,7 +64,7 @@ export function OptionChips<T extends string>({
               className={cn(
                 "flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1 text-[0.8125rem] transition-[background-color,border-color,color] duration-150 ease-snappy outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:min-h-8",
                 selected
-                  ? "border-primary/60 bg-primary/10 font-medium text-foreground"
+                  ? "border-primary/60 bg-primary/10 text-foreground"
                   : "border-border bg-background text-muted-foreground hover:border-primary/40 hover:bg-muted/60 hover:text-foreground",
               )}
             >

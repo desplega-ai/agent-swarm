@@ -52,7 +52,7 @@ export function InstallPromptCard() {
       description="It reads our skill, asks about your setup, then installs the swarm."
     >
       <div className="flex flex-col gap-3">
-        <p className="rounded-lg border border-border-subtle bg-surface px-3.5 py-3 font-mono text-data leading-relaxed text-foreground">
+        <p className="rounded-lg bg-muted/40 px-3.5 py-3 font-mono text-data leading-relaxed text-foreground">
           {INSTALL_PROMPT}
         </p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

@@ -164,7 +164,7 @@ export function HarnessSwitch({
       <p className="text-xs text-muted-foreground">
         Switch agents to {harnessPhrase} to use this key.
       </p>
-      <div className="overflow-hidden rounded-lg border border-border">
+      <div className="overflow-hidden rounded-lg bg-muted/40">
         <label className="flex items-center gap-2.5 border-b border-border-subtle px-3 py-2 text-sm font-medium hover:bg-accent/50 hover-linger transition-colors">
           <input
             type="checkbox"
@@ -188,13 +188,13 @@ export function HarnessSwitch({
                   onChange={() => toggle(agent.id)}
                   className={CHECKBOX}
                 />
-                <span className="min-w-0 truncate font-medium">{agent.name}</span>
+                <span className="min-w-0 truncate">{agent.name}</span>
                 <AgentRoleChip isLead={agent.isLead} />
                 <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                   <HarnessIcon harness={agent.harnessProvider} />
                   {agent.harnessProvider
                     ? (HARNESS_LABEL[agent.harnessProvider] ?? agent.harnessProvider)
-                    : "unknown"}
+                    : "Unknown"}
                 </span>
               </label>
             </li>

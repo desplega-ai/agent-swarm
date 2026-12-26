@@ -16,7 +16,7 @@
  *
  * WHOLESALE REPLACE: a field left out of the PUT body is *unset*, and reads
  * back as its declared default (or null). That is exactly how this form clears
- * a value — an empty text/number/date input and an enum back on "Not set" are
+ * a value — an empty text/number/date input and an enum back on its unset option are
  * omitted rather than sent as `null` (which the server would reject: no
  * userConfig field is nullable-by-value, only unset).
  *
@@ -32,7 +32,7 @@
  * its own buttons, not the footer Save.
  */
 
-import { AlertCircle, LayoutGrid, Settings2 } from "lucide-react";
+import { AlertCircle, LayoutGrid } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AppApiError } from "@/api/client";
 import { useAppUserConfig, usePatchApp, useSaveAppUserConfig } from "@/api/hooks/use-apps";
@@ -57,6 +57,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { getThemePreset, THEME_PRESETS } from "@/lib/themes";
 
@@ -133,15 +134,13 @@ function fieldErrors(error: unknown, schema: UserConfigSchema): Record<string, s
   return byField;
 }
 
-function defaultHint(field: AppUserConfigField): string | undefined {
-  if (field.default === undefined) return undefined;
-  if (field.kind === "boolean") return `Default: ${field.default ? "on" : "off"}`;
-  return `Default: ${String(field.default)}`;
+/** What an unset field shows: its declared default, if it has one. */
+function unsetLabel(field: AppUserConfigField): string {
+  return field.default === undefined ? "Not set" : `Default (${String(field.default)})`;
 }
 
 export interface AppSettingsDrawerProps {
   appId: string;
-  appName: string;
   /** The definition's own `theme`, for the "App default" option label. */
   appDefaultTheme?: string;
   /** The app's stored icon (`definition.icon`), edited by the Icon section. */
@@ -152,7 +151,6 @@ export interface AppSettingsDrawerProps {
 
 export function AppSettingsDrawer({
   appId,
-  appName,
   appDefaultTheme,
   appIcon,
   open,
@@ -190,6 +188,7 @@ export function AppSettingsDrawer({
   const themeChoice = themeEdit === undefined ? serverTheme : themeEdit;
   const themeDirty = themeEdit !== undefined && themeEdit !== serverTheme;
   const appDefaultPreset = getThemePreset(appDefaultTheme ?? null);
+  const appDefaultLabel = `App default (${appDefaultPreset?.name ?? "your dashboard theme"})`;
   const errorsByField = fieldErrors(save.error, schema);
   // A field-level issue is shown on its input; the flattened message is only
   // the fallback for everything else (403 agent scope, 413 size cap, 5xx).
@@ -241,10 +240,9 @@ export function AppSettingsDrawer({
     <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent side="right" className="w-full sm:max-w-md" data-testid="app-settings-drawer">
         <SheetHeader className="border-b border-border pr-12">
-          <SheetTitle className="text-sm font-medium">Settings</SheetTitle>
+          <SheetTitle className="text-sm font-medium">App settings</SheetTitle>
           <SheetDescription className="text-xs">
-            The icon of {appName}, and your own preferences for it. Only you see the preferences,
-            and they survive a definition rollback.
+            Everyone sees the icon. The other settings apply only to you.
           </SheetDescription>
         </SheetHeader>
 
@@ -260,7 +258,7 @@ export function AppSettingsDrawer({
             </AlertCallout>
           )}
           {/* Icon: app-wide (PATCH, app.manage), saved on its own buttons, not the footer Save. */}
-          <SettingsRow label="Icon" helper="Everyone sees the app with this icon.">
+          <SettingsRow label="Icon">
             <MediaIconField
               value={appIcon}
               fallback={LayoutGrid}
@@ -272,19 +270,16 @@ export function AppSettingsDrawer({
             />
           </SettingsRow>
 
-          {isLoading && !data && <p className="text-xs text-muted-foreground">Loading…</p>}
+          {isLoading && !data && (
+            <div className="space-y-2">
+              <Skeleton className="h-3.5 w-16" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          )}
 
           {/* Appearance — offered on every app; rides the reserved $theme key. */}
           {!isLoading && data && (
-            <SettingsRow
-              label="Theme"
-              htmlFor="app-user-config-theme"
-              helper={
-                appDefaultPreset
-                  ? `App default: ${appDefaultPreset.name}`
-                  : "App default: follows your dashboard theme"
-              }
-            >
+            <SettingsRow label="Theme" htmlFor="app-user-config-theme">
               <Select
                 value={themeChoice ?? UNSET}
                 onValueChange={(next) => {
@@ -293,10 +288,10 @@ export function AppSettingsDrawer({
                 }}
               >
                 <SelectTrigger id="app-user-config-theme" className="w-full">
-                  <SelectValue placeholder="App default" />
+                  <SelectValue placeholder={appDefaultLabel} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={UNSET}>App default</SelectItem>
+                  <SelectItem value={UNSET}>{appDefaultLabel}</SelectItem>
                   {THEME_PRESETS.map((preset) => (
                     <SelectItem key={preset.id} value={preset.id}>
                       {preset.name}
@@ -304,7 +299,7 @@ export function AppSettingsDrawer({
                   ))}
                   {unknownServerTheme && (
                     <SelectItem value={unknownServerTheme}>
-                      {`Unknown preset (${unknownServerTheme})`}
+                      {`Unknown theme (${unknownServerTheme})`}
                     </SelectItem>
                   )}
                 </SelectContent>
@@ -317,8 +312,7 @@ export function AppSettingsDrawer({
             // Same slot as a server-side issue: an unparseable number reads as
             // a field error until the viewer fixes it.
             const fieldError =
-              errorsByField[name] ??
-              (badNumbers[name] ? "must be a valid number value" : undefined);
+              errorsByField[name] ?? (badNumbers[name] ? "Enter a valid number" : undefined);
             const value = draft[name] ?? null;
             const text = typeof value === "string" ? value : "";
             return (
@@ -329,9 +323,7 @@ export function AppSettingsDrawer({
                 helper={
                   fieldError ? (
                     <span className="text-status-error-strong">{fieldError}</span>
-                  ) : (
-                    defaultHint(field)
-                  )
+                  ) : undefined
                 }
               >
                 {field.kind === "boolean" ? (
@@ -348,10 +340,10 @@ export function AppSettingsDrawer({
                     onValueChange={(next) => setField(name, next === UNSET ? null : next)}
                   >
                     <SelectTrigger id={inputId} className="w-full">
-                      <SelectValue placeholder="Not set" />
+                      <SelectValue placeholder={unsetLabel(field)} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={UNSET}>Not set</SelectItem>
+                      <SelectItem value={UNSET}>{unsetLabel(field)}</SelectItem>
                       {(field.enum ?? []).map((option) => (
                         <SelectItem key={option} value={option}>
                           {option}
@@ -375,7 +367,7 @@ export function AppSettingsDrawer({
                     type={field.kind === "number" ? "number" : "text"}
                     value={text}
                     aria-invalid={fieldError ? true : undefined}
-                    placeholder={field.default !== undefined ? String(field.default) : "Not set"}
+                    placeholder={unsetLabel(field)}
                     onChange={(e) => {
                       // `badInput` is the ONLY signal that a blank numeric
                       // input means "unparseable" rather than "cleared" — the
@@ -406,12 +398,11 @@ export function AppSettingsDrawer({
             // app saves only once the theme actually changed — an empty body
             // is a server-side 400.
             disabled={save.isPending || hasBadNumber || (fields.length === 0 && !themeDirty)}
-            title={hasBadNumber ? "Fix the invalid number field first" : undefined}
+            title={hasBadNumber ? "Enter a valid number first" : undefined}
             onClick={handleSave}
             data-testid="app-settings-save"
           >
-            <Settings2 className="size-3.5" />
-            {save.isPending ? "Saving…" : "Save"}
+            {save.isPending ? "Saving…" : "Save settings"}
           </Button>
         </SheetFooter>
       </SheetContent>

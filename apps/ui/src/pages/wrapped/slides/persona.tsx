@@ -102,10 +102,7 @@ export function PersonaSlide({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col text-primary-foreground">
-      <Reveal
-        delay={80}
-        className="flex items-center gap-2.5 font-mono text-meta uppercase tracking-[0.14em]"
-      >
+      <Reveal delay={80} className="flex items-center gap-2.5 text-xs font-medium">
         <span className="truncate">{person.name}'s persona</span>
         <span className="h-px min-w-6 flex-1 bg-primary-foreground/20" />
         <span>{person.window.year}</span>

@@ -154,9 +154,8 @@ export function TokensSlide({
               <span className="block truncate text-[15px] font-semibold leading-tight tracking-[-0.01em]">
                 {fmtDay(peak.date)}
                 {peak.model ? (
-                  <span className="font-normal text-muted-foreground">
-                    {" "}
-                    · {slideModelName(peak.model, catalog?.providers)}
+                  <span className="ml-2 font-normal text-muted-foreground">
+                    {slideModelName(peak.model, catalog?.providers)}
                   </span>
                 ) : null}
               </span>

@@ -5,17 +5,12 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
-  CircleCheck,
   Cpu,
   CreditCard,
-  Globe,
-  HardDrive,
   Info,
   KeyRound,
   type LucideIcon,
-  Package,
   Plug,
-  ShieldCheck,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -29,6 +24,7 @@ import {
 } from "@/api/hooks/use-extensions";
 import { useEnvPresence } from "@/api/hooks/use-integrations-meta";
 import { BrandLogo } from "@/components/shared/brand-logo";
+import { MetaItems } from "@/components/shared/meta-items";
 import {
   ResponsiveOverlay,
   ResponsiveOverlayContent,
@@ -57,7 +53,6 @@ import {
   type MarketplacePackage,
   NEVER_ALLOWED,
   operationLabel,
-  type PackageOrigin,
 } from "./marketplace-data";
 import { packageHref, usePackageLinkState } from "./marketplace-nav";
 import type { PackageNeed, PackageSetting } from "./package-listings";
@@ -110,41 +105,39 @@ export function VerifiedMark({ pkg, className }: { pkg: MarketplacePackage; clas
   );
 }
 
-const ORIGINS: Record<PackageOrigin, { label: string; icon: LucideIcon }> = {
-  "built-in": { label: "Built-in", icon: HardDrive },
-  registry: { label: "Registry", icon: Globe },
-  custom: { label: "Custom", icon: Package },
-};
-
-/** Where the extension comes from. */
-export function OriginBadge({ pkg }: { pkg: MarketplacePackage }) {
-  const origin = ORIGINS[pkg.origin];
+/** The name, the version and the publisher of the extension, on one line. */
+export function IdentityLine({ pkg, version }: { pkg: MarketplacePackage; version: string }) {
   return (
-    <Badge variant="outline" size="tag">
-      <origin.icon />
-      {origin.label}
-    </Badge>
+    <MetaItems
+      items={[
+        <span key="name" className="font-mono">
+          {pkg.name}
+        </span>,
+        <span key="version" className="font-mono tabular-nums">
+          {version}
+        </span>,
+        <span key="publisher" className="flex items-center gap-1">
+          By <PublisherMark pkg={pkg} />
+        </span>,
+      ]}
+    />
   );
 }
 
-/** On, Off or Update, for an installed extension. */
+/** On, Off or Update, for an installed extension. Only what needs a look gets a badge. */
 export function StatusBadge({ pkg }: { pkg: MarketplacePackage }) {
   if (!pkg.installed) return null;
   if (pkg.update) {
     return (
-      <Badge variant="outline" size="tag" className="border-primary/40 text-primary">
+      <Badge variant="outline" size="tag">
         Update
       </Badge>
     );
   }
   return pkg.installed.enabled ? (
-    <Badge variant="outline" size="tag" className="text-status-success-strong">
-      <span className="size-1.5 rounded-full bg-status-success" />
-      On
-    </Badge>
+    <span className="text-xs text-muted-foreground">On</span>
   ) : (
     <Badge variant="outline" size="tag" className="text-muted-foreground">
-      <span className="size-1.5 rounded-full bg-muted-foreground/60" />
       Off
     </Badge>
   );
@@ -167,7 +160,7 @@ function InfoPop({ label, children }: { label: string; children: ReactNode }) {
         onPointerLeave={(event) => {
           if (event.pointerType === "mouse") setOpen(false);
         }}
-        className="-m-1.5 inline-flex shrink-0 rounded-md p-1.5 text-muted-foreground/60 outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:text-foreground"
+        className="-m-1.5 inline-flex shrink-0 rounded-md p-1.5 text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:text-foreground"
       >
         <Info aria-hidden="true" className="size-3.5" />
       </PopoverTrigger>
@@ -208,8 +201,7 @@ function Row({
           className={cn(
             "mt-0.5 size-4 shrink-0",
             tone === "ok" && "text-status-success-strong",
-            tone === "no" && "text-muted-foreground/70",
-            tone === "muted" && "text-muted-foreground",
+            tone !== "ok" && "text-muted-foreground",
           )}
         />
       )}
@@ -394,15 +386,10 @@ const NEED_PILL = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-
 function NeedStatus({ need, state }: { need: PackageNeed; state: NeedState }) {
   const canSeeHref = useCanSeeHref();
   if (state === "unknown") {
-    return <span className={cn(NEED_PILL, "bg-muted text-muted-foreground")}>Not checked</span>;
+    return <span className="text-xs text-muted-foreground">Not checked</span>;
   }
   if (state === "met") {
-    return (
-      <span className={cn(NEED_PILL, "bg-status-success/10 text-status-success-strong")}>
-        <Check aria-hidden="true" className="size-3.5" />
-        Ready
-      </span>
-    );
+    return <Check aria-label="Ready" className="size-4 text-status-success-strong" />;
   }
   const to = integrationOf(need) ? `/integrations/${need.integration}` : "/settings/secrets";
   if (!canSeeHref(to)) {
@@ -450,13 +437,8 @@ export function NeedsList({ pkg }: { pkg: MarketplacePackage }) {
   const missing = checks.filter((check) => check.state === "missing").length;
   return (
     <div className="flex flex-col gap-2.5">
-      {/* One line that states the result, before the list. */}
-      {ready === needs.length ? (
-        <p className="flex items-center gap-1.5 text-xs font-medium text-status-success-strong">
-          <CircleCheck aria-hidden="true" className="size-3.5 shrink-0" />
-          This swarm has all of it
-        </p>
-      ) : missing > 0 ? (
+      {/* One line that states what is missing, before the list. */}
+      {missing > 0 ? (
         <p className="flex items-start gap-1.5 text-xs font-medium text-status-warning-strong">
           <CircleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
           <span>
@@ -683,9 +665,13 @@ function InstallFields({
           <h3 className="text-sm font-medium">Settings</h3>
           {flow.required.map((setting) => (
             <div key={setting.key} className="flex flex-col gap-1.5">
-              <Label htmlFor={`${id}-${setting.key}`} className="font-mono text-xs">
-                {setting.key}
-              </Label>
+              <div className="flex items-center gap-2">
+                <Label htmlFor={`${id}-${setting.key}`} className="font-mono text-xs">
+                  {setting.key}
+                </Label>
+                {/* The name leaves out the key: a second element must not take the label of the input. */}
+                <InfoPop label="More about this setting">{setting.hint}</InfoPop>
+              </div>
               <Input
                 id={`${id}-${setting.key}`}
                 value={flow.values[setting.key] ?? ""}
@@ -696,16 +682,11 @@ function InstallFields({
                 }
                 className={cn(touch && "h-11")}
               />
-              <p className="text-xs text-muted-foreground">{setting.hint}</p>
             </div>
           ))}
           {flow.installed ? (
             <p className="text-xs text-muted-foreground">
               The install stored these settings. Change them in Manage.
-            </p>
-          ) : pkg.settings.length > flow.required.length || pkg.moreSettings ? (
-            <p className="text-xs text-muted-foreground">
-              The other settings have defaults. You can change them after the install.
             </p>
           ) : null}
         </section>
@@ -742,11 +723,11 @@ function EnableChoice({ pkg, flow }: { pkg: MarketplacePackage; flow: InstallFlo
         />
         <Label htmlFor={id} className="flex flex-col items-start gap-0.5">
           Turn it on right after the install
-          <span className="text-xs font-normal text-muted-foreground">
-            {pkg.permissionsAfterInstall
-              ? "Leave it off to see its permissions before it runs."
-              : "Off, it stays installed and does nothing until you turn it on."}
-          </span>
+          {pkg.permissionsAfterInstall ? (
+            <span className="text-xs font-normal text-muted-foreground">
+              Leave it off to see its permissions before it runs.
+            </span>
+          ) : null}
         </Label>
       </div>
     </>
@@ -816,11 +797,8 @@ function InstallBody({
           <PackageIcon pkg={pkg} />
           <div className="min-w-0">
             <DialogTitle className="truncate text-base">Install {pkg.title}?</DialogTitle>
-            <DialogDescription className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
-              <span className="truncate">
-                {pkg.name} · {pkg.version} · by
-              </span>
-              <PublisherMark pkg={pkg} />
+            <DialogDescription className="text-xs">
+              <IdentityLine pkg={pkg} version={pkg.version} />
             </DialogDescription>
           </div>
         </div>
@@ -830,14 +808,7 @@ function InstallBody({
         className={cn("flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto py-4", !touch && "px-6")}
       >
         <section>
-          <h3 className="mb-2.5 flex items-center gap-1.5 text-sm font-medium">
-            <ShieldCheck
-              aria-hidden="true"
-              className={cn(
-                "size-4",
-                pkg.operations ? "text-status-success-strong" : "text-muted-foreground",
-              )}
-            />
+          <h3 className="mb-2.5 text-sm font-medium">
             {pkg.operations === null
               ? "Its permissions"
               : pkg.operations?.length === 0
@@ -861,13 +832,7 @@ function InstallBody({
         {pkg.kinds.length > 0 ? (
           <section>
             <h3 className="mb-2 text-sm font-medium">It adds</h3>
-            <div className="flex flex-wrap gap-1.5">
-              {pkg.kinds.map((line) => (
-                <Badge key={line} variant="secondary" size="tag" className="font-mono normal-case">
-                  {line}
-                </Badge>
-              ))}
-            </div>
+            <p className="text-sm text-muted-foreground">{pkg.kinds.join(", ")}</p>
           </section>
         ) : null}
 

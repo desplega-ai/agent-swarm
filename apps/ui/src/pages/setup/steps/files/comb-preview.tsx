@@ -1,5 +1,6 @@
 import {
   Bot,
+  ChevronRight,
   FileText,
   Folder,
   FolderOpen,
@@ -62,7 +63,7 @@ export function CombPreview({ className }: { className?: string }) {
         <div className="flex items-center gap-1.5 border-b border-border-subtle bg-surface px-3 py-2">
           <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="text-muted-foreground">reports</span>
-          <span className="text-muted-foreground">/</span>
+          <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
           <span className="truncate font-medium">launch-plan.md</span>
           <motion.span
             {...enter(SAVED)}
@@ -107,10 +108,10 @@ export function CombPreview({ className }: { className?: string }) {
 
             <motion.div
               {...enter(COMMENTED, { x: 8 })}
-              className="w-full shrink-0 rounded-lg border border-border bg-card p-2.5 shadow-xs md:w-56"
+              className="w-full shrink-0 rounded-lg bg-muted/40 p-2.5 md:w-56"
             >
               <div className="flex items-center gap-1.5">
-                <span className="flex size-5 items-center justify-center rounded-full bg-muted text-meta font-medium">
+                <span className="flex size-5 items-center justify-center rounded-full bg-background text-meta font-medium">
                   Y
                 </span>
                 <span className="font-medium">You</span>

@@ -16,7 +16,7 @@ export function InfoTip({ content, className }: { content: ReactNode; className?
         tabIndex={-1}
         aria-label="What is this?"
         className={cn(
-          "inline-flex shrink-0 cursor-help items-center text-muted-foreground/70 hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm",
+          "inline-flex shrink-0 cursor-help items-center text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm",
           className,
         )}
       >

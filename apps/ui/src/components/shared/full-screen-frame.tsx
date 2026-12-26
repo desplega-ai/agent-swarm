@@ -45,7 +45,7 @@ export function FullScreenFrame({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          <HeaderIconButton asChild label="Open chromeless in a new tab">
+          <HeaderIconButton asChild label="Open embed view in a new tab">
             <a href={chromelessHref} target="_blank" rel="noreferrer">
               <ExternalLink className="size-3.5" />
             </a>

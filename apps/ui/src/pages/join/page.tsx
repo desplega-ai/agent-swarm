@@ -1,4 +1,4 @@
-import { AlertCircle, Loader2, RotateCw, UserPlus } from "lucide-react";
+import { AlertCircle, Loader2, RotateCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCallout } from "@/components/ui/alert-callout";
@@ -31,9 +31,6 @@ function JoinShell({
     <main className="flex min-h-svh items-center justify-center bg-background p-6">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <div className="mb-2 flex size-10 items-center justify-center rounded-lg border bg-muted">
-            <UserPlus aria-hidden className="size-5" />
-          </div>
           <CardTitle className="text-balance">{title}</CardTitle>
           {description ? (
             <CardDescription className="text-pretty">{description}</CardDescription>
@@ -108,11 +105,8 @@ export default function JoinPage() {
 
   if (!confirmed) {
     return (
-      <JoinShell
-        title={`Join ${host}?`}
-        description="You have an invite to the agent swarm at this address. Join only if you expect this invite."
-      >
-        <p className="rounded-md border bg-muted/40 px-3 py-2 font-mono text-sm break-all">
+      <JoinShell title={`Join ${host}?`} description="Join only if you expect this invite.">
+        <p className="rounded-md bg-muted/40 px-3 py-2 font-mono text-sm break-all">
           {params.swarm}
         </p>
         <div className="flex flex-wrap gap-2">

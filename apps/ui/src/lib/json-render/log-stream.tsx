@@ -30,7 +30,7 @@ function AttributeGrid({ title, pairs }: { title: string; pairs: [string, string
   if (pairs.length === 0) return null;
   return (
     <div className="min-w-0">
-      <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{title}</div>
+      <div className="mb-1 font-sans text-xs font-medium text-muted-foreground">{title}</div>
       <dl className="grid grid-cols-[minmax(8rem,max-content)_1fr] gap-x-3 gap-y-0.5">
         {pairs.map(([key, value]) => (
           <div key={key} className="contents">

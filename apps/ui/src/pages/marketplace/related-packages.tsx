@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { type MarketplacePackage, relatedPackages } from "./marketplace-data";
 import { packageHref, usePackageLinkState } from "./marketplace-nav";
-import { OriginBadge, StatusBadge } from "./package-parts";
+import { StatusBadge } from "./package-parts";
 import { Cover, PackageIcon } from "./package-visuals";
 import { Block } from "./page-block";
 
@@ -19,9 +19,6 @@ export function RelatedPackages({
   return (
     <div className="@container mt-4 border-t border-border pt-8">
       <Block title="Related extensions">
-        <p className="-mt-2 text-xs leading-5 text-muted-foreground">
-          Other extensions that fit this one.
-        </p>
         {/* By the width of this block: two small cards in a row on a phone, four on a desktop. */}
         <ul className="mt-1 grid grid-cols-2 gap-3 @2xl:grid-cols-4">
           {related.map((entry) => (
@@ -35,13 +32,15 @@ export function RelatedPackages({
                 <div className="flex flex-1 flex-col gap-2.5 p-3">
                   <div className="flex items-start gap-2.5">
                     <PackageIcon pkg={entry} size="sm" />
-                    <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-4 group-hover:text-primary">
+                    <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-4 underline decoration-muted-foreground/40 underline-offset-4 group-hover:decoration-foreground">
                       {entry.title}
                     </span>
                   </div>
-                  <span className="mt-auto flex">
-                    {entry.installed ? <StatusBadge pkg={entry} /> : <OriginBadge pkg={entry} />}
-                  </span>
+                  {entry.installed ? (
+                    <span className="mt-auto flex">
+                      <StatusBadge pkg={entry} />
+                    </span>
+                  ) : null}
                 </div>
               </Link>
             </li>
