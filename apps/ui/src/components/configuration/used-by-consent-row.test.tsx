@@ -60,15 +60,6 @@ mock.module("@/hooks/use-slack-connect-invite", () =>
 );
 mock.module("sonner", () => ({ toast: { success: () => {}, error: () => {} } }));
 mock.module("@/components/shared/fade-in", () => ({ FadeIn: Box }));
-mock.module("@/components/shared/setup-card", () => ({
-  SetupCard: ({ title, children }: { title: ReactNode; children: ReactNode }) => (
-    <section>
-      {title}
-      {children}
-    </section>
-  ),
-}));
-mock.module("@/components/shared/setup-chip", () => ({ SetupChip: Box }));
 mock.module("@/components/shared/status-icon", () => ({ StatusLine: Box }));
 mock.module("@/components/ui/avatar", () => ({
   Avatar: Box,
@@ -232,7 +223,7 @@ test("a yes grants with the contact details, then asks for the Slack channel", a
 test("a role without config writes sees the offer read-only and cannot revoke", async () => {
   grants = NO_CONFIG_WRITE;
   await mount();
-  expect(container.textContent).toContain("Feature Acme on agent-swarm.dev");
+  expect(container.textContent).toContain("Your logo and a link to");
   expect(container.textContent).toContain("Ask an admin to get Acme featured.");
   expect([...container.querySelectorAll("button")].map((b) => b.textContent)).not.toContain(
     "Get featured",

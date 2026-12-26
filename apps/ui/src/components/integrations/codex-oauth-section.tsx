@@ -1,4 +1,4 @@
-import { AlertCircle, Check, Copy, Terminal, Trash2 } from "lucide-react";
+import { AlertCircle, Check, Copy, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useConfigs, useDeleteConfigsBatch } from "@/api/hooks/use-config-api";
 import { usePoolKeysSupport } from "@/api/hooks/use-pool-keys-support";
@@ -16,6 +16,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { getConfig } from "@/lib/config";
 
@@ -27,7 +28,7 @@ import { getConfig } from "@/lib/config";
 //   3. Status derived from the global `codex_oauth` / `codex_oauth_<n>` rows
 //   4. The stored ChatGPT accounts, each with Remove (`CodexAccountsList`).
 //      An API older than `POOL_KEYS_MIN_VERSION` has no account routes: it
-//      keeps the old "Clear stored OAuth" button for the `codex_oauth` row.
+//      keeps one "Remove stored sign-in" button for the `codex_oauth` row.
 // ---------------------------------------------------------------------------
 
 const LEGACY_CODEX_OAUTH_KEY = "codex_oauth";
@@ -70,21 +71,15 @@ export function CodexOAuthSection() {
 
   return (
     <div className="space-y-6">
-      {/* Explainer */}
-      <Alert>
-        <Terminal className="h-4 w-4" />
-        <AlertDescription>
-          Run the command below on your laptop. The CLI walks you through the browser consent flow,
-          then uploads the credentials to this swarm's encrypted config store. Each sign-in adds one
-          ChatGPT account.
-        </AlertDescription>
-      </Alert>
-
-      {/* Command snippet */}
-      <OAuthSection title="CLI command">
+      {/* The sign-in command, with this server's URL filled in. */}
+      <OAuthSection title="Sign in">
         <div className="p-4 space-y-2">
+          <p className="text-sm">
+            Run this on your laptop. It opens the browser sign-in and stores the credentials
+            encrypted in this swarm. Each sign-in adds one ChatGPT account.
+          </p>
           <div className="flex items-start gap-2">
-            <code className="flex-1 font-mono text-xs bg-muted px-3 py-2 rounded border border-border break-all">
+            <code className="flex-1 font-mono text-xs bg-muted px-3 py-2 rounded break-all">
               {snippet}
             </code>
             <Button
@@ -102,30 +97,22 @@ export function CodexOAuthSection() {
               {copied ? "Copied" : "Copy"}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            The <code className="font-mono">--api-url</code> flag is auto-filled from your active
-            connection.
-          </p>
         </div>
       </OAuthSection>
 
       {/* Status */}
       <OAuthSection title="Status">
         {isLoading ? (
-          <div className="p-4 text-sm text-muted-foreground">Loading status…</div>
+          <div className="space-y-2 p-4">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-4 w-64" />
+          </div>
         ) : (
           <OAuthStatusRow
             connected={isConfigured}
-            label={isConfigured ? "OAuth is configured" : "Not configured"}
+            label={isConfigured ? "Signed in" : "No account yet"}
             description={
-              isConfigured ? (
-                <>
-                  Codex workers will restore these credentials into{" "}
-                  <code className="font-mono">~/.codex/auth.json</code> on boot.
-                </>
-              ) : (
-                "Run the command above from your laptop to store Codex OAuth credentials."
-              )
+              isConfigured ? "Codex workers load the credentials when they start." : undefined
             }
             actions={
               legacyRow ? (
@@ -137,7 +124,7 @@ export function CodexOAuthSection() {
                   disabled={deleteBatch.isPending}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Clear stored OAuth
+                  Remove stored sign-in
                 </Button>
               ) : null
             }
@@ -163,7 +150,7 @@ export function CodexOAuthSection() {
       <AlertDialog open={confirmClearOpen} onOpenChange={setConfirmClearOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Clear stored Codex OAuth?</AlertDialogTitle>
+            <AlertDialogTitle>Remove the stored Codex sign-in?</AlertDialogTitle>
             <AlertDialogDescription>
               This deletes the <code className="font-mono">codex_oauth</code> row from the global
               config. Codex workers will lose ChatGPT-based access until you re-run{" "}
@@ -173,7 +160,7 @@ export function CodexOAuthSection() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={handleClear}>
-              Clear
+              Remove sign-in
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

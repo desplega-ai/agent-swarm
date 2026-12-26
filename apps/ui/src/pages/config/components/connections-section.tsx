@@ -32,14 +32,13 @@ export function ConnectionsSection({ readOnly = false }: { readOnly?: boolean })
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Connections</h2>
-        {!readOnly ? (
-          <Button onClick={handleAdd} size="sm" className="gap-1 bg-primary hover:bg-primary/90">
-            <Plus className="h-3.5 w-3.5" /> Add Connection
+      {!readOnly ? (
+        <div className="flex justify-end">
+          <Button onClick={handleAdd} size="sm" className="gap-1">
+            <Plus className="h-3.5 w-3.5" /> Add server
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       <div className="space-y-3">
         {connections.map((conn) => (
@@ -47,6 +46,7 @@ export function ConnectionsSection({ readOnly = false }: { readOnly?: boolean })
             key={conn.id}
             connection={conn}
             isActive={activeConnection?.id === conn.id}
+            showActive={connections.length > 1}
             readOnly={readOnly}
             onActivate={() => handleActivate(conn.id)}
             onEdit={() => handleEdit(conn)}
@@ -71,17 +71,17 @@ export function ConnectionsSection({ readOnly = false }: { readOnly?: boolean })
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Connection</AlertDialogTitle>
+            <AlertDialogTitle>Delete this server?</AlertDialogTitle>
             <AlertDialogDescription>
               {connections.length === 1 ? (
                 <>
-                  This is your only connection. Deleting it will clear all settings and return you
-                  to the setup screen.
+                  This is your only server. Deleting it clears all settings and returns you to the
+                  setup screen.
                 </>
               ) : (
                 <>
-                  Are you sure you want to delete <strong>{deleteTarget?.name}</strong>? This action
-                  cannot be undone.
+                  This removes <strong>{deleteTarget?.name}</strong> and its saved key from this
+                  dashboard. It cannot be undone.
                 </>
               )}
             </AlertDialogDescription>
@@ -89,7 +89,7 @@ export function ConnectionsSection({ readOnly = false }: { readOnly?: boolean })
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={handleDelete}>
-              Delete
+              Delete server
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

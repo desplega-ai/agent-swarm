@@ -20,7 +20,7 @@ const CONNECTED_META = {
 // Labels and colors are text-first (accessible to screen readers and users
 // with color-vision deficits); color is additive, not load-bearing.
 const STATUS_META: Record<
-  IntegrationStatus,
+  Exclude<IntegrationStatus, "none">,
   { label: string; className: string; ariaLabel: string; tooltip: string }
 > = {
   configured: {
@@ -28,36 +28,33 @@ const STATUS_META: Record<
     className: "border-status-success/30 text-status-success-strong",
     ariaLabel: "Status: Configured",
     tooltip:
-      "Every required value is present (either in the DB or set via the deployment env). The integration should be live after a reload.",
+      "Every required value is set, here or in the deployment environment. It works after a reload.",
   },
   partial: {
     label: "Partial",
-    className: "border-status-active/30 text-status-active-strong",
+    className: "border-status-warning/30 text-status-warning-strong",
     ariaLabel: "Status: Partially configured",
-    tooltip:
-      "At least one required field is set, but not all. The integration won't fully initialise until the remaining values are provided.",
+    tooltip: "Some required values are missing. The integration does not work until you add them.",
   },
   disabled: {
     label: "Disabled",
     className: "border-status-neutral/30 text-status-neutral-strong",
     ariaLabel: "Status: Disabled",
-    tooltip:
-      "The integration's <PREFIX>_DISABLE flag is set to a truthy value. Clear or flip it to re-enable.",
-  },
-  none: {
-    label: "Not configured",
-    className: "border-border text-muted-foreground",
-    ariaLabel: "Status: Not configured",
-    tooltip: "No required value is set in the DB or deployment env. Click through to configure.",
+    tooltip: "This integration is turned off. Enable it on its page.",
   },
 };
 
+/** Nothing for an integration without a setup: that is the default. */
 export function IntegrationStatusBadge({
   status,
   className,
   connected,
 }: IntegrationStatusBadgeProps) {
-  const meta = connected && status !== "disabled" ? CONNECTED_META : STATUS_META[status];
+  if (status === "none" && !connected) return null;
+  const meta =
+    status === "none" || (connected && status !== "disabled")
+      ? CONNECTED_META
+      : STATUS_META[status];
   return (
     <Tooltip>
       <TooltipTrigger asChild>

@@ -55,8 +55,8 @@ export function ExtensionSetupCard({
               <span className="text-xs text-muted-foreground">Not started</span>
             )}
           </InfoRow>
-          <InfoRow label="Approval">
-            {approval ? (
+          {approval && (
+            <InfoRow label="Approval">
               <span className="flex flex-wrap items-center gap-2">
                 <StatusBadge status={approval.status as ApprovalRequestStatus} />
                 <Link
@@ -66,10 +66,8 @@ export function ExtensionSetupCard({
                   {approval.title}
                 </Link>
               </span>
-            ) : (
-              <span className="text-xs text-muted-foreground">None requested</span>
-            )}
-          </InfoRow>
+            </InfoRow>
+          )}
         </div>
         {setupState.canRunAgain && canRun && (
           <div className="flex flex-wrap items-center gap-3">
@@ -82,11 +80,9 @@ export function ExtensionSetupCard({
             >
               {task || script ? "Run setup again" : "Run setup"}
             </Button>
-            <span className="text-xs text-muted-foreground">
-              {script?.status === "failed"
-                ? "The setup script runs again."
-                : "The Lead gets a new setup task."}
-            </span>
+            {script?.status === "failed" ? null : (
+              <span className="text-xs text-muted-foreground">The Lead gets a new setup task.</span>
+            )}
           </div>
         )}
       </CardContent>

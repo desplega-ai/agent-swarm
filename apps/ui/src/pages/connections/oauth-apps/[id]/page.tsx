@@ -13,6 +13,7 @@ import {
   useRefreshOAuthAuthorization,
 } from "@/api/hooks/use-script-connections";
 import type { OAuthAppSummary } from "@/api/types";
+import { MetaItems } from "@/components/shared/meta-items";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import {
   AlertDialog,
@@ -25,7 +26,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -45,18 +45,19 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/ui/page-header";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatSmartTime } from "@/lib/utils";
 import { BackButton } from "@/pages/connections/components/back-button";
 import { CopyIconButton } from "@/pages/connections/components/copy-icon-button";
+import { deleteOAuthAppText } from "@/pages/connections/components/oauth-apps-list";
 import {
   hasLegacyOAuthCallback,
   InlineError,
-  LegacyCallbackWarning,
   OAuthAppDialog,
   OAuthAuthorizationStatusBadge,
   OAuthCallbackDocsLink,
-  OAuthSourceBadge,
+  oauthSourceLabel,
   toastMutationError,
 } from "@/pages/connections/page";
 
@@ -113,8 +114,7 @@ function AuthorizeAccountDialog({
         <DialogHeader>
           <DialogTitle>Authorize a new account</DialogTitle>
           <DialogDescription>
-            A label distinguishes multiple accounts under this app (e.g. <code>support</code>,{" "}
-            <code>sales</code>). The provider consent screen opens in a new tab.
+            The label tells this app's accounts apart. The provider opens in a new window.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -187,10 +187,10 @@ export default function OAuthAppDetailPage() {
       const result = await authorize.mutateAsync({ appId: app.id, label });
       if (popup && !popup.closed) {
         popup.location.href = result.authorizeUrl;
-        toast.success(`Opened consent for "${result.label}" in a new tab`);
+        toast.success(`Finish signing in "${result.label}" in the new window`);
       } else {
         popup?.close();
-        toast.error("Popup blocked — open the consent page manually.", {
+        toast.error("Popup blocked. Open the sign-in page yourself.", {
           action: {
             label: "Open",
             onClick: () => window.open(result.authorizeUrl, "_blank", "noopener,noreferrer"),
@@ -216,7 +216,20 @@ export default function OAuthAppDetailPage() {
   }
 
   if (isLoading) {
-    return <div className="p-4 text-sm text-muted-foreground">Loading OAuth app...</div>;
+    return (
+      <div className="flex flex-col gap-4" aria-busy="true">
+        <Skeleton className="h-8 w-56" />
+        <DetailPageBody
+          main={
+            <div className="space-y-4">
+              <Skeleton className="h-32 w-full" />
+              <Skeleton className="h-72 w-full" />
+            </div>
+          }
+          rail={<Skeleton className="h-24 w-full" />}
+        />
+      </div>
+    );
   }
   if (error || !app) {
     return (
@@ -231,14 +244,9 @@ export default function OAuthAppDetailPage() {
     <div className="flex flex-col gap-4 lg:flex-1 lg:min-h-0 lg:overflow-y-hidden">
       <PageHeader
         title={
-          // Back + provider stay one nowrap group so the name is never clipped to a glyph
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="flex min-w-0 items-center gap-1">
-              <BackButton fallback="/integrations/tools?tab=oauth-apps" iconOnly />
-              <span className="truncate text-xl font-semibold">{app.provider}</span>
-            </span>
-            <OAuthSourceBadge source={app.source} />
-            <LegacyCallbackWarning app={app} staticCallback={staticCallback} />
+          <span className="flex min-w-0 items-center gap-1">
+            <BackButton fallback="/integrations/tools?tab=oauth-apps" iconOnly />
+            <span className="truncate text-xl font-semibold">{app.provider}</span>
           </span>
         }
         // Description dropped — the unbreakable client ID overflowed mobile by 86px and repeats the OAuth App card
@@ -273,10 +281,9 @@ export default function OAuthAppDetailPage() {
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Delete OAuth app?</AlertDialogTitle>
+                  <AlertDialogTitle>Delete OAuth app {app.provider}?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This deletes the app configuration and all {authorizations.length}{" "}
-                    authorization(s) for {app.provider}.
+                    {deleteOAuthAppText(authorizations.length)}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -303,14 +310,14 @@ export default function OAuthAppDetailPage() {
               <AlertCallout tone="warning" icon={AlertTriangle}>
                 <div className="space-y-1">
                   <p>
-                    This app is registered with a legacy callback URL (
-                    <span className="font-mono break-all">{app.redirectUri}</span>).
-                    Re-authorization will fail with{" "}
-                    <span className="font-mono">redirect_uri_mismatch</span> until you add{" "}
+                    This app uses an old callback URL (
+                    <span className="font-mono break-all">{app.redirectUri}</span>). Signing in
+                    again will fail with <span className="font-mono">redirect_uri_mismatch</span>{" "}
+                    until you add{" "}
                     <span className="font-mono break-all">
                       {staticCallback ?? "the static /api/oauth/callback"}
                     </span>{" "}
-                    to the provider app registration. Existing tokens and refresh keep working.
+                    to the provider registration. Accounts that are already connected keep working.
                   </p>
                   <OAuthCallbackDocsLink />
                 </div>
@@ -319,15 +326,15 @@ export default function OAuthAppDetailPage() {
             {/* Tighter card padding below md */}
             <Card className="max-md:gap-3 max-md:py-4 max-md:[&>[data-slot=card-content]]:px-4 max-md:[&>[data-slot=card-header]]:px-4">
               <CardHeader>
-                <CardTitle className="text-base">Authorizations</CardTitle>
+                <CardTitle className="text-base">Accounts</CardTitle>
               </CardHeader>
               <CardContent>
                 {authorizations.length ? (
-                  <div className="divide-y divide-border-subtle rounded-md border">
+                  <div className="divide-y divide-border-subtle">
                     {authorizations.map((authorization) => (
                       <div
                         key={authorization.id}
-                        className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm"
+                        className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm first:pt-0 last:pb-0"
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-2">
@@ -345,15 +352,16 @@ export default function OAuthAppDetailPage() {
                               </Tooltip>
                             ) : null}
                           </div>
-                          <div className="text-xs text-muted-foreground">
-                            {authorization.accountEmail ?? "unknown account"}
-                            {authorization.expiresAt
-                              ? ` · expires ${formatSmartTime(authorization.expiresAt)}`
-                              : ""}
-                            {authorization.lastRefreshedAt
-                              ? ` · refreshed ${formatSmartTime(authorization.lastRefreshedAt)}`
-                              : ""}
-                          </div>
+                          <MetaItems
+                            className="text-xs text-muted-foreground"
+                            items={[
+                              authorization.accountEmail ?? "Email unknown",
+                              authorization.expiresAt &&
+                                `Expires ${formatSmartTime(authorization.expiresAt)}`,
+                              authorization.lastRefreshedAt &&
+                                `Refreshed ${formatSmartTime(authorization.lastRefreshedAt)}`,
+                            ]}
+                          />
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <Button
@@ -371,13 +379,13 @@ export default function OAuthAppDetailPage() {
                             disabled={!authorization.hasRefreshToken || refresh.isPending}
                             title={
                               authorization.hasRefreshToken
-                                ? "Force-refresh this authorization"
+                                ? "Refresh the token now"
                                 : "No refresh token stored"
                             }
                             onClick={async () => {
                               try {
                                 const result = await refresh.mutateAsync(authorization.id);
-                                toast.success(`Refreshed — status ${result.status}`);
+                                toast.success(`Token refreshed. Status: ${result.status}`);
                               } catch (err) {
                                 toastMutationError(err);
                               }
@@ -398,11 +406,10 @@ export default function OAuthAppDetailPage() {
                             </AlertDialogTrigger>
                             <AlertDialogContent>
                               <AlertDialogHeader>
-                                <AlertDialogTitle>Revoke authorization?</AlertDialogTitle>
+                                <AlertDialogTitle>Revoke {authorization.label}?</AlertDialogTitle>
                                 <AlertDialogDescription>
-                                  Deletes the "{authorization.label}" authorization and attempts a
-                                  best-effort revocation at the provider. Bindings pointing at it
-                                  will stop resolving.
+                                  This deletes the account here and asks the provider to revoke it.
+                                  Credentials that use it stop working.
                                 </AlertDialogDescription>
                               </AlertDialogHeader>
                               <AlertDialogFooter>
@@ -415,8 +422,8 @@ export default function OAuthAppDetailPage() {
                                       const result = await revoke.mutateAsync(authorization.id);
                                       toast.success(
                                         result.revocationAttempted
-                                          ? "Revoked (revocation attempted at provider)"
-                                          : "Authorization deleted",
+                                          ? "Account deleted. The provider was asked to revoke it."
+                                          : "Account deleted",
                                       );
                                     } catch (err) {
                                       toastMutationError(err);
@@ -433,9 +440,7 @@ export default function OAuthAppDetailPage() {
                     ))}
                   </div>
                 ) : (
-                  <div className="text-sm text-muted-foreground">
-                    No authorizations yet. Use “Authorize account” to connect one.
-                  </div>
+                  <div className="text-sm text-muted-foreground">No accounts yet.</div>
                 )}
               </CardContent>
             </Card>
@@ -443,10 +448,9 @@ export default function OAuthAppDetailPage() {
             {/* Tighter card padding below md */}
             <Card className="max-md:gap-3 max-md:py-4 max-md:[&>[data-slot=card-content]]:px-4 max-md:[&>[data-slot=card-header]]:px-4">
               <CardHeader>
-                <CardTitle className="text-base">OAuth App</CardTitle>
+                <CardTitle className="text-base">Settings</CardTitle>
               </CardHeader>
               <CardContent className="divide-y divide-border-subtle">
-                {/* Source row dropped — the header badge and rail already show it */}
                 <InfoRow
                   label="Client ID"
                   value={<CopyableValue value={app.clientId} label="Copy client ID" />}
@@ -472,13 +476,7 @@ export default function OAuthAppDetailPage() {
                   label="Scopes"
                   value={
                     app.scopes.length ? (
-                      <div className="flex flex-wrap gap-1">
-                        {app.scopes.map((scope) => (
-                          <Badge key={scope} variant="outline" size="tag">
-                            {scope}
-                          </Badge>
-                        ))}
-                      </div>
+                      <MetaItems className="font-mono text-xs" items={app.scopes} />
                     ) : (
                       <span className="text-muted-foreground">None</span>
                     )
@@ -488,7 +486,7 @@ export default function OAuthAppDetailPage() {
                 <InfoRow inline label="Body format" value={app.tokenBodyFormat} />
                 <InfoRow
                   inline={!(app.extraParams && Object.keys(app.extraParams).length)}
-                  label="Extra params"
+                  label="Extra parameters"
                   value={
                     app.extraParams && Object.keys(app.extraParams).length ? (
                       <pre className="overflow-auto rounded-md bg-muted/40 p-2 text-xs">
@@ -506,8 +504,7 @@ export default function OAuthAppDetailPage() {
         rail={
           <DetailPageRail>
             <QuickStats>
-              <QuickStat label="Source" value={<OAuthSourceBadge source={app.source} />} />
-              <QuickStat label="Accounts" value={authorizations.length} />
+              <QuickStat label="Source" value={oauthSourceLabel(app.source)} />
               <QuickStat label="Created" value={formatSmartTime(app.createdAt)} />
               <QuickStat label="Updated" value={formatSmartTime(app.updatedAt)} />
             </QuickStats>

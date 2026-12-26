@@ -8,21 +8,12 @@ import { DataGrid } from "@/components/shared/data-grid";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { MISSING_CATALOG, pagesText, peopleText, ROLES_PATH } from "@/lib/rbac-roles";
 import { DefaultRole } from "./default-role";
 import { RolesGuard } from "./roles-guard";
-
-function BuiltinTag() {
-  return (
-    <Badge variant="outline" size="tag">
-      Built-in
-    </Badge>
-  );
-}
 
 const COLUMNS: ColDef<RbacRole>[] = [
   {
@@ -36,16 +27,13 @@ const COLUMNS: ColDef<RbacRole>[] = [
     cellRenderer: (p: ICellRendererParams<RbacRole>) =>
       p.data ? (
         <div className="w-full min-w-0 leading-tight py-1">
-          <div className="flex items-center gap-2">
-            <Link
-              to={`${ROLES_PATH}/${p.data.id}`}
-              className="truncate font-medium"
-              onClick={(event) => event.stopPropagation()}
-            >
-              {p.data.name}
-            </Link>
-            {p.data.isBuiltin ? <BuiltinTag /> : null}
-          </div>
+          <Link
+            to={`${ROLES_PATH}/${p.data.id}`}
+            className="block truncate font-medium"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {p.data.name}
+          </Link>
           <div className="text-xs text-muted-foreground truncate">{p.data.description}</div>
         </div>
       ) : null,
@@ -109,7 +97,6 @@ function RolesList() {
                   key={role.id}
                   to={`${ROLES_PATH}/${role.id}`}
                   title={role.name}
-                  status={role.isBuiltin ? <BuiltinTag /> : null}
                   meta={[pagesText(role), peopleText(role.holders)]}
                 />
               ))}

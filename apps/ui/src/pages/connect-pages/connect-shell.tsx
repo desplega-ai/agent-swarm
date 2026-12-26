@@ -145,7 +145,7 @@ export function IntegrationCardGrid({
     return (
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {defs.slice(0, 3).map((def) => (
-          <Skeleton key={def.id} className="h-36" />
+          <Skeleton key={def.id} className="h-40 rounded-xl" />
         ))}
       </div>
     );

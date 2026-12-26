@@ -9,6 +9,7 @@ import {
 } from "@/api/hooks/use-api-keys";
 import { useRemoveCodexAccount } from "@/api/hooks/use-codex-accounts";
 import { useRemovePoolKey } from "@/api/hooks/use-pool-keys";
+import { MetaItems } from "@/components/shared/meta-items";
 import { isSubscriptionKeyType, PlanPicker } from "@/components/shared/plan-picker";
 import {
   AlertDialog,
@@ -110,7 +111,7 @@ function Meter({ window, nowMs }: { window: QuotaWindow; nowMs: number }) {
   const asOf = `as of ${backAt(window.observedAt)}`;
   return (
     <span className="flex min-w-0 items-center gap-2 text-xs">
-      <span className="min-w-0 flex-1 truncate text-left text-foreground/70" title={label}>
+      <span className="min-w-0 flex-1 truncate text-left text-muted-foreground" title={label}>
         {label}
       </span>
       {warning ? (
@@ -122,7 +123,7 @@ function Meter({ window, nowMs }: { window: QuotaWindow; nowMs: number }) {
         </span>
       ) : null}
       {window.percent === null ? (
-        <span className="text-foreground/70">Unknown</span>
+        <span className="text-muted-foreground">Unknown</span>
       ) : (
         <span
           className={cn("flex shrink-0 items-center gap-2", stale && "opacity-50")}
@@ -139,10 +140,10 @@ function Meter({ window, nowMs }: { window: QuotaWindow; nowMs: number }) {
           </span>
         </span>
       )}
-      {stale ? <span className="shrink-0 text-foreground/70">{asOf}</span> : null}
+      {stale ? <span className="shrink-0 text-muted-foreground">{asOf}</span> : null}
       {window.resetsAtMs !== null ? (
         <span
-          className="inline-flex shrink-0 items-center gap-1 text-foreground/70"
+          className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
           title={`Resets ${resetLabel(window.resetsAtMs)}`}
         >
           <RotateCcw aria-hidden className="size-3" />
@@ -358,12 +359,15 @@ export function PoolKeyRow({
             </span>
             <KeySubLine k={k} />
             {/* Phone: the plan and today's amount, under the key. */}
-            <span className="text-xs text-muted-foreground md:hidden">
-              {subscription && plan.known
-                ? `${plan.label}${plan.uncertain ? ` (${plan.note?.toLowerCase()})` : ""} · `
-                : ""}
-              today {formatCost(k.costToday, { placeholder: "$0" })}
-            </span>
+            <MetaItems
+              className="text-xs text-muted-foreground md:hidden"
+              items={[
+                subscription && plan.known
+                  ? `${plan.label}${plan.uncertain ? ` (${plan.note?.toLowerCase()})` : ""}`
+                  : null,
+                `${formatCost(k.costToday, { placeholder: "$0" })} today`,
+              ]}
+            />
           </div>
         </div>
         <div className="hidden min-w-0 flex-col md:col-span-2 md:flex">

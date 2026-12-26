@@ -1,4 +1,12 @@
-import { AlertTriangle, Maximize2, Pencil, Power, PowerOff, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronRight,
+  Maximize2,
+  Pencil,
+  Power,
+  PowerOff,
+  RefreshCw,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -11,6 +19,7 @@ import {
 } from "@/api/hooks/use-script-connections";
 import type { ScriptConnectionTool } from "@/api/types";
 import { ScriptSourceEditor } from "@/components/scripts/script-source-editor";
+import { MetaItems } from "@/components/shared/meta-items";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,6 +32,7 @@ import {
   QuickStats,
 } from "@/components/ui/detail-page-layout";
 import { PageHeader } from "@/components/ui/page-header";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatSmartTime } from "@/lib/utils";
 import { BackButton } from "@/pages/connections/components/back-button";
@@ -36,9 +46,9 @@ import { OperationsTable } from "@/pages/connections/components/operations-table
 import { useFitCodeHeight } from "@/pages/connections/components/use-fit-code-height";
 import {
   AddConnectionDialog,
+  connectionKindLabel,
   InlineError,
   isBrokenTokenStatus,
-  KindBadge,
   TokenStatusBadge,
   toastMutationError,
   UsagePreview,
@@ -149,7 +159,20 @@ export default function ConnectionDetailPage() {
   const [selectedTool, setSelectedTool] = useState<ScriptConnectionTool | null>(null);
 
   if (isLoading) {
-    return <div className="p-4 text-sm text-muted-foreground">Loading connection...</div>;
+    return (
+      <div className="flex flex-col gap-4" aria-busy="true">
+        <Skeleton className="h-8 w-56" />
+        <DetailPageBody
+          main={
+            <div className="space-y-4">
+              <Skeleton className="h-64 w-full" />
+              <Skeleton className="h-24 w-full" />
+            </div>
+          }
+          rail={<Skeleton className="h-48 w-full" />}
+        />
+      </div>
+    );
   }
   if (error || !connection) {
     return (
@@ -211,15 +234,16 @@ export default function ConnectionDetailPage() {
       label: "Spec source",
       value: (
         <div className="flex min-w-0 items-center gap-1">
-          <Badge variant="outline" size="tag">
-            {connection.openapiSpecSourceKind}
-          </Badge>
           {specUrl ? (
             <>
               <span className="break-all">{specUrl}</span>
               <CopyIconButton value={specUrl} label="Copy spec URL" />
             </>
-          ) : null}
+          ) : connection.openapiSpecSourceKind === "inline" ? (
+            "Inline JSON"
+          ) : (
+            "Stored file"
+          )}
         </div>
       ),
     });
@@ -227,15 +251,7 @@ export default function ConnectionDetailPage() {
   if (connection.allowedHosts.length) {
     overviewRows.push({
       label: "Allowed hosts",
-      value: (
-        <div className="flex flex-wrap gap-1">
-          {connection.allowedHosts.map((host) => (
-            <Badge key={host} variant="outline" size="tag">
-              {host}
-            </Badge>
-          ))}
-        </div>
-      ),
+      value: <MetaItems className="font-mono text-xs" items={connection.allowedHosts} />,
     });
   }
   if (connection.credentialBinding) {
@@ -244,13 +260,10 @@ export default function ConnectionDetailPage() {
       label: "Credential",
       value: (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <Badge variant="outline" size="tag">
-            {binding.authKind}
-          </Badge>
           <Link
             to="/settings/fetch-credentials"
-            className="break-all hover:underline"
-            title="View credential bindings"
+            className="break-all font-mono text-xs hover:underline"
+            title="Open fetch credentials"
           >
             {binding.configKey}
           </Link>
@@ -258,12 +271,14 @@ export default function ConnectionDetailPage() {
             <Link
               to={`/integrations/tools/oauth-apps/${encodeURIComponent(oauthAppId ?? binding.oauthProvider)}`}
               className="text-muted-foreground hover:text-foreground hover:underline"
-              title="View OAuth app"
+              title="Open OAuth app"
             >
               {binding.oauthProvider}
             </Link>
           ) : null}
-          {binding.tokenStatus ? <TokenStatusBadge status={binding.tokenStatus} /> : null}
+          {binding.tokenStatus && binding.tokenStatus !== "ok" ? (
+            <TokenStatusBadge status={binding.tokenStatus} />
+          ) : null}
         </div>
       ),
     });
@@ -291,15 +306,18 @@ export default function ConnectionDetailPage() {
               <span className="truncate text-xl font-semibold">{connection.slug}</span>
               <CopyIconButton value={connection.slug} label="Copy slug" />
             </span>
-            <span className="flex items-center gap-2">
-              <KindBadge kind={connection.kind} />
-              <Badge variant={connection.enabled ? "outline" : "secondary"} size="tag">
-                {connection.enabled ? "enabled" : "disabled"}
+            {connection.enabled ? null : (
+              <Badge variant="secondary" size="tag">
+                Disabled
               </Badge>
-            </span>
+            )}
           </span>
         }
-        description={`${connection.displayName ?? connection.slug} - updated ${formatSmartTime(connection.updatedAt)}`}
+        description={
+          connection.displayName && connection.displayName !== connection.slug
+            ? connection.displayName
+            : undefined
+        }
         action={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <HeaderActionButton
@@ -350,12 +368,12 @@ export default function ConnectionDetailPage() {
 
             {authBroken ? (
               <AlertCallout tone="error" icon={AlertTriangle}>
-                This connection's OAuth authorization
+                The{" "}
                 {connection.credentialBinding?.oauthProvider
-                  ? ` (${connection.credentialBinding.oauthProvider})`
-                  : ""}{" "}
-                needs attention — the token is missing, expired, or the last refresh failed.
-                Re-authorize it from the OAuth Apps tab; calls will fail until then.
+                  ? `${connection.credentialBinding.oauthProvider} `
+                  : ""}
+                token is missing, expired or failed to refresh. Calls fail until you sign in again
+                from the OAuth apps tab.
               </AlertCallout>
             ) : null}
 
@@ -369,38 +387,49 @@ export default function ConnectionDetailPage() {
                 <CardContent>
                   {connection.kind === "mcp" ? (
                     connection.tools.length ? (
-                      <div className="divide-y divide-border-subtle rounded-md border">
+                      <div className="-mx-2 divide-y divide-border-subtle">
                         {connection.tools.map((tool) => (
                           <button
                             key={tool.name}
                             type="button"
                             onClick={() => setSelectedTool(tool)}
-                            className="grid w-full cursor-pointer gap-1 p-3 text-left text-sm hover:bg-muted/50"
+                            className="flex w-full cursor-pointer items-center gap-3 px-2 py-3 text-left text-sm hover:bg-muted/50"
                           >
-                            <div className="font-medium">{tool.name}</div>
-                            {tool.description ? (
-                              <div className="text-muted-foreground">{tool.description}</div>
-                            ) : null}
+                            <span className="grid min-w-0 flex-1 gap-1">
+                              <span className="font-mono text-xs font-medium break-all">
+                                {tool.name}
+                              </span>
+                              {tool.description ? (
+                                <span className="text-muted-foreground">{tool.description}</span>
+                              ) : null}
+                            </span>
+                            <ChevronRight
+                              aria-hidden
+                              className="size-4 shrink-0 text-muted-foreground"
+                            />
                           </button>
                         ))}
                       </div>
                     ) : (
-                      <div className="text-sm text-muted-foreground">No tools generated.</div>
+                      <div className="text-sm text-muted-foreground">No tools found.</div>
                     )
                   ) : connection.operations.length ? (
                     <OperationsTable operations={connection.operations} slug={connection.slug} />
                   ) : (
                     <div className="text-sm text-muted-foreground">
-                      {connection.graphql
-                        ? "GraphQL helper generated."
-                        : "No operations generated."}
+                      {connection.graphql ? "GraphQL helper ready." : "No operations found."}
                     </div>
                   )}
                 </CardContent>
               </Card>
             ) : null}
 
-            <UsagePreview kind={connection.kind} slug={connection.slug} detail={connection} />
+            <UsagePreview
+              kind={connection.kind}
+              slug={connection.slug}
+              detail={connection}
+              className="border"
+            />
 
             {connection.generatedTypes ? (
               <Card className={COMPACT_CARD}>
@@ -448,6 +477,7 @@ export default function ConnectionDetailPage() {
               </DetailPageSection>
             ) : null}
             <QuickStats>
+              <QuickStat label="Kind" value={connectionKindLabel(connection.kind)} />
               <QuickStat label="Created" value={formatSmartTime(connection.createdAt)} />
               <QuickStat label="Updated" value={formatSmartTime(connection.updatedAt)} />
               <QuickStat label="Version" value={connection.version} />
@@ -489,7 +519,7 @@ export default function ConnectionDetailPage() {
         <CodeViewerDialog
           open={typesExpanded}
           onOpenChange={setTypesExpanded}
-          title={`${connection.slug} — generated types`}
+          title={`Generated types for ${connection.slug}`}
           code={connection.generatedTypes}
           language="typescript"
         />
@@ -498,7 +528,7 @@ export default function ConnectionDetailPage() {
         <CodeViewerDialog
           open={specExpanded}
           onOpenChange={setSpecExpanded}
-          title={`${connection.slug} — OpenAPI spec${connection.specPreview.truncated ? " (truncated)" : ""}`}
+          title={`OpenAPI spec for ${connection.slug}${connection.specPreview.truncated ? " (truncated)" : ""}`}
           code={connection.specPreview.json}
           language="json"
         />

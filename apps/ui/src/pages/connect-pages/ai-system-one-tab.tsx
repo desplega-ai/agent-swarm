@@ -1,4 +1,4 @@
-import { Check, Workflow } from "lucide-react";
+import { Workflow } from "lucide-react";
 import { useId } from "react";
 import { useConfigs, useUpsertConfigsBatch } from "@/api/hooks/use-config-api";
 import { useEnvPresence } from "@/api/hooks/use-integrations-meta";
@@ -6,8 +6,8 @@ import type { SwarmConfig } from "@/api/types";
 import { ProviderLogo } from "@/components/providers/provider-logo";
 import { EmptyState } from "@/components/shared/empty-state";
 import { KeyStatusPill, type KeyStatusTone } from "@/components/shared/key-status-pill";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { InfoTip } from "@/components/ui/info-tip";
 import {
   Select,
   SelectContent,
@@ -16,7 +16,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type AiProvider, findAiProvider } from "@/lib/ai-providers";
 import {
   SYSTEM_ONE_DECIDE_DEFAULT_KEY,
@@ -96,8 +95,8 @@ function systemOneDefault(
     : { id: SYSTEM_ONE_FALLBACK[capability], stored: false };
 }
 
-/** Host rows plus the reads behind them, for the tab and its count. */
-export function useSystemOneHosts() {
+/** Host rows plus the reads behind them. */
+function useSystemOneHosts() {
   const configs = useConfigs({ scope: "global" });
   const presence = useEnvPresence(PRESENCE_KEYS);
   const list = configs.data ?? [];
@@ -118,10 +117,13 @@ function panelOf(host: SystemOneHostView): AiProvider | undefined {
   return findAiProvider(systemOnePanelId(host));
 }
 
-const STATE_PILL: Record<SystemOneHostState, { tone: KeyStatusTone; label: string }> = {
+/** An unset host has no chip: its "Set up" button says it. */
+const STATE_PILL: Record<
+  Exclude<SystemOneHostState, "unset">,
+  { tone: KeyStatusTone; label: string }
+> = {
   configured: { tone: "success", label: "Configured" },
   partial: { tone: "warning", label: "Incomplete" },
-  unset: { tone: "neutral", label: "Not set" },
 };
 
 function DefaultSelect({
@@ -147,22 +149,29 @@ function DefaultSelect({
 
   return (
     <div className="flex min-w-0 flex-col gap-2 p-4">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex items-center gap-1.5">
         <label htmlFor={id} className="text-sm font-semibold">
           {title}
         </label>
-        <code className="truncate font-mono text-[11px] text-muted-foreground">{key}</code>
+        <InfoTip
+          content={
+            <>
+              {description} Stored as <code className="font-mono">{key}</code>.
+            </>
+          }
+        />
       </div>
-      <p className="text-xs text-muted-foreground">
-        {description}
-        {envOnly ? " The deployment env sets it too. A pick here wins." : null}
-      </p>
+      {envOnly ? (
+        <p className="text-xs text-muted-foreground">
+          The deployment env sets it too. A pick here wins.
+        </p>
+      ) : null}
       <Select
         value={current.id}
         disabled={upsert.isPending}
         onValueChange={(value) => upsert.mutate([{ key, value, isSecret: false, scope: "global" }])}
       >
-        <SelectTrigger id={id} className="w-full sm:max-w-sm">
+        <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -183,43 +192,10 @@ function DefaultSelect({
   );
 }
 
-/** What a host serves. A check marks the host the defaults above pick. */
-function ServesTag({ active, capability }: { active: boolean; capability: SystemOneCapability }) {
-  const label = capability === "decide" ? "Decide" : "Extract";
-  const tag = (
-    <Badge
-      variant="outline"
-      size="tag"
-      className={cn("gap-1", active && "border-primary/50 text-foreground")}
-    >
-      {active ? <Check aria-hidden className="size-3 shrink-0 text-primary" /> : null}
-      {label}
-      {active ? <span className="sr-only">, default</span> : null}
-    </Badge>
-  );
-  if (!active) return tag;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{tag}</TooltipTrigger>
-      <TooltipContent>
-        Default for {capability === "decide" ? "decisions" : "extraction"}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
-function HostRow({
-  row,
-  defaults,
-  onSetUp,
-}: {
-  row: SystemOneHostRow;
-  defaults: Record<SystemOneCapability, string>;
-  onSetUp: (panelId: string) => void;
-}) {
+function HostRow({ row, onSetUp }: { row: SystemOneHostRow; onSetUp: (panelId: string) => void }) {
   const { host, state, missing } = row;
   const panel = panelOf(host);
-  const pill = STATE_PILL[state];
+  const pill = state === "unset" ? null : STATE_PILL[state];
   const models = systemOneModels(host);
   const known = [host.decide, host.extract].flatMap((service) => service?.knownModels ?? []);
   const keys = systemOneRequiredKeys(host).map((group) => group[0] ?? "");
@@ -237,20 +213,14 @@ function HostRow({
           <span className="truncate text-xs text-muted-foreground">{host.detail}</span>
         </div>
       </div>
-      <div className="col-span-2 flex flex-wrap gap-1.5 md:col-span-1">
-        {host.decide ? (
-          <ServesTag active={defaults.decide === host.id} capability="decide" />
-        ) : null}
-        {host.extract ? (
-          <ServesTag active={defaults.extract === host.id} capability="extract" />
-        ) : null}
+      <div className="col-span-2 text-xs md:col-span-1">
+        {[host.decide && "Decisions", host.extract && "Extraction"].filter(Boolean).join(", ")}
       </div>
       <div className="col-span-2 min-w-0 font-mono text-xs text-muted-foreground md:col-span-1">
         {models.length > 0
-          ? [systemOneServiceModels(host.decide), systemOneServiceModels(host.extract)]
-              .filter((list) => list.length > 0)
-              .map((list) => list.join(", "))
-              .join(" · ")
+          ? [...systemOneServiceModels(host.decide), ...systemOneServiceModels(host.extract)].join(
+              ", ",
+            )
           : "Picked from the text"}
         {known.length > 0 ? (
           <details className="mt-0.5">
@@ -274,7 +244,7 @@ function HostRow({
         ))}
         {host.optionalConfigKey ? (
           <span className="max-w-full break-all text-xs text-muted-foreground">
-            Optional · <code>{host.optionalConfigKey}</code>
+            Optional: <code>{host.optionalConfigKey}</code>
           </span>
         ) : null}
         {host.sharedWithLlms ? (
@@ -282,7 +252,7 @@ function HostRow({
         ) : null}
       </div>
       <div className="col-start-2 row-start-1 flex flex-col items-end gap-1 md:col-start-auto md:row-start-auto md:items-start">
-        <KeyStatusPill tone={pill.tone}>{pill.label}</KeyStatusPill>
+        {pill ? <KeyStatusPill tone={pill.tone}>{pill.label}</KeyStatusPill> : null}
         {state === "partial" ? (
           <span className="text-xs text-status-warning-strong">Needs {missing.join(", ")}</span>
         ) : null}
@@ -333,10 +303,6 @@ export function SystemOneTab({
   onSetUp: (panelId: string) => void;
 }) {
   const { configs, presence, rows, loading } = useSystemOneHosts();
-  const defaults = {
-    decide: systemOneDefault(configs, "decide").id,
-    extract: systemOneDefault(configs, "extract").id,
-  };
   const shown = matchHosts(rows, search);
 
   return (
@@ -346,7 +312,7 @@ export function SystemOneTab({
       </TabIntro>
 
       {loading ? (
-        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-24 w-full rounded-lg" />
       ) : (
         <div className="grid overflow-hidden rounded-lg border border-border md:grid-cols-2 md:divide-x divide-y md:divide-y-0 divide-border">
           <DefaultSelect
@@ -390,14 +356,15 @@ export function SystemOneTab({
             <span />
           </div>
           {loading ? (
-            <div className="space-y-2 p-4">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
+            <div className="space-y-3 p-4">
+              {SYSTEM_ONE_HOST_VIEWS.map((host) => (
+                <Skeleton key={host.id} className="h-10 w-full" />
+              ))}
             </div>
           ) : (
             <ul aria-label="System One hosts" className="divide-y divide-border-subtle">
               {shown.map((row) => (
-                <HostRow key={row.host.id} row={row} defaults={defaults} onSetUp={onSetUp} />
+                <HostRow key={row.host.id} row={row} onSetUp={onSetUp} />
               ))}
             </ul>
           )}

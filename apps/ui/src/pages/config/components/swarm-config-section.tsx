@@ -15,7 +15,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -66,15 +65,11 @@ export function SwarmConfigSection() {
         context: HIDE_WHEN_COMPACT,
         width: 110,
         minWidth: 90,
-        cellRenderer: (params: { value: string }) => (
-          <Badge variant="outline" size="tag">
-            {params.value}
-          </Badge>
-        ),
+        cellClass: "text-muted-foreground capitalize",
       },
       {
         colId: "scopeId",
-        headerName: "Agent / Scope ID",
+        headerName: "Agent or repo",
         context: HIDE_WHEN_COMPACT,
         width: 160,
         minWidth: 120,
@@ -121,12 +116,10 @@ export function SwarmConfigSection() {
         cellRenderer: (params: ICellRendererParams<SwarmConfig>) => {
           const cfg = params.data;
           if (!cfg) return null;
-          return cfg.exportToEnv ? (
-            <span className="text-muted-foreground">exported</span>
-          ) : (
-            <Badge variant="outline" size="tag">
-              server-only
-            </Badge>
+          return (
+            <span className="text-muted-foreground">
+              {cfg.exportToEnv ? "Exported" : "Server only"}
+            </span>
           );
         },
       },
@@ -199,7 +192,7 @@ export function SwarmConfigSection() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Scopes</SelectItem>
+            <SelectItem value="all">All scopes</SelectItem>
             <SelectItem value="global">Global</SelectItem>
             <SelectItem value="agent">Agent</SelectItem>
             <SelectItem value="repo">Repo</SelectItem>
@@ -221,8 +214,8 @@ export function SwarmConfigSection() {
         <div className="ml-auto">
           <DataGridColumnsMenu state={gridColumns} />
         </div>
-        <Button onClick={handleAdd} size="sm" className="gap-1 bg-primary hover:bg-primary/90">
-          <Plus className="h-3.5 w-3.5" /> Add Entry
+        <Button onClick={handleAdd} size="sm" className="gap-1">
+          <Plus className="h-3.5 w-3.5" /> Add entry
         </Button>
       </div>
 
@@ -258,17 +251,16 @@ export function SwarmConfigSection() {
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Config Entry</AlertDialogTitle>
+            <AlertDialogTitle>Delete this entry?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete{" "}
-              <strong className="font-mono">{deleteTarget?.key}</strong>? This action cannot be
+              This deletes <strong className="font-mono">{deleteTarget?.key}</strong>. It cannot be
               undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={handleDelete}>
-              Delete
+              Delete entry
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

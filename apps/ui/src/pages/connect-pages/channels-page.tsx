@@ -9,7 +9,7 @@ import { BetaTag } from "@/components/shared/beta-tag";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   DropdownMenu,
@@ -118,27 +118,47 @@ function hrefFor(def: ChannelDef, state: ChannelState): string {
 function ChannelCard({ def, state }: { def: ChannelDef; state: ChannelState }) {
   const action = actionLabel(state);
   return (
-    <Card interactive className="flex-row items-center gap-3 px-4 py-4" data-channel-id={def.id}>
+    <Card
+      interactive
+      className="relative min-h-[76px] flex-row items-center gap-3 px-4 py-4"
+      data-channel-id={def.id}
+    >
       <ChannelLogo def={def} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-2">
-          <h3 className="truncate text-sm font-semibold">{def.name}</h3>
-          {def.beta ? <BetaTag tooltip={def.beta} side="top" /> : null}
-        </div>
-        <div className="flex min-w-0 items-center gap-2">
-          <ChannelStatusChip chip={state.chip} />
-          {state.detail ? (
-            <span className="min-w-0 truncate text-xs text-muted-foreground" title={state.detail}>
-              {state.detail}
+          <h3 className="truncate text-sm font-semibold">
+            {/* The link covers the whole card. */}
+            <Link
+              to={hrefFor(def, state)}
+              aria-label={`${action} ${def.name}`}
+              className="outline-none after:absolute after:inset-0 after:rounded-[inherit]"
+            >
+              {def.name}
+            </Link>
+          </h3>
+          {def.beta ? (
+            <span className="relative z-10 inline-flex">
+              <BetaTag tooltip={def.beta} side="top" />
             </span>
           ) : null}
         </div>
+        {state.chip === "none" ? null : (
+          <div className="flex min-w-0 items-center gap-2">
+            <ChannelStatusChip chip={state.chip} />
+            {state.detail ? (
+              <span
+                className="relative z-10 min-w-0 truncate text-xs text-muted-foreground"
+                title={state.detail}
+              >
+                {state.detail}
+              </span>
+            ) : null}
+          </div>
+        )}
       </div>
-      <Button asChild size="xs" variant="outline">
-        <Link to={hrefFor(def, state)} aria-label={`${action} ${def.name}`}>
-          {action}
-        </Link>
-      </Button>
+      <span aria-hidden className={buttonVariants({ size: "sm", variant: "outline" })}>
+        {action}
+      </span>
     </Card>
   );
 }

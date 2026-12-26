@@ -78,7 +78,7 @@ export function DefaultRole({
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                Remove the saved role. The deployment env value, or requester, applies again.
+                Go back to the role set in the environment, or requester if there is none.
               </TooltipContent>
             </Tooltip>
           ) : null}

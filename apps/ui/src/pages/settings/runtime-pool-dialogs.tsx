@@ -150,13 +150,9 @@ export function CreateAgentDialog({
             error={
               maxTasksInvalid ? "Enter a whole number from 1 to 100, or leave blank." : undefined
             }
-            helper="Blank uses the default."
+            placeholder="Default"
           />
-          <SettingsRow
-            label="Template ID"
-            htmlFor="pool-agent-template"
-            helper="Optional. The agent template to start from."
-          >
+          <SettingsRow label="Template ID (optional)" htmlFor="pool-agent-template">
             <Input
               id="pool-agent-template"
               value={templateId}

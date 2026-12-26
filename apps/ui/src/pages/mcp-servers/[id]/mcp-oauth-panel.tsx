@@ -10,7 +10,7 @@ import {
   useRegisterMcpOAuthManualClient,
   useStartMcpOAuthConnect,
 } from "@/api/hooks";
-import type { McpOAuthStatus, McpServer } from "@/api/types";
+import type { McpOAuthClientSource, McpOAuthStatus, McpServer } from "@/api/types";
 import { SecretInput } from "@/components/shared/secret-input";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import {
@@ -24,7 +24,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,32 +43,18 @@ import { SettingsRow } from "@/components/ui/settings-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatRelativeTime } from "@/lib/utils";
 
-function AuthMethodBadge({ method }: { method: McpServer["authMethod"] }) {
-  const colors: Record<string, string> = {
-    static: "border-status-neutral/30 text-status-neutral-strong",
-    oauth: "border-action-delegate-to-agent/30 text-action-delegate-to-agent",
-    auto: "border-action-raw-llm/30 text-action-raw-llm",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={`${colors[method] || ""}`}>
-      {method}
-    </Badge>
-  );
-}
+const TOKEN_STATUS_LABEL: Record<McpOAuthStatus, string> = {
+  connected: "Connected",
+  expired: "Expired",
+  revoked: "Revoked",
+  error: "Error",
+};
 
-function OAuthStatusBadge({ status }: { status: McpOAuthStatus }) {
-  const colors: Record<McpOAuthStatus, string> = {
-    connected: "border-status-success/30 text-status-success-strong",
-    expired: "border-status-active/30 text-status-active-strong",
-    revoked: "border-status-neutral/30 text-status-neutral-strong",
-    error: "border-status-error/30 text-status-error-strong",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={`${colors[status] || ""}`}>
-      {status}
-    </Badge>
-  );
-}
+const CLIENT_SOURCE_LABEL: Record<McpOAuthClientSource, string> = {
+  dcr: "Automatic",
+  manual: "Manual",
+  preregistered: "Preregistered",
+};
 
 interface ManualClientDialogProps {
   mcpServerId: string;
@@ -122,7 +107,7 @@ function ManualClientDialog({ mcpServerId }: ManualClientDialogProps) {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
-          Register manual client
+          Register client manually
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-lg">
@@ -130,9 +115,8 @@ function ManualClientDialog({ mcpServerId }: ManualClientDialogProps) {
           <DialogHeader>
             <DialogTitle>Register OAuth client manually</DialogTitle>
             <DialogDescription>
-              Use this if the provider does not support Dynamic Client Registration (DCR). You must
-              register your redirect URI with the provider as shown in the authorize URL the swarm
-              opens.
+              For providers without automatic registration. Also register the redirect URI with the
+              provider: the authorize URL that opens shows it.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-4">
@@ -150,7 +134,7 @@ function ManualClientDialog({ mcpServerId }: ManualClientDialogProps) {
                 value={clientSecret}
                 onChange={setClientSecret}
                 autoComplete="new-password"
-                placeholder="(optional for public clients)"
+                placeholder="Optional for public clients"
               />
             </SettingsRow>
             <SettingsRow
@@ -186,7 +170,7 @@ function ManualClientDialog({ mcpServerId }: ManualClientDialogProps) {
                 id="oauth-scopes"
                 value={scopes}
                 onChange={(e) => setScopes(e.target.value)}
-                placeholder="read write (space- or comma-separated)"
+                placeholder="read write"
               />
             </SettingsRow>
           </div>
@@ -195,7 +179,7 @@ function ManualClientDialog({ mcpServerId }: ManualClientDialogProps) {
               Cancel
             </Button>
             <Button type="submit" disabled={register.isPending}>
-              {register.isPending ? "Saving..." : "Save"}
+              {register.isPending ? "Registering…" : "Register client"}
             </Button>
           </DialogFooter>
         </form>
@@ -223,16 +207,13 @@ export function McpOAuthPanel({ server }: { server: McpServer }) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm flex items-center gap-2">
-            Authentication
-            <AuthMethodBadge method={server.authMethod} />
-          </CardTitle>
+          <CardTitle className="text-sm">Authentication</CardTitle>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
-          OAuth 2.0 is only available for <code className="font-mono">http</code> and{" "}
-          <code className="font-mono">sse</code> transports. This server uses{" "}
-          <code className="font-mono">{server.transport}</code>, so credentials should be supplied
-          via env/header config keys.
+          OAuth works only over <code className="font-mono">http</code> and{" "}
+          <code className="font-mono">sse</code>. This server uses{" "}
+          <code className="font-mono">{server.transport}</code>, so set its credentials in config
+          keys.
         </CardContent>
       </Card>
     );
@@ -290,11 +271,7 @@ export function McpOAuthPanel({ server }: { server: McpServer }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-sm flex items-center gap-2">
-          Authentication
-          <AuthMethodBadge method={server.authMethod} />
-          {token && <OAuthStatusBadge status={token.status} />}
-        </CardTitle>
+        <CardTitle className="text-sm">Authentication</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         {statusLoading ? (
@@ -315,7 +292,7 @@ export function McpOAuthPanel({ server }: { server: McpServer }) {
                 ) : token ? (
                   <>
                     <AlertCircle className="h-3.5 w-3.5 text-status-active-strong" />
-                    {token.status}
+                    {TOKEN_STATUS_LABEL[token.status]}
                   </>
                 ) : (
                   <>
@@ -344,15 +321,13 @@ export function McpOAuthPanel({ server }: { server: McpServer }) {
               </InfoRow>
             )}
             {token?.clientSource && (
-              <InfoRow label="Client source">
-                <p className="capitalize">{token.clientSource}</p>
-              </InfoRow>
+              <InfoRow label="Client source">{CLIENT_SOURCE_LABEL[token.clientSource]}</InfoRow>
             )}
             {token?.lastRefreshedAt && (
               <InfoRow label="Last refreshed">{formatRelativeTime(token.lastRefreshedAt)}</InfoRow>
             )}
             {token && (
-              <InfoRow label="Refresh token">{token.hasRefreshToken ? "Held" : "None"}</InfoRow>
+              <InfoRow label="Refresh token">{token.hasRefreshToken ? "Stored" : "None"}</InfoRow>
             )}
           </div>
         )}
@@ -377,15 +352,13 @@ export function McpOAuthPanel({ server }: { server: McpServer }) {
 
         {metadataError && !token && (
           <p className="text-xs text-muted-foreground">
-            Discovery metadata unavailable: {(metadataError as Error).message}. You can still
-            register a manual client below.
+            Could not load the OAuth details: {(metadataError as Error).message}. You can still
+            register a client manually.
           </p>
         )}
 
         {metadata?.requiresOAuth === false && (
-          <p className="text-xs text-muted-foreground">
-            This server's Protected Resource Metadata indicates OAuth is not required.
-          </p>
+          <p className="text-xs text-muted-foreground">This server does not require OAuth.</p>
         )}
 
         {showScopePicker && (
@@ -450,13 +423,15 @@ export function McpOAuthPanel({ server }: { server: McpServer }) {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Revoke OAuth connection?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This removes the stored access and refresh tokens. The server will be unable to
-                    call this MCP until a new connection is established.
+                    This removes the stored access and refresh tokens. Agents cannot use this server
+                    with OAuth until you connect it again.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleDisconnect}>Revoke</AlertDialogAction>
+                  <AlertDialogAction variant="destructive" onClick={handleDisconnect}>
+                    Revoke
+                  </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>

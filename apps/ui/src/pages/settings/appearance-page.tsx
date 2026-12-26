@@ -35,10 +35,7 @@ export default function AppearancePage() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-4 sm:gap-6">
-      <PageHeader
-        title="Appearance"
-        description="Stored in this browser only. Every operator picks their own."
-      />
+      <PageHeader title="Appearance" description="Saved in this browser only." />
 
       {/* Card py-6 gap-6 cost ~30% of the first phone screen, tighter below sm */}
       <Card className="max-sm:gap-3 max-sm:py-4">
@@ -46,7 +43,7 @@ export default function AppearancePage() {
           <CardTitle>Mode</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid max-w-xl grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             {THEME_MODES.map(({ id, label, icon: Icon, hint }) => (
               <button
                 key={id}
@@ -75,7 +72,7 @@ export default function AppearancePage() {
           <CardTitle>Font</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid max-w-xl grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {UI_FONT_OPTIONS.map(({ id, label, hint }) => (
               <button
                 key={id}
@@ -100,7 +97,7 @@ export default function AppearancePage() {
 
       <Card className="max-sm:gap-3 max-sm:py-4">
         <CardHeader>
-          <CardTitle>Entity updates</CardTitle>
+          <CardTitle>Updates</CardTitle>
         </CardHeader>
         <CardContent className="flex items-center justify-between gap-4">
           <div>
@@ -108,7 +105,7 @@ export default function AppearancePage() {
               Reload new versions automatically
             </label>
             <p className="text-sm text-muted-foreground">
-              After you interact, choose when to load a new version.
+              When off, you choose when to load a new version.
             </p>
           </div>
           <Switch id="entity-auto-reload" checked={autoReload} onCheckedChange={setAutoReload} />

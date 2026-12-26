@@ -1,4 +1,4 @@
-import { ArrowLeft, Blocks, Download, ExternalLink, PanelRightOpen, RefreshCw } from "lucide-react";
+import { ArrowLeft, Blocks, Download, ExternalLink, RefreshCw } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -7,9 +7,9 @@ import { useExtensionCatalog, useInstallExtension } from "@/api/hooks/use-extens
 import type { ExtensionCatalogItem, ExtensionInstallResult } from "@/api/types";
 import { EmptyState } from "@/components/shared/empty-state";
 import { MarkdownView } from "@/components/shared/markdown-view";
+import { MetaItems } from "@/components/shared/meta-items";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -42,10 +42,10 @@ const ASSET_ORDER = ["scripts", "schedules", "skills", "workflows"];
 const TEMPLATE_PARAM = "template";
 
 /**
- * "1 script · 2 schedules", or "hooks only" when the bundle declares no global
- * assets. Counts come from the catalog; hooks are never counted there.
+ * "1 script, 2 schedules", or an empty string when the bundle declares no
+ * global assets. Counts come from the catalog; hooks are never counted there.
  */
-export function formatAssetCounts(assets: Record<string, number>): string {
+function formatAssetCounts(assets: Record<string, number>): string {
   const kinds = Object.keys(assets)
     .filter((kind) => (assets[kind] ?? 0) > 0)
     .sort((a, b) => {
@@ -54,14 +54,13 @@ export function formatAssetCounts(assets: Record<string, number>): string {
       if (ai !== -1 || bi !== -1) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
       return a.localeCompare(b);
     });
-  if (kinds.length === 0) return "hooks only";
   return kinds
     .map((kind) => {
       const count = assets[kind] ?? 0;
       const label = count === 1 && kind.endsWith("s") ? kind.slice(0, -1) : kind;
       return `${count} ${label}`;
     })
-    .join(" · ");
+    .join(", ");
 }
 
 /** "2 created, 1 updated" for the install toast; empty when nothing moved. */
@@ -82,30 +81,23 @@ interface InstallErrorState {
   diagnostics: string[];
 }
 
-function InstalledBadge({ installed }: { installed: ExtensionCatalogItem["installed"] }) {
-  if (!installed) {
-    return (
-      <Badge variant="outline" size="tag">
-        Not installed
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant={installed.enabled ? "default" : "secondary"} size="tag">
-      Installed v{installed.version} · {installed.enabled ? "enabled" : "disabled"}
-    </Badge>
-  );
+function installedText(installed: ExtensionCatalogItem["installed"]): string | null {
+  if (!installed) return null;
+  return installed.enabled ? "Installed" : "Installed, disabled";
 }
 
 function InstallButton({
   item,
   installing,
   busy,
+  primary = false,
   onInstall,
 }: {
   item: ExtensionCatalogItem;
   installing: boolean;
   busy: boolean;
+  /** The one main action of the view, as in the details sheet. */
+  primary?: boolean;
   onInstall: () => void;
 }) {
   const installed = item.installed;
@@ -113,7 +105,7 @@ function InstallButton({
     <Button
       type="button"
       size="sm"
-      variant={installed ? "outline" : "default"}
+      variant={primary && !installed ? "default" : "outline"}
       disabled={busy}
       onClick={onInstall}
     >
@@ -156,23 +148,26 @@ function CatalogCard({
   onDetails: () => void;
 }) {
   return (
-    <Card interactive className="gap-4 py-5">
+    <Card className="gap-4 py-5">
       <CardHeader className="px-5">
-        <CardTitle className="flex min-w-0 items-center gap-2">
-          <Blocks className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="truncate font-mono" title={item.name}>
-            {item.name}
-          </span>
+        <CardTitle className="truncate font-mono" title={item.name}>
+          {item.name}
         </CardTitle>
-        <CardDescription className="line-clamp-2">{item.description || "—"}</CardDescription>
+        {item.description ? (
+          <CardDescription className="line-clamp-2">{item.description}</CardDescription>
+        ) : null}
       </CardHeader>
       <CardContent className="flex-1 px-5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
-          <InstalledBadge installed={item.installed} />
-          <span>v{item.version}</span>
-          <span>·</span>
-          <span>{formatAssetCounts(item.assets)}</span>
-        </div>
+        <MetaItems
+          className="text-xs text-muted-foreground"
+          items={[
+            <span key="version" className="font-mono">
+              v{item.version}
+            </span>,
+            formatAssetCounts(item.assets),
+            installedText(item.installed),
+          ]}
+        />
       </CardContent>
       <CardFooter className="flex-wrap justify-end gap-2 px-5">
         <Button
@@ -182,7 +177,6 @@ function CatalogCard({
           data-catalog-details={item.name}
           onClick={onDetails}
         >
-          <PanelRightOpen className="h-4 w-4" />
           Details
         </Button>
         <InstallButton item={item} installing={installing} busy={busy} onInstall={onInstall} />
@@ -222,10 +216,7 @@ function CatalogDetailSheet({
     <Sheet open={!!item} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full gap-0 p-0 sm:max-w-2xl" {...focus.contentProps}>
         <SheetHeader className="border-b border-border px-6 py-4 pr-12">
-          <SheetTitle className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-mono">{shown?.name ?? "Extension"}</span>
-            {shown && <InstalledBadge installed={shown.installed} />}
-          </SheetTitle>
+          <SheetTitle className="truncate font-mono">{shown?.name ?? "Extension"}</SheetTitle>
           <SheetDescription>{shown?.description || "Catalog extension"}</SheetDescription>
         </SheetHeader>
         {shown && (
@@ -243,6 +234,7 @@ function CatalogDetailSheet({
                 item={shown}
                 installing={installing}
                 busy={busy}
+                primary
                 onInstall={() => onInstall(shown)}
               />
             </div>
@@ -260,9 +252,7 @@ function CatalogDetailSheet({
                 <InfoRow label="Manifest file">
                   <span className="font-mono text-xs break-all">{shown.manifestFile}</span>
                 </InfoRow>
-                <InfoRow label="Assets">
-                  <span className="font-mono text-xs">{formatAssetCounts(shown.assets)}</span>
-                </InfoRow>
+                <InfoRow label="Assets">{formatAssetCounts(shown.assets) || "None"}</InfoRow>
               </CardContent>
             </Card>
 
@@ -274,7 +264,7 @@ function CatalogDetailSheet({
                 {shown.readme ? (
                   <MarkdownView text={shown.readme} normalizeSoftBreaks={false} />
                 ) : (
-                  <p className="text-muted-foreground">This template ships no README.</p>
+                  <p className="text-muted-foreground">This extension has no README.</p>
                 )}
               </CardContent>
             </Card>
@@ -372,7 +362,7 @@ export default function ExtensionCatalogPage() {
     <div className="flex flex-col flex-1 min-h-0 gap-6">
       <PageHeader
         title="Install extension"
-        description="Predefined extensions shipped with this server. Installing adds the extension disabled; enable it from its details. Reinstalling adds a new version only when the extension changed."
+        description="A new extension starts disabled. Enable it from its details."
         action={
           <Button type="button" size="sm" variant="ghost" asChild>
             <Link ref={backLink} to="/settings/extensions">
@@ -397,8 +387,8 @@ export default function ExtensionCatalogPage() {
       {!error && (catalog?.length ?? 0) === 0 ? (
         <EmptyState
           icon={Blocks}
-          title="No predefined extensions"
-          description="This server ships no extension templates."
+          title="No extensions to install"
+          description="This server comes with no extensions."
         />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">

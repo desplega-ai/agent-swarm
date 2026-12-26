@@ -252,7 +252,8 @@ function steps(adapter: ChatSdkAdapterName, { docsUrl, inviteUrl }: StepContext)
         <>
           On the bot's account, open <b>My Account › Personal Access Tokens</b> and generate one.
           Copy the token into <b>Personal access token</b>, the user id into <b>Bot user ID</b>, and
-          that account's username into <b>Bot user name</b> — a mention is matched against it.
+          that account's username into <b>Bot user name</b>: the bot answers only mentions of that
+          name.
         </>,
         <>
           In <b>Administration › Workspace › Integrations</b>, create an <b>Outgoing WebHook</b> of
@@ -359,9 +360,7 @@ export function ChatSdkSetup({
                 open && "rotate-90",
               )}
             />
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Setup
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Setup steps</span>
           </button>
         </h3>
         <Tooltip>

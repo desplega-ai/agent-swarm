@@ -9,6 +9,7 @@ import type { Connection } from "@/lib/config";
 export function ConnectionCard({
   connection,
   isActive,
+  showActive,
   readOnly = false,
   onActivate,
   onEdit,
@@ -16,6 +17,8 @@ export function ConnectionCard({
 }: {
   connection: Connection;
   isActive: boolean;
+  /** Mark the active server. Off when it is the only one. */
+  showActive: boolean;
   readOnly?: boolean;
   onActivate: () => void;
   onEdit: () => void;
@@ -41,14 +44,14 @@ export function ConnectionCard({
   }
 
   return (
-    <Card className={`border-border ${isActive ? "ring-1 ring-primary/50 border-primary/30" : ""}`}>
+    <Card>
       <CardContent className="flex items-center gap-4 py-4">
         <div className="flex-1 min-w-0 space-y-1">
           <div className="flex items-center gap-2">
             <span className="font-medium truncate">{connection.name}</span>
-            {isActive && (
-              <Badge variant="outline" size="tag" className="border-primary/30 text-primary">
-                active
+            {isActive && showActive && (
+              <Badge variant="outline" size="tag">
+                Active
               </Badge>
             )}
           </div>
@@ -82,7 +85,7 @@ export function ConnectionCard({
                 variant="outline"
                 className="h-8 w-8 border-border/60"
                 onClick={onEdit}
-                aria-label={`Edit connection ${connection.name}`}
+                aria-label={`Edit server ${connection.name}`}
               >
                 <Pencil className="h-3.5 w-3.5" />
               </Button>
@@ -92,7 +95,7 @@ export function ConnectionCard({
                 variant="destructive-outline"
                 className="h-8 w-8"
                 onClick={onDelete}
-                aria-label={`Delete connection ${connection.name}`}
+                aria-label={`Delete server ${connection.name}`}
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>

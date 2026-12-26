@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ImagePreview } from "@/components/shared/image-preview";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -19,7 +20,6 @@ import { isTruthyConfigValue, useSwarmConfig } from "@/hooks/use-swarm-config";
 import { AVATAR_COLOR_INPUT_FALLBACK } from "@/lib/agent-color";
 import type { ConfigCatalogEntry } from "@/lib/configuration-catalog";
 import { formatDuration, isJsonObject } from "@/lib/configuration-values";
-import { cn } from "@/lib/utils";
 import { ConfigurationMultiselect } from "./configuration-multiselect";
 import { DurationInput } from "./duration-input";
 
@@ -27,54 +27,6 @@ import { DurationInput } from "./duration-input";
 // default" needs its own sentinel. It never reaches the API — picking it
 // deletes the DB row instead.
 const UNSET_SENTINEL = "__unset__";
-
-interface SourceChip {
-  label: string;
-  className: string;
-  title: string;
-}
-
-/**
- * Mirrors the per-field source chips on the integrations detail page
- * (`components/integrations/field-renderer.tsx`) so both surfaces read the
- * same way.
- */
-function deriveSourceChip(
-  inDb: boolean,
-  inEnv: boolean,
-  appliesOnSave?: boolean,
-): SourceChip | null {
-  if (inDb && appliesOnSave) {
-    return {
-      label: "db",
-      className: "bg-status-success/10 text-status-success-strong border-status-success/30",
-      title: "The saved value is active on the server.",
-    };
-  }
-  if (inDb) {
-    return inEnv
-      ? {
-          label: "db+env",
-          className: "bg-status-success/10 text-status-success-strong border-status-success/30",
-          title: "Saved here and loaded into process.env. Live on the server.",
-        }
-      : {
-          label: "db (pending reload)",
-          className: "bg-status-active/10 text-status-active-strong border-status-active/30",
-          title:
-            "Saved here but not yet in process.env — reload or restart the API server to apply.",
-        };
-  }
-  return inEnv
-    ? {
-        label: "env",
-        className: "bg-status-info/10 text-status-info-strong border-status-info/30",
-        title: appliesOnSave
-          ? "Set via the deployment environment. Saving here overrides it immediately."
-          : "Set via deployment env (.env / docker) only. A saved override takes effect on reload.",
-      }
-    : null;
-}
 
 export interface ConfigurationRowProps {
   entry: ConfigCatalogEntry;
@@ -91,7 +43,20 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
   const inputId = `config-${entry.key}`;
   const isPending = isSaving || isLoading;
   const iconDisabled = !!entry.emptyDisablesIcon && savedValue?.trim() === "";
-  const sourceChip = deriveSourceChip(config !== undefined, inEnv, entry.appliesOnSave);
+  // Saved, but the server has not loaded it into its environment yet.
+  const notLive = config !== undefined && !inEnv && !entry.appliesOnSave;
+  // An unset control shows its default itself, except when its placeholder is another text.
+  const showDefault =
+    config === undefined &&
+    !inEnv &&
+    entry.kind !== "boolean" &&
+    entry.kind !== "enum" &&
+    entry.kind !== "multiselect" &&
+    (entry.emptyDisablesIcon ||
+      (entry.placeholder !== undefined && entry.placeholder !== entry.defaultValue));
+  const defaultText =
+    entry.defaultValue &&
+    (entry.unit ? formatDuration(entry.defaultValue, entry.unit) : entry.defaultValue);
 
   // Text/number rows are draft-edited and committed with an explicit Save.
   // Re-sync whenever the server value changes underneath us (save, reset,
@@ -153,7 +118,7 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
   function handleSave(value: string) {
     const next =
       entry.emptyDisablesIcon && value.trim() === "" ? "" : normalize ? normalize(value) : value;
-    save(next, { description: entry.description });
+    save(next, { description: [entry.description, entry.help].filter(Boolean).join(" ") });
     if (next !== value) setDraft(next);
     onSave?.(next);
   }
@@ -195,8 +160,9 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
           <RotateCcw className="h-3.5 w-3.5" />
         </Button>
       </TooltipTrigger>
-      <TooltipContent>
-        Remove the saved value. The deployment env value, or the default, applies again.
+      <TooltipContent className="max-w-xs">
+        Remove the saved value. The environment value applies again, or the default
+        {defaultText ? ` (${defaultText})` : ""}.
       </TooltipContent>
     </Tooltip>
   ) : (
@@ -214,7 +180,7 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
           ? (entry.placeholder ?? "Enter shortcode")
           : (entry.placeholder ?? entry.defaultValue)
       }
-      aria-describedby={entry.emptyDisablesIcon ? `${inputId}-help` : undefined}
+      aria-describedby={`${inputId}-help`}
       disabled={isPending}
       onChange={(event) => setDraft(event.target.value)}
       className="min-w-0 w-full font-mono text-xs"
@@ -234,9 +200,7 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
           >
             {entry.label}
           </Label>
-          <code className="font-mono text-[10px] text-muted-foreground select-text">
-            {entry.key}
-          </code>
+          <code className="font-mono text-meta text-muted-foreground select-text">{entry.key}</code>
           {entry.restartRequired && (
             <Badge
               variant="outline"
@@ -246,21 +210,25 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
               Restart required
             </Badge>
           )}
-          {sourceChip && (
+          {notLive && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <span
-                  className={cn(
-                    "text-[9px] uppercase tracking-wide px-1.5 py-0 h-5 inline-flex items-center rounded-md border font-medium leading-none cursor-help",
-                    sourceChip.className,
-                  )}
+                <Badge
+                  variant="outline"
+                  size="tag"
+                  tabIndex={0}
+                  className="cursor-help border-status-warning/30 text-status-warning-strong"
                 >
-                  {sourceChip.label}
-                </span>
+                  Not live yet
+                </Badge>
               </TooltipTrigger>
-              <TooltipContent className="max-w-xs">{sourceChip.title}</TooltipContent>
+              <TooltipContent className="max-w-xs">
+                Saved, but the API server has not loaded it. Reload the config or restart the
+                server.
+              </TooltipContent>
             </Tooltip>
           )}
+          {entry.help ? <InfoTip content={entry.help} /> : null}
           {entry.docsUrl && (
             <a
               href={entry.docsUrl}
@@ -274,28 +242,12 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
             </a>
           )}
         </div>
-        <p className="text-xs text-muted-foreground">{entry.description}</p>
-        {entry.emptyDisablesIcon && (
-          <p id={`${inputId}-help`} className="text-xs text-muted-foreground">
-            {entry.key.startsWith("CHAT_SDK_TELEGRAM_REACTION_") ? (
-              <>
-                Click “No icon” to remove this reaction. Otherwise, enter one emoji Telegram allows
-                for bot reactions, such as 👀.
-              </>
-            ) : (
-              <>
-                Click “No icon” to remove this icon. Otherwise, enter an emoji shortcode such as
-                :eyes:.{" "}
-                {entry.key === "SLACK_STATUS_ICON_COMPLETED"
-                  ? "Text renders the value as :name:. Unknown emoji names appear literally, without a fallback."
-                  : "If Slack rejects the emoji name, the reaction falls back to its default."}
-              </>
-            )}{" "}
-            Remove the saved value to restore the deployment setting or default.
-          </p>
-        )}
+        <p id={`${inputId}-help`} className="text-xs text-muted-foreground">
+          {entry.description}
+          {entry.help ? <span className="sr-only"> {entry.help}</span> : null}
+        </p>
         {entry.resolvesTo && (
-          <p className="text-[11px] text-muted-foreground" data-testid={`resolves-to-${entry.key}`}>
+          <p className="text-xs text-muted-foreground" data-testid={`resolves-to-${entry.key}`}>
             Resolves to{" "}
             {entry.resolvesTo.model ? (
               <code className="font-mono text-foreground">{entry.resolvesTo.model}</code>
@@ -317,12 +269,9 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
             )
           </p>
         )}
-        {entry.defaultValue && (
-          <p className="text-[11px] text-muted-foreground">
-            Default:{" "}
-            <code className="font-mono">
-              {entry.unit ? formatDuration(entry.defaultValue, entry.unit) : entry.defaultValue}
-            </code>
+        {showDefault && defaultText && (
+          <p className="text-xs text-muted-foreground">
+            Default: <code className="font-mono">{defaultText}</code>
           </p>
         )}
       </div>
@@ -359,13 +308,13 @@ export function ConfigurationRow({ entry, inEnv, normalize, onSave }: Configurat
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="text-xs text-muted-foreground cursor-help">
-                  Set via environment
+                  Set in environment
                 </span>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
                 {entry.appliesOnSave
-                  ? "The deployment environment supplies this value. Save an override to apply it immediately."
-                  : "This key is set in the API server's environment. The dashboard can see that it is set, but not its value. Override to save a value here. It takes over on reload."}
+                  ? "The deployment sets this value. An override applies at once."
+                  : "The deployment sets this value, and the dashboard cannot read it. An override applies on the next reload."}
               </TooltipContent>
             </Tooltip>
             <Button type="button" size="sm" variant="outline" onClick={beginOverride}>

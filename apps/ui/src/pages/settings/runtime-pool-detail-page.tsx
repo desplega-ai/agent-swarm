@@ -40,18 +40,14 @@ import {
 import { SettingsRow } from "@/components/ui/settings-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { workspaceLabel, workspaceNewClaimSize } from "@/lib/runtime-pool-workspace";
-import {
-  deliveryLabel,
-  isCircuitOpen,
-  RUNTIME_KIND_LABEL,
-  RUNTIME_LIFECYCLE_LABEL,
-} from "@/lib/runtime-pools";
+import { isCircuitOpen, RUNTIME_KIND_LABEL } from "@/lib/runtime-pools";
 import { formatSmartTime } from "@/lib/utils";
 import { CreateAgentDialog, DeletePoolDialog } from "./runtime-pool-dialogs";
 import { formFromPool, PoolFields, type PoolForm, validate } from "./runtime-pool-fields";
 import { RuntimesCard } from "./runtime-pool-runtimes-card";
 import {
   PoolHealthBadge,
+  poolModeText,
   RUNTIME_CONTROLLERS_PATH,
   RUNTIME_POOLS_PATH,
   RuntimePoolsGuard,
@@ -210,9 +206,7 @@ function PoolEditor({
           // Name on its own line on a phone, badges wrap under it
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <span className="basis-full break-all font-medium sm:basis-auto">{pool.name}</span>
-            <Badge variant="outline" size="tag">
-              {RUNTIME_KIND_LABEL[pool.kind]}
-            </Badge>
+            <span className="text-xs text-muted-foreground">{RUNTIME_KIND_LABEL[pool.kind]}</span>
             {!pool.enabled ? (
               <Badge variant="outline" size="tag">
                 Disabled
@@ -224,11 +218,7 @@ function PoolEditor({
           "New runtime pool"
         )
       }
-      description={
-        pool
-          ? `${RUNTIME_LIFECYCLE_LABEL[pool.lifecycle]} · ${deliveryLabel(pool.delivery)} delivery`
-          : "Pick a provider and a controller, then size the pool."
-      }
+      description={pool ? poolModeText(pool) : undefined}
       action={
         <div className="flex items-center gap-2">
           {/* Icon-only actions below sm, labels from sm up */}
@@ -306,32 +296,22 @@ function PoolEditor({
   const newClaimSize = pool ? workspaceNewClaimSize(pool.kind, pool.workspace) : null;
   const rail = pool ? (
     <DetailPageRail>
-      <QuickStats title="Health">
-        <QuickStat label="State" value={<PoolHealthBadge pool={pool} />} />
-        <QuickStat label="Consecutive failures" value={pool.consecutiveFailures} mono />
-        <QuickStat
-          label="Circuit open until"
-          value={
-            isCircuitOpen(pool) && pool.circuitOpenUntil
-              ? formatSmartTime(pool.circuitOpenUntil)
-              : "Closed"
-          }
-        />
-        <QuickStat
-          label="Last error"
-          value={pool.lastErrorAt ? formatSmartTime(pool.lastErrorAt) : "None"}
-        />
-      </QuickStats>
+      {pool.consecutiveFailures > 0 || pool.lastErrorAt ? (
+        <QuickStats title="Health">
+          <QuickStat label="Failures in a row" value={pool.consecutiveFailures} mono />
+          {isCircuitOpen(pool) && pool.circuitOpenUntil ? (
+            <QuickStat label="Paused until" value={formatSmartTime(pool.circuitOpenUntil)} />
+          ) : null}
+          {pool.lastErrorAt ? (
+            <QuickStat label="Last error" value={formatSmartTime(pool.lastErrorAt)} />
+          ) : null}
+        </QuickStats>
+      ) : null}
       <QuickStats title="Pool">
-        <QuickStat
-          label="Image"
-          value={
-            pool.resolvedImage ??
-            pool.image ??
-            (pool.kind === "static" ? "Not used" : "Swarm default")
-          }
-          mono
-        />
+        {/* The form shows the image that was typed. */}
+        {pool.resolvedImage && pool.resolvedImage !== pool.image ? (
+          <QuickStat label="Image in use" value={pool.resolvedImage} mono />
+        ) : null}
         <QuickStat label="Persistent workspace" value={workspaceLabel(pool.workspace)} />
         {newClaimSize ? <QuickStat label="New claim size" value={newClaimSize} /> : null}
         <QuickStat label="Created" value={formatSmartTime(pool.createdAt)} />

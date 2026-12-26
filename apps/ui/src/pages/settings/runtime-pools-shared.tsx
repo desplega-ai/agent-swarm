@@ -7,7 +7,12 @@ import { SectionTabs } from "@/components/shared/section-tabs";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { isCircuitOpen, useRuntimePoolsGate } from "@/lib/runtime-pools";
+import {
+  deliveryLabel,
+  isCircuitOpen,
+  RUNTIME_LIFECYCLE_LABEL,
+  useRuntimePoolsGate,
+} from "@/lib/runtime-pools";
 import { formatSmartTime } from "@/lib/utils";
 
 export const RUNTIME_POOLS_PATH = "/settings/runtime-pools";
@@ -22,6 +27,14 @@ export function RuntimePoolsGuard({ children }: { children: ReactNode }) {
   if (gate.loading) return <PageSkeleton />;
   if (!gate.open) return <Navigate to="/settings" replace />;
   return children;
+}
+
+/** "Keep while idle", plus how work arrives when the pool does not use the swarm default. */
+export function poolModeText(pool: Pick<RuntimePool, "lifecycle" | "delivery">): string {
+  const lifecycle = RUNTIME_LIFECYCLE_LABEL[pool.lifecycle];
+  return pool.delivery
+    ? `${lifecycle}, ${deliveryLabel(pool.delivery).toLowerCase()} delivery`
+    : lifecycle;
 }
 
 /** Pools and Controllers subnav, shown above both list pages. */
@@ -59,8 +72,8 @@ export function PoolHealthBadge({
           </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-80">
-          Circuit open: provisioning paused until {formatSmartTime(pool.circuitOpenUntil as string)}
-          .{pool.lastError ? ` Last error: ${pool.lastError}` : ""}
+          Starts no runtimes until {formatSmartTime(pool.circuitOpenUntil as string)}.
+          {pool.lastError ? ` Last error: ${pool.lastError}` : ""}
         </TooltipContent>
       </Tooltip>
     );

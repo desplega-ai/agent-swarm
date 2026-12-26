@@ -8,7 +8,7 @@ import { DataGrid } from "@/components/shared/data-grid";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatRelative } from "@/lib/relative-time";
 import { RUNTIME_STATUS_BADGE, runtimeExternalId } from "@/lib/runtime-pools";
 
@@ -108,7 +108,6 @@ export function RuntimesCard({
     <Card>
       <CardHeader>
         <CardTitle className="text-sm">Runtimes</CardTitle>
-        <CardAction className="text-xs text-muted-foreground">Refreshes every 5 seconds</CardAction>
       </CardHeader>
       <CardContent>
         {runtimes.error ? (

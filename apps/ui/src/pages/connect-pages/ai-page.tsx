@@ -1,12 +1,12 @@
-import { ArrowLeftRight, Cpu, Info } from "lucide-react";
+import { ArrowLeftRight, Cpu } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { AddProviderMenu } from "@/components/providers/add-provider-menu";
 import { PROVIDER_GRID } from "@/components/providers/pool-key-row";
 import { ProviderListRow } from "@/components/providers/provider-row";
 import { ProviderSetupPanel } from "@/components/providers/provider-setup-panel";
 import { useLlmProviderRows } from "@/components/providers/use-llm-provider-rows";
 import { EmptyState } from "@/components/shared/empty-state";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,7 +21,7 @@ import {
 import { formatCost } from "@/lib/cost-format";
 import { cn } from "@/lib/utils";
 import { EmbeddingsPanel, EmbeddingsTab } from "./ai-embeddings-tab";
-import { SystemOneTab, useSystemOneHosts } from "./ai-system-one-tab";
+import { SystemOneTab } from "./ai-system-one-tab";
 import { TranscriptionPanel, TranscriptionTab } from "./ai-transcription-tab";
 import { ConnectPhoneTitle, ConnectSearch } from "./connect-shell";
 
@@ -88,9 +88,12 @@ function LlmList({
 
   if (loading && rows.length === 0) {
     return (
-      <div className="space-y-2">
-        <Skeleton className="h-14 w-full" />
-        <Skeleton className="h-14 w-full" />
+      <div className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="px-4 py-3">
+            <Skeleton className="h-9 w-full" />
+          </div>
+        ))}
       </div>
     );
   }
@@ -109,7 +112,6 @@ function LlmList({
     );
   }
 
-  const keyCount = rows.reduce((sum, row) => sum + row.keys.length, 0);
   const today = rows.reduce((sum, row) => sum + row.costToday, 0);
   const week = rows.reduce((sum, row) => sum + row.cost7d, 0);
 
@@ -142,31 +144,32 @@ function LlmList({
             />
           ))}
         </ul>
-        <div
-          className={cn(
-            PROVIDER_GRID,
-            "flex items-center justify-between gap-3 border-t border-border px-4 py-2.5 text-xs",
-          )}
-        >
-          <span className="text-muted-foreground md:col-span-4">
-            {countLabel(keyCount, "key")} across {countLabel(rows.length, "provider")}
-            <span className="md:hidden">
-              {" "}
-              · Today {formatCost(today, { placeholder: "$0" })} · 7 days{" "}
+        {rows.length > 1 ? (
+          <div
+            className={cn(
+              PROVIDER_GRID,
+              "flex items-center justify-between gap-3 border-t border-border px-4 py-2.5 text-xs",
+            )}
+          >
+            <span className="font-medium md:col-span-4">Total</span>
+            <MetaItems
+              className="font-mono tabular-nums md:hidden"
+              items={[
+                `${formatCost(today, { placeholder: "$0" })} today`,
+                `${formatCost(week, { placeholder: "$0" })} in 7 days`,
+              ]}
+            />
+            <span className="hidden text-right font-mono font-semibold md:block">
+              {formatCost(today, { placeholder: "$0" })}
+            </span>
+            <span className="hidden text-right font-mono font-semibold md:block">
               {formatCost(week, { placeholder: "$0" })}
             </span>
-          </span>
-          <span className="hidden text-right font-mono font-semibold md:block">
-            {formatCost(today, { placeholder: "$0" })}
-          </span>
-          <span className="hidden text-right font-mono font-semibold md:block">
-            {formatCost(week, { placeholder: "$0" })}
-          </span>
-          <span className="hidden md:block" />
-        </div>
+            <span className="hidden md:block" />
+          </div>
+        ) : null}
       </div>
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Info aria-hidden className="size-3.5 shrink-0" />
+      <p className="text-xs text-muted-foreground">
         Today and 7 days show the API value of each run. Subscriptions bill a flat monthly fee.
       </p>
     </div>
@@ -190,8 +193,6 @@ export default function AiProvidersPage() {
   const add = readStringParam(searchParams, "add");
   const panel = findAiProvider(add) ?? null;
   const { rows, loading, presence, unhealthyKeys } = useLlmProviderRows();
-  const systemOne = useSystemOneHosts();
-  const systemOneReady = systemOne.rows.filter((row) => row.state === "configured").length;
   const openPanel = (providerId: string) => setParam("add", providerId);
   const closePanel = (isOpen: boolean) => {
     if (!isOpen) setParam("add", null);
@@ -214,12 +215,6 @@ export default function AiProvidersPage() {
           {TABS.map((entry) => (
             <TabsTrigger key={entry.value} value={entry.value} className="flex-none">
               {entry.label}
-              {entry.value === "llm" && rows.length > 0 ? (
-                <span className="font-mono text-xs text-muted-foreground">{rows.length}</span>
-              ) : null}
-              {entry.value === "system-one" && systemOneReady > 0 ? (
-                <span className="font-mono text-xs text-muted-foreground">{systemOneReady}</span>
-              ) : null}
               {entry.value === "llm" && unhealthyKeys > 0 ? (
                 <span
                   role="img"
@@ -256,18 +251,6 @@ export default function AiProvidersPage() {
 
       <div className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable]">
         <TabsContent value="llm" className="flex flex-col gap-3">
-          <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-            <Info aria-hidden className="mt-px size-3.5 shrink-0" />
-            <span>
-              Providers are the accounts, keys and gateways that authorize model calls. The harness
-              each agent runs (Claude Code, Codex, opencode, pi) and its credential status show on
-              the{" "}
-              <Link to="/agents" className="underline underline-offset-2 hover:text-foreground">
-                Agents page
-              </Link>
-              .
-            </span>
-          </p>
           <LlmList
             rows={matchRows(rows, search)}
             loading={loading}

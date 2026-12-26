@@ -1,24 +1,14 @@
-import {
-  Activity,
-  ChevronDown,
-  Code,
-  Contact,
-  type LucideIcon,
-  Mail,
-  Plug,
-  Plus,
-  Shapes,
-} from "lucide-react";
+import { ChevronDown, Plug, Plus } from "lucide-react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useConfigs } from "@/api/hooks/use-config-api";
 import { useEnvPresence } from "@/api/hooks/use-integrations-meta";
-import { useMcpServers } from "@/api/hooks/use-mcp-servers";
 import { useOAuthApps, useScriptConnections } from "@/api/hooks/use-script-connections";
 import { useSigNozConnection } from "@/api/hooks/use-signoz";
 import type { OAuthAppSummary, ScriptConnection } from "@/api/types";
 import { IntegrationCard } from "@/components/integrations/integration-card";
 import { EmptyState } from "@/components/shared/empty-state";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,14 +50,6 @@ const TOOL_GROUPS: ToolGroup[] = [
   { title: "Other", tools: catalogDefs(["agentfs", "composio", "serply"]) },
 ];
 const ALL_TOOLS = TOOL_GROUPS.flatMap((group) => group.tools);
-/** Each group's icon, by title. */
-const GROUP_ICONS: Record<string, LucideIcon> = {
-  "Code and issues": Code,
-  Email: Mail,
-  CRM: Contact,
-  Monitoring: Activity,
-  Other: Shapes,
-};
 const PRESENCE_KEYS = Array.from(new Set(ALL_TOOLS.flatMap((def) => getPresenceKeys(def))));
 
 const TABS = [
@@ -81,7 +63,7 @@ type ToolsTab = (typeof TABS)[number]["value"];
 /** Params one tab sets that mean something else (or nothing) on another tab. */
 const TAB_SCOPED_PARAMS = ["new", "search", "kind", "scope", "transport", "name", "url", "preset"];
 
-/** The script connection lists share this filter, so the counts reuse one query. */
+/** The Script connections tab uses the same filter, so both share one query. */
 const ALL_CONNECTIONS = { kind: "all", scope: "all" } as const;
 
 function coerceTab(value: string): ToolsTab {
@@ -103,13 +85,6 @@ export default function ToolsPage() {
   const search = readStringParam(searchParams, "search");
   const connections = useScriptConnections(ALL_CONNECTIONS);
   const oauthApps = useOAuthApps();
-  const mcpServers = useMcpServers();
-  const counts: Record<ToolsTab, number | undefined> = {
-    tools: ALL_TOOLS.length,
-    connections: connections.data?.length,
-    "oauth-apps": oauthApps.data?.length,
-    mcp: mcpServers.data?.total,
-  };
 
   const tabList = (
     <TabsList
@@ -119,11 +94,6 @@ export default function ToolsPage() {
       {TABS.map((entry) => (
         <TabsTrigger key={entry.value} value={entry.value} className="flex-none">
           {entry.label}
-          {counts[entry.value] !== undefined ? (
-            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-              {counts[entry.value]}
-            </span>
-          ) : null}
         </TabsTrigger>
       ))}
     </TabsList>
@@ -233,8 +203,8 @@ function ToolCardGrid({
   if (isLoading || connectionsLoading) {
     return (
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {ALL_TOOLS.slice(0, 3).map((def) => (
-          <Skeleton key={def.id} className="h-36" />
+        {ALL_TOOLS.slice(0, 9).map((def) => (
+          <Skeleton key={def.id} className="h-40 rounded-xl" />
         ))}
       </div>
     );
@@ -257,16 +227,7 @@ function ToolCardGrid({
       ) : (
         groups.map((group) => (
           <section key={group.title} aria-label={group.title} className="flex flex-col gap-3">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              {(() => {
-                const Icon = GROUP_ICONS[group.title] ?? Plug;
-                return <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />;
-              })()}
-              {group.title}
-              <span className="font-mono text-xs font-normal text-muted-foreground">
-                {group.tools.length}
-              </span>
-            </h2>
+            <h2 className="text-sm font-semibold">{group.title}</h2>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {group.tools.map((def) => (
                 <ToolCard key={def.id} def={def} status={statusOf(def)} oauthApps={oauthApps} />
@@ -297,25 +258,27 @@ function ToolCard({
   const oauthText =
     status.oauth === "authorized"
       ? status.accounts > 1
-        ? `OAuth · ${plural(status.accounts, "account", "accounts")}`
+        ? plural(status.accounts, "OAuth account", "OAuth accounts")
         : "OAuth authorized"
       : status.oauth === "app"
         ? "OAuth app"
         : null;
   const meta =
     oauthText || status.scriptConnections > 0 ? (
-      <>
-        {oauthText}
-        {oauthText && status.scriptConnections > 0 ? " · " : null}
-        {status.scriptConnections > 0 ? (
-          <Link
-            to={`?tab=connections&search=${encodeURIComponent(scriptConnectionTerm(def))}`}
-            className="rounded-sm underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
-          >
-            {plural(status.scriptConnections, "script connection", "script connections")}
-          </Link>
-        ) : null}
-      </>
+      <MetaItems
+        items={[
+          oauthText,
+          status.scriptConnections > 0 && (
+            <Link
+              to={`?tab=connections&search=${encodeURIComponent(scriptConnectionTerm(def))}`}
+              // Above the card's link.
+              className="relative z-10 rounded-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              {plural(status.scriptConnections, "script connection", "script connections")}
+            </Link>
+          ),
+        ]}
+      />
     ) : null;
 
   // OAuth-only cards open their app, or the add dialog with the preset.

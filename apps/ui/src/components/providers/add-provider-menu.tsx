@@ -34,7 +34,7 @@ export function AddProviderMenu({
         <Button size="sm" className="shrink-0">
           <Plus className="size-4" />
           Add provider
-          <ChevronDown className="size-3.5 opacity-70" />
+          <ChevronDown className="size-3.5" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[min(26rem,calc(100vw-2rem))] p-0">
@@ -45,7 +45,7 @@ export function AddProviderMenu({
             return haystack.includes(search.trim().toLowerCase()) ? 1 : 0;
           }}
         >
-          <CommandInput placeholder={`Search ${AI_PROVIDERS.length} providers`} />
+          <CommandInput placeholder="Search providers" />
           <CommandList className="max-h-[min(28rem,60vh)]">
             <CommandEmpty>No provider matches.</CommandEmpty>
             {AI_PROVIDER_GROUPS.map((group) => (
