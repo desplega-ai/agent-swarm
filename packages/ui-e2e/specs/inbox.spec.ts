@@ -5664,6 +5664,22 @@ test.describe("with a finger", () => {
     await toTheEnd();
     // The line about the report stands over the lowest row for 5 s.
     await expect(receipt(page, "Back in the inbox")).toHaveCount(0, NEXT_POLL);
+    // A swipe that asks first leaves the list where it is, also when the keys were at another row.
+    const scrolled = () =>
+      page.locator("[data-slot=tabs-content]").evaluate((rows) => rows.scrollTop);
+    const end = await scrolled();
+    await cart.scrollIntoViewIfNeeded();
+    await hold(page, cart, isHeld);
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+    await expect(selectBar(page)).toHaveCount(0);
+    await toTheEnd();
+    expect(await scrolled()).toBe(end);
+    await swipe(page, lowest, 140);
+    await expect(page.getByRole("dialog", { name: /^Later: / })).toBeVisible();
+    expect(await scrolled()).toBe(end);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: /^Later: / })).toHaveCount(0);
+
     await hold(page, lowest, isHeld);
     await expect(lowest).toBeInViewport({ ratio: 1 });
     await acts.getByRole("button", { name: "Cancel" }).tap();

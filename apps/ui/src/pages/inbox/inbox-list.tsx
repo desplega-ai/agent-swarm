@@ -762,7 +762,7 @@ function ListBody({
                     }}
                     onAct={(name) => {
                       startAt(rowOf(item));
-                      run(name, linesOf(item));
+                      run(name, linesOf(item), document.getElementById(idOf(item)) ?? undefined);
                     }}
                     onFold={() => fold(item)}
                   />
