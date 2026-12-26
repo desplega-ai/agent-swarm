@@ -2,7 +2,7 @@
 
 import { Activity, AlarmClock, Archive, Inbox, type LucideIcon, Search } from "lucide-react";
 import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
-import { useInbox, useInboxHistory } from "@/api/hooks/use-inbox";
+import { useHistorySearch, useInbox, useInboxHistory } from "@/api/hooks/use-inbox";
 import type { InboxItem, InboxTab } from "@/api/types";
 import { useListKeys } from "@/components/sessions-v2/use-list-keys";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -16,10 +16,11 @@ import {
 import { SearchBox } from "@/components/shared/search-box";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { dayName, sourceOf } from "@/lib/inbox-names";
-import { searchTexts } from "@/lib/inbox-search";
+import { inOrder, searchTexts } from "@/lib/inbox-search";
 import { type Card, isStack, linesOf, type Stack } from "@/lib/inbox-stacks";
 import { cn } from "@/lib/utils";
 import { hasWords, searchWords } from "../../../../../src/utils/search-words";
@@ -50,6 +51,8 @@ export interface ListStart {
   /** The row to start at, when it is not the open item. */
   row?: string;
   search?: boolean;
+  /** What the search has, when the person comes back to it. */
+  text?: string;
   /** It opened over the empty page, and that page stays behind it: another one closes the list. */
   overEmpty?: boolean;
 }
@@ -73,7 +76,8 @@ export interface ListProps {
   hidden: ReadonlySet<string>;
   /** The open card. */
   current: Card | undefined;
-  onPick: (item: Card) => void;
+  /** `text`: the search that found it. */
+  onPick: (item: Card, text?: string) => void;
   /** Rejects when the server does not answer. */
   onBringBack: (item: InboxItem) => Promise<void>;
 }
@@ -94,6 +98,12 @@ export function InboxList({
   children: ReactNode;
 }) {
   const [text, setText] = useState("");
+  // The search starts empty each time, or as it was when the person comes back to it.
+  const [opened, setOpened] = useState<ListStart | null>(null);
+  if (list.start && list.start !== opened) {
+    setOpened(list.start);
+    setText(list.start.text ?? "");
+  }
   const tree = useRef<HTMLDivElement | null>(null);
   const field = useRef<HTMLInputElement | null>(null);
   /** What had the focus before. */
@@ -102,7 +112,7 @@ export function InboxList({
   const picked = useRef(false);
   const onPick = (item: Card) => {
     picked.current = true;
-    list.onPick(item);
+    list.onPick(item, text);
   };
   /** It is back in the queue, and opens there. Not when the person closed the list before. */
   const onBack = useStableHandler((item: InboxItem) => {
@@ -132,7 +142,6 @@ export function InboxList({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          setText("");
           // A press elsewhere took the focus already.
           if (document.activeElement !== document.body) return;
           const { current: from } = opener;
@@ -227,22 +236,28 @@ function ListBody({
 
   const whoFor = (shelf: InboxTab) => (searching || shelf === tab ? userId : null);
   const history = useInboxHistory(whoFor("done"), hasHistory);
+  const search = useHistorySearch(hasHistory ? whoFor("done") : null, words);
   const shelves = {
     working: useInbox(whoFor("working"), "working"),
     later: useInbox(whoFor("later"), "later"),
-    done: history,
+    done: searching && hasHistory ? search : history,
   };
+  const isHere = ({ id }: InboxItem) => !hidden.has(id);
   const thingsOn = (shelf: InboxTab) =>
-    shelf === "queue"
-      ? queue.flatMap(linesOf)
-      : (shelves[shelf].data?.items ?? []).filter((item) => !hidden.has(item.id));
+    shelf === "queue" ? queue.flatMap(linesOf) : (shelves[shelf].data?.items ?? []).filter(isHere);
   const isFound = (item: InboxItem) =>
     hasWords(words, searchTexts(item, readable, sourceLabel(sourceOf(item))));
+  const foundOn = (shelf: InboxTab) => {
+    if (shelf !== "done") return thingsOn(shelf).filter(isFound);
+    const loaded = [...search.last, ...(history.data?.items ?? [])].filter(isFound);
+    // The server also finds words that the item does not have.
+    return inOrder([...(search.data?.items ?? []), ...loaded]).filter(isHere);
+  };
   const groups: Group[] = searching
     ? FOUND.map((shelf) => ({
         id: shelf,
         label: names[shelf].label,
-        cards: thingsOn(shelf).filter(isFound),
+        cards: foundOn(shelf),
       }))
     : tab === "queue"
       ? LANES.map((lane) => ({ ...lane, cards: items.filter((item) => item.lane === lane.id) }))
@@ -258,26 +273,44 @@ function ListBody({
       : []),
   ];
   const rows = groups.flatMap((group) => group.cards.flatMap(rowsOf));
+  const inDone = groups.find(({ id }) => id === "done")?.cards.length ?? 0;
+  /** Why older things of Done can be missing in a search. */
+  let note = "";
+  if (search.data?.truncated)
+    note = inDone
+      ? "Done: older things can match too. Add a word to find them."
+      : "Done: not everything was searched.";
+  // Only the page knows all that a row says, such as the name of the agent.
+  else if (search.data && history.hasNextPage && (!inDone || inDone > search.data.items.length))
+    note = "Done: older things are found only by their title and request.";
+  const more = note && inDone ? "+" : "";
+  const countOf = (group: string, cards: Card[]) =>
+    `${cards.length}${group === "done" ? more : ""}`;
   // Some rows have a button at the end.
   const aligns = searching || tab === "done" || rows.some(({ item }) => isStack(item));
   const loads = (searching ? FOUND : [tab]).flatMap((shelf) =>
     shelf === "queue" ? [] : [{ ...names[shelf], ...shelves[shelf] }],
   );
-  const isLoading = loads.some(({ data, isError }) => !data && !isError);
+  const isLoading =
+    loads.some(({ data, isError }) => !data && !isError) || (searching && history.isLoading);
   const failed = loads.filter(({ data, isError }) => !data && isError);
 
   /** Each tab and each search starts at the open item, or at the first row. */
   const list = `${tab}:${text}`;
   const [moved, setMoved] = useState<{ list: string; id?: string; index: number }>();
+  /** The keys stay on the first row of a search when the server finds things before it. */
+  const [top, setTop] = useState<{ list: string; id?: string }>();
   /** On a phone, the person comes back to the row of an old thing: that one has the mark. */
   const currentId = (tab === first && start?.row) || current?.id;
-  const cursor = moved?.list === list ? moved : { id: searching ? undefined : currentId, index: 0 };
+  const startId = !searching ? currentId : top?.list === list ? top.id : start?.row;
+  const cursor = moved?.list === list ? moved : { id: startId, index: 0 };
   /** The keys drive the list, and not the pointer. */
   const [keys, setKeys] = useState(false);
   const found = rows.findIndex(({ item }) => item.id === cursor.id);
   // When the row of the keys leaves, the next one moves up into its place.
   const at = found < 0 ? Math.min(cursor.index, rows.length - 1) : found;
   const row = rows[at];
+  if (searching && row && top?.list !== list) setTop({ list, id: row.item.id });
   const idOf = (item: Card) => `${id}${item.id}`;
   const rowId = row && idOf(row.item);
   const moveTo = (index: number) => {
@@ -326,6 +359,7 @@ function ListBody({
 
   // A new list starts with this row in its middle. Then it moves only as far as the keys need.
   const placed = useRef("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rows that come before it move it too.
   useLayoutEffect(() => {
     const view = scroller.current;
     const element = rowId ? document.getElementById(rowId) : null;
@@ -335,9 +369,9 @@ function ListBody({
     }
     if (placed.current !== list)
       view.scrollTop = element.offsetTop - (view.clientHeight - element.offsetHeight) / 2;
-    else if (keys) element.scrollIntoView({ block: "nearest" });
+    else if (keys || searching) element.scrollIntoView({ block: "nearest" });
     placed.current = list;
-  }, [list, rowId, keys]);
+  }, [list, rowId, at, keys, searching]);
 
   return (
     <Tabs
@@ -351,8 +385,11 @@ function ListBody({
     >
       <div className="flex h-12 shrink-0 items-center gap-3 border-b px-2 max-md:h-auto max-md:flex-col-reverse max-md:items-stretch max-md:gap-1 max-md:px-3 max-md:pt-1 max-md:pb-1">
         {searching ? (
-          <output className="px-2 text-sm tabular-nums max-md:leading-11">
-            {rows.length} {rows.length === 1 ? "match" : "matches"}
+          <output className="flex items-center gap-2 px-2 text-sm tabular-nums max-md:leading-11">
+            {isLoading && rows.length === 0
+              ? "Searching"
+              : `${rows.length}${more} ${rows.length === 1 && !more ? "match" : "matches"}`}
+            {isLoading ? <Spinner aria-hidden className="size-3.5 text-muted-foreground" /> : null}
           </output>
         ) : (
           <TabsList
@@ -401,6 +438,8 @@ function ListBody({
         value={tab}
         tabIndex={-1}
         className="relative min-h-0 scroll-pt-8 scroll-pb-2 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-gutter:auto]"
+        // A search keeps the height of the list until the answer is there.
+        style={{ minHeight: searching && isLoading ? scroller.current?.clientHeight : undefined }}
       >
         <div
           ref={tree}
@@ -422,7 +461,7 @@ function ListBody({
               <div
                 key={group}
                 role="group"
-                aria-label={isHistory ? label : label && `${label} ${cards.length}`}
+                aria-label={isHistory ? label : label && `${label} ${countOf(group, cards)}`}
                 className={label ? undefined : "pt-2"}
               >
                 {label ? (
@@ -432,7 +471,9 @@ function ListBody({
                   >
                     {Icon ? <Icon className="size-3.5" /> : null}
                     {label}{" "}
-                    {isHistory ? null : <span className="tabular-nums">{cards.length}</span>}
+                    {isHistory ? null : (
+                      <span className="tabular-nums">{countOf(group, cards)}</span>
+                    )}
                   </div>
                 ) : null}
                 {cards.flatMap(rowsOf).map(({ item, stack }) => (
@@ -446,6 +487,7 @@ function ListBody({
                     current={item.id === currentId}
                     cursor={item === row?.item}
                     words={words}
+                    byRequest={searching && !isFound(item)}
                     onPick={() => onPick(item)}
                     onFold={() => fold(item)}
                     onBringBack={() => onBringBack(item)}
@@ -457,7 +499,7 @@ function ListBody({
         </div>
         <div id={`${id}notes`} className="text-sm text-muted-foreground">
           {loads.map(({ label, data }) =>
-            data?.truncated && !isHistory ? (
+            data?.truncated && data !== search.data && !isHistory ? (
               <p key={label} className="px-2.5 py-2 text-xs">
                 {searching
                   ? `${label}: only the first ${data.items.length} are searched.`
@@ -465,14 +507,19 @@ function ListBody({
               </p>
             ) : null,
           )}
+          {note && rows.length > 0 ? <p className="px-2.5 py-2 text-xs">{note}</p> : null}
           {failed.map(({ label, refetch }) => (
             <p key={label} className="flex items-center gap-3 px-2.5 py-2 text-foreground">
-              {searching ? label : "This list"} did not load.
+              {searching ? `${label}: not everything was searched.` : "This list did not load."}
               <Button
                 size="xs"
                 variant="outline"
                 className="max-md:h-11"
-                onClick={() => void refetch()}
+                onClick={() => {
+                  void refetch();
+                  // The button goes away: the keys go on in the list.
+                  tree.current?.focus({ preventScroll: true });
+                }}
               >
                 Try again
               </Button>
@@ -494,22 +541,23 @@ function ListBody({
               {history.isError ? "Not loaded. Try again" : "Show 50 more"}
             </Button>
           ) : null}
-          {isLoading ? (
+          {isLoading && !searching ? (
             <div className="pt-2">
               <span className="sr-only">Loading</span>
               {/* As high as the rows that come: the tab knows how many. */}
-              {Array.from({ length: Math.min(searching ? 2 : (counts[tab] ?? 20), 20) }, (_, i) => (
+              {Array.from({ length: Math.min(counts[tab] ?? 20, 20) }, (_, i) => (
                 <div key={i} className="flex h-10 items-center px-2.5 max-md:h-15">
                   <Skeleton className="h-4 w-3/4" />
                 </div>
               ))}
             </div>
-          ) : rows.length === 0 && failed.length === 0 ? (
+          ) : !isLoading && rows.length === 0 && failed.length === 0 ? (
             <EmptyState
               compact
               className="py-8"
               icon={searching ? Search : names[tab].icon}
               title={searching ? `Nothing matches “${text.trim()}”.` : names[tab].empty}
+              description={note}
             />
           ) : null}
         </div>

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { hasWords, searchWords, wordPattern } from "../../../../src/utils/search-words";
 import type { InboxItem } from "../api/types";
-import { searchTexts } from "./inbox-search";
+import { inOrder, searchTexts } from "./inbox-search";
 import { splitMatches } from "./session-search";
 
 const question: InboxItem = {
@@ -63,6 +63,19 @@ describe("the search of the inbox", () => {
   test("letters of all languages make a word", () => {
     expect(hasWords(["ca", "más"], ["Más café"])).toBe(true);
     expect(hasWords(["s", "é"], ["Más café"])).toBe(false);
+  });
+
+  test("two answers of the server are one list, and what grew since then is one thing", () => {
+    const left = (day: number, ...seeds: string[]): InboxItem => ({
+      ...question,
+      id: seeds[0]!,
+      seeds,
+      ended: { how: "done", at: `2026-01-0${day}T09:00:00.000Z`, by: "You", answer: null },
+    });
+    const answer = [left(4, "task:4", "task:2"), left(1, "task:1")];
+    const loaded = [left(3, "task:3"), left(2, "task:2"), left(1, "task:1")];
+    const ids = inOrder([...answer, ...loaded]).map(({ id }) => id);
+    expect(ids).toEqual(["task:4", "task:3", "task:1"]);
   });
 
   const marked = (title: string, query: string) =>

@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   type Query,
   type QueryClient,
   skipToken,
@@ -7,6 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { isStackId } from "@/lib/inbox-stacks";
 import { taskListTitle } from "@/lib/task-title";
 import { api } from "../client";
@@ -100,6 +102,36 @@ export function useInboxHistory(userId: string | null, hasHistory: boolean) {
     if (query.hasNextPage && !query.isFetchingNextPage) void query.fetchNextPage();
   };
   return { ...query, showMore };
+}
+
+/** The most characters of a search that the server takes. */
+const MAX_SEARCH = 200;
+
+/** What the server finds in Done, also where no page is loaded. A new word stops the search before it. */
+export function useHistorySearch(userId: string | null, words: readonly string[]) {
+  // A word that is cut still finds itself.
+  const search = words.join(" ").slice(0, MAX_SEARCH);
+  const asked = useDebouncedValue(search);
+  const { data, isError, isPlaceholderData, refetch } = useQuery({
+    queryKey: [...inboxKey(userId, "done"), asked],
+    queryFn: async ({ signal }) => {
+      const answer = await api.fetchInboxHistory(undefined, asked, signal);
+      if (!answer) throw new Error("The server has no history.");
+      return answer;
+    },
+    select: withTitles,
+    enabled: userId !== null && asked !== "",
+    placeholderData: keepPreviousData,
+    gcTime: 60_000,
+  });
+  const isAsked = asked === search;
+  return {
+    data: isAsked && !isPlaceholderData ? data : undefined,
+    isError: isAsked && isError,
+    refetch,
+    /** The last answer, also when it was for other words. */
+    last: data?.items ?? [],
+  };
 }
 
 /** An item as the server has it now. With `ended`, also one that left. Null when it has none. */

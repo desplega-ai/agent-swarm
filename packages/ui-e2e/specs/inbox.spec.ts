@@ -1271,7 +1271,7 @@ test("of a stack, only what fails comes back checked, with its reason, and someb
   await line(1).getByRole("checkbox").click();
   // The same for a thing with an answer of its own, one by one.
   await line(2).getByRole("button").click();
-  await expect(failed).toBeFocused();
+  await hasAnswers(failed);
   await page.keyboard.press("1");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.keyboard.press("Escape");
@@ -2193,6 +2193,7 @@ test("what starts again or gets its answer leaves Later", async ({ page, api, se
     // An answer that fails before its thing leaves Later stays there, with the reason.
     await openInLater(`approval:${question}`, "May it have this name?");
     const asked = card(page, "May it have this name?");
+    await hasAnswers(asked);
     await page.route(/\/api\/inbox-state\/bulk/, (route) => route.abort());
     await page.keyboard.press("a");
     await page.keyboard.press("ControlOrMeta+Enter");
@@ -2431,6 +2432,13 @@ test("the search finds words in any order on all shelves, and a merge request by
     await expect(list.getByRole("tab", { name: "Inbox 2" })).toBeVisible();
     await expect(list.getByRole("tree", { name: "Inbox" })).toBeFocused();
     await expect(list.getByRole("treeitem", { selected: true })).toContainText("Repay the shop");
+    // The keys go on from the row where they were before a search.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("/");
+    await page.keyboard.type("repay");
+    await expect(rows).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(rows.nth(1)).toHaveAttribute("data-cursor", "true");
     await page.keyboard.press("Escape");
     await expect(list).toHaveCount(0);
     await expect(card(page, "Repay the shop")).toBeFocused();
@@ -2468,7 +2476,7 @@ test("a shelf that does not load says so, and an empty one has no tab", async ({
   await list.getByRole("tab", { name: "Later 1" }).click();
   await expect(list.getByText("This list did not load.")).toBeVisible(NEXT_POLL);
   await list.getByRole("textbox").fill("sale");
-  await expect(list.getByText("Later did not load.")).toBeVisible();
+  await expect(list.getByText("Later: not everything was searched.")).toBeVisible();
   await expect(list.getByText(/^Nothing matches/)).toHaveCount(0);
   await page.unroute(/\/api\/inbox\?shelf=later/);
   await list.getByRole("button", { name: "Try again" }).click();
@@ -2515,7 +2523,7 @@ test("what left is in Done, by day, with how it ended", async ({
       respondedBy: "Robin",
     });
     // The merge was yesterday.
-    await page.route(HISTORY, async (route) => {
+    await page.route(/\/api\/inbox\/history\?$/, async (route) => {
       const response = await route.fetch({ maxRetries: 2 });
       const json = await response.json();
       const merged = json.items.find((item: { title: string }) => item.title === invoice);
@@ -2668,6 +2676,177 @@ test("Done loads page by page, also over an empty one, and J goes on at the end"
   await sessions.close();
 });
 
+test("the search finds all of Done, also what is on no loaded page", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  const suffix = Date.now();
+  const [invoice, poem] = [`Let a customer pay ${suffix}`, `Write the poem ${suffix}`];
+  try {
+    const mr = await mergeRequest(api, swarm, "Pay by invoice");
+    await sessions.finished(invoice, mr.vcs);
+    await emptyInbox(swarm, userId);
+    await sessions.finished(`Plan the sale ${suffix}`);
+    await sessions.answered(`${poem}\n\nUse the word ocean.`, "It has four lines.");
+    await emptyInbox(swarm, userId);
+    // A page has one thing. A search has no pages.
+    await page.route(/\/api\/inbox\/history\?$/, (route) =>
+      route.continue({ url: `${route.request().url()}limit=1` }),
+    );
+    await page.goto("/inbox");
+    await openDone(page);
+    const list = theList(page);
+    const rows = list.getByRole("treeitem");
+    const field = list.getByRole("textbox", { name: "Search the inbox" });
+    await expect(rows).toHaveCount(1);
+
+    await page.keyboard.press("/");
+    await page.keyboard.type(`${suffix} CUST`);
+    await expect(rows).toHaveText([new RegExp(`${invoice}.*You marked it done`)]);
+    await expect(rows.locator("mark")).toHaveText(["cust", `${suffix}`]);
+    await expect(list.getByRole("group", { name: "Done 1", exact: true })).toBeVisible();
+    await expect(list.getByText("1 match", { exact: true })).toBeVisible();
+    await field.fill(`#${mr.name.replace("shop!", "")}`);
+    await expect(rows).toContainText([`${invoice}You marked it done, ${mr.name}`]);
+    await expect(rows.locator("mark")).toHaveText([mr.name.replace("shop!", "")]);
+    // A word of the request, which the row does not show.
+    await field.fill(`ocean ${suffix}`);
+    await expect(rows).toContainText([`${poem}You marked it done, found in the request`]);
+    // The server does not know how it ended: this is only what is loaded.
+    await field.fill(`marked ${suffix}`);
+    const names = "Done: older things are found only by their title and request.";
+    await expect(list.getByRole("group", { name: "Done 1+" })).toBeVisible();
+    await expect(list.getByText(names)).toBeVisible();
+    // The one that is loaded already is not there twice.
+    await field.fill(`${suffix}`);
+    await expect(list.getByText("3 matches")).toBeVisible();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.last()).toContainText(invoice);
+    await expect(list.getByText(names)).toHaveCount(0);
+    await field.fill("zebra ocean");
+    await expect(list.getByText("Nothing matches “zebra ocean”.")).toBeVisible();
+
+    // It opens in Done, and stays there after a reload.
+    await field.fill(`pay ${suffix}`);
+    await expect(rows).toContainText([invoice]);
+    // What was found stays while the next word waits for its answer.
+    await page.route(/\/api\/inbox\/history\?q=let/, () => {});
+    await field.fill(`let pay ${suffix}`);
+    await expect(list.getByRole("tree")).toHaveAttribute("aria-busy", "true");
+    await expect(rows).toContainText([invoice]);
+    await page.keyboard.press("Enter");
+    await expect(card(page, invoice)).toBeFocused();
+    await expect(page).toHaveURL(/view=done/);
+    await page.reload();
+    await expect(card(page, invoice)).toBeVisible();
+    await expect(ending(page, "You marked it done")).toBeVisible();
+
+    // On a phone, Back shows the search again, at the row.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/inbox");
+    await openDone(page);
+    await field.fill(`${suffix}`);
+    await rows.filter({ hasText: invoice }).click();
+    await expect(card(page, invoice)).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await page.goBack();
+    await expect(field).toHaveValue(`${suffix}`);
+    await expect(rows.filter({ hasText: invoice })).toHaveAttribute("data-cursor", "true");
+    await clean.assertClean();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("only the last words get an answer, the keys stay on their row, and an error says so", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  const suffix = Date.now();
+  const [sale, poem] = [`Plan the sale ${suffix}`, `Write the poem ${suffix}`];
+  await sessions.finished(sale);
+  await emptyInbox(swarm, userId);
+  // Its title does not have the word: only the server finds it.
+  await sessions.answered(`${poem}\n\nIt is for the sale.`, "It has four lines.");
+  await emptyInbox(swarm, userId);
+
+  const answers: (() => void)[] = [];
+  let isDown = false;
+  let isCut = false;
+  await page.route(/\/api\/inbox\/history\?q=/, async (route) => {
+    if (isDown) return route.abort();
+    if (isCut) {
+      const response = await route.fetch({ maxRetries: 2 });
+      const { items } = await response.json();
+      const newer = Array.from({ length: 29 }, (_, i) => ({
+        ...items[0],
+        id: `task:${i}`,
+        seeds: [`task:${i}`],
+        ended: { ...items[0].ended, at: new Date().toISOString() },
+      }));
+      return route.fulfill({ response, json: { items: [...newer, ...items], truncated: true } });
+    }
+    await new Promise<void>((answer) => answers.push(answer));
+    return route.fallback().catch(() => {});
+  });
+  await page.goto("/inbox");
+  await openDone(page);
+  const list = theList(page);
+  const rows = list.getByRole("treeitem");
+  const field = list.getByRole("textbox", { name: "Search the inbox" });
+  await expect(rows.first()).toContainText(poem);
+
+  await field.fill(`poem ${suffix}`);
+  await expect.poll(() => answers.length).toBe(1);
+  const stopped = page.waitForEvent("requestfailed", (request) => /q=poem/.test(request.url()));
+  await field.fill(`sale ${suffix}`);
+  await stopped;
+  await expect.poll(() => answers.length).toBe(2);
+  // What is loaded shows at once.
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText([sale]);
+  await expect(list.getByRole("tree")).toHaveAttribute("aria-busy", "true");
+  for (const answer of answers) answer();
+  await expect(rows).toHaveCount(2);
+  await expect(list.getByRole("tree")).not.toHaveAttribute("aria-busy");
+  await expect(list.getByText("2 matches")).toBeVisible();
+  // The one that left last is first.
+  await expect(rows.first()).toContainText(poem);
+  await expect(rows.last()).toHaveAttribute("data-cursor", "true");
+  await page.keyboard.press("Enter");
+  await expect(card(page, sale)).toBeFocused();
+
+  isDown = true;
+  await page.keyboard.press("/");
+  await field.fill(`plan ${suffix}`);
+  const failed = list.getByText("Done: not everything was searched.");
+  await expect(failed).toBeVisible(NEXT_POLL);
+  await expect(rows).toContainText([sale]);
+  [isDown, isCut] = [false, true];
+  await list.getByRole("button", { name: "Try again" }).click();
+  await expect(list.getByRole("tree")).toBeFocused();
+  await expect(list.getByText("Done: older things can match too.")).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await expect(list.getByRole("group", { name: "Done 30+" })).toBeVisible();
+  await expect(list.getByText("30+ matches")).toBeVisible();
+  // More rows came before the one of the keys than the list can show.
+  await expect(rows.last()).toHaveAttribute("data-cursor", "true");
+  await expect(rows.last()).toBeInViewport({ ratio: 1 });
+  await sessions.close();
+});
+
 test("a result comes back from Done and stays, and a question that ended does not", async ({
   page,
   api,
@@ -2771,7 +2950,7 @@ test("Undo of an answer that went out shows it in Done, when it left", async ({
   const page = await (await asUser(seed!.user.id)).open();
   await page.goto("/inbox");
   for (const title of ["Which logo is best?", "Which name is best?"]) {
-    await expect(card(page, title)).toBeFocused();
+    await hasAnswers(card(page, title));
     const sent = page.waitForResponse(/\/respond$/, NEXT_POLL);
     await page.keyboard.press("1");
     await page.keyboard.press("ControlOrMeta+Enter");
@@ -2838,6 +3017,11 @@ test("an older server has the shelf Closed in place of Done", async ({
       await page.getByRole("button", { name, exact: true }).click();
       await expect(list.getByRole("tab", { name: "Closed 1" })).toBeVisible();
       await expect(row).toContainText(`Merged, ${mr.name}`);
+      // The search looks through what is loaded.
+      await page.keyboard.press("/");
+      await page.keyboard.type(title);
+      await expect(list.getByRole("group", { name: "Closed 1" })).toBeVisible();
+      await expect(list.getByText("1 match", { exact: true })).toBeVisible();
       await row.click();
       await expect(card(page, title)).toBeFocused();
       await expect(page).toHaveURL(/view=done/);
