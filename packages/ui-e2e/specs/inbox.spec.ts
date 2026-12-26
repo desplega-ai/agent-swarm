@@ -83,7 +83,7 @@ async function answerAs(api: Api, id: string) {
 }
 
 /** A workflow that asks the same question about each pull request. */
-async function pullRequestWatch(api: Api) {
+async function pullRequestWatch(api: Api, options = ["Merge it", "Close"]) {
   const { id: workflowId } = await api.post<{ id: string }>("/api/workflows", {
     name: `pr-watch-${Date.now()}`,
     definition: {
@@ -99,7 +99,7 @@ async function pullRequestWatch(api: Api) {
                 type: "single-select",
                 label:
                   "Reason {{trigger.number}}. https://github.com/acme/shop/pull/{{trigger.number}}",
-                options: ["Merge it", "Close"].map((label) => ({ value: label, label })),
+                options: options.map((label) => ({ value: label, label })),
                 required: true,
               },
             ],
@@ -433,8 +433,11 @@ const ending = (page: Page, text: string) =>
 /** The list behind the counter. */
 const theList = (page: Page) => page.getByRole("dialog", { name: "What waits for you" });
 
-/** On a phone, the buttons of an answer stand under the card, at the bottom of the screen. */
-const phoneAnswers = (page: Page) => page.getByRole("region", { name: "Your answer" });
+/** The bar of a phone: the counter, the receipt and the steps, and under them the buttons of the card. */
+const phoneBar = (page: Page) => page.getByRole("region", { name: "Actions" });
+
+/** What a person picks from: in the card, also on a phone. */
+const answersOf = (page: Page) => page.getByRole("region", { name: "Your answer" });
 
 /** Holds the story of an item back until `send`. */
 async function holdStory(page: Page) {
@@ -450,19 +453,33 @@ async function holdStory(page: Page) {
 }
 
 const topOf = async (item: Locator) => (await item.boundingBox())?.y ?? 0;
+const boxOf = async (part: Locator) => (await part.boundingBox())!;
 
 /** The line that says what happened, and then to which thing. */
 const receipt = (page: Page, text: string) => page.locator("output", { hasText: text });
 
 /** The lines at the bottom cover no answer. */
 async function expectFreeAnswers(page: Page) {
-  const boxOf = async (part: Locator) => (await part.boundingBox())!;
   await expect(async () => {
     const lines = await boxOf(page.locator("output"));
-    const answers = await boxOf(phoneAnswers(page));
+    const answers = await boxOf(answersOf(page));
     const isOver = lines.y + lines.height <= answers.y;
     expect(isOver || lines.y >= answers.y + answers.height).toBe(true);
   }).toPass({ timeout: 3_000 });
+}
+
+/** On a phone, the receipt has a place of its own: under the card, and next to the other buttons. */
+async function expectFreeReceipt(page: Page) {
+  const bar = phoneBar(page);
+  await expect(page.getByRole("article")).toHaveCount(1);
+  const line = await boxOf(bar.locator("output", { hasText: "Undo" }));
+  const stage = await boxOf(page.locator("[data-inbox-stage]"));
+  expect(stage.y + stage.height).toBeLessThanOrEqual(line.y);
+  for (const button of await bar.locator("button, a").filter({ hasNotText: "Undo" }).all()) {
+    const box = await boxOf(button);
+    const isBeside = box.x + box.width <= line.x || box.x >= line.x + line.width;
+    expect(isBeside || box.y >= line.y + line.height, await button.innerText()).toBe(true);
+  }
 }
 
 const sidePanel = (page: Page) => page.getByRole("complementary", { name: "Side panel" });
@@ -547,7 +564,7 @@ async function expectBigControls(page: Page, root = page.locator("main")) {
         .map((control) => control.textContent),
     );
   expect(small).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 }
 
 test.beforeEach(async ({ api, seed, swarm }) => {
@@ -2917,10 +2934,21 @@ test("a result comes back from Done and stays, and a question that ended does no
   await done.click();
   await expect(row).toContainText("You marked it done");
   await expectBigControls(page, theList(page));
+  // The bar has the way back from each thing, and stays where it is.
+  const bar = phoneBar(page);
+  await row.click();
+  await expect(bar.getByRole("button", { name: "Bring back" })).toBeVisible();
+  const place = await boxOf(bar);
+  await page.getByRole("button", { name: `Next: ${name}` }).click();
+  await expect(bar.getByRole("link", { name: "Open the request" })).toBeVisible();
+  expect(await boxOf(bar)).toEqual(place);
+  await expectBigControls(page);
+  await bar.getByRole("button", { name: "Back to the inbox" }).click();
+  await openDone(page);
+  await expect(row).toBeVisible();
   await page.setViewportSize(size);
 
   // A reply from there starts it again.
-  await done.click();
   await row.click();
   // The one from the queue is gone, not on its way out.
   await expect(page.getByRole("article")).toHaveCount(1);
@@ -2967,9 +2995,12 @@ test("Undo of an answer that went out shows it in Done, when it left", async ({
   await expect(page).toHaveURL(/view=done/);
   await expect(line).toHaveCount(0);
 
-  // This one still waits, for the other person.
+  // This one still waits, for the other person. On a phone, the line stands over the bar.
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("z");
-  await expect(receipt(page, "Too late to take back. Which logo is best?")).toBeVisible();
+  const still = await boxOf(receipt(page, "Too late to take back. Which logo is best?"));
+  const back = await boxOf(phoneBar(page).getByRole("button", { name: "Back to the inbox" }));
+  expect(still.y + still.height).toBeLessThanOrEqual(back.y);
   await expect(page.getByRole("button", { name: "Show", exact: true })).toHaveCount(0);
 });
 
@@ -3402,7 +3433,7 @@ test("what a person says brings a Done item back, without a reload", async ({
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expectBigControls(page);
-    await phoneAnswers(page).getByRole("button", { name: "Done" }).click();
+    await phoneBar(page).getByRole("button", { name: "Done" }).click();
     await expect(empty).toBeVisible();
     await clean.assertClean();
   } finally {
@@ -3477,7 +3508,11 @@ test("a workflow that failed is a problem until it is Done", async ({ page, api,
   await expect(item).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectBigControls(page);
-  await phoneAnswers(page).getByRole("button", { name: "Done" }).click();
+  // Done is first on each card: a thumb that presses it again and again opens nothing.
+  const done = phoneBar(page).getByRole("button", { name: "Done" });
+  const openRun = await boxOf(phoneBar(page).getByRole("link", { name: "Open run" }));
+  expect((await boxOf(done)).x).toBeLessThan(openRun.x);
+  await done.click();
   await expect(item).toHaveCount(0);
   await expect(receipt(page, `Done ${name} failed`)).toBeVisible();
 
@@ -3491,8 +3526,8 @@ test("a workflow that failed is a problem until it is Done", async ({ page, api,
   await page.goBack();
   await row.click();
   await expect(page).toHaveURL(/view=done/);
-  await phoneAnswers(page).getByRole("button", { name: "Bring back" }).click();
-  await expect(phoneAnswers(page).getByRole("link", { name: "Open run" })).toBeVisible();
+  await phoneBar(page).getByRole("button", { name: "Bring back" }).click();
+  await expect(phoneBar(page).getByRole("link", { name: "Open run" })).toBeVisible();
   await expect(item).toHaveCount(1);
   await expect(page).not.toHaveURL(/view=/);
   await clean.assertClean();
@@ -4274,25 +4309,64 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   await askApproval(api, "Merge the tablet fix");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/inbox");
-  await expect(
-    card(page, "Merge the phone fix").getByRole("button", { name: "Pick one" }),
-  ).toBeVisible();
+  await expect(phoneBar(page).getByRole("button", { name: "Pick one" })).toBeVisible();
   await expectBigControls(page);
 
-  // The filter opens with a tap, and a tap elsewhere closes it.
+  // The list has the filter and New task. The filter opens with a tap, and a tap elsewhere closes it.
+  const list = theList(page);
   const filter = page.getByRole("group", { name: "Filter" });
+  await expect(filter).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
+  await page.getByRole("button", { name: "1 of 3, open the list" }).click();
   await filter.getByRole("button", { name: "All 3" }).click();
-  await expect(filter.getByRole("button", { name: "To review 1" })).toBeVisible();
-  await expectBigControls(page);
+  const review = filter.getByRole("button", { name: "To review 1" });
+  await expect(review).toBeVisible();
+  await expectBigControls(page, list);
   await page.mouse.click(330, 700);
-  await expect(filter.getByRole("button", { name: "To review 1" })).toHaveCount(0);
+  await expect(review).toHaveCount(0);
+  await expect(list).toBeVisible();
 
-  await page.getByRole("button", { name: "1 of 3" }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("treeitem", { name: /Merge the tablet fix/ })
-    .click();
+  // A filter with nothing says so on the page, and not in the list.
+  await filter.getByRole("button", { name: "All 3" }).click();
+  await filter.getByRole("button", { name: "Problems 0" }).click();
+  await expect(list).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Problems: all clear" })).toBeVisible();
+
+  // Else the list stays open and has what the filter shows. Back closes it, and the filter stays.
+  await page.getByRole("button", { name: "0 of 3, Problems, open the list" }).click();
+  await filter.getByRole("button", { name: "Problems 0" }).click();
+  await review.click();
+  await expect(list.getByRole("treeitem")).toHaveCount(1);
+  await expect(list.getByRole("tab", { name: "Inbox 1" })).toBeVisible();
+  await expect(list.getByRole("tree")).toBeFocused();
+  await page.goBack();
+  await expect(list).toHaveCount(0);
+  await page.getByRole("button", { name: "1 of 1, To review, open the list" }).click();
+  await list.getByRole("treeitem").click();
+  const bar = phoneBar(page);
+  const done = await boxOf(bar.getByRole("button", { name: "Done" }));
+  await page.mouse.click(done.x + done.width / 2, done.y + done.height / 2);
+  await expect(page.getByRole("heading", { name: "To review: all clear" })).toBeVisible();
+  await expectBigControls(page);
+  // The next press at the same place does nothing: the cards behind the filter did not show yet.
+  await page.mouse.click(done.x + done.width / 2, done.y + done.height / 2);
+  await page.getByRole("button", { name: "Show all" }).click();
+  await expect(card(page, "Merge the phone fix")).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await bar.getByRole("button", { name: "Undo" }).click();
+  await expect(card(page, "Write the phone report")).toBeVisible();
+  await page.getByRole("button", { name: "3 of 3, open the list" }).click();
+  await list.getByRole("treeitem", { name: /Merge the tablet fix/ }).click();
+  await expect(list).toHaveCount(0);
   await expect(card(page, "Merge the tablet fix")).toBeVisible();
+
+  await page.getByRole("button", { name: "2 of 3, open the list" }).click();
+  await list.getByRole("button", { name: "New task" }).click();
+  await expect(list).toHaveCount(0);
+  const newTask = page.getByRole("dialog", { name: "New task" });
+  await expect(newTask.getByRole("textbox", { name: "New task" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(newTask).toHaveCount(0);
   await page.getByRole("button", { name: /^Next: Write the phone report/ }).click();
   const result = card(page, "Write the phone report");
   await expect(page.getByRole("button", { name: "3 of 3" })).toBeVisible();
@@ -4319,9 +4393,13 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   await undo.click();
   await expect(result).toBeVisible();
 
-  // From 768 px on, an open session has its x at the right, and one on each tab.
+  // From 768 px on, there is no bar: the header and the card have it all.
   await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(phoneBar(page)).toHaveCount(0);
+  await expect(filter.getByRole("button", { name: "All 3" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(result.getByRole("button", { name: "Done" })).toBeVisible();
   await result.getByRole("link", { name: "Open session" }).click();
   const panel = page.getByRole("dialog", { name: "Side panel" });
   await expect(panel.getByRole("button", { name: /^Close/ })).toHaveCount(3);
@@ -4380,7 +4458,7 @@ test("on a phone, Back goes from an old thing to its row in the list, and stays 
   await page.getByRole("button", { name: /^Next: / }).click();
   await expect(card(page, "Plan the sale")).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(1);
-  await phoneAnswers(page).getByRole("link", { name: "Open session" }).click();
+  await phoneBar(page).getByRole("link", { name: "Open session" }).click();
   const sheet = page.getByRole("dialog", { name: "Side panel" });
   await expect(sheet.getByRole("tab", { name: "Plan the sale" })).toBeVisible();
   await page.goBack();
@@ -4433,6 +4511,19 @@ test("on a phone, Back goes from an old thing to its row in the list, and stays 
 test.describe("with a finger", () => {
   test.use({ viewport: { width: 390, height: 664 }, hasTouch: true, isMobile: true });
 
+  /**
+   * The keyboard of a phone leaves this part of the page visible. In Safari `innerHeight` gets
+   * smaller too: it is that part and the bars over the keys.
+   */
+  const keyboard = (page: Page, box: { offsetTop: number; height: number; scale?: number }) =>
+    page.evaluate((to) => {
+      const innerHeight = Math.min(document.documentElement.clientHeight, to.height + 85);
+      Object.defineProperty(window, "innerHeight", { value: innerHeight, configurable: true });
+      for (const [key, value] of Object.entries(to))
+        Object.defineProperty(window.visualViewport, key, { value, configurable: true });
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    }, box);
+
   test("the page holds still, and the answers keep one place at the bottom", async ({
     page,
     api,
@@ -4451,12 +4542,11 @@ test.describe("with a finger", () => {
       page.evaluate(() => document.dispatchEvent(new Event("gesturestart", { cancelable: true })));
     expect(await pinch()).toBe(false);
 
-    const answers = phoneAnswers(page);
-    const good = answers.getByRole("button", { name: "Done" });
+    const bar = phoneBar(page);
+    const good = bar.getByRole("button", { name: "Done" });
     await expect(card(page, "Write the long report")).toBeVisible();
-    await expect(answers).toHaveCount(1);
     // No empty strip at the right, where another screen has its scrollbar.
-    expect((await answers.boundingBox())!.width).toBe(390);
+    expect((await boxOf(bar)).width).toBe(390);
     const place = await good.boundingBox();
     // The item is taller than the screen, and its answers are in view.
     expect(place!.y + place!.height).toBeLessThanOrEqual(664);
@@ -4464,37 +4554,22 @@ test.describe("with a finger", () => {
 
     await good.tap();
     await expect(card(page, "Write the short report")).toBeVisible();
-    await expect(answers).toHaveCount(1);
     expect(await good.boundingBox()).toEqual(place);
     // A screen reader goes on with the item that came.
     await expect(card(page, "Write the short report")).toBeFocused();
-    // The line with Undo does not cover the answers.
-    const undo = await receipt(page, "Done Write the long report")
-      .getByRole("button", { name: "Undo" })
-      .boundingBox();
-    expect(undo!.y + undo!.height).toBeLessThanOrEqual(place!.y);
+    await expectFreeReceipt(page);
     await receipt(page, "Done Write the long report").getByRole("button", { name: "Undo" }).tap();
     await expect(card(page, "Write the long report")).toBeVisible();
 
-    // The keyboard of a phone makes the visible part of the page smaller, and can move it. In Safari
-    // `innerHeight` gets smaller too: it is that part and the bars over the keys.
-    await expect(answers).toHaveCount(1);
-    await answers.getByRole("link", { name: "Reply" }).tap();
+    // The keyboard of a phone makes the visible part of the page smaller, and can move it.
+    await bar.getByRole("link", { name: "Reply" }).tap();
     const panel = page.getByRole("dialog", { name: "Side panel" });
     const edges = [
       panel.getByRole("button", { name: "Back to the inbox" }),
       panel.getByRole("textbox", { name: "Follow up" }),
     ];
     for (const edge of edges) await expect(edge).toBeVisible();
-    const keyboard = (box: { offsetTop: number; height: number; scale?: number }) =>
-      page.evaluate((to) => {
-        const innerHeight = Math.min(664, to.height + 85);
-        Object.defineProperty(window, "innerHeight", { value: innerHeight, configurable: true });
-        for (const [key, value] of Object.entries(to))
-          Object.defineProperty(window.visualViewport, key, { value, configurable: true });
-        window.visualViewport!.dispatchEvent(new Event("resize"));
-      }, box);
-    await keyboard({ offsetTop: 90, height: 340 });
+    await keyboard(page, { offsetTop: 90, height: 340 });
     await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 90, height: 340 });
     for (const edge of edges) {
       // A control in the middle of an odd height sits on half a pixel.
@@ -4504,7 +4579,7 @@ test.describe("with a finger", () => {
     }
     // A zoom is no keyboard.
     for (const box of [{ height: 664 }, { height: 332, scale: 2 }]) {
-      await keyboard({ offsetTop: 0, ...box });
+      await keyboard(page, { offsetTop: 0, ...box });
       await expect.poll(async () => await panel.boundingBox()).toMatchObject({ y: 0, height: 664 });
     }
 
@@ -4513,6 +4588,114 @@ test.describe("with a finger", () => {
     await expect(page.getByRole("main")).toBeVisible();
     await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
     expect(await pinch()).toBe(true);
+    await sessions.close();
+  });
+
+  test("a question of any length has Send in the bar, and what fails has a line of its own", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.finished("Write the summary");
+    const longId = await askApproval(api, "Which supplier for the lamps?", {
+      questions: [
+        {
+          id: "supplier",
+          type: "single-select",
+          label: "One of them is cheaper, and the other one is faster. ".repeat(18),
+          options: ["Take the cheaper one", "Take the faster one", "Ask both again"].map(
+            (label) => ({ value: label, label }),
+          ),
+          required: true,
+        },
+      ],
+    });
+    await askApproval(api, "What is its name?", {
+      questions: [{ id: "name", type: "text", label: "The name of the lamp", required: true }],
+    });
+    let fail = () => {};
+    const failed = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    await page.route(new RegExp(`${longId}/respond$`), async (route) => {
+      await failed;
+      await route.abort();
+    });
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto("/inbox");
+    const bar = phoneBar(page);
+    const lastAnswer = answersOf(page).getByRole("radio", { name: "Ask both again" });
+    const pick = bar.getByRole("button", { name: "Pick one" });
+    await expect(pick).toBeInViewport({ ratio: 1 });
+    await expect(lastAnswer).not.toBeInViewport();
+    await expectBigControls(page);
+    const place = await boxOf(bar);
+    // Without a card before it, Next does not move.
+    const next = page.getByRole("button", { name: /^Next: / });
+    const nextPlace = await boxOf(next);
+    await pick.tap();
+    await expect(lastAnswer).toBeInViewport({ ratio: 1 });
+    // A second tap does not go away from them.
+    await pick.tap();
+    await page.waitForTimeout(600);
+    await expect(lastAnswer).toBeInViewport({ ratio: 1 });
+    // The card moved, and the bar did not.
+    expect(await boxOf(bar)).toEqual(place);
+    await lastAnswer.tap();
+    const send = bar.getByRole("button", { name: "Send: Ask both again" });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await send.tap();
+
+    // The next question. While the person writes, the bar stands on the keyboard, under the field.
+    const field = answersOf(page).getByRole("textbox");
+    await expect(field).toBeVisible();
+    await expectFreeReceipt(page);
+    expect(await boxOf(bar)).toEqual(place);
+    await expectBigControls(page);
+    await field.tap();
+    await keyboard(page, { offsetTop: 120, height: 380 });
+    await expect.poll(async () => (await boxOf(bar)).y + place.height).toBe(500);
+    await expect(async () => {
+      const [text, top] = [await boxOf(field), (await boxOf(bar)).y];
+      expect(text.y).toBeGreaterThanOrEqual(120);
+      expect(text.y + text.height).toBeLessThanOrEqual(top);
+    }).toPass({ timeout: 3_000 });
+    await field.pressSequentially("Luna");
+    await keyboard(page, { offsetTop: 0, height: 740 });
+    await expect.poll(() => boxOf(bar)).toEqual(place);
+
+    // The answer failed: its line takes room from the stage, and the rows of the bar stay.
+    const stage = page.locator("[data-inbox-stage]");
+    const free = (await boxOf(stage)).height;
+    const send2 = bar.getByRole("button", { name: "Send" });
+    const sendPlace = await boxOf(send2);
+    fail();
+    const failure = receipt(page, "Back in the queue Which supplier for the lamps?");
+    await expect(failure).toBeVisible(NEXT_POLL);
+    const line = await boxOf(failure);
+    expect((await boxOf(stage)).height).toBeCloseTo(free - line.height, 0);
+    expect(await boxOf(send2)).toEqual(sendPlace);
+    await expectBigControls(page);
+    await page.getByRole("button", { name: /^Next: / }).tap();
+    await expect(card(page, "Write the summary")).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(next).toHaveCount(0);
+    const previous = await boxOf(page.getByRole("button", { name: /^Previous: / }));
+    expect(previous.x + previous.width).toBeLessThanOrEqual(nextPlace.x);
+    // It does not take the place of Undo.
+    await bar.getByRole("button", { name: "Done" }).tap();
+    await expect(receipt(page, "Done Write the summary")).toBeVisible();
+    await expect(failure).toBeVisible();
+    await bar.getByRole("button", { name: "Undo" }).tap();
+    await failure.getByRole("button", { name: "Show" }).tap();
+    await expect(card(page, "Which supplier for the lamps?").getByRole("alert")).toHaveText(
+      "Not sent. Try again.",
+    );
+    await expect(failure).toHaveCount(0);
+    await expect.poll(() => boxOf(bar)).toEqual(place);
     await sessions.close();
   });
 
@@ -4526,20 +4709,27 @@ test.describe("with a finger", () => {
     await watch.ask(...numbers);
     await page.goto("/inbox");
     const stack = stalledCard(page);
-    const answers = phoneAnswers(page);
+    const bar = phoneBar(page);
+    const close = answersOf(page).getByRole("radio", { name: "Close" });
     await expect(linesOf(stack, true)).toHaveCount(9);
     await expect(linesOf(stack).last()).not.toBeInViewport();
-    await expect(answers).toHaveCount(1);
-    await expect(answers.getByRole("button", { name: "Discard 9" })).toBeInViewport({ ratio: 1 });
+    await expect(bar.getByRole("button", { name: "Discard 9" })).toBeInViewport({ ratio: 1 });
     await expectBigControls(page);
     await linesOf(stack).first().tap();
-    await answers.getByRole("radio", { name: "Close" }).tap();
-    const send = answers.getByRole("button", { name: "Send to 8: Close" });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    // Its answers are in view already: the lines stay where they are, but for the hint.
+    const before = await topOf(linesOf(stack).first());
+    await bar.getByRole("button", { name: "Pick one" }).tap();
+    await expect(answersOf(page).getByText("Pick one option")).toBeInViewport({ ratio: 1 });
+    await page.waitForTimeout(600);
+    expect(before - (await topOf(linesOf(stack).first()))).toBeLessThanOrEqual(16);
+    await close.tap();
+    const send = bar.getByRole("button", { name: "Send to 8: Close" });
     await expect(send).toBeInViewport({ ratio: 1 });
     await send.tap();
     await expect(linesOf(stack)).toHaveCount(1);
     await expect(receipt(page, "Close 8 pull requests")).toBeVisible();
-    await expectFreeAnswers(page);
+    await expectFreeReceipt(page);
     await page.locator("output").getByRole("button", { name: "Undo" }).tap();
     await expect(linesOf(stack)).toHaveCount(9);
     await expect(linesOf(stack, true)).toHaveCount(8);
@@ -4556,6 +4746,22 @@ test.describe("with a finger", () => {
       await expect(last).toHaveCount(0);
       await expect(linesOf(stack).last()).toBeInViewport({ ratio: 1 });
     }
+  });
+
+  test("many answers of a stack stand under its lines, and Pick one brings them into view", async ({
+    page,
+    api,
+  }) => {
+    await setFlag(api, "true");
+    const options = Array.from({ length: 7 }, (_, index) => `Send them to the warehouse ${index}`);
+    const watch = await pullRequestWatch(api, options);
+    await watch.ask(1, 2, 3, 4, 5);
+    await page.goto("/inbox");
+    const last = answersOf(page).getByRole("radio", { name: options.at(-1) });
+    await expect(linesOf(stalledCard(page)).last()).toBeInViewport({ ratio: 1 });
+    await expect(last).not.toBeInViewport();
+    await phoneBar(page).getByRole("button", { name: "Pick one" }).tap();
+    await expect(last).toBeInViewport({ ratio: 1 });
   });
 
   test("Back from a thing of a stack goes to the stack, and stays in the inbox", async ({
@@ -4593,7 +4799,11 @@ test.describe("with a finger", () => {
     await list.getByRole("treeitem", { name: /^PR stalled: acme\/shop#2\./ }).tap();
     await expect(second).toBeVisible();
     await page.getByRole("button", { name: "2 of 3, open the list" }).tap();
+    const filter = list.getByRole("group", { name: "Filter" });
+    await expect(filter).toBeVisible();
     await list.getByRole("tab", { name: "Later 1" }).tap();
+    // It works only on what waits.
+    await expect(filter).toHaveCount(0);
     await list.getByRole("treeitem", { name: "Plan the sale" }).tap();
     await expect(card(page, "Plan the sale")).toBeVisible();
     await expect(second).toHaveCount(0);
@@ -4609,12 +4819,43 @@ test.describe("with a finger", () => {
     await expect(second).toHaveCount(0);
     await expect(page).not.toHaveURL(/filter=|view=/);
 
-    // The pill goes the same way: nothing is left of it.
+    // The arrow and the pill in the list go the same way: nothing is left of it.
     await openSecond();
     await expect(page).toHaveURL(/filter=/);
-    await page.getByRole("button", { name: "Back to PR stalled 3" }).tap();
+    await phoneBar(page).getByRole("button", { name: "Back to PR stalled 3" }).tap();
     await expect(stack).toBeVisible();
     await expect(page).not.toHaveURL(/filter=/);
+    await expect(second).toHaveCount(0);
+    await openSecond();
+    await expect(page).toHaveURL(/filter=/);
+    await page.getByRole("button", { name: "2 of 3, open the list" }).tap();
+    await list.getByRole("button", { name: "Back to PR stalled 3" }).tap();
+    await expect(list).toHaveCount(0);
+    await expect(stack).toBeVisible();
+    await expect(page).not.toHaveURL(/filter=/);
+
+    // A tap beside the open filter closes only the filter, and Back keeps the picked one after a reload.
+    await page.getByRole("button", { name: "1 of 1, open the list" }).tap();
+    await filter.getByRole("button", { name: "All 1" }).tap();
+    const waiting = filter.getByRole("button", { name: "Waiting on you 1" });
+    await expect(waiting).toBeVisible();
+    const row = await boxOf(list.getByRole("treeitem"));
+    await page.touchscreen.tap(row.x + row.width - 90, row.y + row.height / 2);
+    await expect(waiting).toHaveCount(0);
+    await expect(list).toBeVisible();
+    await filter.getByRole("button", { name: "All 1" }).tap();
+    await waiting.tap();
+    await list.getByRole("treeitem").tap();
+    await expect(page).toHaveURL(/filter=blocking/);
+    await openSecond();
+    await expect(second).toBeVisible();
+    await page.reload();
+    await expect(second).toBeVisible();
+    await page.goBack();
+    await expect(
+      page.getByRole("button", { name: "1 of 1, Waiting on you, open the list" }),
+    ).toBeVisible();
+    await expect(stack).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/approval-requests/);
     await sessions.close();
@@ -5131,7 +5372,7 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await page.goto(`/inbox?item=task:${first}`);
   const item = card(page, title);
   const sheet = page.getByRole("dialog", { name: "Side panel" });
-  const answers = phoneAnswers(page);
+  const answers = phoneBar(page);
 
   // Back can come before the page shows the step of the open session.
   const openSession = answers.getByRole("link", { name: "Open session" });

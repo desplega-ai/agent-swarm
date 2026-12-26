@@ -1,7 +1,7 @@
 /** The open item: what is asked, why, and the answer. */
 
 import { ArrowRight, MessageSquare } from "lucide-react";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, type Ref, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
@@ -39,6 +39,7 @@ import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { DiscardButton } from "./inbox-discard";
 import { LaterButton } from "./inbox-later";
+import { InBar } from "./inbox-phone-bar";
 import {
   ItemTile,
   MainLink,
@@ -171,27 +172,22 @@ export function Item({
 }
 
 /**
- * The answer is the band at the bottom of the card. On a phone, buttons stand at the bottom of the
- * screen, always in the same place. A form stays in the card, with its question.
+ * The answer is the band at the bottom of the card. On a phone, its buttons stand in the bar, and a
+ * form stays here, with its question.
  */
-export function ItemAnswer({
-  item,
-  userId,
-  draft,
-  error,
-  act,
-  onBringBack,
-  bar,
-}: ItemProps & { bar: boolean }) {
+export function ItemAnswer({ item, userId, draft, error, act, onBringBack }: ItemProps) {
   const shelf = shelfOf(item);
   const isDone = shelf === "done";
   // A question that ended does not come back, and a workflow only while it still fails.
   const comesBack = isDone && item.marks.length > 0;
   if (isDone && !comesBack && !item.approval) return null;
   return (
-    <AnswerBand bar={bar}>
+    <AnswerBand>
       {error && !isDone ? (
-        <p role="alert" className="px-5 pt-3 text-sm text-status-error-strong max-md:px-4">
+        <p
+          role="alert"
+          className="px-5 pt-3 text-sm text-status-error-strong last:pb-3 max-md:px-4"
+        >
           {error}
         </p>
       ) : null}
@@ -209,30 +205,27 @@ export function ItemAnswer({
 }
 
 export function AnswerBand({
-  bar,
+  ref,
   sticks = false,
   children,
 }: {
-  bar: boolean;
+  ref?: Ref<HTMLElement>;
   /** Under a long stack, it stays at the lower edge of the stage. */
   sticks?: boolean;
   children: ReactNode;
 }) {
   return (
     <section
+      ref={ref}
       aria-label="Your answer"
       data-inbox-answer=""
-      data-sticks={sticks && !bar ? "" : undefined}
+      data-sticks={sticks ? "" : undefined}
       className={cn(
-        "overflow-hidden border-border border-t",
-        bar
-          ? "shrink-0 bg-background pb-[env(safe-area-inset-bottom)]"
-          : // The things around the item come under it: then the bottom of the card is theirs.
-            "-mx-5 -mb-5 bg-background/50 text-card-foreground group-last/item:rounded-b-[11px] group-not-last/item:border-b max-md:-mx-4 max-md:-mb-4",
+        // On a phone, nothing is left of it when it has only buttons. The things around the item come
+        // under it: then the bottom of the card is theirs.
+        "-mx-5 -mb-5 overflow-hidden border-border border-t bg-background/50 text-card-foreground empty:hidden group-last/item:rounded-b-[11px] max-md:-mx-4 max-md:-mb-4",
         // The lines go under it: it has the same color, and nothing shines through.
-        sticks &&
-          !bar &&
-          "sticky bottom-0 bg-card bg-linear-to-t from-background/50 to-background/50",
+        sticks && "sticky bottom-0 bg-card bg-linear-to-t from-background/50 to-background/50",
       )}
     >
       {children}
@@ -296,7 +289,7 @@ function LinkAnswer({ to, children, aside }: { to: string; children: string; asi
   const navigate = useNavigate();
   useInboxKeys({ a: () => navigate(to) });
   return (
-    <div className={ANSWERS}>
+    <InBar className={ANSWERS}>
       <Button asChild size="sm">
         <Link to={to} aria-keyshortcuts="A">
           {children}
@@ -305,7 +298,7 @@ function LinkAnswer({ to, children, aside }: { to: string; children: string; asi
         </Link>
       </Button>
       {aside}
-    </div>
+    </InBar>
   );
 }
 
@@ -326,9 +319,8 @@ function placeOf(item: InboxItem) {
   return needOf(item) === "review" && isOpenPr ? { thing: main, label: "Open PR" } : null;
 }
 
-/** On a phone, the buttons share the width. */
-export const ANSWERS =
-  "flex items-center gap-2 px-5 py-3 max-md:px-3 max-md:py-2 max-md:*:h-12 max-md:*:flex-1 max-md:*:text-[15px] md:flex-wrap";
+/** The row of buttons at the bottom of the card. */
+export const ANSWERS = "flex flex-wrap items-center gap-2 px-5 py-3";
 
 /** E is Done in Sessions too. */
 export function DoneButton({
@@ -356,6 +348,8 @@ export function DoneButton({
       disabled={none}
       aria-disabled={waits || undefined}
       aria-keyshortcuts={main ? "A E" : "E"}
+      // In the bar of a phone, it is at the same place on each card.
+      className="max-md:order-first"
       onClick={done}
     >
       {label} <KeyHint tone={main && !waits ? "inverted" : "default"}>E</KeyHint>
@@ -434,7 +428,7 @@ function OldAnswer({
   const { to, open, onClick } = useOpenThing(request ?? session);
   useInboxKeys({ a: onBringBack ? undefined : open });
   return (
-    <div className={ANSWERS}>
+    <InBar className={ANSWERS}>
       {onBringBack ? (
         <BringBackButton shortcut="A" onBringBack={onBringBack} />
       ) : (
@@ -447,7 +441,7 @@ function OldAnswer({
       )}
       {session ? <Reply session={session} /> : null}
       {session && onBringBack ? <OpenSession session={session} /> : null}
-    </div>
+    </InBar>
   );
 }
 
@@ -469,7 +463,7 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
   const first = hasPlace ? open : retry;
   useInboxKeys({ a: first });
   return (
-    <div className={ANSWERS}>
+    <InBar className={ANSWERS}>
       {hasPlace ? (
         <Button asChild size="sm">
           <ThingLink thing={place.thing} aria-keyshortcuts="A">
@@ -484,7 +478,7 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
       <DoneButton items={[item]} act={act} main={!first} />
       {session && item.lane !== "outside" ? <Reply session={session} /> : null}
       {session ? <OpenSession session={session} /> : null}
-    </div>
+    </InBar>
   );
 }
 
@@ -531,7 +525,7 @@ export function AnswerBar({
   const { answered, total, blockedReason, rejects } = bar.progress;
   const isBlocked = blockedReason || to === 0;
   return (
-    <div className={cn(ANSWERS, "border-t md:flex-nowrap")}>
+    <InBar className={cn(ANSWERS, "flex-nowrap border-t")}>
       {aside}
       {total > 1 ? (
         <span
@@ -557,7 +551,7 @@ export function AnswerBar({
           </span>
         )}
       </Button>
-    </div>
+    </InBar>
   );
 }
 
@@ -569,6 +563,8 @@ export const FORM = cn(
   "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
   "md:[&_div.px-4]:px-5",
   "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",
+  // Its bar is not under it there: "Pick one" moves nothing when the answers are in view.
+  "max-md:[&_[data-question-index]]:scroll-mb-0",
 );
 
 function ApprovalAnswer({

@@ -1,7 +1,15 @@
 /** The list behind the counter: the one place to look over everything, by shelf or with the search. */
 
 import { Activity, AlarmClock, Archive, Inbox, type LucideIcon, Search } from "lucide-react";
-import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useHistorySearch, useInbox, useInboxHistory } from "@/api/hooks/use-inbox";
 import type { InboxItem, InboxTab } from "@/api/types";
 import { useListKeys } from "@/components/sessions-v2/use-list-keys";
@@ -24,7 +32,8 @@ import { inOrder, searchTexts } from "@/lib/inbox-search";
 import { type Card, isStack, linesOf, type Stack } from "@/lib/inbox-stacks";
 import { cn } from "@/lib/utils";
 import { hasWords, searchWords } from "../../../../../src/utils/search-words";
-import { LANES } from "./inbox-header";
+import { InboxFilter } from "./inbox-filter";
+import { LANES, NewTaskButton } from "./inbox-header";
 import { InboxRow } from "./inbox-row";
 import { sourceLabel } from "./inbox-source";
 import { focusItem } from "./use-inbox-focus";
@@ -80,6 +89,9 @@ export interface ListProps {
   onPick: (item: Card, text?: string) => void;
   /** Rejects when the server does not answer. */
   onBringBack: (item: InboxItem) => Promise<void>;
+  /** On a phone, the filter and New task stand here, and not in a header. */
+  filter?: ComponentProps<typeof InboxFilter>;
+  onNewTask?: () => void;
 }
 
 /** The button that opens the list, and the list: a popover, or a sheet on a phone. */
@@ -217,6 +229,8 @@ function ListBody({
   onStart,
   onPick,
   onBringBack,
+  filter,
+  onNewTask,
 }: ListProps & {
   tab: InboxTab;
   text: string;
@@ -412,26 +426,40 @@ function ListBody({
             ))}
           </TabsList>
         )}
-        <SearchBox
-          size="sm"
-          className="md:ml-auto md:w-64 max-md:[&_button]:size-11 max-md:[&_input]:h-11 max-md:[&_input]:text-base"
-          placeholder="Search the inbox"
-          value={text}
-          onChange={onText}
-          clearable
-          clearLabel="Clear the search"
-          hint={<KeyHint>/</KeyHint>}
-          keyShortcuts="/"
-          inputRef={field}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            // In a search, Enter opens the first row already.
-            if (event.key === "ArrowDown") moveTo(searching ? at + 1 : at);
-            else if (event.key === "Enter" && row) onPick(row.item);
-            else return;
-            event.preventDefault();
-          }}
-        />
+        <div className="flex items-center gap-2 md:ml-auto">
+          {/* It has no effect on another tab or on the search. */}
+          {filter && tab === "queue" && !searching ? (
+            <InboxFilter
+              {...filter}
+              onFilter={(next) => {
+                // The picked row leaves the filter.
+                tree.current?.focus({ preventScroll: true });
+                filter.onFilter(next);
+              }}
+            />
+          ) : null}
+          <SearchBox
+            size="sm"
+            className="flex-1 md:w-64 max-md:[&_button]:size-11 max-md:[&_input]:h-11 max-md:[&_input]:text-base"
+            placeholder="Search the inbox"
+            value={text}
+            onChange={onText}
+            clearable
+            clearLabel="Clear the search"
+            hint={<KeyHint>/</KeyHint>}
+            keyShortcuts="/"
+            inputRef={field}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              // In a search, Enter opens the first row already.
+              if (event.key === "ArrowDown") moveTo(searching ? at + 1 : at);
+              else if (event.key === "Enter" && row) onPick(row.item);
+              else return;
+              event.preventDefault();
+            }}
+          />
+          {onNewTask ? <NewTaskButton onClick={onNewTask} /> : null}
+        </div>
       </div>
       <TabsContent
         ref={scroller}

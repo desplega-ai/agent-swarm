@@ -1,6 +1,6 @@
 /**
  * Short lines at the bottom right: the newest act that waits, with Undo, and over it what else
- * happened last. On a phone they stand over the answer buttons.
+ * happened last. A phone has them in its bar, and here only over the empty page.
  */
 
 import { Undo2, X } from "lucide-react";
@@ -13,8 +13,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type Receipt, WAIT_MS } from "./use-inbox-actions";
 
-/** Answers at the lower edge: under a long stack, and on a phone. */
-const BAND = "[data-sticks], [data-inbox-stage] + *";
+/** Answers at the lower edge, under a long stack. */
+const BAND = "[data-sticks]";
 const GAP = 16;
 
 /**
@@ -43,36 +43,30 @@ function useFreeAnswers(isOn: boolean) {
   return lines;
 }
 
-export function Receipts({
-  receipts,
-  onClose,
-  onUndo,
-  onShow,
-}: {
-  receipts: Receipt[];
+interface LineActions {
   onClose: (receipt: Receipt) => void;
   onUndo: () => void;
   onShow: (item: InboxItem) => void;
-}) {
+}
+
+/** What else happened has a line of its own: it must not take Undo away. */
+export function shownOf(receipts: Receipt[]) {
   const acts = receipts.filter(({ waits }) => waits);
-  // What else happened has a line of its own: it must not take Undo away.
-  const shown = [receipts.filter(({ waits }) => !waits).at(-1), acts.at(-1)];
+  const news = receipts.filter(({ waits }) => !waits).at(-1);
+  return { news, act: acts.at(-1), more: acts.length - 1 };
+}
+
+export function Receipts({ receipts, ...actions }: LineActions & { receipts: Receipt[] }) {
+  const { news, act, more } = shownOf(receipts);
   return (
     <output
       ref={useFreeAnswers(receipts.length > 0)}
       className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 transition-[bottom] duration-200 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-96 motion-reduce:transition-none"
     >
       <AnimatePresence initial={false}>
-        {shown.map((receipt) =>
+        {[news, act].map((receipt) =>
           receipt ? (
-            <Line
-              key={receipt.waits ? "act" : "news"}
-              receipt={receipt}
-              more={receipt.waits ? acts.length - 1 : 0}
-              onClose={() => onClose(receipt)}
-              onUndo={onUndo}
-              onShow={onShow}
-            />
+            <Line key={receipt.waits ? "act" : "news"} receipt={receipt} more={more} {...actions} />
           ) : null,
         )}
       </AnimatePresence>
@@ -80,33 +74,45 @@ export function Receipts({
   );
 }
 
-function Line({
-  receipt: { key, text, title, tone, waits, back, ended },
-  more,
+export function Line({
+  receipt,
+  more = 0,
+  inBar,
   onClose,
   onUndo,
   onShow,
-}: {
+}: LineActions & {
   receipt: Receipt;
   /** Acts that wait too. */
-  more: number;
-  onClose: () => void;
-  onUndo: () => void;
-  onShow: (item: InboxItem) => void;
+  more?: number;
+  /** On a phone: next to the counter, or over the bar in its full width. */
+  inBar?: "row" | "over";
 }) {
+  const { key, text, title, tone, waits, back, ended } = receipt;
+  const small = inBar === "row";
   const reduced = useReducedMotion();
   const left = waits ? Math.max(0, waits.until - Date.now()) : 0;
   const shows = back?.[0] ?? ended;
   return (
     <motion.div
-      initial={{ opacity: 0, y: reduced ? 0 : 8 }}
+      initial={inBar ? false : { opacity: 0, y: reduced ? 0 : 8 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-      className="pointer-events-auto relative overflow-hidden rounded-lg border border-foreground/15 bg-popover text-sm shadow-lg"
+      className={cn(
+        "relative text-sm",
+        inBar === "over" && "border-b",
+        !inBar &&
+          "pointer-events-auto overflow-hidden rounded-lg border border-foreground/15 bg-popover shadow-lg",
+      )}
     >
-      <div className="flex min-h-10 items-center gap-2 py-1 pr-2 pl-3">
-        {tone ? (
+      <div
+        className={cn(
+          "flex min-h-10 items-center gap-2 py-1 pr-2 pl-3",
+          small && "h-11 gap-1 p-0 pl-1 text-xs",
+        )}
+      >
+        {tone && !small ? (
           <TaskStatusIcon
             variant={tone === "done" ? "done" : "failed"}
             className="size-4 shrink-0"
@@ -114,10 +120,12 @@ function Line({
         ) : null}
         {/* What you did, and to which thing. One line each: a long answer covers no question. */}
         <span className="min-w-0 flex-1 text-pretty wrap-anywhere">
-          <span className={cn("block font-medium", waits && "truncate")}>{text}</span>{" "}
+          <span className={cn("block font-medium", waits ? "truncate" : small && "line-clamp-2")}>
+            {text}
+          </span>{" "}
           <span className="block truncate text-xs text-muted-foreground empty:hidden">{title}</span>
         </span>{" "}
-        {more > 0 ? (
+        {waits && more > 0 ? (
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{more} more</span>
         ) : null}
         {waits ? (
@@ -125,10 +133,10 @@ function Line({
             size="xs"
             variant="ghost"
             aria-keyshortcuts="Z"
-            className="max-md:h-11 max-md:px-3 max-md:text-sm"
+            className={cn("max-md:h-11 max-md:px-3 max-md:text-sm", small && "px-1.5!")}
             onClick={onUndo}
           >
-            <Undo2 /> Undo <KeyHint>Z</KeyHint>
+            {small ? null : <Undo2 />} Undo {small ? null : <KeyHint>Z</KeyHint>}
           </Button>
         ) : null}
         {shows ? (
@@ -137,7 +145,7 @@ function Line({
             variant="ghost"
             className="max-md:h-11 max-md:px-3 max-md:text-sm"
             onClick={() => {
-              if (ended) onClose();
+              if (ended) onClose(receipt);
               onShow(shows);
             }}
           >
@@ -150,7 +158,7 @@ function Line({
             variant="ghost"
             aria-label="Close"
             className="max-md:size-11"
-            onClick={onClose}
+            onClick={() => onClose(receipt)}
           >
             <X />
           </Button>
