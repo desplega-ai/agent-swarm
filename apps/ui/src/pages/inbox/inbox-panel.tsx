@@ -3,7 +3,7 @@
  * page that the person looks into. A sheet on a phone.
  */
 
-import { ArrowUpRight, Info, Maximize2, MessageSquare, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Info, Maximize2, MessageSquare, X } from "lucide-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -42,6 +42,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
+import { useIsPhone } from "@/hooks/use-mobile";
 import { isTypingTarget, OPEN_OVERLAY, overlayBlocks } from "@/lib/approval-shortcuts";
 import { askerOf, hasTime, shelfOf, sourceOf, thingOf, timeLabel } from "@/lib/inbox-names";
 import {
@@ -197,6 +198,7 @@ export function SidePanel({
 
 function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
   const { canShow } = useTabRules();
+  const phone = useIsPhone();
   const root = useRef<HTMLDivElement | null>(null);
   const body = useId();
   const mine = panel.of(item.seeds);
@@ -229,9 +231,22 @@ function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
     } else if (key === "ArrowRight") all[(at + 1) % all.length]?.focus();
     else if (key === "ArrowLeft") all.at(at - 1)?.focus();
   };
+  const leave = (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      aria-label={phone ? "Back to the inbox" : "Close the panel"}
+      aria-keyshortcuts="Escape"
+      className={phone ? "size-11" : "mr-2 ml-auto"}
+      onClick={panel.close}
+    >
+      {phone ? <ArrowLeft /> : <X />}
+    </Button>
+  );
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-11 shrink-0 items-center border-b bg-surface">
+        {phone ? leave : null}
         <div
           role="presentation"
           onKeyDown={onKeyDown}
@@ -248,19 +263,12 @@ function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
               controls={body}
               onSelect={() => panel.show(item.seeds, tab, null)}
               onClose={() => panel.closeTab(mine, tab)}
+              // On a phone, Back is enough for one thing.
+              hasClose={!phone || tabs.length > 2}
             />
           ))}
         </div>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Close the panel"
-          aria-keyshortcuts="Escape"
-          className="mr-2 ml-auto max-md:mr-0 max-md:size-11"
-          onClick={panel.close}
-        >
-          <X />
-        </Button>
+        {phone ? null : leave}
       </div>
       {/* A new tab fades in. The strip over it stays still. */}
       <div
@@ -304,6 +312,7 @@ function Tab({
   controls,
   onSelect,
   onClose,
+  hasClose,
 }: {
   id: string;
   tab: string;
@@ -311,6 +320,8 @@ function Tab({
   controls: string;
   onSelect: () => void;
   onClose: () => void;
+  /** It shows an x. */
+  hasClose: boolean;
 }) {
   const { title, icon: Icon } = useTabLabel(tab);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -353,7 +364,10 @@ function Tab({
         aria-keyshortcuts="Delete"
         tabIndex={active ? 0 : -1}
         onClick={onSelect}
-        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 pr-1 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
+        className={cn(
+          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 pr-1 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
+          !hasClose && "pr-3",
+        )}
       >
         <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{title}</span>
@@ -367,6 +381,7 @@ function Tab({
         className={cn(
           "mr-1.5 max-md:mr-0 max-md:size-11",
           !active && "opacity-0 group-hover/tab:opacity-100 pointer-coarse:opacity-100",
+          !hasClose && "hidden",
         )}
       >
         <X />
