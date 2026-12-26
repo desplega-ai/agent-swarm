@@ -32,7 +32,7 @@ function shortUrl(value: string, githubWebUrl: string): string | null {
 }
 
 /**
- * A structured output as "result: Approved · pr: PR #2589 · diffLines: 1 ·
+ * A structured output as "result: Approved, pr: PR #2589, diffLines: 1,
  * files: 3 items": the human fields first, then strings, numbers, booleans,
  * and array counts. Empty when nothing is left (`{}`, `[]`).
  */
@@ -53,7 +53,7 @@ function jsonLine(data: JsonContainer, githubWebUrl: string): string {
       fields.push(`${key}: ${value}`);
     }
   }
-  return fields.join(" · ");
+  return fields.join(", ");
 }
 
 /** One top-level field with a string, number, boolean, or null value, then "," or "}" or the cut. */

@@ -2,7 +2,7 @@
  * The session pane header (SPEC R8.1, R8.2, R9, R10.3), two rows:
  *
  * - Row 1: the crumb (the group path, a button that shows the group in the
- *   sidebar) and "Shared by Lena · can view" on the left. The people here
+ *   sidebar) and "Shared by Lena, can view" on the left. The people here
  *   now, the People pill, the triage buttons, and the owner's Share icon on
  *   the right.
  * - Row 2: the title (`SessionTitle`: an ellipsis, inline rename) on the
@@ -141,7 +141,7 @@ export const SessionHeader = memo(function SessionHeader({
   const canAct = useCan("task.action.own");
   const sharedBy =
     owner && owner.id !== me && (access === "read" || access === "write")
-      ? `Shared by ${owner.name} · ${access === "write" ? "can edit" : "can view"}`
+      ? `Shared by ${owner.name}, ${access === "write" ? "can edit" : "can view"}`
       : null;
   const shareOwner = access === "owner" && owner ? owner : null;
   // The Share icon (and its divider) shows once the server answers that it shares.
@@ -156,9 +156,7 @@ export const SessionHeader = memo(function SessionHeader({
         <div className={ROW_1}>
           <GroupCrumb groupKey={session.groupKey} me={me} onReveal={onRevealGroup} />
           {sharedBy ? (
-            <p className="min-w-0 shrink truncate text-xs text-muted-foreground before:mr-2 before:content-['·']">
-              {sharedBy}
-            </p>
+            <p className="min-w-0 shrink truncate text-xs text-muted-foreground">{sharedBy}</p>
           ) : null}
           <span className="min-w-0 flex-1" />
           <div className="flex shrink-0 items-center gap-1.5">

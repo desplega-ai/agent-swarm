@@ -20,7 +20,7 @@ export function Widget({
 }: {
   icon: LucideIcon;
   title: ReactNode;
-  /** Muted text after the title ("12 · 1 new"). */
+  /** Muted count after the title. */
   count?: ReactNode;
   /** One control at the right of the header. */
   action?: ReactNode;
@@ -51,7 +51,7 @@ export function Widget({
       </header>
       {children}
       {footer ? (
-        <footer className="flex min-h-9 shrink-0 items-center gap-2 border-t border-border-subtle px-3.5 text-xs text-muted-foreground">
+        <footer className="flex min-h-9 shrink-0 items-center gap-3 border-t border-border-subtle px-3.5 text-xs text-muted-foreground">
           {footer}
         </footer>
       ) : null}

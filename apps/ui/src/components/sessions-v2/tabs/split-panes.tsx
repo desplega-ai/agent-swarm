@@ -13,7 +13,8 @@
  * panes drags, or takes the arrow keys, to resize them. The browser keeps
  * the size as a share of the row.
  *
- * The active pane holds the pane keys and the amber bar on its focused tab.
+ * The active pane holds the pane keys. While split, its focused tab has the
+ * amber bar.
  * A press or a focus inside a pane makes it active.
  */
 
@@ -273,7 +274,7 @@ export function SplitPanes({
       {/* The same name as the button, then the state (as Handoffs does). */}
       <TooltipContent className="flex items-center gap-1.5">
         {two ? (
-          "Split view · On. Click to join the panes."
+          "Split view: On. Click to join the panes."
         ) : (
           <>
             Split view
@@ -317,7 +318,7 @@ export function SplitPanes({
             panelId={main.panelId}
             tabId={main.tabId}
             pane={0}
-            paneActive={activePane === 0}
+            paneActive={two && activePane === 0}
             draggable
             move={moveToSplit}
             onFocusTab={(tab) => onFocusTab(tab, 0)}

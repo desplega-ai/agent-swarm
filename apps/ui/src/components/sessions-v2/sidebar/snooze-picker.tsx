@@ -51,7 +51,7 @@ export function SnoozeMenuItems({
   const now = new Date();
   return (
     <>
-      <DropdownMenuLabel className="text-meta font-medium tracking-wide text-muted-foreground uppercase">
+      <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
         Later until
       </DropdownMenuLabel>
       {snoozeOptions(now).map((option) => {
@@ -165,7 +165,7 @@ function SnoozeDateForm({
               aria-disabled={blocked !== null}
               className={cn("aria-disabled:opacity-50", touch && "h-11")}
             >
-              Snooze
+              Move to Later
             </Button>
           </TooltipTrigger>
           <TooltipContent>{blocked}</TooltipContent>

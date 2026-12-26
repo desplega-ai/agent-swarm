@@ -26,17 +26,17 @@ export function SectionHeader({
   return (
     <div
       className={cn(
-        "mx-1.5 mt-3 flex h-7 items-center gap-1.5 font-mono text-meta text-muted-foreground",
+        "mx-1.5 mt-3 flex h-7 items-center gap-1.5 text-xs text-muted-foreground",
         // The words start at the left edge of the rows' icon column.
         touch ? "pl-2.5" : "pl-1.5",
         // The action lines up with the row actions under it.
         action ? "pr-1.5" : "pr-2",
       )}
     >
-      <span aria-hidden className="min-w-0 flex-1 truncate tracking-widest uppercase">
+      <span aria-hidden className="min-w-0 flex-1 truncate font-medium">
         {label}
       </span>
-      <span aria-hidden className="shrink-0 tabular-nums">
+      <span aria-hidden className="shrink-0 font-mono text-meta tabular-nums">
         {count}
       </span>
       {action}
@@ -76,14 +76,14 @@ function SourceHeaderView({
       aria-expanded={row.open}
       aria-label={sourceRowLabel(row)}
       onClick={(event) => onRowClick(row.key, event)}
-      className="mt-3 h-7 pr-2 font-mono text-meta text-muted-foreground"
+      className="mt-3 h-7 pr-2 text-xs text-muted-foreground"
     >
       {/* The logo sits in the rows' icon column, and the name in their label column. */}
       <span className="grid size-4 shrink-0 place-items-center">
         <TaskSourceMark source={row.source} />
       </span>
-      <span className="min-w-0 flex-1 truncate tracking-widest uppercase">{row.label}</span>
-      <span className="shrink-0 tabular-nums">{row.counts.total}</span>
+      <span className="min-w-0 flex-1 truncate font-medium">{row.label}</span>
+      <span className="shrink-0 font-mono text-meta tabular-nums">{row.counts.total}</span>
     </TreeRowFrame>
   );
 }

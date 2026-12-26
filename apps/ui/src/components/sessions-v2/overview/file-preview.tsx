@@ -89,8 +89,9 @@ export function FilePreview({
         <FileText aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <h3 className="min-w-0 truncate font-mono text-data font-medium">{name}</h3>
         {stat.data ? (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {shortAgo(stat.data.modifiedAt, now)} · {formatBytes(stat.data.size)}
+          <span className="flex shrink-0 gap-3 font-mono text-xs tabular-nums text-muted-foreground">
+            <span>{shortAgo(stat.data.modifiedAt, now)}</span>
+            <span>{formatBytes(stat.data.size)}</span>
           </span>
         ) : null}
         <span className="flex-1" />

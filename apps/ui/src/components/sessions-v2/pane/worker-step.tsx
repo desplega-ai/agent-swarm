@@ -115,15 +115,9 @@ export const WorkerStep = memo(function WorkerStep({
           </span>
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground">
             <span className="shrink-0 text-data font-semibold text-foreground">{agentName}</span>
-            {step.taskType ? (
-              <>
-                <span aria-hidden>·</span>
-                <span className="shrink-0 font-mono text-meta">{step.taskType}</span>
-              </>
-            ) : null}
-            <span aria-hidden>·</span>
+            {step.taskType ? <span className="shrink-0">{step.taskType}</span> : null}
             <span
               className={cn(
                 "min-w-0 truncate",

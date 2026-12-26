@@ -119,7 +119,7 @@ function PreviewFrame({
   openHref: string;
   children: ReactNode;
 } & PreviewExit) {
-  const subtitle = [detail, meta].filter(Boolean).join(" · ");
+  const subtitle = [detail, meta].filter(Boolean).join(", ");
   return (
     <div className="flex h-full min-h-0 flex-col bg-background" data-testid="link-preview-panel">
       {/* One header row, as T3 Code's diff panel: icon, title, open, close.
@@ -153,8 +153,9 @@ function PreviewFrame({
             {title}
           </p>
           {subtitle ? (
-            <p className="truncate font-mono text-[11px] text-muted-foreground" title={subtitle}>
-              {subtitle}
+            <p className="flex min-w-0 gap-3 text-meta text-muted-foreground" title={subtitle}>
+              {detail ? <span className="truncate font-mono">{detail}</span> : null}
+              {meta ? <span className="shrink-0 tabular-nums">{meta}</span> : null}
             </p>
           ) : null}
         </div>
@@ -229,7 +230,7 @@ function FilePreview({
     (stat.data !== undefined && stat.data.currentVersion === undefined);
   const meta =
     stat.data && !notFound
-      ? `${formatBytes(stat.data.size)} · updated ${formatRelative(stat.data.modifiedAt)}`
+      ? `${formatBytes(stat.data.size)}, updated ${formatRelative(stat.data.modifiedAt)}`
       : undefined;
 
   let body: ReactNode;
@@ -297,7 +298,7 @@ function PagePreview({
         page.contentType === "application/json" ? "JSON" : "HTML",
         page.authMode,
         `updated ${formatRelative(page.updatedAt)}`,
-      ].join(" · ")
+      ].join(", ")
     : undefined;
 
   let body: ReactNode;

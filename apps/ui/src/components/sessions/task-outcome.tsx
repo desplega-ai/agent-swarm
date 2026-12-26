@@ -301,9 +301,7 @@ function OutcomeFrame({
       )}
     >
       <div className="flex items-center justify-between gap-2 mb-1">
-        <p className={cn("text-[10px] uppercase tracking-wider font-mono", FRAME_TONE[tone].label)}>
-          {label}
-        </p>
+        <p className={cn("text-xs font-medium", FRAME_TONE[tone].label)}>{label}</p>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

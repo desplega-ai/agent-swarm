@@ -180,9 +180,9 @@ export function ApprovalLine({
         <span className="text-sm font-medium wrap-anywhere text-foreground">
           {request?.title ?? approval.title}
         </span>
-        <span className="text-xs text-muted-foreground">
+        <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           <span className={shown.text}>{shown.title}</span>
-          {meta ? ` · ${meta}` : null}
+          {meta ? <span>{meta}</span> : null}
         </span>
       </span>
     </>

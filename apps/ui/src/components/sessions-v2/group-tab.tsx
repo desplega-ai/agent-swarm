@@ -10,10 +10,10 @@
  * the filter is a button that opens a bottom sheet. A row click, or Enter
  * on a row, opens the session in a tab next to this one.
  *
- * The page, the filter, and the search live per connection, user, and list
- * for the page session (outside the component), so a trip to a session and
- * back keeps them. A page past the end (a list that shrank) moves back to
- * the last page, as the Tasks list does.
+ * The filter is in the URL (`?filter=`). The page and the search live per
+ * connection, user, and list for the page session (outside the component), so
+ * a trip to a session and back keeps them. A page past the end (a list that
+ * shrank) moves back to the last page, as the Tasks list does.
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -44,6 +44,7 @@ import { useConfig } from "@/hooks/use-config";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { useStableHandler } from "@/hooks/use-stable-handler";
+import { useUrlSearchState } from "@/hooks/use-url-search-state";
 import { useWithinAllUsersScope } from "@/lib/all-users-scope";
 import { peerColor } from "@/lib/comb/presence";
 import { chatSourceOf, groupCrumb } from "@/lib/session-groups";
@@ -62,10 +63,12 @@ import { TruncatedTitle } from "./truncated-title";
 const PAGE_SIZE = 50;
 const PAGE_SIZES = [PAGE_SIZE] as const;
 
-type Filter = "all" | "unread" | "running" | "needs";
+const FILTERS = ["all", "unread", "running", "needs"] as const;
+type Filter = (typeof FILTERS)[number];
 
 interface ListState {
   page: number;
+  /** The filter `page` counts in: another filter starts at its first page. */
   filter: Filter;
   q: string;
 }
@@ -165,7 +168,13 @@ function GroupList({
   const nameOf = (id: string) => userName(users, id);
   const labels = useSessionLabels();
   const [state, setState] = useState(() => lists.get(listKey) ?? FIRST);
-  const { page, filter, q } = state;
+  const { q } = state;
+  const { searchParams, setParam } = useUrlSearchState();
+  // Later and Done never hold an unread session: a session that wakes or gets news goes back to the Inbox.
+  const noUnread = view === "later" || view === "done";
+  const asked = FILTERS.find((value) => value === searchParams.get("filter")) ?? "all";
+  const filter: Filter = asked === "unread" && noUnread ? "all" : asked;
+  const page = state.filter === filter ? state.page : 0;
   useEffect(() => {
     lists.set(listKey, state);
   }, [listKey, state]);
@@ -181,8 +190,6 @@ function GroupList({
   const [searchOpen, setSearchOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  // Later and Done never hold an unread session: a session that wakes or gets news goes back to the Inbox.
-  const noUnread = view === "later" || view === "done";
 
   const { limit: _sidebarLimit, ...base } = sidebarListParams(view);
   const keepPrevious = useWithinAllUsersScope(keepPreviousData);
@@ -207,8 +214,8 @@ function GroupList({
     list.isPlaceholderData ? undefined : list.data?.total,
   );
   useEffect(() => {
-    if (shown.stale) setState((prev) => ({ ...prev, page: shown.page }));
-  }, [shown.stale, shown.page]);
+    if (shown.stale) setState((prev) => ({ ...prev, filter, page: shown.page }));
+  }, [shown.stale, shown.page, filter]);
   const rows = list.data?.sessions;
 
   // Stable: the grid keeps its handlers, and the tab list behind `onOpen` changes.
@@ -326,7 +333,10 @@ function GroupList({
     [me, users, labels],
   );
 
-  const setFilter = (next: Filter) => setState((prev) => ({ ...prev, filter: next, page: 0 }));
+  const setFilter = (next: Filter) => {
+    setState((prev) => ({ ...prev, filter: next, page: 0 }));
+    setParam("filter", next, { defaultValue: "all" });
+  };
   const options: { value: Filter; label: string; disabled?: boolean; tooltip?: string }[] = [
     { value: "all", label: "All" },
     {
@@ -433,7 +443,7 @@ function GroupList({
                       onClick={() => setFilterOpen(true)}
                       className={cn(
                         "h-11 shrink-0 gap-1 px-2 text-base font-medium",
-                        filter === "all" ? "text-muted-foreground" : "text-primary",
+                        filter === "all" ? "text-muted-foreground" : "text-foreground",
                       )}
                     >
                       {filterLabel}
@@ -487,7 +497,7 @@ function GroupList({
         pageSize={PAGE_SIZE}
         total={total}
         pageSizeOptions={PAGE_SIZES}
-        onPageChange={(next) => setState((prev) => ({ ...prev, page: next }))}
+        onPageChange={(next) => setState((prev) => ({ ...prev, filter, page: next }))}
         onPageSizeChange={() => {}}
         emptyLabel="0 sessions"
         // A phone: 44 px previous and next buttons.

@@ -240,7 +240,7 @@ export function ChainOfThought({
 
 /**
  * The earlier tries of an answer, each its own activity, then a line that
- * says why the next try started ("Resumed after a shutdown · 4m ago").
+ * says why the next try started ("Resumed after a shutdown 4m ago").
  */
 function EarlierTries({ tries, last }: { tries: AgentTask[]; last: AgentTask }) {
   return (
@@ -261,10 +261,9 @@ function EarlierTries({ tries, last }: { tries: AgentTask[]; last: AgentTask }) 
 /** A rule between two tries: why the later one started, and when. */
 function ResumeRule({ next }: { next: AgentTask }) {
   return (
-    <div className="flex min-w-0 items-center gap-2 font-mono text-meta tracking-wider text-muted-foreground uppercase">
+    <div className="flex min-w-0 items-center gap-3 text-xs text-muted-foreground">
       <span aria-hidden className="h-px flex-1 bg-border" />
       <span className="truncate">{resumeLabel(next.tags)}</span>
-      <span aria-hidden>·</span>
       <RelativeTime at={next.createdAt} focusable={false} className="shrink-0 whitespace-nowrap">
         {formatRelative(next.createdAt)}
       </RelativeTime>
