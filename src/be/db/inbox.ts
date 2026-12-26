@@ -120,6 +120,23 @@ export async function describeThings(things: SessionObject[]): Promise<Map<strin
 }
 
 /**
+ * The names of people, by their id, their email or their name: an answer over the shared key tells
+ * only one of the last two. `userId` is "You".
+ */
+export async function personNames(userId: string, keys: string[]): Promise<Map<string, string>> {
+  const people = await getStorage().repos.inbox.listPersonNames(keys);
+  return new Map(
+    keys.flatMap((key) => {
+      const person =
+        people.find(({ id }) => id === key) ??
+        people.find(({ email }) => email === key) ??
+        people.find(({ name }) => name === key);
+      return person ? [[key, person.id === userId ? "You" : person.name]] : [];
+    }),
+  );
+}
+
+/**
  * What another person said last on each of the things since `since`. A thing on which `userId`
  * was the last one to say something is not in it: they answered already.
  */

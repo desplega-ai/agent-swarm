@@ -54,7 +54,7 @@ export type StoryEvent = {
 };
 
 export type Names = {
-  /** People and agents. */
+  /** People and agents. People also by the name that came with an answer over the shared key. */
   byId: ReadonlyMap<string, string>;
   /** People by `loginKey`. */
   byLogin: ReadonlyMap<string, string>;
@@ -182,6 +182,9 @@ export function restartEvents(
   });
 }
 
+export const votesOf = ({ approvals }: SessionApprovalRow) =>
+  JSON.parse(approvals ?? "[]") as ApprovalVote[];
+
 /** Questions of the sessions. The caller leaves out the ones that still wait for this person. */
 export function approvalEvents(
   approvals: readonly SessionApprovalRow[],
@@ -201,13 +204,13 @@ export function approvalEvents(
     });
     const verb = ANSWERS[status];
     if (!verb || !resolvedAt) return [asked];
-    const votes = JSON.parse(approval.approvals ?? "[]") as ApprovalVote[];
-    const vote = votes.findLast(({ responder }) => responder === resolvedBy);
+    const vote = votesOf(approval).findLast(({ responder }) => responder === resolvedBy);
+    const claim = vote?.claimedRespondedBy ?? null;
     const end = event({ id: `${id}:${status}`, at: resolvedAt, verb, on });
     if (verb !== "answered") return [asked, end];
     const answer = {
       source: vote?.via?.channel ?? "swarm",
-      who: byId.get(resolvedBy ?? "") ?? vote?.claimedRespondedBy ?? null,
+      who: byId.get(resolvedBy ?? "") ?? byId.get(claim ?? "") ?? claim,
       detail: status === "rejected" ? "Rejected" : null,
     };
     return [asked, { ...end, ...answer }];

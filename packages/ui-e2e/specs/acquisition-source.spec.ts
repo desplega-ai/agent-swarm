@@ -1,5 +1,6 @@
-import type { Page, Request } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
+import { FEEDBACK, openFeedbackPopup, stubFeedback } from "../fixtures/feedback";
 
 interface ConfigRow {
   id: string;
@@ -7,29 +8,12 @@ interface ConfigRow {
   value: string;
 }
 
-const FEEDBACK = "https://feedback.e2e.test/v1/feedback";
 const KEYS = [
   "SWARM_ORG_ACQUISITION_SOURCE",
   "SWARM_ORG_ACQUISITION_DETAIL",
   "SWARM_ORG_ACQUISITION_ASSISTANT",
   "feedback_endpoint",
 ];
-
-/** Stub the feedback proxy (CORS included) and collect what the dashboard posts to it. */
-async function stubFeedback(page: Page): Promise<Array<Record<string, unknown>>> {
-  const posts: Array<Record<string, unknown>> = [];
-  const cors = {
-    "access-control-allow-origin": "*",
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
-  };
-  await page.route(`${FEEDBACK}**`, async (route) => {
-    const request: Request = route.request();
-    if (request.method() === "POST") posts.push(request.postDataJSON());
-    await route.fulfill({ status: request.method() === "OPTIONS" ? 204 : 200, headers: cors });
-  });
-  return posts;
-}
 
 /** Hold `method` requests to `path` on the API until the returned function runs. */
 async function holdRequests(page: Page, method: string, path: string): Promise<() => void> {
@@ -255,19 +239,7 @@ test.describe("how did you hear about us", () => {
     clean,
   }) => {
     const posts = await stubFeedback(page);
-    // The fixture stores a fresh dismissal to keep the popup shut; this test wants it open.
-    await page.addInitScript(() => {
-      for (const key of Object.keys(localStorage)) {
-        if (key.startsWith("swarm:feedback-popup:")) localStorage.removeItem(key);
-      }
-    });
-    // A completed workflow run is one of the popup's triggers.
-    await page.route(`${swarm.apiUrl}/status`, async (route) => {
-      const response = await route.fetch({ maxRetries: 2 });
-      const body = await response.json();
-      body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
-      await route.fulfill({ response, json: body });
-    });
+    await openFeedbackPopup(page, swarm);
     await page.goto("/");
     const popup = page.locator("[data-feedback-popup]");
     await popup.getByRole("button", { name: "9 out of 10" }).click();
@@ -303,17 +275,7 @@ test.describe("how did you hear about us", () => {
     clean,
   }) => {
     const posts = await stubFeedback(page);
-    await page.addInitScript(() => {
-      for (const key of Object.keys(localStorage)) {
-        if (key.startsWith("swarm:feedback-popup:")) localStorage.removeItem(key);
-      }
-    });
-    await page.route(`${swarm.apiUrl}/status`, async (route) => {
-      const response = await route.fetch({ maxRetries: 2 });
-      const body = await response.json();
-      body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
-      await route.fulfill({ response, json: body });
-    });
+    await openFeedbackPopup(page, swarm);
     await page.goto("/");
     const popup = page.locator("[data-feedback-popup]");
     await popup.getByRole("button", { name: "9 out of 10" }).click();

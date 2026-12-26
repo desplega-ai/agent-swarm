@@ -5279,7 +5279,7 @@
                 "itemId"
               ]
             },
-            "description": "The inbox-state rows that belong to this item"
+            "description": "The inbox-state rows that belong to this item. Empty in the history when it can not come back."
           },
           "snoozeUntil": {
             "type": [
@@ -5297,6 +5297,50 @@
               "closed",
               null
             ]
+          },
+          "ended": {
+            "type": "object",
+            "properties": {
+              "how": {
+                "type": "string",
+                "enum": [
+                  "done",
+                  "answered",
+                  "discarded",
+                  "withdrawn",
+                  "expired",
+                  "merged",
+                  "closed",
+                  "quiet"
+                ],
+                "description": "`withdrawn`: the workflow or the agent that asked ended it. `quiet`: it left by itself after some quiet time."
+              },
+              "at": {
+                "type": "string",
+                "description": "When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity."
+              },
+              "by": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "\"You\", a name, or null when nobody is known"
+              },
+              "answer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The label of the picked answer, or the text, when it was one question"
+              }
+            },
+            "required": [
+              "how",
+              "at",
+              "by",
+              "answer"
+            ],
+            "description": "How it left the inbox. Only in the history, and with `ended=true`."
           }
         },
         "required": [
@@ -34817,6 +34861,110 @@
         }
       }
     },
+    "/api/inbox/history": {
+      "get": {
+        "summary": "List what left the inbox of one person",
+        "description": "What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.",
+        "tags": [
+          "Inbox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "`nextCursor` of the page before"
+            },
+            "required": false,
+            "description": "`nextCursor` of the page before",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, the last one that left first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InboxItem"
+                      },
+                      "description": "Each with `ended`, the last one that left first. A failed workflow has the id of its run."
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Null at the end. A page can have fewer items than `limit`, also none."
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "True when unread work on something that closed can be missing"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor",
+                    "truncated"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error, or the request acts for no person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agents have no inbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/inbox/items/{kind}/{id}": {
       "get": {
         "summary": "Read one inbox item with its timeline",
@@ -34852,6 +35000,20 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` also finds an item of `GET /api/inbox/history`, with `ended`"
+            },
+            "required": false,
+            "description": "`true` also finds an item of `GET /api/inbox/history`, with `ended`",
+            "name": "ended",
+            "in": "query"
           }
         ],
         "responses": {

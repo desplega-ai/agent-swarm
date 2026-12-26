@@ -1,6 +1,15 @@
 import { epochMs, jsonText, likeAsciiCi, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { EMPTY, type SqlQuery, sql, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  EMPTY,
+  type HistoryPage,
+  type SqlQuery,
+  sql,
+  sqlBefore,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 import type { AutomationPreflightRowText } from "./schedules";
 
 /**
@@ -725,6 +734,8 @@ export interface WorkflowsRepository {
   setApprovalNotificationChannels(id: string, channels: string, now: string): Promise<void>;
   /** Newest `createdAt` first, ties in insertion order. */
   listApprovals(filter: ApprovalListFilter): Promise<ApprovalRequestRow[]>;
+  /** Requests that waited and do not any more, the last one that ended first. */
+  listSettledApprovals(page: HistoryPage): Promise<ApprovalRequestRow[]>;
   /** `listApprovals` projected to summary rows, same order. */
   listApprovalSummaries(filter: ApprovalListFilter): Promise<ApprovalRequestSummaryRow[]>;
   /**
@@ -1653,6 +1664,16 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.query<ApprovalRequestRow>(
       sql`SELECT * FROM approval_requests${this.approvalListTail(f)}`,
     );
+  }
+
+  listSettledApprovals({ before, limit }: HistoryPage): Promise<ApprovalRequestRow[]> {
+    // A request of a run that had ended already is cancelled from its start: it never waited.
+    return this.db.query<ApprovalRequestRow>(sql`
+      SELECT * FROM approval_requests
+       WHERE status <> 'pending' AND "resolvedAt" IS NOT NULL
+         AND ("resolvedBy" IS NOT NULL OR "resolvedAt" > "createdAt")
+         AND ${sqlBefore(sql`"resolvedAt"`, sql`id`, before)}
+       ORDER BY "resolvedAt" DESC, id DESC LIMIT ${limit}`);
   }
 
   abstract listApprovalSummaries(filter: ApprovalListFilter): Promise<ApprovalRequestSummaryRow[]>;

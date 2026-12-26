@@ -88,6 +88,7 @@ import type {
   IdentityEventsResponse,
   Improvement,
   ImprovementsResponse,
+  InboxHistoryResponse,
   InboxItemState,
   InboxItemStatus,
   InboxItemType,
@@ -4683,9 +4684,18 @@ class ApiClient {
 
   /** One shelf of the inbox of the current person. The queue is what waits for them. */
   async fetchInbox(shelf: InboxShelf): Promise<InboxResponse> {
-    const url = `${this.getBaseUrl()}/api/inbox?shelf=${shelf}`;
+    const url = `${this.getBaseUrl()}/api/inbox?shelf=${shelf}&limit=200`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to load the inbox: ${res.status}`);
+    return res.json();
+  }
+
+  /** What left the inbox. An older API server has no such route. */
+  async fetchInboxHistory(cursor?: string): Promise<InboxHistoryResponse> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+    const url = `${this.getBaseUrl()}/api/inbox/history${query}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) throw new Error(`Failed to load the history of the inbox: ${res.status}`);
     return res.json();
   }
 

@@ -36,13 +36,11 @@ import {
   scheduleChipStatus,
   taskChipStatus,
 } from "@/lib/chip-status";
-import { shortId } from "@/lib/short-id";
 import { VCS_CI_LOOKS, VCS_STATE_LOOKS, WaitMark } from "@/lib/status-marks";
 import {
-  DASHBOARD_ROUTES,
   type DashboardRoute,
   type ExternalProvider,
-  githubLabel,
+  linkLabel,
   parseSwarmLink,
   type SwarmLink,
   type SwarmLinkOrigins,
@@ -351,8 +349,8 @@ export function SwarmLinkView({
   const combTo = useCombLinks()(link.type === "file" ? link.href : null);
   // On the task and session pages a file or page link opens the preview panel.
   const previewClick = useLinkPreviewClick(link.href, useSwarmLinkOrigins());
+  const label = name ?? linkLabel(link);
   let icon: ReactNode;
-  let label: ReactNode;
   let marks: { icon: ReactNode; dot: ReactNode } = { icon: null, dot: null };
   let to: string | null = null;
   const iconClass = "size-3.5 shrink-0 self-center text-muted-foreground";
@@ -369,11 +367,9 @@ export function SwarmLinkView({
     ) : (
       <Icon aria-hidden className={iconClass} />
     );
-    label = name ?? `${DASHBOARD_ROUTES[link.route]} ${shortId(link.id)}`;
     to = link.path;
   } else if (link.type === "file") {
     icon = <FileKindIcon name={link.name} isFolder={link.folder} className={iconClass} />;
-    label = link.name;
     to = combTo;
   } else if (link.type === "github" || link.type === "external") {
     icon = (
@@ -382,14 +378,12 @@ export function SwarmLinkView({
         className={iconClass}
       />
     );
-    label = link.type === "github" ? githubLabel(link) : link.label;
     marks = vcsStateMarks({
       state: vcsState,
       noun: link.type === "external" && link.provider === "gitlab" ? "MR" : "PR",
     });
   } else {
     icon = <Link2 aria-hidden className={iconClass} />;
-    label = link.name ?? "Shared file";
   }
   const chip = (
     <InAppOrExternalLink

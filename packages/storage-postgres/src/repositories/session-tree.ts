@@ -14,6 +14,7 @@
  */
 import {
   EMPTY,
+  MARKED_DONE_AT,
   type SessionGroupSpec,
   type SessionInboxScope,
   type SessionReadStateSpec,
@@ -307,7 +308,7 @@ export function sessionSummarySql(rules: SessionTreeRules, spec: SessionSummaryS
       SELECT r.id AS root_id, r."createdAt" AS "rootCreatedAt", r."key", r.source, r."slackChannelId",
         r."chainCount", r."latestStatus", r."lastActivityAt", ${withUser}
         r."pendingApprovalCount" AS "pendingApproval", r."openTaskCount" AS "openTasks",
-        ${read} AS "readState", s."snoozeUntil"
+        ${read} AS "readState", s."snoozeUntil", ${MARKED_DONE_AT} AS "doneAt"
       FROM ${SESSION_ROOTS} r LEFT JOIN inbox_item_state s
         ON s."userId" = ${spec.viewerUserId} AND s."itemType" = 'to_read' AND s."itemId" = r.id
       WHERE ${root}

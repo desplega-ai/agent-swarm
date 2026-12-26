@@ -12,9 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { shortRef } from "@/lib/inbox-names";
 import { formatRelative } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
-import { shortRef } from "./inbox-source";
+import { StateMark } from "./inbox-source";
 import { markItem } from "./use-inbox-actions";
 import { useInboxPlainText } from "./use-inbox-text";
 
@@ -199,10 +200,11 @@ function AwayRow({
   };
   return (
     <li className="flex items-center gap-2.5 px-3 py-2 text-sm">
-      <TaskStatusIcon
-        variant={item.closedReason ? "done" : "paused"}
-        className="size-3.5 shrink-0"
-      />
+      {item.closedReason ? (
+        <StateMark item={item} />
+      ) : (
+        <TaskStatusIcon variant="paused" className="size-3.5 shrink-0" />
+      )}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{item.title}</span>
         <span className="truncate text-xs text-muted-foreground">

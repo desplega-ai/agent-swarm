@@ -10,6 +10,7 @@ import { LinkPreviewOpener, LinkPreviewScope } from "@/components/link-preview/l
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { BorderBeam } from "@/components/shared/border-beam";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
+import { ShortcutSheet } from "@/components/shared/questions/keyboard";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useElementWidth } from "@/hooks/use-element-width";
 import { useInboxRealtime } from "@/hooks/use-inbox-realtime";
@@ -22,7 +23,7 @@ import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { FirstLoad, Gone, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
 import { ALL, type Filter, InboxFilter, matches, NoMatch } from "./inbox-filter";
-import { DetailsButton, InboxHeader, NewTaskButton, Stepper } from "./inbox-header";
+import { DetailsButton, InboxHeader, NewTaskButton, Queue, Step } from "./inbox-header";
 import { Item, ItemAnswer, type ItemProps, sessionOf } from "./inbox-item";
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
 import { SidePanel, useTabRules } from "./inbox-panel";
@@ -32,10 +33,14 @@ import { CenterStage } from "./inbox-stage";
 import { Timeline } from "./inbox-timeline";
 import { useInboxActions, useWhyLeft } from "./use-inbox-actions";
 import { useInboxAddress, useInboxLink } from "./use-inbox-address";
-import { useInboxKeys } from "./use-inbox-keys";
+import { focusItem, focusItemAfter, useTakesFocus } from "./use-inbox-focus";
+import { keySheetGroups, useInboxKeys } from "./use-inbox-keys";
 import { DETAILS, isInPanel, useInboxPanel } from "./use-inbox-panel";
 
 const SNAPPY = [0.2, 0, 0, 1] as const;
+
+/** A held J waits until the item before is gone, which takes 200 ms. */
+const HOLD_MS = 250;
 
 /** The route: the page, and its requests, exist only while the `AS_FF_NEW_INBOX` flag is on. */
 export default function InboxPage() {
@@ -85,17 +90,19 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const { act, say, undo, close, receipts, hidden, returns } = useInboxActions(userId);
   const address = useInboxLink();
   const [link] = useState(followsLink ? address : null);
-  const [picked, setPicked] = useState<Pick>(link ? { ...FIRST, seeds: [link.item] } : FIRST);
+  const [picked, setPicked] = useState<Pick>(link?.item ? { ...FIRST, seeds: [link.item] } : FIRST);
   const panel = useInboxPanel(link);
   const { tabOf, tabOfLink } = useTabRules();
   const [frame, frameWidth] = useElementWidth<HTMLDivElement>();
   /** The last press was in the panel: the arrow keys scroll there. */
   const pressed = useRef(false);
-  const [filter, setFilter] = useState<Filter>(ALL);
+  /** When a key opened the item. */
+  const moved = useRef(0);
+  const [filter, setFilter] = useState<Filter>(link?.filter || ALL);
   const [newTask, setNewTask] = useState(false);
+  const [help, setHelp] = useState(false);
   const mayStart = useCan("task.create.own");
   const mayDiscard = useCan("approval.cancel.any");
-  /** How far an item moves when it comes and goes. */
   const shift = useReducedMotion() ? 0 : 10;
   /** Answers typed so far: the form unmounts while another item is open. */
   const drafts = useRef(new Map<string, QuestionFlowValues>());
@@ -104,9 +111,12 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const queue = (data?.items ?? []).filter((item) => !hidden.has(item.id));
   const items = queue.filter((item) => matches(item, filter));
   // A new question of an open session is the same item with a new id: its seeds overlap.
-  let found = items.findIndex((item) => item.seeds.some((seed) => picked.seeds.includes(seed)));
-  // It left, and the person still reads or writes in its panel: it stays until they go on.
+  const isPicked = (item: InboxItem) => item.seeds.some((seed) => picked.seeds.includes(seed));
+  let found = items.findIndex(isPicked);
   const { item: last } = picked;
+  // A link opens its item, also when its filter does not have it any more.
+  if (found < 0 && !last && queue.some(isPicked)) setFilter(ALL);
+  // It left, and the person still reads or writes in its panel: it stays until they go on.
   const left = found < 0 && last && !hidden.has(last.id) && panel.isUsedFor(last) ? last : null;
   if (left) {
     found = Math.min(picked.index, items.length);
@@ -143,34 +153,39 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       setNewTask(true);
   }, [waits]);
 
-  const select = (next: number) => {
-    const item = items[next];
-    if (!item) return false;
-    setPicked({ seeds: item.seeds, index: next, item });
-  };
-  const show = (item: InboxItem) => {
+  const show = (item: InboxItem, at = 0) => {
     if (!matches(item, filter)) setFilter(ALL);
-    setPicked({ seeds: item.seeds, index: 0, item });
+    setPicked({ seeds: item.seeds, index: at, item });
+  };
+  /** When the filter has nothing left, the list and J go on with all that waits. */
+  const listed = items.length > 0 ? items : queue;
+  const select = (next: number) => {
+    const item = listed[next];
+    if (!item) return false;
+    show(item, next);
   };
   useInboxAddress(
     isLoading || (isUnknown && !empty)
       ? null
       : {
-          item: selected?.id,
+          item: selected?.id ?? null,
           tab: panel.open && selected ? panel.of(selected.seeds).active : null,
+          filter: filter === ALL ? null : filter,
         },
-    (next) => {
-      if (!next?.tab) panel.close();
-      if (!next) return;
-      setFilter(ALL);
-      setPicked({ ...FIRST, seeds: [next.item] });
-      if (next.tab) panel.show([next.item], next.tab, null);
+    ({ item, tab, filter }) => {
+      setFilter(filter || ALL);
+      // The open item keeps its place in the list, also when it does not wait any more.
+      if (item && item !== selected?.id) setPicked({ ...FIRST, seeds: [item] });
+      if (item && tab) panel.show([item], tab, null);
+      else panel.close();
     },
+    !panel.inline,
   );
   const onFilter = (next: Filter) => {
     setFilter(next);
     // The open item stays when the filter has it. If not, the first one opens.
     if (selected && !matches(selected, next)) setPicked(FIRST);
+    focusItem();
   };
   const takeBack = () => {
     const item = undo();
@@ -215,7 +230,14 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     if (panel.open) panel.close();
     else panel.show(selected.seeds, DETAILS, null);
   };
-  const [next, before] = [() => select(index + 1), () => select(index - 1)];
+  const move = (by: 1 | -1) => (event: KeyboardEvent) => {
+    if (event.repeat && event.timeStamp - moved.current < HOLD_MS) return;
+    moved.current = event.timeStamp;
+    if (select(index + by) === false) return false;
+    // Also from the header or the main menu, the focus goes to the item.
+    if (!isInPanel(document.activeElement)) focusItem();
+  };
+  const [next, before] = [move(1), move(-1)];
   const scrolls = () => {
     const focused = document.activeElement;
     // A press on text gives the focus to the page around the panel.
@@ -224,12 +246,14 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   };
   useInboxKeys({
     j: next,
-    ArrowDown: () => !scrolls() && next(),
+    ArrowDown: (event) => !scrolls() && next(event),
     k: before,
-    ArrowUp: () => !scrolls() && before(),
+    ArrowUp: (event) => !scrolls() && before(event),
     z: takeBack,
     n: mayStart ? startTask : undefined,
+    c: mayStart ? startTask : undefined,
     d: toggleDetails,
+    "?": () => setHelp(true),
     // A Done button hears E itself.
     e: selected?.approval
       ? () =>
@@ -239,6 +263,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
 
   if (isLoading) return isError ? <LoadFailed onRetry={() => void refetch()} /> : <FirstLoad />;
   const shelves = { userId, counts: data.counts, onBack: show };
+  // An older server only knows whether any shelf was cut.
+  const truncated = data.queueTruncated ?? data.truncated;
   const back = selected && returns.get(selected.id);
   return (
     <>
@@ -247,11 +273,13 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
           left={
             <InboxFilter
               items={left ? [...queue, left] : queue}
-              truncated={data.truncated}
+              truncated={truncated}
               filter={filter}
               onFilter={onFilter}
             />
           }
+          prev={<Step item={listed[index - 1]} side="prev" onClick={() => select(index - 1)} />}
+          next={<Step item={listed[index + 1]} side="next" onClick={() => select(index + 1)} />}
           right={
             <>
               {mayStart ? <NewTaskButton onClick={startTask} /> : null}
@@ -259,15 +287,13 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
             </>
           }
         >
-          {selected ? (
-            <Stepper
-              items={items}
-              truncated={data.truncated}
-              index={index}
-              onSelect={select}
-              shelves={shelves}
-            />
-          ) : null}
+          <Queue
+            items={listed}
+            truncated={truncated}
+            index={index}
+            onSelect={select}
+            shelves={shelves}
+          />
         </InboxHeader>
       )}
       {isError ? (
@@ -344,6 +370,12 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
         </LinkPreviewScope>
       </OpenThing.Provider>
       <NewTaskDialog open={newTask} onOpenChange={setNewTask} onStarted={onStarted} />
+      <ShortcutSheet
+        open={help}
+        onOpenChange={setHelp}
+        groups={keySheetGroups({ start: mayStart, discard: mayDiscard })}
+        onCloseAutoFocus={focusItemAfter}
+      />
     </>
   );
 }
@@ -352,18 +384,10 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
 function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   const { item, userId } = props;
   const { data: story } = useInboxStory(userId, item.id, listAt);
-  const card = useRef<HTMLElement | null>(null);
+  const card = useTakesFocus<HTMLElement>();
   /** The question and its answer. What comes under them does not move them. */
   const question = useRef<HTMLDivElement | null>(null);
   const bar = useIsPhone() && !item.approval;
-  useEffect(() => {
-    // The focus is on the item that leaves, on its answer or its Undo, or on the page around it: a
-    // keyboard and a screen reader go on from here.
-    const focused = document.activeElement;
-    const leaves = "article, output, [data-inbox-answer], [data-no-match]";
-    if (focused?.contains(card.current) || focused?.closest(leaves))
-      card.current?.focus({ preventScroll: true });
-  }, []);
   // The line shows a thing with events already.
   const told = new Set(story?.events.map(({ thing }) => `${thing.kind}:${thing.ref}`));
   const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));

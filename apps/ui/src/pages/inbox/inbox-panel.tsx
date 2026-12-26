@@ -24,6 +24,7 @@ import { LinkPreviewOpener } from "@/components/link-preview/link-preview-state"
 import { SessionConversation } from "@/components/sessions/session-conversation";
 import { SessionPresenceProvider } from "@/components/sessions/session-presence";
 import { useMarkReadOnOpen } from "@/components/sessions-v2/pane/use-mark-read-on-open";
+import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
 import {
   AssetTab,
   useAssetTabLabel,
@@ -41,7 +42,8 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
-import { isTypingTarget, OPEN_OVERLAY } from "@/lib/approval-shortcuts";
+import { isTypingTarget, OPEN_OVERLAY, overlayBlocks } from "@/lib/approval-shortcuts";
+import { askerOf, hasTime, sourceOf, TIME_LABEL, thingOf } from "@/lib/inbox-names";
 import {
   assetTabId,
   assetTabTarget,
@@ -54,8 +56,7 @@ import { isAssetTab, latestTask } from "@/lib/sessions-v2";
 import { useCanSee } from "@/lib/use-can";
 import { cn, sessionDisplayTitle } from "@/lib/utils";
 import { LANES } from "./inbox-header";
-import { hasTime, TIME_LABEL } from "./inbox-item";
-import { pathOf, SourceMark, sourceLabel, ThingChip } from "./inbox-source";
+import { MainLink, pathOf, SourceMark, sourceLabel, ThingChip } from "./inbox-source";
 import { DETAILS, type InboxPanel, type PanelFocus } from "./use-inbox-panel";
 
 const WIDTH_KEY = "inbox:panel-width";
@@ -200,6 +201,7 @@ function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
   const mine = panel.of(item.seeds);
   const tabs = mine.tabs.filter(canShow);
   const active = tabs.includes(mine.active) ? mine.active : (tabs[0] ?? DETAILS);
+  const idOf = (tab: string) => `${body}-${tabs.indexOf(tab)}`;
   const { dropFocus } = panel;
   const focus = panel.focusOf(item.seeds);
   const shown = useRef(item.id);
@@ -230,14 +232,16 @@ function PanelBody({ panel, item, userId, onLink, onFollowedUp }: PanelProps) {
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-11 shrink-0 items-center border-b bg-surface">
         <div
-          role="tablist"
-          aria-label="Open things"
+          role="presentation"
           onKeyDown={onKeyDown}
           className="flex min-w-0 overflow-x-auto [scrollbar-width:none]"
         >
+          {/* It owns the tabs, and not the close buttons next to them. */}
+          <div role="tablist" aria-label="Open things" aria-owns={tabs.map(idOf).join(" ")} />
           {tabs.map((tab) => (
             <Tab
               key={tab}
+              id={idOf(tab)}
               tab={tab}
               active={tab === active}
               controls={body}
@@ -293,12 +297,14 @@ function useTabLabel(tab: string) {
 }
 
 function Tab({
+  id,
   tab,
   active,
   controls,
   onSelect,
   onClose,
 }: {
+  id: string;
   tab: string;
   active: boolean;
   controls: string;
@@ -338,6 +344,7 @@ function Tab({
       )}
     >
       <button
+        id={id}
         type="button"
         role="tab"
         aria-selected={active}
@@ -398,8 +405,9 @@ function Session({
   /** Escape closes the panel. The editor would take the key, but its open list goes first. */
   const leave = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-    if (!(event.target as HTMLElement).isContentEditable || document.querySelector(OPEN_OVERLAY))
-      return;
+    const { target } = event;
+    if (!(target as HTMLElement).isContentEditable) return;
+    if (overlayBlocks([...document.querySelectorAll(OPEN_OVERLAY)], root.current, target)) return;
     event.preventDefault();
     event.stopPropagation();
     onClose();
@@ -503,20 +511,34 @@ function Details({ item, userId }: { item: InboxItem; userId: string }) {
   const people = [...new Set((story?.events ?? []).flatMap(({ who }) => who ?? []))];
   const others = people.filter((who) => who !== item.agent?.name);
   const first = story?.eventsTruncated ? undefined : story?.events[0];
+  const { asker, endsAt } = item;
+  const byWorkflow = asker?.kind === "workflow";
+  const workflow = byWorkflow && askerOf(item);
+  const source = byWorkflow ? "workflow" : sourceOf(item);
   const facts: [string, ReactNode][] = [
     [
       "From",
       <span key="from" className="flex items-center gap-1.5">
-        <SourceMark source={item.source} /> {sourceLabel(item.source)}
+        <SourceMark source={source} />
+        {workflow ? <MainLink thing={workflow} /> : sourceLabel(source)}
       </span>,
     ],
   ];
+  if (asker?.kind === "agent" && asker.name) facts.push(["Asked by", asker.name]);
   if (item.agent) facts.push(["Agent", item.agent.name]);
   if (others.length > 0) facts.push(["With", others.join(", ")]);
   if (first) facts.push(["Started", <RelativeTime key="started" at={first.at} />]);
   if (hasTime(item))
     facts.push([TIME_LABEL[item.lane ?? "blocking"], <RelativeTime key="at" at={item.at} />]);
-  const things = [...(item.main ? [item.main] : []), ...(story?.things ?? [])];
+  if (endsAt)
+    facts.push([
+      "Ends",
+      <RelativeTime key="ends" at={endsAt} label="Ends">
+        {wakePhrase(endsAt, new Date())}
+      </RelativeTime>,
+    ]);
+  const thing = thingOf(item);
+  const things = [...(thing ? [thing] : []), ...(story?.things ?? [])];
   const row = "flex h-8 items-center gap-2 rounded-md px-2 text-sm max-md:h-11";
   return (
     <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:auto]">

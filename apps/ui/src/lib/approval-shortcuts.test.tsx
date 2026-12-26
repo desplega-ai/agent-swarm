@@ -57,10 +57,24 @@ describe("matchDetailShortcut", () => {
 describe("overlayBlocks", () => {
   const flowRoot = {};
   /** An open overlay that contains only the given nodes. */
-  const overlay = (...nodes: unknown[]) => ({ contains: (node: unknown) => nodes.includes(node) });
+  const overlay = (...nodes: unknown[]) => ({
+    contains: (node: unknown) => nodes.includes(node),
+    getAttribute: () => null as string | null,
+  });
 
   test("another overlay (a select listbox, a second dialog) still blocks", () => {
     expect(overlayBlocks([overlay()], flowRoot)).toBe(true);
     expect(overlayBlocks([overlay(flowRoot), overlay()], flowRoot)).toBe(true);
+  });
+
+  test("a dialog with aria-modal=false blocks only the keys pressed in it", () => {
+    const field = {};
+    const card = { ...overlay(field), getAttribute: () => "false" };
+    expect(overlayBlocks([card], flowRoot, page)).toBe(false);
+    expect(overlayBlocks([card], flowRoot, field)).toBe(true);
+    // The pages without a root wait until it is closed.
+    expect(overlayBlocks([card], undefined, page)).toBe(true);
+    // A form inside it still hears them.
+    expect(overlayBlocks([{ ...card, contains: () => true }], flowRoot, field)).toBe(false);
   });
 });

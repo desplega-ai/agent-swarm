@@ -1,14 +1,14 @@
 /** The open item: what is asked, why, and the answer. */
 
 import { ArrowRight, MessageSquare } from "lucide-react";
-import { useIsPresent } from "motion/react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
 import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useWhoami } from "@/api/hooks/use-whoami";
-import type { ApprovalQuestion, InboxItem, InboxThing } from "@/api/types";
+import type { ApprovalQuestion, InboxItem } from "@/api/types";
+import { shortAgo } from "@/components/sessions-v2/sidebar/session-row";
 import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
 import {
   QuestionFlow,
@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
 import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
+import { askerOf, endsSoon, hasTime, sourceOf, TIME_LABEL, thingOf } from "@/lib/inbox-names";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
@@ -29,8 +30,8 @@ import { cn } from "@/lib/utils";
 import { DiscardButton } from "./inbox-discard";
 import { LaterButton } from "./inbox-later";
 import {
+  ItemTile,
   MainLink,
-  SourceTile,
   StateLabel,
   sourceLabel,
   ThingLink,
@@ -39,18 +40,6 @@ import {
 import { type Act, markItem } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 import { useWhyMarkdown } from "./use-inbox-text";
-
-export const TIME_LABEL = {
-  blocking: "Asked",
-  problem: "Failed",
-  review: "Finished",
-  outside: "Happened",
-};
-
-/** An agent without credentials has no start: its time is only its last report. */
-export function hasTime({ id }: InboxItem) {
-  return !id.startsWith("agent:");
-}
 
 /** The newest session of an item, when this person may read it. */
 export function sessionOf({ seeds }: InboxItem) {
@@ -77,43 +66,55 @@ export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
   const session = sessionOf(item);
   const { open } = useOpenThing(session);
   useInboxKeys({ o: session && open });
+  const asker = askerOf(item);
+  const thing = thingOf(item);
+  // The agent shows when the line names nothing else.
+  const agent = asker || thing ? null : item.agent;
+  const ends = endsSoon(item, Date.now());
   return (
     <div className="flex flex-col gap-3 max-md:gap-2">
       <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
-        <SourceTile source={item.source} />
-        {item.main ? (
-          <MainLink main={item.main} />
-        ) : (
-          <SessionLink session={session} className="shrink-0">
-            {sourceLabel(item.source)}
-          </SessionLink>
+        <ItemTile item={item} />
+        {asker ? (
+          <MainLink
+            thing={asker}
+            className={cn(thing && "@2xl/item:max-w-1/3 @2xl/item:shrink-0")}
+          />
+        ) : null}
+        {asker || thing ? null : (
+          // A phone has room for the agent or for the place.
+          <span className={cn("shrink-0", agent && "max-md:hidden")}>
+            {sourceLabel(sourceOf(item))}
+          </span>
         )}
-        <StateLabel
-          state={item.lane === "problem" ? "failed" : item.main?.state}
-          compact={item.main !== null}
-        />
+        {/* A narrow card has room for who asks, or for the thing and its state. */}
+        <span className={cn("contents", asker && thing && "@max-2xl/item:hidden")}>
+          {thing ? <MainLink thing={thing} /> : null}
+          <StateLabel item={item} />
+        </span>
         {hasTime(item) ? (
           <SessionLink
-            // Next to the main thing, this is the way to the session.
-            session={item.main ? session : undefined}
+            session={session}
             className={cn(
-              "text-muted-foreground",
-              item.main ? "shrink-0" : "min-w-0 truncate",
+              "flex gap-1 text-muted-foreground",
+              agent ? "min-w-0" : "shrink-0",
               // On a phone the name of the main thing needs the room. Only a question has no
               // other button that opens the session.
               item.main && !item.approval && "max-md:hidden",
             )}
           >
-            {/* On a phone the line has room for the time only. */}
-            <span className="max-md:hidden">
-              {item.main || !item.agent ? null : `${item.agent.name}, `}
-              {item.sessionCount > 1 ? `${item.sessionCount} sessions, ` : null}
-            </span>
+            {agent ? <span className="truncate">{agent.name},</span> : null}
+            {item.sessionCount > 1 ? (
+              <span className="@max-2xl/item:hidden">{item.sessionCount} sessions,</span>
+            ) : null}
             <RelativeTime
-              at={item.at}
-              label={TIME_LABEL[item.lane ?? "blocking"]}
-              focusable={!item.main || !session}
-            />
+              at={(ends && item.endsAt) || item.at}
+              label={ends ? "Ends" : TIME_LABEL[item.lane ?? "blocking"]}
+              focusable={!session}
+              className={cn("shrink-0", ends && "text-foreground")}
+            >
+              {ends ?? shortAgo(item.at, Date.now())}
+            </RelativeTime>
           </SessionLink>
         ) : null}
         <span className="ml-auto md:pl-2">
@@ -143,8 +144,6 @@ export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
  * screen, always in the same place. A form stays in the card, with its question.
  */
 export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps & { bar: boolean }) {
-  const session = sessionOf(item);
-  const place = placeOf(item);
   return (
     <section
       aria-label="Your answer"
@@ -164,13 +163,11 @@ export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps &
       ) : null}
       {item.approval ? (
         <ApprovalAnswer item={item} approval={item.approval} draft={draft} act={act} />
-      ) : place ? (
-        <PlaceAnswer item={item} userId={userId} place={place} session={session} act={act} />
-      ) : session ? (
-        <SessionAnswer item={item} userId={userId} session={session} act={act} />
-      ) : item.agent ? (
+      ) : item.agent && !hasTime(item) ? (
         <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
-      ) : null}
+      ) : (
+        <ThingAnswer item={item} userId={userId} act={act} />
+      )}
     </section>
   );
 }
@@ -217,7 +214,7 @@ function SessionLink({
       onClick={onClick}
       aria-keyshortcuts="O"
       className={cn(
-        "rounded-sm outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/60 max-md:flex max-md:h-11 max-md:items-center",
+        "rounded-sm outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring/60 max-md:h-11 max-md:leading-11",
         className,
       )}
     >
@@ -244,18 +241,20 @@ function LinkAnswer({ to, children, aside }: { to: string; children: string; asi
   );
 }
 
-/** Where to look at what a person said, and at a run that failed. Its answer is only Done. */
+/** Where to look first: at a run that failed, at what a person said, or at an open pull request. */
 function placeOf({ lane, main, marks, source }: InboxItem) {
   const run = marks.find(({ itemType }) => itemType === "workflow_run");
   if (run) {
     const thing = { kind: "workflow-run", ref: run.itemId, title: null, url: null, state: null };
     return { thing, label: "Open run" };
   }
-  if (lane !== "outside" || !main) return null;
-  return {
-    thing: main,
-    label: main.kind === "file" ? "Open file" : `Open on ${sourceLabel(source)}`,
-  };
+  if (lane === "outside" && main) {
+    const label = main.kind === "file" ? "Open file" : `Open on ${sourceLabel(source)}`;
+    return { thing: main, label };
+  }
+  const isOpenPr =
+    main?.kind === "pull-request" && main.state !== "merged" && main.state !== "closed";
+  return lane === "review" && isOpenPr ? { thing: main, label: "Open PR" } : null;
 }
 
 /** On a phone, the buttons share the width. */
@@ -286,34 +285,6 @@ function DoneButton({
   );
 }
 
-function PlaceAnswer({
-  item,
-  userId,
-  place: { thing, label },
-  session,
-  act,
-}: Pick<ItemProps, "item" | "userId" | "act"> & {
-  place: { thing: InboxThing; label: string };
-  session: ReturnType<typeof sessionOf>;
-}) {
-  const { to, open } = useOpenThing(thing);
-  const hasAddress = to !== "" || thing.url !== null;
-  useInboxKeys({ a: hasAddress ? open : undefined });
-  return (
-    <div className={ANSWERS}>
-      {hasAddress ? (
-        <Button asChild size="sm">
-          <ThingLink thing={thing} aria-keyshortcuts="A">
-            {label} <KeyHint tone="inverted">A</KeyHint>
-          </ThingLink>
-        </Button>
-      ) : null}
-      <DoneButton item={item} userId={userId} act={act} main={!hasAddress} />
-      {session ? <OpenSession session={session} /> : null}
-    </div>
-  );
-}
-
 /** At the end of the answers. */
 function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessionOf>> }) {
   const { to, onClick } = useOpenThing(session);
@@ -332,16 +303,14 @@ function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessi
   );
 }
 
-/** A result is done, or it gets a reply. A problem can start again too. */
-function SessionAnswer({
-  item,
-  userId,
-  session,
-  act,
-}: Pick<ItemProps, "item" | "userId" | "act"> & {
-  session: NonNullable<ReturnType<typeof sessionOf>>;
-}) {
+/** An item is done, or its session gets a reply. What to look at comes first, else Retry. */
+function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | "act">) {
+  const session = sessionOf(item);
+  const place = placeOf(item);
+  const { to, open } = useOpenThing(place?.thing);
+  const hasPlace = place && (to || place.thing.url);
   const reply = useOpenThing(session, { write: true });
+  const mayReply = session && item.lane !== "outside";
   const mayStart = useCan("task.create.own");
   const { failedTaskId } = item;
   const retry =
@@ -351,21 +320,30 @@ function SessionAnswer({
             api.createTask(buildRetryInput(await api.fetchTask(failedTaskId), userId)),
           )
       : undefined;
-  useInboxKeys({ a: retry, r: reply.open });
+  const first = hasPlace ? open : retry;
+  useInboxKeys({ a: first, r: mayReply ? reply.open : undefined });
   return (
     <div className={ANSWERS}>
-      {retry ? (
+      {hasPlace ? (
+        <Button asChild size="sm">
+          <ThingLink thing={place.thing} aria-keyshortcuts="A">
+            {place.label} <KeyHint tone="inverted">A</KeyHint>
+          </ThingLink>
+        </Button>
+      ) : retry ? (
         <Button size="sm" aria-keyshortcuts="A" onClick={retry}>
           Retry <KeyHint tone="inverted">A</KeyHint>
         </Button>
       ) : null}
-      <DoneButton item={item} userId={userId} act={act} main={!retry} />
-      <Button asChild size="sm" variant="outline">
-        <Link to={reply.to} onClick={reply.onClick} aria-keyshortcuts="R">
-          Reply <KeyHint>R</KeyHint>
-        </Link>
-      </Button>
-      <OpenSession session={session} />
+      <DoneButton item={item} userId={userId} act={act} main={!first} />
+      {mayReply ? (
+        <Button asChild size="sm" variant="outline">
+          <Link to={reply.to} onClick={reply.onClick} aria-keyshortcuts="R">
+            Reply <KeyHint>R</KeyHint>
+          </Link>
+        </Button>
+      ) : null}
+      {session ? <OpenSession session={session} /> : null}
     </div>
   );
 }
@@ -447,7 +425,6 @@ function ApprovalAnswer({
   const { data: request, isError } = useSessionApprovalRequest(approval.id);
   const whoami = useWhoami(true);
   const answer = useApprovalAnswer(approval.id);
-  const isPresent = useIsPresent();
   const mayDiscard = useCan("approval.cancel.any");
   const { users, policy } = request?.approvers ?? {};
   const eachMustAnswer = policy === "all" && !!users?.length;
@@ -485,8 +462,8 @@ function ApprovalAnswer({
     >
       <QuestionFlow
         embedded
-        // The only form of the page. One that leaves does not take the keys of the next one.
-        alwaysListens={isPresent}
+        // The only form of the page.
+        alwaysListens
         // The item shows the description of the first question as its reason.
         questions={first ? [{ ...first, description: undefined }, ...others] : []}
         initialValues={draft.values}
