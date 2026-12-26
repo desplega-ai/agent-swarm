@@ -87,7 +87,10 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     "queue",
     useInboxRealtime(userId),
   );
-  const { act, say, undo, close, receipts, hidden, returns } = useInboxActions(userId);
+  const { act, say, undo, close, setBack, receipts, hidden, returns } = useInboxActions(
+    userId,
+    data?.items,
+  );
   const address = useInboxLink();
   const [link] = useState(followsLink ? address : null);
   const [picked, setPicked] = useState<Pick>(link?.item ? { ...FIRST, seeds: [link.item] } : FIRST);
@@ -187,11 +190,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     if (selected && !matches(selected, next)) setPicked(FIRST);
     focusItem();
   };
-  const takeBack = () => {
-    const item = undo();
-    if (!item) return false;
-    show(item);
-  };
+  const takeBack = () => undo(show);
   const startTask = () => {
     const field = document.querySelector<HTMLElement>(
       "[data-inbox-zero] :is([role=textbox], textarea)",
@@ -352,7 +351,20 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
                   </motion.div>
                 </AnimatePresence>
                 {/* Next to the panel, and not over its composer. */}
-                <Receipts receipts={receipts} onClose={close} onUndo={takeBack} onShow={show} />
+                <Receipts
+                  receipts={receipts}
+                  onUndo={takeBack}
+                  // Their button goes away: the focus goes on from the item.
+                  onClose={(receipt) => {
+                    close(receipt);
+                    focusItem();
+                  }}
+                  onShow={(item) => {
+                    setBack((back) => back.filter(({ id }) => id !== item.id));
+                    show(item);
+                    focusItem();
+                  }}
+                />
               </div>
               {selected ? (
                 <SidePanel
@@ -414,7 +426,7 @@ function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
                 ref={question}
                 className="group/item flex flex-col gap-5 p-5 max-md:gap-4 max-md:p-4"
               >
-                <Item item={item} userId={userId} act={props.act} />
+                <Item item={item} act={props.act} />
                 {bar ? null : <ItemAnswer {...props} bar={false} />}
               </div>
               <AnimatedReveal

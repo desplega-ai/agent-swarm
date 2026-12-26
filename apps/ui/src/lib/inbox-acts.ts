@@ -1,0 +1,81 @@
+/** The parts of an act in the inbox: what one call takes, how many go at a time, and its words. */
+
+import type { InboxItem } from "@/api/types";
+
+/** Groups things so that one write has at most `limit` marks. */
+export function partsByMarks(items: InboxItem[], limit: number): InboxItem[][] {
+  const parts: InboxItem[][] = [];
+  let marks = Number.POSITIVE_INFINITY;
+  for (const item of items) {
+    marks += item.marks.length;
+    if (marks > limit) {
+      parts.push([]);
+      marks = item.marks.length;
+    }
+    parts.at(-1)!.push(item);
+  }
+  return parts;
+}
+
+/** `fetch` throws a TypeError when nothing answers, with a text for developers. */
+const reasonOf = (error: unknown) =>
+  error instanceof TypeError || !(error instanceof Error) ? "Not sent. Try again." : error.message;
+
+/** A thing whose call failed, and why. */
+export interface Failure {
+  item: InboxItem;
+  reason: string;
+}
+
+/** Sends the calls of all acts in their order, `atOnce` at a time. */
+export function createOutbox(atOnce: number) {
+  const queue: (() => Promise<void>)[] = [];
+  let running = 0;
+  const start = (limit: number) => {
+    while (queue.length > 0 && running < limit) {
+      running += 1;
+      void queue.shift()!().finally(() => {
+        running -= 1;
+        start(atOnce);
+      });
+    }
+  };
+  return {
+    /** One call for each part. A part that fails takes only its own things out of `sent`. */
+    async send(parts: InboxItem[][], call: (part: InboxItem[]) => Promise<unknown>) {
+      const failed: Failure[] = [];
+      let note: string | undefined;
+      const calls = parts.map(
+        (part) =>
+          new Promise<void>((resolve) => {
+            const onSent = (text: unknown) => {
+              if (typeof text === "string") note = text;
+            };
+            const onError = (error: unknown) => {
+              failed.push(...part.map((item) => ({ item, reason: reasonOf(error) })));
+            };
+            queue.push(() => call(part).then(onSent, onError).then(resolve));
+          }),
+      );
+      start(atOnce);
+      await Promise.all(calls);
+      const sent = parts.flat().filter((item) => !failed.some((one) => one.item === item));
+      return { sent, failed, note };
+    },
+    /** Sends all that waits now, for a page that can stop at any time. */
+    rush: () => start(Number.POSITIVE_INFINITY),
+    isBusy: () => running > 0,
+  };
+}
+
+/** One thing has its title, several have their number. */
+export function nameOf(items: InboxItem[]): string {
+  const [first, ...others] = items;
+  return first && others.length === 0 ? first.title : `${items.length} things`;
+}
+
+/** An act that did not go out as a whole. */
+export function backText(sent: number, back: number): string {
+  if (sent === 0) return "Back in the queue";
+  return `${sent} sent. ${back} ${back === 1 ? "is" : "are"} back`;
+}

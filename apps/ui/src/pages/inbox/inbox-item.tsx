@@ -37,7 +37,7 @@ import {
   ThingLink,
   useOpenThing,
 } from "./inbox-source";
-import { type Act, markItem } from "./use-inbox-actions";
+import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 import { useWhyMarkdown } from "./use-inbox-text";
 
@@ -62,7 +62,7 @@ export interface ItemProps {
   act: Act;
 }
 
-export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | "act">) {
+export function Item({ item, act }: Pick<ItemProps, "item" | "act">) {
   const session = sessionOf(item);
   const { open } = useOpenThing(session);
   useInboxKeys({ o: session && open });
@@ -121,9 +121,10 @@ export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
           <LaterButton
             title={item.title}
             onLater={(snoozeUntil) =>
-              act(item, `Later, back ${wakePhrase(snoozeUntil, new Date())}`, () =>
-                markItem(userId, item, { status: "snoozed", snoozeUntil }),
-              )
+              act([item], `Later, back ${wakePhrase(snoozeUntil, new Date())}`, {
+                status: "snoozed",
+                snoozeUntil,
+              })
             }
           />
         </span>
@@ -264,14 +265,13 @@ const ANSWERS =
 /** E is Done in Sessions too. */
 function DoneButton({
   item,
-  userId,
   act,
   main,
-}: Pick<ItemProps, "item" | "userId" | "act"> & {
+}: Pick<ItemProps, "item" | "act"> & {
   /** The first button of the card, so A presses it too. */
   main: boolean;
 }) {
-  const done = () => act(item, "Done", () => markItem(userId, item, { status: "done" }));
+  const done = () => act([item], "Done", { status: "done" });
   useInboxKeys({ a: main ? done : undefined, e: done });
   return (
     <Button
@@ -316,7 +316,7 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
   const retry =
     item.lane === "problem" && failedTaskId && mayStart
       ? () =>
-          act(item, "Started again", async () =>
+          act([item], "Started again", async () =>
             api.createTask(buildRetryInput(await api.fetchTask(failedTaskId), userId)),
           )
       : undefined;
@@ -335,7 +335,7 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
           Retry <KeyHint tone="inverted">A</KeyHint>
         </Button>
       ) : null}
-      <DoneButton item={item} userId={userId} act={act} main={!first} />
+      <DoneButton item={item} act={act} main={!first} />
       {mayReply ? (
         <Button asChild size="sm" variant="outline">
           <Link to={reply.to} onClick={reply.onClick} aria-keyshortcuts="R">
@@ -424,7 +424,7 @@ function ApprovalAnswer({
 }) {
   const { data: request, isError } = useSessionApprovalRequest(approval.id);
   const whoami = useWhoami(true);
-  const answer = useApprovalAnswer(approval.id);
+  const answer = useApprovalAnswer();
   const mayDiscard = useCan("approval.cancel.any");
   const { users, policy } = request?.approvers ?? {};
   const eachMustAnswer = policy === "all" && !!users?.length;
@@ -478,8 +478,8 @@ function ApprovalAnswer({
         }
         renderBar={(bar) => <AnswerBar questions={questions} bar={bar} aside={discard} />}
         onSubmit={(values) => {
-          act(item, answerText(questions, values), async () => {
-            const { status } = await answer(values);
+          act([item], answerText(questions, values), async () => {
+            const { status } = await answer(approval.id, values);
             return status === "pending" ? "Answered. Other people must answer too." : undefined;
           });
           // The item leaves now: the form keeps its look until it is gone.
