@@ -21,12 +21,11 @@ import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 
 export function DiscardButton({
-  item,
-  approval: { id, workflowRunId },
+  items,
   act,
 }: {
-  item: InboxItem;
-  approval: NonNullable<InboxItem["approval"]>;
+  /** Questions. */
+  items: InboxItem[];
   act: Act;
 }) {
   const cancel = useCancelApprovalRequest();
@@ -36,8 +35,8 @@ export function DiscardButton({
   useInboxKeys({ Backspace: () => setOpen(true) });
 
   const discard = () =>
-    act([item], "Discarded", async () => {
-      await cancel.mutateAsync({ id, reason: DISCARD_REASON }).catch(() => {
+    act(items, "Discarded", async ({ approval }) => {
+      await cancel.mutateAsync({ id: approval!.id, reason: DISCARD_REASON }).catch(() => {
         throw new Error("Not discarded. Try again.");
       });
     });
@@ -69,7 +68,7 @@ export function DiscardButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Discard this question?</AlertDialogTitle>
           <AlertDialogDescription>
-            {workflowRunId
+            {items[0]?.approval?.workflowRunId
               ? "Nobody can answer it after this, and its workflow run stops."
               : "Nobody can answer it after this. The agent gets no answer."}
           </AlertDialogDescription>

@@ -9,7 +9,6 @@ import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useWhoami } from "@/api/hooks/use-whoami";
 import type { ApprovalQuestion, InboxItem } from "@/api/types";
 import { shortAgo } from "@/components/sessions-v2/sidebar/session-row";
-import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
 import {
   QuestionFlow,
   type QuestionFlowBar,
@@ -132,15 +131,7 @@ export function Item({ item, act, onBringBack }: Pick<ItemProps, "item" | "act" 
         ) : null}
         <span className="ml-auto md:pl-2">
           {shelf === "queue" ? (
-            <LaterButton
-              title={item.title}
-              onLater={(snoozeUntil) =>
-                act([item], `Later, back ${wakePhrase(snoozeUntil, new Date())}`, {
-                  status: "snoozed",
-                  snoozeUntil,
-                })
-              }
-            />
+            <LaterButton title={item.title} items={[item]} act={act} />
           ) : shelf === "later" ? (
             <BringBackButton
               shortcut="L"
@@ -177,17 +168,7 @@ export function ItemAnswer({
 }: ItemProps & { bar: boolean }) {
   const shelf = shelfOf(item);
   return (
-    <section
-      aria-label="Your answer"
-      data-inbox-answer=""
-      className={cn(
-        "overflow-hidden border-border border-t",
-        bar
-          ? "shrink-0 bg-background pb-[env(safe-area-inset-bottom)]"
-          : // The things around the item come under it: then the bottom of the card is theirs.
-            "-mx-5 -mb-5 bg-background/50 text-card-foreground group-last/item:rounded-b-[11px] group-not-last/item:border-b max-md:-mx-4 max-md:-mb-4",
-      )}
-    >
+    <AnswerBand bar={bar}>
       {error ? (
         <p role="alert" className="px-5 pt-3 text-sm text-status-error-strong max-md:px-4">
           {error}
@@ -202,6 +183,24 @@ export function ItemAnswer({
       ) : (
         <ThingAnswer item={item} userId={userId} act={act} />
       )}
+    </AnswerBand>
+  );
+}
+
+function AnswerBand({ bar, children }: { bar: boolean; children: ReactNode }) {
+  return (
+    <section
+      aria-label="Your answer"
+      data-inbox-answer=""
+      className={cn(
+        "overflow-hidden border-border border-t",
+        bar
+          ? "shrink-0 bg-background pb-[env(safe-area-inset-bottom)]"
+          : // The things around the item come under it: then the bottom of the card is theirs.
+            "-mx-5 -mb-5 bg-background/50 text-card-foreground group-last/item:rounded-b-[11px] group-not-last/item:border-b max-md:-mx-4 max-md:-mb-4",
+      )}
+    >
+      {children}
     </section>
   );
 }
@@ -298,14 +297,16 @@ const ANSWERS =
 
 /** E is Done in Sessions too. */
 function DoneButton({
-  item,
+  items,
   act,
   main,
-}: Pick<ItemProps, "item" | "act"> & {
+}: {
+  items: InboxItem[];
+  act: Act;
   /** The first button of the card, so A presses it too. */
   main: boolean;
 }) {
-  const done = () => act([item], "Done", { status: "done" });
+  const done = () => act(items, "Done", { status: "done" });
   useInboxKeys({ a: main ? done : undefined, e: done });
   return (
     <Button
@@ -434,7 +435,7 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
           Retry <KeyHint tone="inverted">A</KeyHint>
         </Button>
       ) : null}
-      <DoneButton item={item} act={act} main={!first} />
+      <DoneButton items={[item]} act={act} main={!first} />
       {session && item.lane !== "outside" ? <Reply session={session} /> : null}
       {session ? <OpenSession session={session} /> : null}
     </div>
@@ -507,6 +508,16 @@ function AnswerBar({
   );
 }
 
+/**
+ * The shared form dims the options you did not pick. Here they are the content. Its text starts
+ * where the title starts. On a phone, the question tabs and Approve/Reject are 44 px high.
+ */
+const FORM = cn(
+  "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
+  "md:[&_div.px-4]:px-5",
+  "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",
+);
+
 function ApprovalAnswer({
   item,
   approval,
@@ -532,7 +543,7 @@ function ApprovalAnswer({
   }
   // The shared key answers as "operator". That never counts when each listed person must answer.
   const uncounted = eachMustAnswer && whoami.data?.kind === "operator";
-  const discard = mayDiscard ? <DiscardButton item={item} approval={approval} act={act} /> : null;
+  const discard = mayDiscard ? <DiscardButton items={[item]} act={act} /> : null;
   if (!request || uncounted || !hasInlineForm(request)) {
     return (
       <LinkAnswer to={`/approval-requests/${approval.id}`} aside={discard}>
@@ -543,16 +554,7 @@ function ApprovalAnswer({
   const { questions } = request;
   const [first, ...others] = questions;
   return (
-    // The shared form dims the options you did not pick. Here they are the content.
-    <div
-      className={cn(
-        "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
-        // Its text starts where the title starts.
-        "md:[&_div.px-4]:px-5",
-        // On a phone, the question tabs and Approve/Reject are 44 px high.
-        "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",
-      )}
-    >
+    <div className={FORM}>
       <QuestionFlow
         embedded
         // The only form of the page.

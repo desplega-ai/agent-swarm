@@ -61,6 +61,7 @@ function Line({
   onShow: (item: InboxItem) => void;
 }) {
   const reduced = useReducedMotion();
+  const left = waits ? Math.max(0, waits.until - Date.now()) : 0;
   return (
     <motion.div
       initial={{ opacity: 0, y: reduced ? 0 : 8 }}
@@ -123,9 +124,9 @@ function Line({
           aria-hidden
           className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-foreground/40"
           // The time that is left: it starts in the middle after Undo of a newer act.
-          initial={{ scaleX: (waits.until - Date.now()) / WAIT_MS }}
+          initial={{ scaleX: left / WAIT_MS }}
           animate={{ scaleX: 0 }}
-          transition={{ duration: (waits.until - Date.now()) / 1000, ease: "linear" }}
+          transition={{ duration: left / 1000, ease: "linear" }}
         />
       ) : null}
     </motion.div>
