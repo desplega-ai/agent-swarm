@@ -902,10 +902,6 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
                 placeholder="Use target default"
                 creatable
               />
-              <p className="text-xs text-muted-foreground">
-                Choose a known model or enter any model ID. Applied through ACP when the target
-                advertises a model option, with the preset fallback otherwise.
-              </p>
             </div>
           </div>
 
@@ -970,7 +966,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
           {effortLevels.length === 0 && !modelProfileActive ? (
             <p className="text-xs text-muted-foreground">
               {model.trim()
-                ? "No reasoning effort applies to this model: the catalog does not list it, or it does not reason."
+                ? "No reasoning effort setting for this model."
                 : "Pick a model to set a reasoning effort."}
             </p>
           ) : null}
@@ -1015,7 +1011,7 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
           }
         >
           <Save className="h-4 w-4" />
-          Save
+          Save runtime
         </Button>
       </div>
 
@@ -1115,7 +1111,7 @@ function ModelProfileCheckSummary({
   if (error) {
     return (
       <p className="text-xs text-muted-foreground">
-        Could not check the profile. Save checks it again.
+        Could not check the profile. Saving checks it again.
       </p>
     );
   }
@@ -1143,12 +1139,7 @@ function ModelProfileCheckSummary({
 function AcpAdvertisedOptions({ options }: { options: AcpSessionConfigOption[] | undefined }) {
   return (
     <div className="space-y-2 border-t border-border pt-3">
-      <div>
-        <p className="text-sm font-medium">Advertised options</p>
-        <p className="text-xs text-muted-foreground">
-          Options reported by the most recent ACP session.
-        </p>
-      </div>
+      <p className="text-sm font-medium">Options from the last session</p>
       {options === undefined ? (
         <p className="text-xs text-muted-foreground">Not reported yet.</p>
       ) : options.length === 0 ? (
@@ -1238,7 +1229,7 @@ function ReasoningEffortSegment({
         <span>{segment}</span>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-64">
-        <span className="font-medium">{label}</span> — {description}
+        <span className="font-medium">{label}</span>: {description}
       </TooltipContent>
     </Tooltip>
   );
@@ -1285,7 +1276,7 @@ function ReasoningEffortToggle({
 
         const suggestion = nearestReasoningLevel(level, levels);
         const unsupportedReason = `${modelLabel ?? "This model"} doesn't support "${REASONING_EFFORT_LABEL[level]}"${
-          suggestion ? ` — use "${REASONING_EFFORT_LABEL[suggestion]}" instead.` : "."
+          suggestion ? `. Use "${REASONING_EFFORT_LABEL[suggestion]}" instead.` : "."
         }`;
         return (
           <ReasoningEffortSegment

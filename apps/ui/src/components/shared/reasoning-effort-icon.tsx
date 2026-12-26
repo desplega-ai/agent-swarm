@@ -36,7 +36,7 @@ export const REASONING_EFFORT_DESCRIPTION: Record<ReasoningEffortLevel, string> 
 };
 
 export const AUTO_LABEL = "Auto";
-export const AUTO_DESCRIPTION = "No override — use the harness's own default";
+export const AUTO_DESCRIPTION = "Uses the harness default";
 
 /** Renders the level's signal-strength icon, or `Gauge` for the unset/"Auto" state. */
 export function ReasoningEffortIcon({
