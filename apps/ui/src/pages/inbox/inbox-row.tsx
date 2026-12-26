@@ -11,7 +11,15 @@ import {
 } from "@/components/sessions-v2/sidebar/tree-row";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { endsSoon, hasTime, reasonOf, shelfOf, sourceOf, timeLabel } from "@/lib/inbox-names";
+import {
+  endsSoon,
+  hasTime,
+  reasonOf,
+  shelfOf,
+  sourceOf,
+  stepOf,
+  timeLabel,
+} from "@/lib/inbox-names";
 import { type Card, contentsOf, isStack, lineText, type Stack } from "@/lib/inbox-stacks";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { wordPattern } from "../../../../../src/utils/search-words";
@@ -25,7 +33,7 @@ function nameOf(item: InboxItem, title: string, ends: string | null, reason: str
     .filter(Boolean)
     .join(", ");
   const ago = hasTime(item) && `${timeLabel(item)} ${formatRelativeTime(item.at)}`;
-  const last = shelf === "queue" || shelf === "closed" ? ago : reason;
+  const last = shelf === "queue" ? ago : shelf === "done" ? stepOf(item) : reason;
   return `${[title, place, ends ?? last].filter(Boolean).join(". ")}.`;
 }
 
@@ -80,8 +88,9 @@ export function InboxRow({
   const { title, reason: told } = textOf(item, stack, readable);
   const reason = hasFailed ? "Not brought back. Try again." : told;
   const ends = endsSoon(item, Date.now());
-  // In Later, its time is when it comes back.
-  const time = hasTime(item) && shelf !== "later" ? shortAgo(item.at, Date.now()) : null;
+  // In Later, its time is when it comes back, and in Done when it left.
+  const at = item.ended?.at ?? item.at;
+  const time = hasTime(item) && shelf !== "later" ? shortAgo(at, Date.now()) : null;
   // While the person types a search, Enter opens the row of the keys.
   const isGray = words.length > 0 ? cursor : current;
   // Small gray text is too pale on a gray row.
@@ -143,7 +152,7 @@ export function InboxRow({
           </span>
         </span>
       </span>
-      {shelf === "later" || shelf === "closed" ? (
+      {shelf === "later" || (shelf === "done" && item.marks.length > 0) ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -153,7 +162,11 @@ export function InboxRow({
               tabIndex={-1}
               aria-disabled={state === "sending"}
               aria-label={`Bring back: ${item.title}`}
-              className="text-muted-foreground aria-disabled:opacity-50 max-md:size-11 max-md:[&_svg]:size-4!"
+              className={cn(
+                "text-muted-foreground aria-disabled:opacity-50 max-md:size-11 max-md:[&_svg]:size-4!",
+                // On a phone, the titles in Done need the room, and the open thing has the button.
+                shelf === "done" && "max-md:hidden",
+              )}
               onMouseDown={keepTreeFocus}
               onClick={(event) => {
                 // The row under it opens its thing.

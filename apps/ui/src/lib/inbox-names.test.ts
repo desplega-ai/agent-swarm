@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxItem, InboxThing } from "../api/types";
-import { endsSoon, markOf, reasonOf, shortName, sourceOf } from "./inbox-names";
+import {
+  dayName,
+  endsSoon,
+  endText,
+  markOf,
+  reasonOf,
+  shelfOf,
+  shortName,
+  sourceOf,
+  stepOf,
+} from "./inbox-names";
 
 const thing = (kind: string, ref: string, title: string | null = null): InboxThing => ({
   kind,
@@ -124,4 +134,65 @@ test.each([
     text,
   );
   expect(endsSoon(question({}), now)).toBeNull();
+});
+
+describe("how a thing left", () => {
+  const ended = (
+    how: NonNullable<InboxItem["ended"]>["how"],
+    by: string | null = null,
+    answer: string | null = null,
+  ) => ({ how, by, answer, at: new Date().toISOString() });
+  test.each([
+    ["You marked it done", ended("done", "You")],
+    ["You answered: Close", ended("answered", "You", "Close")],
+    ["Robin answered: Merge it", ended("answered", "Robin", "Merge it")],
+    ["You approved", ended("answered", "You", "Approve")],
+    ["Robin rejected", ended("answered", "Robin", "Reject")],
+    ["You answered", ended("answered", "You")],
+    ["Answered: Close", ended("answered", null, "Close")],
+    ["Approved", ended("answered", null, "Approve")],
+    ["You discarded it", ended("discarded", "You")],
+    ["Discarded", ended("discarded")],
+    ["pr-watch took it back", ended("withdrawn", "pr-watch")],
+    ["It was taken back", ended("withdrawn")],
+    ["Nobody answered in time", ended("expired")],
+    ["Merged", ended("merged")],
+    ["Closed", ended("closed")],
+    ["Left by itself", ended("quiet")],
+  ])("%s", (text, end) => {
+    expect(endText(end)).toBe(text);
+    // The row and the step under the card say it, and not the result.
+    const left = item({ lane: null, why: "It is done.", ended: end });
+    expect(shelfOf(left)).toBe("done");
+    expect(reasonOf(left, (why) => why ?? "")).toBe(text);
+    expect(stepOf(left)).toBe(`${text}, just now`);
+  });
+  test("a workflow asks with the same title: the row also says what it asked", () => {
+    const left = question({
+      lane: null,
+      title: "May this backup go?",
+      question: "The mail server, 12 GB",
+      asker: { kind: "workflow", id: "w1", name: "backup-watch" },
+      ended: ended("answered", "You", "Delete it"),
+    });
+    const rowOf = (of: InboxItem) => reasonOf(of, (text) => text ?? "");
+    expect(rowOf(left)).toBe("You answered: Delete it. The mail server, 12 GB");
+    expect(rowOf({ ...left, title: "PR stalled: acme/shop#212" })).toBe("You answered: Delete it");
+  });
+  test("a point at the end of an answer does not meet the comma", () => {
+    const left = item({ lane: null, ended: ended("answered", "You", "Call it Spring days.") });
+    expect(stepOf(left)).toBe("You answered: Call it Spring days, just now");
+  });
+});
+
+test.each([
+  ["2026-12-26T00:10:00", "Today"],
+  ["2026-12-25T23:50:00", "Yesterday"],
+  ["2026-12-24T12:00:00", "Thursday"],
+  ["2026-12-20T00:10:00", "Sunday"],
+  // The same weekday as today.
+  ["2026-12-19T23:50:00", "December 19"],
+  ["2025-12-26T12:00:00", "December 26, 2025"],
+])("the day of %s is %s", (at, name) => {
+  expect(dayName(new Date(at).toISOString(), new Date("2026-12-26T09:00:00"))).toBe(name);
 });

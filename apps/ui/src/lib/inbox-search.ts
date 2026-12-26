@@ -5,7 +5,7 @@ import { reasonOf } from "./inbox-names";
 
 /**
  * What the search knows of an item: what its row says, its reason, its names, and the repository
- * and the number of its thing. A row in Later and in Closed does not show the reason.
+ * and the number of its thing. A row in Later and most rows in Done do not show the reason.
  */
 export function searchTexts(
   item: InboxItem,

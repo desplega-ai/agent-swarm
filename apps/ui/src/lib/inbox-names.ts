@@ -1,7 +1,9 @@
-import type { InboxItem, InboxShelf, InboxThing } from "../api/types";
+import { differenceInCalendarDays, format } from "date-fns";
+import type { InboxItem, InboxTab, InboxThing } from "../api/types";
 import { wakePhrase } from "../components/sessions-v2/sidebar/snooze-times";
 import { plainText } from "./inbox-text";
 import { formatRelative } from "./relative-time";
+import { parseUTCDate } from "./utils";
 
 /** "shop#482", or "shop!482" for a merge request on GitLab. Nothing for a thing without a number. */
 export function shortRef({ kind, ref }: InboxThing): string | null {
@@ -17,18 +19,18 @@ export const providerOf = ({ ref }: Pick<InboxThing, "ref">) => ref.slice(0, ref
 /** The thing of an item: its main one, else what its question is about. */
 export const thingOf = ({ main, about }: InboxItem) => main ?? about ?? null;
 
-/** Where the thing is. Only what waits has a lane. */
-export function shelfOf({ lane, snoozeUntil, closedReason }: InboxItem): InboxShelf {
+/** Where the thing is. Only what waits has a lane. An older server knows only what closed. */
+export function shelfOf({ lane, snoozeUntil, closedReason, ended }: InboxItem): InboxTab {
   if (lane) return "queue";
   if (snoozeUntil) return "later";
-  return closedReason ? "closed" : "working";
+  return ended || closedReason ? "done" : "working";
 }
 
 /** What it asks for. In Later the server sends no lane. */
 export function needOf(item: InboxItem): NonNullable<InboxItem["lane"]> {
   if (item.lane) return item.lane;
   if (item.approval || !hasTime(item)) return "blocking";
-  return item.failedTaskId || runOf(item) ? "problem" : "review";
+  return item.failedTaskId || item.id.startsWith("workflow:") ? "problem" : "review";
 }
 
 /** The failed run of a workflow. */
@@ -44,14 +46,52 @@ const TIME_LABEL = {
 const ENDS = { merged: "Merged", closed: "Closed" };
 
 /** What happened at the time of an item. */
-export const timeLabel = ({ lane, closedReason }: InboxItem) =>
-  lane ? TIME_LABEL[lane] : closedReason ? ENDS[closedReason] : "Last activity";
+export const timeLabel = ({ lane, closedReason, approval }: InboxItem) => {
+  if (lane) return TIME_LABEL[lane];
+  if (closedReason) return ENDS[closedReason];
+  return approval ? "Asked" : "Last activity";
+};
+
+/** How it left the inbox: "You answered: Close". A Discard with the shared key has no name. */
+export function endText({ how, by, answer }: NonNullable<InboxItem["ended"]>): string {
+  const byWhom = (text: string) => (by ? `${by} ${text}` : text[0]!.toUpperCase() + text.slice(1));
+  switch (how) {
+    case "done":
+      return byWhom("marked it done");
+    case "answered":
+      if (answer === "Approve") return byWhom("approved");
+      if (answer === "Reject") return byWhom("rejected");
+      // A sentence that the person wrote has a point at its end.
+      return byWhom(answer ? `answered: ${answer.replace(/\.$/, "")}` : "answered");
+    case "discarded":
+      return byWhom(by ? "discarded it" : "discarded");
+    case "withdrawn":
+      return by ? `${by} took it back` : "It was taken back";
+    case "expired":
+      return "Nobody answered in time";
+    case "quiet":
+      return "Left by itself";
+    default:
+      return ENDS[how];
+  }
+}
+
+/** The day of a group in Done: "Today", "Yesterday", the weekday for 7 days, then the date. */
+export function dayName(at: string, now: Date): string {
+  const day = parseUTCDate(at);
+  const days = differenceInCalendarDays(now, day);
+  if (days < 1) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return format(day, "EEEE");
+  return format(day, day.getFullYear() === now.getFullYear() ? "MMMM d" : "MMMM d, yyyy");
+}
 
 /** The step under a card that does not wait. Null for one that does: the server tells its steps. */
 export function stepOf(item: InboxItem): string | null {
   const shelf = shelfOf(item);
   if (shelf === "later") return `Back ${wakePhrase(item.snoozeUntil ?? "", new Date())}`;
-  if (shelf === "closed") return `${timeLabel(item)}, ${formatRelative(item.at)}`;
+  if (item.ended) return `${endText(item.ended)}, ${formatRelative(item.ended.at)}`;
+  if (shelf === "done") return `${timeLabel(item)}, ${formatRelative(item.at)}`;
   return shelf === "working" ? "It comes back when it ends" : null;
 }
 
@@ -107,13 +147,17 @@ export function shortName(item: InboxItem): string {
  * does not wait: the step that runs, when it comes back, or how it ended.
  */
 export function reasonOf(item: InboxItem, readable: (text: string | null) => string): string {
-  const { lane, main, about, why, question, agent } = item;
+  const { lane, main, about, why, question, agent, asker, ended } = item;
   const text = plainText(readable(why || question || null));
+  if (ended) {
+    // Without a number in it, all that one workflow asks can have the same title.
+    const isShared = asker?.kind === "workflow" && titleWithoutRef(item) === item.title;
+    return [endText(ended), isShared && text].filter(Boolean).join(". ");
+  }
   const shelf = shelfOf(item);
   if (shelf === "working") return [agent?.name, text].filter(Boolean).join(": ") || "Starts soon";
   if (shelf === "later") return stepOf(item) ?? "";
-  if (shelf === "closed")
-    return [timeLabel(item), main && shortRef(main)].filter(Boolean).join(", ");
+  if (shelf === "done") return [timeLabel(item), main && shortRef(main)].filter(Boolean).join(", ");
   const named = lane === "review" && main ? (shortRef(main) ?? main.title) : null;
   const name = lane === "blocking" ? about?.title : named;
   if (!name || text.startsWith(name)) return text;

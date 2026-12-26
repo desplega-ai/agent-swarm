@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
-import type { InboxShelf } from "@/api/types";
+import type { InboxTab } from "@/api/types";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { isStackId } from "@/lib/inbox-stacks";
 
@@ -10,7 +10,7 @@ import { isStackId } from "@/lib/inbox-stacks";
  */
 export interface InboxLink {
   item: string | null;
-  view: Exclude<InboxShelf, "queue"> | null;
+  view: Exclude<InboxTab, "queue"> | null;
   tab: string | null;
   filter: string | null;
   /** The list is open. Only a step of a phone knows it, and no address. */
@@ -18,7 +18,7 @@ export interface InboxLink {
 }
 
 const PARAMS = ["item", "view", "tab", "filter"] as const;
-const VIEWS = ["working", "later", "closed"] as const;
+const VIEWS = ["working", "later", "done"] as const;
 
 /** On a phone, what opens over the queue is a step of its own: Back and its x take it away. */
 type StepState = { inboxSteps?: number; inboxList?: boolean } | null;
@@ -79,7 +79,8 @@ export function useInboxAddress(
     if (more < 0 && steps > 0) {
       stepping.current = "close";
       void navigate(-Math.min(-more, steps));
-    } else if (more > 0 && covers) {
+      // An old thing opens over the list: Back shows the list again.
+    } else if (covers && (more > 0 || (view.view && link.list && !view.list))) {
       stepping.current = "open";
       setParams(next, { state: step(steps + 1) });
     } else setParams(next, { replace: true, state: step(steps) });

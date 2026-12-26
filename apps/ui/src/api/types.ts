@@ -1415,6 +1415,8 @@ export interface InboxStory extends InboxItem {
 }
 
 export type InboxShelf = "queue" | "working" | "later" | "closed";
+/** A tab of the list. Done is the history, or the shelf Closed of an older API server. */
+export type InboxTab = Exclude<InboxShelf, "closed"> | "done";
 
 export interface InboxResponse {
   items: InboxItem[];

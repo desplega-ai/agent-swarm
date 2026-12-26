@@ -2,7 +2,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
-import { inboxKey, refreshInbox } from "@/api/hooks/use-inbox";
+import { findInboxItem, inboxKey, refreshInbox } from "@/api/hooks/use-inbox";
 import { BULK_LIMIT, UNREAD_CURSOR } from "@/api/hooks/use-session-triage";
 import type { InboxItem, InboxResponse } from "@/api/types";
 import { useStableHandler } from "@/hooks/use-stable-handler";
@@ -67,6 +67,8 @@ export interface Receipt {
   waits?: Step;
   /** What failed and still waits here. This line stays until the person closes it. */
   back?: InboxItem[];
+  /** The first thing of an act that left. Done has it. */
+  ended?: InboxItem;
 }
 
 /** An item that came back, and why. The key gives it a new form. */
@@ -194,7 +196,7 @@ export function useInboxActions(
       if (failed.length > 0) await giveBack(step.card, failed, sent.length);
       const ids = idsOf(sent);
       // An old thing can have its answer too: it leaves its shelf.
-      for (const shelf of ["queue", "working", "later", "closed"] as const) {
+      for (const shelf of ["queue", "working", "later"] as const) {
         const key = inboxKey(userId, shelf);
         queryClient.setQueryData<InboxResponse>(
           key,
@@ -258,11 +260,27 @@ export function useInboxActions(
       // Z came again: its item opens, and not this one.
       if (sent.length > 0 && undo === undos.current) onUndo(step.card);
     };
+    /** An answer that went out stays: the line says where its thing is. */
+    const tooLate = async (step: Step) => {
+      const text = "Too late to take back.";
+      const line = show({ text, title: nameOf(step.items) });
+      await step.sent;
+      const now = await Promise.all(
+        step.items.map(({ id }) => findInboxItem(id, true).catch(() => null)),
+      );
+      const [ended] = now;
+      // One can still wait for other people, or run again. An older server does not know Done.
+      if (!ended || now.some((item) => !item?.ended)) return;
+      close(line);
+      show({ text: `${text} It is in Done.`, title: nameOf(step.items), ended });
+    };
     return {
       act: ((items, text, answer, card = items[0]!) => {
         const ids = idsOf(items);
         setBack((back) => back.filter(({ id }) => !ids.has(id)));
         setHidden((before) => new Set([...before, ...ids]));
+        // The reason of an earlier try goes: it would still show in Later.
+        for (const id of ids) renew(id);
         // What is left of a stack starts again.
         if (items.length < linesOf(card).length) renew(card.id);
         const step: Step = {
@@ -294,7 +312,7 @@ export function useInboxActions(
           comeBack(step.card, step.items);
           onUndo(step.card);
         } else if (typeof step.answer === "function") {
-          show({ text: "Too late to take back.", title: nameOf(step.items) });
+          void tooLate(step);
         } else {
           void reopen(step, onUndo);
         }

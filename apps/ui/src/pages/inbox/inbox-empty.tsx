@@ -7,13 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCan } from "@/lib/use-can";
 import { InboxHeader } from "./inbox-header";
-import { InboxList, type ListProps, SHELVES } from "./inbox-list";
+import { InboxList, type ListProps, shelvesOf } from "./inbox-list";
 import { NewTask } from "./inbox-new-task";
 import { useTakesFocus } from "./use-inbox-focus";
 
 /** Nothing waits, in the exact middle of the page: start something, or look what works. */
 export function Zero({ onStarted, ...list }: ListProps & { onStarted: () => void }) {
   const mayStart = useCan("task.create.own");
+  const names = shelvesOf(list.hasHistory);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div data-inbox-zero className="m-auto flex w-full max-w-xl flex-col gap-6 px-4 py-8">
@@ -28,12 +29,14 @@ export function Zero({ onStarted, ...list }: ListProps & { onStarted: () => void
         {mayStart ? <NewTask onStarted={onStarted} /> : null}
       </div>
       <div className="relative flex justify-center gap-1 pb-4">
-        {(["working", "later", "closed"] as const).map((shelf) =>
-          list.counts[shelf] > 0 || list.start?.tab === shelf ? (
+        {(["working", "later", "done"] as const).map((shelf) =>
+          list.counts[shelf] !== 0 || list.start?.tab === shelf ? (
             <InboxList key={shelf} {...list} tab={shelf} open={list.start?.tab === shelf} isOver>
               <Button size="sm" variant="ghost" className="max-md:h-11">
-                <span className="tabular-nums">{list.counts[shelf]}</span>{" "}
-                {SHELVES[shelf].label.toLowerCase()}
+                <span className="tabular-nums empty:hidden">{list.counts[shelf]}</span>{" "}
+                {list.counts[shelf] === null
+                  ? names[shelf].label
+                  : names[shelf].label.toLowerCase()}
               </Button>
             </InboxList>
           ) : null,

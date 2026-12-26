@@ -1006,7 +1006,8 @@ export function failureAsks(principal: RbacPrincipal, failures: FailedWorkflowRo
         ...BASE_ITEM,
         lane: "problem",
         id: `workflow:${id}`,
-        seeds: [`workflow:${id}`],
+        // The history names a failure by its run.
+        seeds: [`workflow:${id}`, `workflow:${runId}`],
         source: "workflow",
         title: failureTitle(name),
         why: error && (await readsRun(principal, runId)) ? error.split("\n")[0]! : null,

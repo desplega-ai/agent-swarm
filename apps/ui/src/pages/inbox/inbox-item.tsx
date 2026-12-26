@@ -70,7 +70,7 @@ export interface ItemProps {
   /** Why the last answer did not work. */
   error?: string;
   act: Act;
-  /** From Later or Closed to the queue. */
+  /** From Later or Done to the queue. */
   onBringBack: () => Promise<void>;
 }
 
@@ -94,6 +94,8 @@ export function Item({
   // The agent shows when the line names nothing else.
   const agent = asker || thing ? null : item.agent;
   const ends = endsSoon(item, Date.now());
+  /** A question that ended has no form any more that shows it. */
+  const asked = item.ended && item.question;
   return (
     <div className="flex flex-col gap-3 max-md:gap-2">
       <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
@@ -161,6 +163,9 @@ export function Item({
       {item.why && item.why !== item.main?.title ? (
         <Prose text={item.why} citations={item.citations} />
       ) : null}
+      {asked && !saysTheSame(`${item.title}\n${item.why ?? ""}`, asked) ? (
+        <Prose text={asked} />
+      ) : null}
     </div>
   );
 }
@@ -179,15 +184,19 @@ export function ItemAnswer({
   bar,
 }: ItemProps & { bar: boolean }) {
   const shelf = shelfOf(item);
+  const isDone = shelf === "done";
+  // A question that ended does not come back, and a workflow only while it still fails.
+  const comesBack = isDone && item.marks.length > 0;
+  if (isDone && !comesBack && !item.approval) return null;
   return (
     <AnswerBand bar={bar}>
-      {error ? (
+      {error && !isDone ? (
         <p role="alert" className="px-5 pt-3 text-sm text-status-error-strong max-md:px-4">
           {error}
         </p>
       ) : null}
-      {shelf === "working" || shelf === "closed" ? (
-        <OldAnswer item={item} onBringBack={shelf === "closed" ? onBringBack : undefined} />
+      {shelf === "working" || isDone ? (
+        <OldAnswer item={item} onBringBack={comesBack ? onBringBack : undefined} />
       ) : item.approval ? (
         <ApprovalAnswer item={item} approval={item.approval} draft={draft} act={act} />
       ) : item.agent && !hasTime(item) ? (
@@ -414,22 +423,25 @@ function BringBackButton({
   );
 }
 
-/** What works now, or what closed: nothing waits for an answer. */
+/** What works now, or what left: nothing waits for an answer. */
 function OldAnswer({
   item,
   onBringBack,
 }: Pick<ItemProps, "item"> & Partial<Pick<ItemProps, "onBringBack">>) {
   const session = sessionOf(item);
-  const { to, open, onClick } = useOpenThing(session);
+  const { approval } = item;
+  const request = approval && { kind: "approval", ref: approval.id };
+  const { to, open, onClick } = useOpenThing(request ?? session);
   useInboxKeys({ a: onBringBack ? undefined : open });
   return (
     <div className={ANSWERS}>
       {onBringBack ? (
         <BringBackButton shortcut="A" onBringBack={onBringBack} />
       ) : (
-        <Button asChild size="sm">
-          <Link to={to} onClick={onClick} aria-keyshortcuts="A O">
-            Open session <KeyHint tone="inverted">A</KeyHint>
+        <Button asChild size="sm" variant={request ? "outline" : "default"}>
+          <Link to={to} onClick={onClick} aria-keyshortcuts={request ? "A" : "A O"}>
+            {request ? "Open the request" : "Open session"}{" "}
+            <KeyHint tone={request ? "default" : "inverted"}>A</KeyHint>
           </Link>
         </Button>
       )}

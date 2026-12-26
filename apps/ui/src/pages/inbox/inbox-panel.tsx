@@ -508,7 +508,7 @@ function Asset({ tab, inline }: { tab: string; inline: boolean }) {
 /** What the item is about, who takes part, when, and the things around it. */
 function Details({ item, userId }: { item: InboxItem; userId: string }) {
   // The timeline of the item reads it again and again.
-  const { data: story } = useInboxStory(userId, item.id, null);
+  const { data: story } = useInboxStory(userId, item, null);
   const people = [...new Set((story?.events ?? []).flatMap(({ who }) => who ?? []))];
   const others = people.filter((who) => who !== item.agent?.name);
   const first = story?.eventsTruncated ? undefined : story?.events[0];

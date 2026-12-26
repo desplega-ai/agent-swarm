@@ -3,9 +3,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type ContextType, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "@/api/client";
-import { inboxKey, refreshInbox, useInbox, useInboxStory } from "@/api/hooks/use-inbox";
-import type { InboxItem, InboxResponse, InboxShelf } from "@/api/types";
+import {
+  findInboxItem,
+  inboxKey,
+  refreshInbox,
+  useHasHistory,
+  useInbox,
+  useInboxHistory,
+  useInboxStory,
+  useLinkedItem,
+} from "@/api/hooks/use-inbox";
+import type { InboxItem, InboxResponse, InboxTab } from "@/api/types";
 import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
 import { LinkPreviewOpener, LinkPreviewScope } from "@/components/link-preview/link-preview-state";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
@@ -104,11 +112,14 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const queryClient = useQueryClient();
   const address = useInboxLink();
   const [link] = useState(followsLink ? address : null);
-  /** The shelf that J and K walk. Another one than the queue has only old things. */
-  const [view, setView] = useState<InboxShelf>(link?.view ?? "queue");
+  /** The tab that J and K walk. Another one than the queue has only old things. */
+  const [view, setView] = useState<InboxTab>(link?.view ?? "queue");
   const isOld = view !== "queue";
   const live = useInboxRealtime(userId);
   const inbox = useInbox(userId, "queue", live);
+  const hasHistory = useHasHistory(inbox.data);
+  const numbers = inbox.data?.counts;
+  const counts = numbers && { ...numbers, done: hasHistory ? null : numbers.closed };
   /** The lines of stacks that the person saw, and which of them are checked. */
   const [checks, setChecks] = useState<ReadonlyMap<string, boolean>>(new Map());
   const check = (lines: InboxItem[], isOn: (line: InboxItem) => boolean) =>
@@ -125,8 +136,11 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       if (isStack(card)) check(card.lines, ({ id }) => ids.has(id));
     },
   );
-  const shelf = useInbox(isOld ? userId : null, view, live);
-  const source = isOld ? shelf : inbox;
+  // The queue says first whether there is a history.
+  const history = useInboxHistory(view === "done" && counts ? userId : null, hasHistory);
+  const onShelf = view === "working" || view === "later" ? view : null;
+  const shelf = useInbox(onShelf && userId, onShelf ?? "later", live);
+  const source = view === "done" ? history : isOld ? shelf : inbox;
   const [picked, setPicked] = useState<Pick>(link?.item ? { ...FIRST, seeds: [link.item] } : FIRST);
   /** The card of the queue to go back to from an old thing. */
   const [home, setHome] = useState<Pick>(FIRST);
@@ -162,15 +176,18 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   /** The filter shows the things of this stack, one by one. */
   const oneByOne = queue.filter(isStack).find(({ id }) => id === filter);
   const inFilter = oneByOne?.lines ?? queue.filter((card) => matches(card, filter));
-  const listing: Card[] = isOld ? (shelf.data?.items ?? []).filter(isHere) : inFilter;
+  const listing: Card[] = isOld ? (source.data?.items ?? []).filter(isHere) : inFilter;
   // A new question of an open session is the same item with a new id: its seeds overlap.
   const isPicked = (item: Card) => item.seeds.some((seed) => picked.seeds.includes(seed));
-  let found = listing.findIndex(isPicked);
   const { item: last } = picked;
+  // A reply takes one session of a pull request out of Done. The others stay, and are another thing.
+  let found = listing.findIndex((item) =>
+    view === "done" && last ? item.seeds.includes(last.id) : isPicked(item),
+  );
   // A link opens its item, also when its filter does not have it any more.
   if (!isOld && found < 0 && !last && queue.some(isPicked)) setFilter(ALL);
-  // An old thing that waits again stays open, in the queue.
-  const again = isOld && found < 0 && queue.flatMap(linesOf).find(isPicked);
+  // An old thing that waits again stays open, in the queue. Its shelf can have it a little longer.
+  const again = isOld && queue.flatMap(linesOf).find(isPicked);
   if (again) show(again);
   // It left, and it stays: while the person reads or writes in its panel, as the last one behind the
   // open list, and an old thing until its story says where it went.
@@ -188,16 +205,24 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     (inbox.isFetchedAfterMount || !inbox.isFetching)
   ) {
     setFilter(previous.filter);
-    if (!left) (isOld ? setHome : setPicked)({ ...FIRST, index: previous.index });
+    // A link still opens its thing, wherever that is now.
+    if (!left && (isOld || last))
+      (isOld ? setHome : setPicked)({ ...FIRST, index: previous.index });
   }
-  if (left) found = Math.min(picked.index, listing.length);
+  // Done can have it on a page that is not here yet: its time says its place.
+  const leftAt = left?.ended?.at;
+  if (leftAt) found = listing.filter(({ ended }) => ended && ended.at >= leftAt).length;
+  else if (left) found = Math.min(picked.index, listing.length);
   const items = left ? [...listing.slice(0, found), left, ...listing.slice(found)] : listing;
-  // Only a link names it. A list from an earlier visit cannot say that it does not wait.
-  const isUnknown = found < 0 && !last && picked.seeds.length > 0;
+  // Only a link names it: the server says where it is. A list from an earlier visit cannot say that
+  // it is not there.
+  const [linked = ""] = last ? [] : picked.seeds;
+  const isUnknown = found < 0 && linked !== "";
+  const isStale = !source.data || (source.isFetching && !source.isFetchedAfterMount);
+  const named = useLinkedItem(userId, isUnknown && !isStale ? linked : null);
+  if (named.data && !named.data.lane) show(named.data);
   const isLoading =
-    !inbox.data ||
-    (!source.data && !last) ||
-    (isUnknown && source.isFetching && !source.isFetchedAfterMount);
+    !inbox.data || !counts || (!source.data && !last) || (isUnknown && named.data === undefined);
   // The last thing of a shelf got its answer.
   if (isOld && !isLoading && !isUnknown && items.length === 0) toQueue();
   // The open item left: the next one takes its place.
@@ -221,12 +246,18 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       setGone(id);
     },
   });
+  // J and Next go on at the end of what is loaded.
+  const isLast = history.hasNextPage && index === items.length - 1;
+  const showMore = useStableHandler(history.showMore);
+  useEffect(() => {
+    if (isLast) showMore();
+  }, [isLast, showMore]);
   useEffect(() => {
     if (isLoading || !empty) return;
     // The empty page has no filter: the next thing that comes must show.
     setFilter(ALL);
     setPicked(FIRST);
-    setList(null);
+    setList((list) => (list?.overEmpty ? list : null));
   }, [isLoading, empty]);
   useEffect(() => {
     // New task opens ready to type: its editor is a chunk of its own.
@@ -243,7 +274,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   /** Opens a thing where it is now: what the person has from Later can wait again. */
   function show(item: Card, at = 0, on = waitsNow(item) ? "queue" : shelfOf(item)) {
     if (on === "queue" && !matches(item, filter)) setFilter(ALL);
-    if (!isOld && on !== "queue") setHome(picked);
+    if (!isOld && on !== "queue") setHome(last ? picked : FIRST);
     setView(on);
     setPicked({ seeds: item.seeds, index: at, item });
   }
@@ -265,7 +296,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const listed = isOld ? items : waiting;
   const select = (next: number) => {
     const item = listed[next];
-    if (!item) return false;
+    // A thing from a link can be further down than the first pages.
+    if (!item) return isLast ? showMore() : false;
     show(item, next, view);
   };
   useInboxAddress(
@@ -292,7 +324,9 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       // From one by one, Back and the main menu go to the stack.
       if (oneByOne && to !== filter && (isBack || !item)) onFilter(to || ALL);
       setView(on ?? "queue");
-      setList(list ? { tab: on ?? "queue" } : null);
+      // From an old thing, Back opens the list again, at its row.
+      const start: ListStart = isBack ? { tab: view, row: selected?.id } : { tab: on ?? "queue" };
+      setList(list ? { ...start, overEmpty: !on && queue.length === 0 } : null);
       if (!tab) panel.close();
       else if (item && !isBack) panel.show([item], tab, null);
     },
@@ -359,7 +393,9 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const onFollowedUp = useStableHandler(async (rootId: string) => {
     if (selected) await wake(selected).catch(() => {});
     await refreshInbox(queryClient);
-    const there = queryClient.getQueryData<InboxResponse>(inboxKey(userId, view))?.items;
+    // A reply always takes it out of Done.
+    const shelf = view === "done" ? "queue" : view;
+    const there = queryClient.getQueryData<InboxResponse>(inboxKey(userId, shelf))?.items;
     if (!selected || there?.some(({ id }) => id === selected.id)) return;
     say("Sent. It is in Working now", "done");
     // The person writes the next message already.
@@ -367,10 +403,13 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     setPicked((now) => (now.item?.id === selected.id ? { ...FIRST, index } : now));
     if (!panel.inline) panel.close();
   });
-  /** From Later or Closed, the thing goes to the queue again. If it is open, it stays open there. */
+  /** From Later or Done, the thing goes to the queue again. If it is open, it stays open there. */
   const bringBack = async (item: InboxItem) => {
     await markItems(userId, [item], { status: "open" });
-    await refreshInbox(queryClient);
+    void refreshInbox(queryClient);
+    // It opens in the queue. Done can have many pages to read again.
+    const queryKey = inboxKey(userId, "queue");
+    await queryClient.refetchQueries({ queryKey }, { cancelRefetch: false });
   };
   const openThing: ContextType<typeof OpenThing> = (thing, options) => {
     if (!selected) return undefined;
@@ -396,9 +435,11 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   };
   const [next, before] = [move(1), move(-1)];
   const openList = (search = false) => {
-    const counts = inbox.data?.counts;
-    // The empty page has a button for each shelf with things, and the list opens there.
-    const tab = empty ? (["working", "later", "closed"] as const).find((id) => counts?.[id]) : view;
+    if (!counts) return false;
+    // The empty page has a button for each shelf with things, and for Done. The list opens there.
+    const tab = empty
+      ? (["working", "later", "done"] as const).find((id) => counts[id] !== 0)
+      : view;
     if (!tab) return false;
     setList({ tab, search, overEmpty: empty });
   };
@@ -408,6 +449,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     const isAround = focused?.contains(document.querySelector("[data-inbox-panel]"));
     return isAround ? pressed.current : isInPanel(focused);
   };
+  const waitsForAnswer = selected && !selected.ended && linesOf(selected)[0]?.approval;
   useInboxKeys({
     j: next,
     ArrowDown: (event) => !scrolls() && next(event),
@@ -428,17 +470,16 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     },
     "?": () => setHelp(true),
     // A Done button hears E itself.
-    e:
-      selected && linesOf(selected)[0]?.approval
-        ? () =>
-            say(
-              `A question has no Done. Answer it, or use ${isOld ? "Bring back" : "Later"}${mayDiscard ? " or Discard" : ""}.`,
-            )
-        : undefined,
+    e: waitsForAnswer
+      ? () =>
+          say(
+            `A question has no Done. Answer it, or use ${isOld ? "Bring back" : "Later"}${mayDiscard ? " or Discard" : ""}.`,
+          )
+      : undefined,
   });
 
   if (isLoading) {
-    const failed = [inbox, source].find(({ data, isError }) => isError && !data);
+    const failed = [inbox, source, named].find(({ data, isError }) => isError && !data);
     return failed ? <LoadFailed onRetry={() => void failed.refetch()} /> : <FirstLoad />;
   }
   const { data } = inbox;
@@ -453,7 +494,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     items: waiting,
     queue,
     truncated,
-    counts: data.counts,
+    counts,
+    hasHistory,
     hidden,
     current: selected,
     onPick: (item) => {
@@ -502,7 +544,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
               <Counter
                 index={index}
                 cards={listed}
-                plus={isOld ? "" : plus}
+                plus={isOld ? (history.hasNextPage ? "+" : "") : plus}
                 icon={
                   isOld ? SHELVES[view].icon : LANES.find(({ id }) => id === selected?.lane)?.icon
                 }
@@ -643,7 +685,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
 /** One thing. Its story comes after it. */
 function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   const { item, userId } = props;
-  const { data: story } = useInboxStory(userId, item.id, listAt);
+  const { data: story } = useInboxStory(userId, item, listAt);
   const bar = useIsPhone() && !item.approval;
   // The line shows a thing with events already.
   const told = new Set(story?.events.map(({ thing }) => `${thing.kind}:${thing.ref}`));
@@ -697,13 +739,14 @@ function useWhereNow(
     if (!lost) return;
     let isLost = true;
     void (async () => {
-      const now = await api.fetchInboxStory(lost.id).catch(() => null);
+      const now = await findInboxItem(lost.id, lost.ended !== undefined);
       const why = now ? null : lost.approval && (await whyLeft(lost.approval.id));
       // The person went on, or it is there again.
       if (!isLost) return;
-      if (now) onFound({ ...now, title: lost.title });
+      if (now) onFound(now);
       else onGone(lost.id, why ?? "It left the inbox");
-    })();
+      // Without an answer, it stays open.
+    })().catch(() => {});
     return () => {
       isLost = false;
     };

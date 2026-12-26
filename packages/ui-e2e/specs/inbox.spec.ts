@@ -58,8 +58,13 @@ async function askApproval(api: Api, title: string, extra: Record<string, unknow
 }
 
 /** One question with two answers to pick from. */
-const askWhichName = (api: Api) =>
-  askApproval(api, "Which name is best?", {
+const askWhichName = (
+  api: Api,
+  title = "Which name is best?",
+  approvers: Record<string, unknown> = { policy: "any" },
+) =>
+  askApproval(api, title, {
+    approvers,
     questions: [
       {
         id: "name",
@@ -398,6 +403,32 @@ async function searchEntry(page: Page) {
 }
 
 const card = (page: Page, title: string) => page.getByRole("article", { name: title });
+
+/** A question is open with its answers. They load after it, and before that a key picks none. */
+async function hasAnswers(question: Locator) {
+  await expect(question).toBeFocused();
+  await expect(question.getByRole("radio").first()).toBeVisible();
+}
+
+const HISTORY = /\/api\/inbox\/history/;
+
+/** Other tests left their things in Done, and some of them have the same names. */
+const withEmptyDone = (page: Page) =>
+  page.route(HISTORY, (route) =>
+    route.fulfill({ json: { items: [], nextCursor: null, truncated: false } }),
+  );
+
+/** From the empty page, when the last item is gone: that one has a Done button too. */
+async function openDone(page: Page) {
+  await expect(page.getByRole("article")).toHaveCount(0);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+}
+
+/** The step under a thing that left: how it ended, and when. */
+const ending = (page: Page, text: string) =>
+  page
+    .getByRole("list", { name: "Timeline" })
+    .getByText(new RegExp(`^${text}, (just now|\\dm ago)$`));
 
 /** The list behind the counter. */
 const theList = (page: Page) => page.getByRole("dialog", { name: "What waits for you" });
@@ -894,7 +925,8 @@ test("after the 5 seconds, Z takes back Done and Later, and says when it is too 
   await page.keyboard.press("z");
   await expect(receipt(page, "Bringing back Write the plan")).toBeVisible();
   await page.keyboard.press("z");
-  await expect(receipt(page, "Too late to take back. Merge the cart")).toBeVisible();
+  const tooLate = "Too late to take back. It is in Done. Merge the cart";
+  await expect(receipt(page, tooLate)).toBeVisible();
   answer();
   await expect(plan).toBeFocused();
   await expect(page.getByRole("button", { name: "1 of 3" })).toBeVisible();
@@ -943,12 +975,14 @@ test("a reload does not lose what still waits", async ({ page, api, seed, swarm 
   await sessions.finished("Write the letter");
   const question = await askApproval(api, "Merge the cart");
   await page.goto("/inbox");
-  await expect(card(page, "Merge the cart")).toBeFocused();
+  await hasAnswers(card(page, "Merge the cart"));
   await page.keyboard.press("a");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(card(page, "Write the letter")).toBeFocused();
   await page.keyboard.press("e");
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  // An address with the letter would open it in Done.
+  await expect(page).not.toHaveURL(/item=/);
 
   // Both wait for their 5 seconds. The page is gone before the server answers.
   await page.reload();
@@ -1111,7 +1145,18 @@ test("questions with the same answer are one card, and one answer goes to the ch
   for (const number of [101, 102, 103, 104])
     await expect.poll(() => watch.answerOf(number)).toBe("Close");
   await page.keyboard.press("z");
-  await expect(receipt(page, "Too late to take back. 4 pull requests")).toBeVisible();
+  await receipt(page, "Too late to take back. It is in Done. 4 pull requests")
+    .getByRole("button", { name: "Show" })
+    .click();
+  await expect(card(page, "PR stalled: acme/shop#101")).toBeFocused();
+  await expect(ending(page, "You answered: Close")).toBeVisible();
+  // Old things are in no stack: each question has its row.
+  await page.keyboard.press("q");
+  const stalled = theList(page).getByRole("treeitem", { name: /^PR stalled/ });
+  for (const number of [101, 102, 103, 104])
+    await expect(stalled.filter({ hasText: `acme/shop#${number}` })).toContainText(
+      "You answered: Close",
+    );
   await clean.assertClean();
   await sessions.close();
 });
@@ -1245,6 +1290,25 @@ test("of a stack, only what fails comes back checked, with its reason, and someb
   await stack.getByRole("button", { name: "Send to 2: Close" }).click();
   for (const number of [1, 2])
     await expect.poll(() => watch.answerOf(number), NEXT_POLL).toBe("Close");
+
+  // One of the two did not leave: so the line does not say that they are in Done.
+  const story = (number: number) => new RegExp(`/items/approval/${watch.ids.get(number)}\\?ended`);
+  await page.route(story(2), (route) => route.fulfill({ status: 404, json: {} }));
+  const asked = [1, 2].map((number) => page.waitForResponse(story(number)));
+  await page.keyboard.press("z");
+  await Promise.all(asked);
+  await expect(receipt(page, "Too late to take back. 2 pull requests")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show", exact: true })).toHaveCount(0);
+
+  // It went out in the end: in Done, it does not say any more that it was not sent.
+  await page.unroute(story(2));
+  await page.keyboard.press("q");
+  await theList(page).getByRole("tab", { name: "Done" }).click();
+  const row = theList(page).getByRole("treeitem", { name: /shop#2\b/ });
+  await row.first().click();
+  await expect(ending(page, "You answered: Close")).toBeVisible();
+  await expect(failed).toBeFocused();
+  await expect(failed.getByRole("alert")).toHaveCount(0);
   await sessions.close();
 });
 
@@ -1310,7 +1374,7 @@ test("the things of a stack open one by one, and Escape goes back to the stack",
   // Undo of one thing brings it back to its line in the open stack.
   await line("shop#4 New").click();
   await stack.getByRole("button", { name: /^shop#4/ }).click();
-  await expect(single(4)).toBeFocused();
+  await hasAnswers(single(4));
   await page.keyboard.press("1");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.keyboard.press("Escape");
@@ -1321,6 +1385,14 @@ test("the things of a stack open one by one, and Escape goes back to the stack",
   await expect(counter("1 of 2")).toBeVisible();
   await watch.answer(4);
   await expect(linesOf(stack)).toHaveCount(3, LIVE);
+
+  // A link to a thing that left opens it in Done, also when its stack is gone.
+  await page.goto(`/inbox?item=approval:${watch.ids.get(4)}&filter=stack:gone`);
+  await expect(single(4)).toBeFocused();
+  await expect(ending(page, "Answered: Merge it")).toBeVisible();
+  await expect(page).not.toHaveURL(/filter=/);
+  await page.keyboard.press("Escape");
+  await expect(stack).toBeFocused();
 
   // A click on a line opens that one, and it is still there after a reload.
   await stack.getByRole("button", { name: /^shop#3/ }).click();
@@ -1340,7 +1412,7 @@ test("the things of a stack open one by one, and Escape goes back to the stack",
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   for (const number of [2, 3, 1]) {
-    await expect(single(number)).toBeFocused();
+    await hasAnswers(single(number));
     await expect(page.getByRole("article")).toHaveCount(1);
     await page.keyboard.press("1");
     await expect(single(number).getByRole("button", { name: "Send: Merge it" })).toBeVisible();
@@ -1948,9 +2020,10 @@ test("a thing of another shelf opens in the center, and Esc goes back to the que
   const tab = (name: string | RegExp) => list.getByRole("tab", { name });
   const row = (title: string) => list.getByRole("treeitem", { name: new RegExp(`^${title}\\.`) });
   const counter = (text: string) => page.getByRole("button", { name: `${text}, open the list` });
+  const invoice = `Let a customer pay ${Date.now()}`;
   try {
     const mr = await mergeRequest(api, swarm, "Pay by invoice");
-    await sessions.finished("Let a customer pay", mr.vcs);
+    await sessions.finished(invoice, mr.vcs);
     await mr.merge();
     for (const title of ["Compare the mail services", "Plan the sale"])
       await putInLater(swarm, seed!.user.id, await sessions.finished(title));
@@ -1965,7 +2038,7 @@ test("a thing of another shelf opens in the center, and Esc goes back to the que
 
     // Later: it has its own buttons, and the way back in place of Later.
     await counter("2 of 2").click();
-    await expect(tab("Closed 1")).toBeVisible();
+    await expect(tab("Done")).toBeVisible();
     await tab("Later 2").click();
     await expect(row("Plan the sale")).toContainText(/Back on /);
     await row("Compare the mail services").click();
@@ -2015,15 +2088,15 @@ test("a thing of another shelf opens in the center, and Esc goes back to the que
     await expect(counter("1 of 3")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Back to/ })).toHaveCount(0);
 
-    // Closed: a reload and Back keep it.
+    // Done: a reload and Back keep it.
     await page.keyboard.press("q");
-    await tab("Closed 1").click();
-    await row("Let a customer pay").click();
-    const paid = card(page, "Let a customer pay");
+    await tab("Done").click();
+    await row(invoice).click();
+    const paid = card(page, invoice);
     const isOpen = async () => {
       await expect(paid.getByRole("button", { name: "Bring back" })).toBeVisible();
-      await expect(counter("1 of 1")).toBeVisible();
-      await expect(page.getByText(/^Merged, (just now|\dm ago)$/)).toBeVisible();
+      await expect(page.getByRole("button", { name: /^1 of \d+\+?, open/ })).toBeVisible();
+      await expect(ending(page, "Merged")).toBeVisible();
     };
     await isOpen();
     await page.reload();
@@ -2035,7 +2108,7 @@ test("a thing of another shelf opens in the center, and Esc goes back to the que
 
     // The panel closes with its own Escape while it has the focus.
     await page.keyboard.press("o");
-    await expect(sidePanel(page).getByRole("tab", { name: "Let a customer pay" })).toBeFocused();
+    await expect(sidePanel(page).getByRole("tab", { name: invoice })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(sidePanel(page)).toHaveCount(0);
     await isOpen();
@@ -2163,9 +2236,9 @@ test("an old thing that leaves its shelf says where it went", async ({
     await expect(page.getByText("It comes back when it ends")).toBeVisible();
     await mr.merge();
     await sessions.end(invoice);
-    await expect(page.getByText(/^Merged, (just now|\dm ago)$/)).toBeVisible(LIVE);
+    await expect(ending(page, "Merged")).toBeVisible(LIVE);
     await expect(paid.getByRole("button", { name: "Bring back" })).toBeVisible();
-    await expect(page).toHaveURL(/view=closed/);
+    await expect(page).toHaveURL(/view=done/);
 
     const help = await sessions.start("Translate the help");
     await page.goto(`/inbox?item=task:${help}&view=working`);
@@ -2260,6 +2333,7 @@ test("the list and its search stay open when the first thing comes and the last 
   const list = theList(page);
   const field = list.getByRole("textbox", { name: "Search the inbox" });
   const nothing = page.getByRole("heading", { name: "Nothing needs you" });
+  await withEmptyDone(page);
   await page.goto("/inbox");
   await page.getByRole("button", { name: "1 later" }).click();
   await page.keyboard.press("/");
@@ -2306,12 +2380,13 @@ test("the search finds words in any order on all shelves, and a merge request by
     await sessions.finished("Let a customer pay", mr.vcs);
     await sessions.finished("Repay the shop");
     await putInLater(swarm, seed!.user.id, await sessions.finished("Plan the payment page"));
+    await withEmptyDone(page);
     await page.goto("/inbox");
     await expect(card(page, "Repay the shop")).toBeFocused();
 
     let reads = 0;
     page.on("request", (request) => {
-      if (/\/api\/inbox\?shelf=(working|later|closed)/.test(request.url())) reads += 1;
+      if (/\/api\/inbox(\?shelf=(working|later)|\/history)/.test(request.url())) reads += 1;
     });
     await page.keyboard.press("q");
     await expect(rows).toHaveCount(2);
@@ -2385,6 +2460,7 @@ test("a shelf that does not load says so, and an empty one has no tab", async ({
   await sessions.finished("Write the letter");
   await putInLater(swarm, seed!.user.id, await sessions.finished("Plan the sale"));
   await page.route(/\/api\/inbox\?shelf=later/, (route) => route.abort());
+  await withEmptyDone(page);
   await page.goto("/inbox");
   await expect(card(page, "Write the letter")).toBeFocused();
   const list = theList(page);
@@ -2408,10 +2484,371 @@ test("a shelf that does not load says so, and an empty one has no tab", async ({
   await page.reload();
   await expect(card(page, "Write the letter")).toBeFocused();
   await page.keyboard.press("q");
-  await expect(list.getByRole("tab")).toHaveText(["Inbox 1", "Closed 0"]);
-  await list.getByRole("tab", { name: "Closed 0" }).click();
-  await expect(list.getByText("Merged and closed work comes here.")).toBeVisible();
+  await expect(list.getByRole("tab")).toHaveText(["Inbox 1", "Done"]);
+  await list.getByRole("tab", { name: "Done" }).click();
+  await expect(list.getByText("What you close comes here.")).toBeVisible();
   await sessions.close();
+});
+
+test("what left is in Done, by day, with how it ended", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const suffix = Date.now();
+  const [name, logo, sale, report, invoice] = ["name", "logo", "sale", "report", "invoice"].map(
+    (what) => `Pick the ${what} ${suffix}`,
+  ) as [string, string, string, string, string];
+  try {
+    const mr = await mergeRequest(api, swarm, "Pay by invoice");
+    await sessions.finished(invoice, mr.vcs);
+    await mr.merge();
+    await sessions.finished(report);
+    await askWhichName(api, name);
+    await askApproval(api, sale);
+    await api.post(`/api/approval-requests/${await askWhichName(api, logo)}/respond`, {
+      responses: { name: "zenith" },
+      respondedBy: "Robin",
+    });
+    // The merge was yesterday.
+    await page.route(HISTORY, async (route) => {
+      const response = await route.fetch({ maxRetries: 2 });
+      const json = await response.json();
+      const merged = json.items.find((item: { title: string }) => item.title === invoice);
+      const at = Date.parse(merged.ended.at) - 86_400_000;
+      merged.ended.at = new Date(at).toISOString();
+      json.items = [...json.items.filter((item: unknown) => item !== merged), merged];
+      await route.fulfill({ response, json });
+    });
+
+    await page.goto("/inbox");
+    await hasAnswers(card(page, name));
+    await page.keyboard.press("1");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(card(page, sale)).toBeFocused();
+    await card(page, sale).getByRole("button", { name: "Discard" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
+    await expect(card(page, report)).toBeFocused();
+    await page.keyboard.press("e");
+
+    // The empty page always has the way to it.
+    await openDone(page);
+    const list = theList(page);
+    await expect(list.getByRole("tab", { name: "Done" })).toHaveText("Done");
+    const today = list.getByRole("group", { name: "Today", exact: true });
+    for (const [title, end] of [
+      [name, "You answered: Acme"],
+      [logo, "Robin answered: Zenith"],
+      // The shared key does not say who it was.
+      [sale, "Discarded"],
+      [report, "You marked it done"],
+    ] as const) {
+      const row = today.getByRole("treeitem", { name: title });
+      // The acts of this page go out after 5 s, and Done reads itself again.
+      await expect(row.getByText(end, { exact: true })).toBeVisible(NEXT_POLL);
+      const comesBack = row.getByRole("button", { name: "Bring back" });
+      await expect(comesBack).toHaveCount(title === report ? 1 : 0);
+    }
+    const said = new RegExp(
+      `^${report}\\. Dashboard\\. You marked it done, (just now|\\dm ago)\\.$`,
+    );
+    await expect(today.getByRole("treeitem", { name: said })).toBeVisible();
+    const yesterday = list.getByRole("group", { name: "Yesterday", exact: true });
+    await expect(yesterday.getByRole("treeitem")).toHaveText(new RegExp(`${invoice}.*Merged`));
+
+    // The search finds how it ended too.
+    await page.keyboard.press("/");
+    await page.keyboard.type(`${suffix} answered`);
+    await expect(list.getByRole("group", { name: "Done 2" })).toBeVisible();
+    await clean.assertClean();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
+});
+
+test("Done loads page by page, also over an empty one, and J goes on at the end", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  for (let n = 1; n <= 9; n += 1) await sessions.finished(`Write page ${n}`);
+  await emptyInbox(swarm, userId);
+  // Small pages. The first one is empty.
+  let isDown = false;
+  let skipsFirst = true;
+  let held: Promise<void> | undefined;
+  await page.route(HISTORY, async (route) => {
+    if (isDown) return route.abort();
+    const url = `${route.request().url()}&limit=2`;
+    if (url.includes("cursor=")) await held;
+    const response = await route.fetch({ url, maxRetries: 2 });
+    const json = await response.json();
+    if (skipsFirst && !url.includes("cursor=")) json.items = [];
+    await route.fulfill({ response, json });
+  });
+  const list = theList(page);
+  const rows = list.getByRole("treeitem");
+  const more = list.getByRole("button", { name: "Show 50 more" });
+  await page.goto("/inbox");
+  await openDone(page);
+  await expect(rows).toHaveCount(2);
+
+  // With the keyboard, the first row that comes is the next one.
+  await page.keyboard.press("Tab");
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(4);
+  const tree = list.getByRole("tree", { name: "Done" });
+  await expect(tree).toBeFocused();
+  const third = (await rows.nth(2).getAttribute("id")) as string;
+  await expect(tree).toHaveAttribute("aria-activedescendant", third);
+  // A failure says so, and the rows stay.
+  isDown = true;
+  await more.click();
+  const again = list.getByRole("button", { name: "Not loaded. Try again" });
+  await expect(again).toBeVisible(NEXT_POLL);
+  await expect(rows).toHaveCount(4);
+  [isDown, skipsFirst] = [false, false];
+  await again.click();
+  await expect(rows).toHaveCount(6);
+
+  // At the end of what is loaded, the next page comes.
+  const title = (await rows.nth(5).locator("span.truncate").first().textContent()) as string;
+  await rows.nth(5).click();
+  await expect(card(page, title)).toBeFocused();
+  await expect(page.getByRole("button", { name: /^6 of [78]\+?, open the list/ })).toBeVisible();
+  const item = new URL(page.url()).searchParams.get("item");
+  await page.keyboard.press("j");
+  await expect(card(page, title)).toHaveCount(0);
+  await page.keyboard.press("k");
+  await expect(card(page, title)).toBeFocused();
+
+  // After a reload it is on no loaded page: the server still finds it.
+  await page.reload();
+  await expect(card(page, title)).toBeVisible();
+  await expect(ending(page, "You marked it done")).toBeVisible();
+  await expect(page).toHaveURL(/view=done/);
+  await page.keyboard.press("k");
+  await expect(card(page, title)).toHaveCount(0);
+
+  // Also from a link that does not say Done. J loads the pages up to it, and then goes on.
+  await page.goto(`/inbox?item=${item}`);
+  await expect(card(page, title)).toBeFocused();
+  await expect(async () => {
+    await page.keyboard.press("j");
+    await expect(card(page, title)).toHaveCount(0, { timeout: 500 });
+  }).toPass();
+
+  // An act that goes out at the same moment does not stop the next page.
+  await page.goto("/inbox");
+  await openDone(page);
+  await expect(rows).toHaveCount(2);
+  let load = () => {};
+  held = new Promise((resolve) => {
+    load = resolve;
+  });
+  await more.click();
+  await rows.first().getByRole("button", { name: "Bring back" }).click();
+  // It opens in the queue.
+  await expect(list).toHaveCount(0);
+  await expect(card(page, "Write page")).toBeFocused();
+  load();
+  await page.keyboard.press("q");
+  await list.getByRole("tab", { name: "Done" }).click();
+  await expect(rows).toHaveCount(4);
+  await sessions.close();
+});
+
+test("a result comes back from Done and stays, and a question that ended does not", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  const suffix = Date.now();
+  const [report, name] = [`Write the report ${suffix}`, `Which name is best ${suffix}?`];
+  const id = await sessions.finished(report);
+  await api.post(`/api/approval-requests/${await askWhichName(api, name)}/respond`, {
+    responses: { name: "acme" },
+  });
+  await emptyInbox(swarm, userId);
+
+  // A link to a thing that left opens it in Done.
+  await page.goto(`/inbox?item=task:${id}`);
+  const old = card(page, report);
+  const question = card(page, name);
+  await expect(old).toBeFocused();
+  await expect(page).toHaveURL(/view=done/);
+  await expect(ending(page, "You marked it done")).toBeVisible();
+  await expect(old.getByRole("link", { name: "Reply" })).toBeVisible();
+  await expect(old.getByRole("link", { name: "Open session" })).toBeVisible();
+  await expect(old.getByRole("button", { name: "Later" })).toHaveCount(0);
+
+  // Its form is gone, but not what was asked.
+  await page.keyboard.press("j");
+  await expect(question).toBeFocused();
+  await expect(question.getByText("The name", { exact: true })).toBeVisible();
+  await expect(ending(page, "Answered: Acme")).toBeVisible();
+  await expect(question.getByRole("button")).toHaveCount(0);
+  await expect(question.getByRole("link", { name: "Open the request" })).toBeVisible();
+  await page.reload();
+  await expect(ending(page, "Answered: Acme")).toBeVisible();
+  await page.keyboard.press("k");
+  await expect(old).toBeFocused();
+
+  // It is in the queue at once. It is unread, so it does not leave again after a quiet day.
+  await page.keyboard.press("a");
+  await expect(old.getByRole("button", { name: "Done" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "1 of 1, open the list" })).toBeVisible();
+  await expect(page).not.toHaveURL(/view=/);
+  const { items } = await api.get<{ items: Record<string, string>[] }>(
+    `/api/inbox-state?userId=${userId}&itemType=to_read&status=open`,
+  );
+  const mark = items.find((item) => item.itemId === id);
+  expect(mark?.lastReadAt).toBe("1970-01-01T00:00:00.000Z");
+  await page.keyboard.press("q");
+  const done = theList(page).getByRole("tab", { name: "Done" });
+  const row = theList(page).getByRole("treeitem", { name: report });
+  await done.click();
+  await expect(theList(page).getByRole("treeitem", { name })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  // It leaves again somewhere else, and shows here without a reload.
+  await emptyInbox(swarm, userId);
+  await expect(row).toBeVisible(LIVE);
+
+  // On a phone, each control is 44 px high.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await done.click();
+  await expect(row).toContainText("You marked it done");
+  await expectBigControls(page, theList(page));
+  await page.setViewportSize(size);
+
+  // A reply from there starts it again.
+  await done.click();
+  await row.click();
+  // The one from the queue is gone, not on its way out.
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(old).toBeFocused();
+  await page.keyboard.press("r");
+  await followUp(sidePanel(page), "Make it short");
+  await page.keyboard.press("Enter");
+  await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
+  await expect(page.getByText("It comes back when it ends")).toBeVisible();
+  await expect(page).toHaveURL(/view=working/);
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("Undo of an answer that went out shows it in Done, when it left", async ({
+  asUser,
+  api,
+  seed,
+}) => {
+  await setFlag(api, "true");
+  const { user: robin } = await api.post<{ user: { id: string } }>("/api/users", {
+    name: "Robin",
+    email: `robin-${Date.now()}@example.com`,
+  });
+  const both = { users: [seed!.user.id, robin.id], policy: "all" };
+  await askWhichName(api, "Which logo is best?", both);
+  await askWhichName(api);
+  const page = await (await asUser(seed!.user.id)).open();
+  await page.goto("/inbox");
+  for (const title of ["Which logo is best?", "Which name is best?"]) {
+    await expect(card(page, title)).toBeFocused();
+    const sent = page.waitForResponse(/\/respond$/, NEXT_POLL);
+    await page.keyboard.press("1");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(card(page, title)).toHaveCount(0);
+    await sent;
+  }
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await page.keyboard.press("z");
+  const line = receipt(page, "Too late to take back. It is in Done. Which name is best?");
+  await line.getByRole("button", { name: "Show" }).click();
+  await expect(card(page, "Which name is best?")).toBeFocused();
+  await expect(ending(page, "You answered: Acme")).toBeVisible();
+  await expect(page).toHaveURL(/view=done/);
+  await expect(line).toHaveCount(0);
+
+  // This one still waits, for the other person.
+  await page.keyboard.press("z");
+  await expect(receipt(page, "Too late to take back. Which logo is best?")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show", exact: true })).toHaveCount(0);
+});
+
+test("an older server has the shelf Closed in place of Done", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Let a customer pay ${Date.now()}`;
+  let reads = 0;
+  page.on("request", (request) => {
+    if (HISTORY.test(request.url())) reads += 1;
+  });
+  // The queue has `muted` since the change before the history: a server can have only the first.
+  let hasMuted = false;
+  await page.route(/\/api\/inbox\?shelf=queue/, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const { muted, ...json } = await response.json();
+    await route.fulfill({ response, json: hasMuted ? { ...json, muted } : json });
+  });
+  await page.route(HISTORY, (route) => route.fulfill({ status: 404, json: {} }));
+  try {
+    const mr = await mergeRequest(api, swarm, "Pay by invoice");
+    await sessions.finished(title, mr.vcs);
+    await mr.merge();
+    const list = theList(page);
+    const row = list.getByRole("treeitem", { name: title });
+
+    // While a server starts again, each route can answer 404. That does not take Done away.
+    hasMuted = true;
+    await page.goto("/inbox");
+    await expect(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+    await page.route(/shelf=closed/, (route) => route.fulfill({ status: 404, json: {} }));
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(list.getByText("This list did not load.")).toBeVisible(NEXT_POLL);
+    await expect(list.getByRole("tab", { name: "Done", exact: true })).toBeVisible();
+    await page.unroute(/shelf=closed/);
+    reads = 0;
+
+    for (const name of ["1 closed", "Done"]) {
+      hasMuted = name === "Done";
+      await page.goto("/inbox");
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect(list.getByRole("tab", { name: "Closed 1" })).toBeVisible();
+      await expect(row).toContainText(`Merged, ${mr.name}`);
+      await row.click();
+      await expect(card(page, title)).toBeFocused();
+      await expect(page).toHaveURL(/view=done/);
+      await page.reload();
+      await expect(ending(page, "Merged")).toBeVisible();
+      expect(reads > 0).toBe(hasMuted);
+    }
+    await page.keyboard.press("a");
+    await expect(card(page, title).getByRole("button", { name: "Done" })).toBeVisible();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
 });
 
 test("sessions on one merge request are one item, which closes when it is merged", async ({
@@ -2429,7 +2866,8 @@ test("sessions on one merge request are one item, which closes when it is merged
     await sessions.finished(first, mr.vcs);
     await sessions.finished(second, mr.vcs);
     const dropped = await mergeRequest(api, swarm, "Drop the cart");
-    await sessions.finished("Drop the old cart", dropped.vcs);
+    const old = `Drop the old cart ${suffix}`;
+    await sessions.finished(old, dropped.vcs);
     await dropped.close();
     await page.goto("/inbox");
     const item = card(page, second);
@@ -2458,12 +2896,17 @@ test("sessions on one merge request are one item, which closes when it is merged
 
     await mr.merge();
     await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible(NEXT_POLL);
-    await page.getByRole("button", { name: "2 closed" }).click();
+    await openDone(page);
     const shelf = theList(page);
-    await expect(shelf.getByRole("treeitem", { name: second })).toContainText(`Merged, ${mr.name}`);
     // The two ends look different.
-    await expect(shelf.getByRole("img", { name: "Merged" })).toBeVisible();
-    await expect(shelf.getByRole("img", { name: "Closed" })).toBeVisible();
+    for (const [title, end] of [
+      [second, "Merged"],
+      [old, "Closed"],
+    ] as const) {
+      const row = shelf.getByRole("treeitem", { name: title });
+      await expect(row.getByText(end, { exact: true })).toBeVisible();
+      await expect(row.getByRole("img", { name: end })).toBeVisible();
+    }
     await shelf.getByRole("button", { name: `Bring back: ${second}` }).click();
     await expect(shelf).toHaveCount(0);
     await expect(item.getByText("Merged", { exact: true })).toBeVisible();
@@ -2480,6 +2923,19 @@ test("sessions on one merge request are one item, which closes when it is merged
       }, NEXT_POLL)
       // Only the one that was closed.
       .toBe(1);
+
+    // From Done, a reply starts one of them again. That one stays open, and not the other one.
+    await openDone(page);
+    await shelf.getByRole("treeitem", { name: second }).click();
+    await expect(item.getByRole("link", { name: /^2 sessions/ })).toBeVisible();
+    await expect(item).toBeFocused();
+    await page.keyboard.press("r");
+    await followUp(sidePanel(page), "Make it short");
+    await page.keyboard.press("Enter");
+    await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
+    await expect(page.getByText("It comes back when it ends")).toBeVisible();
+    await expect(page).toHaveURL(/view=working/);
+    await expect(item).toBeVisible();
   } finally {
     await removeConfig(api, Object.keys(GITLAB));
     await sessions.close();
@@ -2686,7 +3142,7 @@ test("the plus shows only when the queue is cut, and an older server still works
   const row = list.getByRole("treeitem", { name: /^Merge the first one\. Swarm\. Asked/ });
   await expect(row).toContainText("Why: Merge the first one");
   await row.click();
-  await expect(first).toBeFocused();
+  await hasAnswers(first);
   await page.keyboard.press("a");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(receipt(page, "Approved Merge the first one")).toBeVisible();
@@ -2837,6 +3293,21 @@ test("a workflow that failed is a problem until it is Done", async ({ page, api,
   await phoneAnswers(page).getByRole("button", { name: "Done" }).click();
   await expect(item).toHaveCount(0);
   await expect(receipt(page, `Done ${name} failed`)).toBeVisible();
+
+  // It still fails: so it comes back from Done, and stays open.
+  await openDone(page);
+  const row = theList(page).getByRole("treeitem", { name: `${name} failed` });
+  await expect(row).toContainText("You marked it done. Step failed: Input schema", NEXT_POLL);
+  await row.click();
+  await expect(page).toHaveURL(/view=done/);
+  await expect(theList(page)).toHaveCount(0);
+  await page.goBack();
+  await row.click();
+  await expect(page).toHaveURL(/view=done/);
+  await phoneAnswers(page).getByRole("button", { name: "Bring back" }).click();
+  await expect(phoneAnswers(page).getByRole("link", { name: "Open run" })).toBeVisible();
+  await expect(item).toHaveCount(1);
+  await expect(page).not.toHaveURL(/view=/);
   await clean.assertClean();
 });
 
@@ -3643,7 +4114,7 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   await sessions.close();
 });
 
-test("on a phone, Back closes the list and then the old thing, and stays in the inbox", async ({
+test("on a phone, Back goes from an old thing to its row in the list, and stays in the inbox", async ({
   page,
   api,
   seed,
@@ -3665,10 +4136,10 @@ test("on a phone, Back closes the list and then the old thing, and stays in the 
   const old = card(page, long);
   const list = theList(page);
   const counter = page.getByRole("button", { name: "2 of 2, open the list" });
+  const row = list.getByRole("treeitem", { name: long });
   const toOldThing = async () => {
     await counter.click();
     await list.getByRole("tab", { name: "Later 2" }).click();
-    const row = list.getByRole("treeitem", { name: long });
     await expect(row.getByText(/^Back on /)).toBeInViewport({ ratio: 0.9 });
     await row.click();
     await expect(list).toHaveCount(0);
@@ -3700,19 +4171,39 @@ test("on a phone, Back closes the list and then the old thing, and stays in the 
   await page.goBack();
   await expect(sheet).toHaveCount(0);
   await expect(card(page, "Plan the sale")).toBeVisible();
+  // The list is there again, at the row of the open thing.
+  const atRow = async (title: string) => {
+    await expect(list.getByRole("tab", { name: "Later 2" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const open = list.getByRole("treeitem", { name: title });
+    await expect(open).toHaveAttribute("aria-selected", "true");
+    const id = await open.getAttribute("id");
+    await expect(list.getByRole("tree")).toHaveAttribute("aria-activedescendant", id as string);
+  };
   await page.goBack();
+  await atRow("Plan the sale");
+  await row.click();
+  await expect(old).toBeVisible();
+  await page.goBack();
+  await atRow(long);
+  await page.goBack();
+  await expect(list).toHaveCount(0);
   await expect(letter).toBeVisible();
   await expect(page).toHaveURL(/\/inbox\?item=[^&]+$/);
 
-  // Also after a reload, Back goes to the item that was open before.
+  // Also after a reload, Back goes the same way.
   await toOldThing();
   await page.reload();
   await expect(old).toBeVisible();
   await page.goBack();
+  await atRow(long);
+  await page.goBack();
   await expect(letter).toBeVisible();
   await expect(counter).toBeVisible();
 
-  // Its button goes the same way: nothing is left of it.
+  // Its button goes to the queue at once: nothing is left of it.
   await toOldThing();
   await page.getByRole("button", { name: "Back to 2" }).click();
   await expect(letter).toBeVisible();
@@ -3869,7 +4360,7 @@ test.describe("with a finger", () => {
     await expect(page).not.toHaveURL(/filter=/);
     await expect(linesOf(stack, true)).toHaveCount(2);
 
-    // The same from the list. An old thing over it is one more step.
+    // The same from the list. An old thing over it goes back to its row in the list first.
     const list = theList(page);
     await page.getByRole("button", { name: "1 of 1, open the list" }).tap();
     const unfold = list.getByRole("button", { name: "Show the things of PR stalled" });
@@ -3886,6 +4377,9 @@ test.describe("with a finger", () => {
     await page.reload();
     await expect(card(page, "Plan the sale")).toBeVisible();
     await page.goBack();
+    await expect(list.getByRole("treeitem", { name: "Plan the sale" })).toBeVisible();
+    await page.goBack();
+    await expect(list).toHaveCount(0);
     await expect(second).toBeVisible();
     await page.goBack();
     await expect(stack).toBeVisible();
@@ -4344,14 +4838,22 @@ test("a link opens its item and its tab, and an item that does not wait has a ca
   await expect(page.getByRole("button", { name: "All 2" })).toBeVisible();
   await expect(page).not.toHaveURL(/filter=/);
 
-  // This one never was in the inbox.
+  // This one never was in the inbox: the server answers 404.
+  await clean.assertClean();
   await page.goto(`/inbox?item=task:${crypto.randomUUID()}&tab=details`);
   await expect(page.getByText("This does not wait for you")).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(0);
   await expect(sidePanel(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Show what waits" }).click();
   await expect(page.getByRole("article")).toBeVisible();
-  await clean.assertClean();
+
+  // Without an answer of the server, the page does not say so.
+  await page.route(/\/api\/inbox\/items\//, (route) => route.abort());
+  await page.goto(`/inbox?item=task:${crypto.randomUUID()}`);
+  await expect(page.getByText("The inbox did not load")).toBeVisible(NEXT_POLL);
+  await page.unroute(/\/api\/inbox\/items\//);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("This does not wait for you")).toBeVisible();
   await sessions.close();
 });
 
