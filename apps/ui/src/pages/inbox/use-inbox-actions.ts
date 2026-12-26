@@ -7,7 +7,14 @@ import { BULK_LIMIT, UNREAD_CURSOR } from "@/api/hooks/use-session-triage";
 import type { InboxItem, InboxResponse } from "@/api/types";
 import { useUserLookup } from "@/hooks/use-user-name";
 import { claimedNameFor } from "@/lib/approval-format";
-import { backText, createOutbox, type Failure, nameOf, partsByMarks } from "@/lib/inbox-acts";
+import {
+  backText,
+  createOutbox,
+  type Failure,
+  isFromLater,
+  nameOf,
+  partsByMarks,
+} from "@/lib/inbox-acts";
 
 /** How long an act waits for Undo, and how long a line stays that only tells something. */
 export const WAIT_MS = 5_000;
@@ -73,12 +80,12 @@ export async function markItems(
   });
 }
 
-/** The queue as the server has it now. Without an answer, the last list it sent. */
-async function readQueue(queryClient: QueryClient, userId: string): Promise<InboxItem[]> {
-  const queryKey = inboxKey(userId, "queue");
+/** The list of a shelf as the server has it now. Without an answer, the last list it sent. */
+async function readShelf(queryClient: QueryClient, userId: string, shelf: "queue" | "later") {
+  const queryKey = inboxKey(userId, shelf);
   // Not over the query: offline, a query waits for the network.
-  const queue = await api.fetchInbox("queue").catch(() => undefined);
-  if (queue) queryClient.setQueryData<InboxResponse>(queryKey, queue);
+  const list = await api.fetchInbox(shelf).catch(() => undefined);
+  if (list) queryClient.setQueryData<InboxResponse>(queryKey, list);
   return queryClient.getQueryData<InboxResponse>(queryKey)?.items ?? [];
 }
 
@@ -133,7 +140,7 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
       if (back.length === before.length) return;
       close(line);
       if (back.length === 0) return;
-      const text = backText(before.length > 0 ? 0 : sent, back.length);
+      const text = backText(before.length > 0 ? 0 : sent, back);
       show({ text, title: nameOf(back), tone: "error", back });
     };
     const write = (items: InboxItem[], state: Mark | { status: "open" }) =>
@@ -181,11 +188,20 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
         toast.error(`${nameOf(failed.map(({ item }) => item))}: ${failed[0]!.reason}`);
         return;
       }
-      const queue = idsOf(await readQueue(queryClient, userId));
-      const back = failed.filter(({ item }) => queue.has(item.id));
+      const [queue, later] = await Promise.all([
+        readShelf(queryClient, userId, "queue"),
+        // A thing from Later can fail before it leaves Later.
+        failed.some(({ item }) => isFromLater(item)) ? readShelf(queryClient, userId, "later") : [],
+      ]);
+      // As they are now: a thing can have left Later before its answer failed.
+      const now = new Map([...later, ...queue].map((item) => [item.id, item]));
+      const back = failed.flatMap(({ item: { id }, reason }) => {
+        const item = now.get(id);
+        return item ? [{ item, reason }] : [];
+      });
       for (const { item, reason } of back) comeBack(item, reason);
       setBack((before) => [...before, ...back.map(({ item }) => item)], sent);
-      for (const { item, reason } of failed.filter((one) => !back.includes(one))) {
+      for (const { item, reason } of failed.filter((one) => !now.has(one.item.id))) {
         unhide(idsOf([item]));
         const text = (item.approval && (await whyLeft(item.approval.id))) || reason;
         show({ text, title: item.title });
@@ -277,9 +293,10 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
 
   useEffect(() => {
     if (!waiting) return;
-    const ids = idsOf(waiting);
+    const later = queryClient.getQueryData<InboxResponse>(inboxKey(userId, "later"))?.items ?? [];
+    const ids = idsOf([...waiting, ...later]);
     actions.setBack((back) => back.filter(({ id }) => ids.has(id)));
-  }, [actions, waiting]);
+  }, [actions, waiting, queryClient, userId]);
 
   return { ...actions, receipts, hidden, returns };
 }

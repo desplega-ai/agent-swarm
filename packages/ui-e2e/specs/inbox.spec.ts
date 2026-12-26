@@ -1412,11 +1412,21 @@ test("what starts again or gets its answer leaves Later", async ({ page, api, se
     await expect(page).toHaveURL(/view=working/);
     await expectOnShelf(swarm, userId, "working", "Write the letter");
 
-    // An answer that does not go out comes back too, and not as something that is over.
+    // An answer that fails before its thing leaves Later stays there, with the reason.
     await openInLater(`approval:${question}`, "May it have this name?");
     const asked = card(page, "May it have this name?");
-    await page.route(/\/respond$/, (route) => route.abort());
+    await page.route(/\/api\/inbox-state\/bulk/, (route) => route.abort());
     await page.keyboard.press("a");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await receipt(page, "Back in Later May it have this name?")
+      .getByRole("button", { name: "Show" })
+      .click(NEXT_POLL);
+    await expect(asked.getByRole("alert")).toHaveText("Not sent. Try again.");
+    await expect(asked.getByRole("button", { name: "Bring back" })).toBeVisible();
+    await page.unroute(/\/api\/inbox-state\/bulk/);
+
+    // An answer that does not go out comes back too, and not as something that is over.
+    await page.route(/\/respond$/, (route) => route.abort());
     await page.keyboard.press("ControlOrMeta+Enter");
     await receipt(page, "Back in the queue May it have this name?")
       .getByRole("button", { name: "Show" })
