@@ -120,7 +120,10 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     userId,
     inbox.data?.items,
     // Of a stack, the lines that the person left out are not checked now either.
-    (card, items) => isStack(card) && check(card.lines, (line) => items.includes(line)),
+    (card, items) => {
+      const ids = new Set(items.map(({ id }) => id));
+      if (isStack(card)) check(card.lines, ({ id }) => ids.has(id));
+    },
   );
   const shelf = useInbox(isOld ? userId : null, view, live);
   const source = isOld ? shelf : inbox;

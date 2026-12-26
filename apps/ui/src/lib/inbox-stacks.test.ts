@@ -225,6 +225,13 @@ describe("a stack", () => {
     expect(stackOf(list(3, (n) => answer(`${n}`, "agent"))).mark).toBe("swarm");
   });
 
+  test("has nothing that belongs to one of its things", () => {
+    const main = thing("file", "agent-fs|acme/main/plan.md", "plan.md");
+    const [first, ...others] = list(3, stalled);
+    const stack = stackOf([{ ...first!, main, sessionCount: 3 }, ...others]);
+    expect(stack).toMatchObject({ main: null, about: null, sessionCount: 0 });
+  });
+
   test("a row names the first two things, and counts the others", () => {
     expect(contentsOf(stackOf(list(7, (n) => stalled(n))), readable)).toBe(
       "shop#1, shop#2 and 5 more",

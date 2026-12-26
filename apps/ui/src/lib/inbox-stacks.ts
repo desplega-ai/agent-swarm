@@ -86,6 +86,8 @@ function stackOf(id: string, lines: InboxItem[]): Stack {
     mark: sameOr(lines.map(markOf), "question"),
     at: lines.reduce((newest, { at }) => (at > newest ? at : newest), ""),
     // These are of one thing, and each line shows its own.
+    main: null,
+    sessionCount: 0,
     about: null,
     agent: null,
     approval: null,

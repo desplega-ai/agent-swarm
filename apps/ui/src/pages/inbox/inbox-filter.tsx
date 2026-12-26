@@ -96,7 +96,8 @@ export function InboxFilter({
   const calm = useReducedMotion();
   const rowHeight = useIsPhone() ? 44 : 32;
   const root = useRef<HTMLFieldSetElement | null>(null);
-  const pill = useRef<HTMLSpanElement | null>(null);
+  /** Not there while a link names a stack that did not load yet. */
+  const [pill, setPill] = useState<HTMLSpanElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const [pillWidth, setPillWidth] = useState(0);
@@ -109,14 +110,13 @@ export function InboxFilter({
   const split = rows.findIndex(({ id }) => id !== ALL && !laneOf(id));
 
   useLayoutEffect(() => {
-    const element = pill.current;
-    if (!element) return;
-    const measure = () => setPillWidth(element.offsetWidth);
+    if (!pill) return;
+    const measure = () => setPillWidth(pill.offsetWidth);
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    observer.observe(pill);
     return () => observer.disconnect();
-  }, []);
+  }, [pill]);
   useEffect(() => {
     if (!open) return;
     // A finger does not move the focus: a touch elsewhere closes the list too.
@@ -215,7 +215,7 @@ export function InboxFilter({
       <span className="relative h-8 shrink-0 max-md:h-11">
         {/* Keeps the place of the pill, and gives its width. */}
         <span
-          ref={pill}
+          ref={setPill}
           aria-hidden
           className="invisible flex h-full items-center gap-2 px-2.5 whitespace-nowrap"
         >
