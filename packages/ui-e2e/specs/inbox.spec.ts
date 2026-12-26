@@ -404,6 +404,12 @@ async function searchEntry(page: Page) {
 
 const card = (page: Page, title: string) => page.getByRole("article", { name: title });
 
+/** A question is open with its answers. They load after it, and before that a key picks none. */
+async function hasAnswers(question: Locator) {
+  await expect(question).toBeFocused();
+  await expect(question.getByRole("radio").first()).toBeVisible();
+}
+
 const HISTORY = /\/api\/inbox\/history/;
 
 /** Other tests left their things in Done, and some of them have the same names. */
@@ -969,12 +975,14 @@ test("a reload does not lose what still waits", async ({ page, api, seed, swarm 
   await sessions.finished("Write the letter");
   const question = await askApproval(api, "Merge the cart");
   await page.goto("/inbox");
-  await expect(card(page, "Merge the cart")).toBeFocused();
+  await hasAnswers(card(page, "Merge the cart"));
   await page.keyboard.press("a");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(card(page, "Write the letter")).toBeFocused();
   await page.keyboard.press("e");
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  // An address with the letter would open it in Done.
+  await expect(page).not.toHaveURL(/item=/);
 
   // Both wait for their 5 seconds. The page is gone before the server answers.
   await page.reload();
@@ -1366,7 +1374,7 @@ test("the things of a stack open one by one, and Escape goes back to the stack",
   // Undo of one thing brings it back to its line in the open stack.
   await line("shop#4 New").click();
   await stack.getByRole("button", { name: /^shop#4/ }).click();
-  await expect(single(4)).toBeFocused();
+  await hasAnswers(single(4));
   await page.keyboard.press("1");
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.keyboard.press("Escape");
@@ -1404,7 +1412,7 @@ test("the things of a stack open one by one, and Escape goes back to the stack",
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   for (const number of [2, 3, 1]) {
-    await expect(single(number)).toBeFocused();
+    await hasAnswers(single(number));
     await expect(page.getByRole("article")).toHaveCount(1);
     await page.keyboard.press("1");
     await expect(single(number).getByRole("button", { name: "Send: Merge it" })).toBeVisible();
@@ -2518,7 +2526,7 @@ test("what left is in Done, by day, with how it ended", async ({
     });
 
     await page.goto("/inbox");
-    await expect(card(page, name)).toBeFocused();
+    await hasAnswers(card(page, name));
     await page.keyboard.press("1");
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(card(page, sale)).toBeFocused();
@@ -3134,7 +3142,7 @@ test("the plus shows only when the queue is cut, and an older server still works
   const row = list.getByRole("treeitem", { name: /^Merge the first one\. Swarm\. Asked/ });
   await expect(row).toContainText("Why: Merge the first one");
   await row.click();
-  await expect(first).toBeFocused();
+  await hasAnswers(first);
   await page.keyboard.press("a");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(receipt(page, "Approved Merge the first one")).toBeVisible();
