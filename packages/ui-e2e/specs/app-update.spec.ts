@@ -405,6 +405,8 @@ test("a pending mutation with no write in flight keeps a page change client-side
   await page.goto(`/tasks/${source.id}`);
   await focusTab(page);
   await expect(page.getByRole("button", { name: UPDATE_LABEL })).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry", exact: true }).first();
+  await expect(retry).toBeVisible();
   await markDocument(page);
 
   // Arm the hold only when the page has its task: the page's own first read is the same GET, and
