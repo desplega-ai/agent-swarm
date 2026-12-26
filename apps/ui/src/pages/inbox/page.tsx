@@ -8,8 +8,6 @@ import { inboxKey, refreshInbox, useInbox, useInboxStory } from "@/api/hooks/use
 import type { InboxItem, InboxResponse, InboxShelf } from "@/api/types";
 import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
 import { LinkPreviewOpener, LinkPreviewScope } from "@/components/link-preview/link-preview-state";
-import { AnimatedReveal } from "@/components/shared/animated-reveal";
-import { BorderBeam } from "@/components/shared/border-beam";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { ShortcutSheet } from "@/components/shared/questions/keyboard";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -20,10 +18,10 @@ import { usePhoneApp } from "@/hooks/use-phone-app";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { OPEN_OVERLAY } from "@/lib/approval-shortcuts";
 import { composerDraftStorageKey, composerDrafts } from "@/lib/composer-drafts";
-import { shelfOf, stepOf } from "@/lib/inbox-names";
+import { shelfOf } from "@/lib/inbox-names";
 import { type LinkPreviewTarget, linkPreviewOpenHref } from "@/lib/link-preview";
 import { useCan } from "@/lib/use-can";
-import { cn } from "@/lib/utils";
+import { OpenCard } from "./inbox-card";
 import { FirstLoad, Gone, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
 import { ALL, type Filter, InboxFilter, matches, NoMatch } from "./inbox-filter";
 import {
@@ -40,12 +38,10 @@ import { InboxList, type ListProps, type ListStart, SHELVES } from "./inbox-list
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
 import { SidePanel, useTabRules } from "./inbox-panel";
 import { Receipts } from "./inbox-receipts";
-import { OpenThing, RelatedThings } from "./inbox-source";
-import { CenterStage } from "./inbox-stage";
-import { Timeline } from "./inbox-timeline";
+import { OpenThing } from "./inbox-source";
 import { type Act, markItems, useInboxActions, useWhyLeft } from "./use-inbox-actions";
 import { useInboxAddress, useInboxLink } from "./use-inbox-address";
-import { focusItem, focusItemAfter, useTakesFocus } from "./use-inbox-focus";
+import { focusItem, focusItemAfter } from "./use-inbox-focus";
 import { keySheetGroups, useInboxKeys } from "./use-inbox-keys";
 import { DETAILS, isInPanel, useInboxPanel } from "./use-inbox-panel";
 
@@ -534,64 +530,24 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   );
 }
 
-/** The item on its line, in the middle of the stage. Its story comes after it. */
+/** One thing. Its story comes after it. */
 function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   const { item, userId } = props;
   const { data: story } = useInboxStory(userId, item.id, listAt);
-  const card = useTakesFocus<HTMLElement>();
-  /** The question and its answer. What comes under them does not move them. */
-  const question = useRef<HTMLDivElement | null>(null);
   const bar = useIsPhone() && !item.approval;
   // The line shows a thing with events already.
   const told = new Set(story?.events.map(({ thing }) => `${thing.kind}:${thing.ref}`));
   const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));
-  /** It does not wait: the card has a plain border, and the light is only for what needs you. */
-  const step = stepOf(item);
   return (
-    <>
-      <CenterStage target={question} label={item.title}>
-        <div className="@container/item mx-auto w-full max-w-[47.5rem] px-3 md:px-6">
-          <Timeline item={item} story={story} step={step}>
-            <article
-              ref={card}
-              data-inbox-card=""
-              tabIndex={-1}
-              aria-label={item.title}
-              className={cn(
-                "relative rounded-xl border bg-card shadow-md outline-none",
-                !step && "border-primary/40",
-              )}
-            >
-              {/* The same light as on a question that waits for you. */}
-              {step ? null : <BorderBeam />}
-              {/* Ties the card to its mark on the line. */}
-              <span
-                aria-hidden
-                className={cn(
-                  "absolute top-[31px] -left-4 h-0.5 w-4 max-md:hidden",
-                  step ? "bg-foreground/25" : "bg-primary/40",
-                )}
-              />
-              <div
-                ref={question}
-                className="group/item flex flex-col gap-5 p-5 max-md:gap-4 max-md:p-4"
-              >
-                <Item item={item} act={props.act} onBringBack={props.onBringBack} />
-                {bar ? null : <ItemAnswer {...props} bar={false} />}
-              </div>
-              <AnimatedReveal
-                open={things.length > 0}
-                // The band of the answer is not between them.
-                className={cn(bar && "border-t")}
-              >
-                <RelatedThings things={things} />
-              </AnimatedReveal>
-            </article>
-          </Timeline>
-        </div>
-      </CenterStage>
-      {bar ? <ItemAnswer {...props} bar /> : null}
-    </>
+    <OpenCard
+      card={item}
+      story={story}
+      things={things}
+      bar={bar}
+      answer={<ItemAnswer {...props} bar={bar} />}
+    >
+      <Item item={item} act={props.act} onBringBack={props.onBringBack} />
+    </OpenCard>
   );
 }
 

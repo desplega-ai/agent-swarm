@@ -1,8 +1,10 @@
 /** Later: when the item comes back. The same times as in Sessions. */
 
 import { type ComponentProps, useRef, useState } from "react";
+import type { InboxItem } from "@/api/types";
 import { SnoozeSheet } from "@/components/sessions-v2/mobile/session-sheets";
 import { SnoozeDateDialog, SnoozeMenuItems } from "@/components/sessions-v2/sidebar/snooze-picker";
+import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,14 +13,17 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useIsPhone } from "@/hooks/use-mobile";
+import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 
 export function LaterButton({
   title,
-  onLater,
+  items,
+  act,
 }: {
   title: string;
-  onLater: (until: string) => void;
+  items: InboxItem[];
+  act: Act;
 }) {
   const phone = useIsPhone();
   const button = useRef<HTMLButtonElement | null>(null);
@@ -31,9 +36,13 @@ export function LaterButton({
   const closed = (event?: Event) => {
     event?.preventDefault();
     // Two of these can come before the item is gone: only the first one answers.
-    const at = until.current;
+    const snoozeUntil = until.current;
     until.current = null;
-    if (at) onLater(at);
+    if (snoozeUntil)
+      act(items, `Later, back ${wakePhrase(snoozeUntil, new Date())}`, {
+        status: "snoozed",
+        snoozeUntil,
+      });
     else if (!date) button.current?.focus({ preventScroll: true });
   };
   const pick = (at: string) => {
