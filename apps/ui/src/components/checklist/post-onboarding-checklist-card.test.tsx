@@ -50,7 +50,6 @@ mock.module("@/components/ui/button", () => ({
       </button>
     ),
 }));
-mock.module("@/components/ui/progress", () => ({ Progress: () => <span /> }));
 mock.module("@/components/ui/label", () => ({
   Label: ({ children, htmlFor }: Props) => <label htmlFor={htmlFor as string}>{children}</label>,
 }));

@@ -91,7 +91,6 @@ mock.module("@/components/shared/setup-card", () => ({
     </section>
   ),
 }));
-mock.module("@/components/shared/setup-chip", () => ({ SetupChip: Box }));
 mock.module("@/components/shared/status-icon", () => ({ StatusLine: Box }));
 mock.module("@/components/ui/button", () => ({
   Button: ({

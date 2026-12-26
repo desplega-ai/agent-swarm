@@ -27,6 +27,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { formatCost } from "@/lib/cost-format";
 import { formatDurationMs } from "@/lib/format-duration-ms";
 import { formatTokens } from "@/lib/format-tokens";
+import { statusLabel } from "@/lib/status-labels";
 import { taskListTitle } from "@/lib/task-title";
 import { cn } from "@/lib/utils";
 
@@ -553,7 +554,7 @@ function LaneLabel({
           <div className="truncate text-xs font-medium">{lane.name}</div>
         )}
         {!compact && (
-          <div className="truncate text-[10px] text-muted-foreground">
+          <div className="truncate text-meta text-muted-foreground">
             {lane.isLead ? "Lead" : lane.role || `${lane.tasks.length} tasks`}
           </div>
         )}
@@ -1159,13 +1160,9 @@ export function AgentActivityTimeline({
       // Phones get an abbreviated title: at 320px the full one truncates.
       title={isMobile ? "Activity" : "Swarm activity"}
       icon={<Activity className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-      // Phones keep the title: the five controls leave no room for the count.
+      // Phones keep the title: the five controls leave no room for more.
       meta={
-        isMobile ? null : (
-          <HomeWidgetCount>
-            {visibleTasks.length.toLocaleString()} tasks · {formatWindowLabel(windowMs)}
-          </HomeWidgetCount>
-        )
+        isMobile ? null : <HomeWidgetCount>Showing {formatWindowLabel(windowMs)}</HomeWidgetCount>
       }
       action={
         <div className="flex shrink-0 items-center gap-1.5">
@@ -1198,7 +1195,7 @@ export function AgentActivityTimeline({
             {idleLanes.length > 0 ? (
               <button
                 type="button"
-                className="flex w-full cursor-pointer items-center gap-1.5 border-b bg-muted/60 px-3 text-left text-[11px] text-muted-foreground hover:text-foreground"
+                className="flex w-full cursor-pointer items-center gap-1.5 border-b bg-muted/60 px-3 text-left text-meta text-muted-foreground hover:text-foreground"
                 style={{ height: IDLE_SUMMARY_HEIGHT }}
                 onClick={() => setShowIdle((current) => !current)}
                 aria-expanded={showIdle}
@@ -1289,7 +1286,7 @@ export function AgentActivityTimeline({
                           <TooltipTrigger asChild>
                             <button
                               type="button"
-                              className="absolute cursor-zoom-in rounded border border-border bg-muted px-1.5 text-left text-[10px] font-semibold text-muted-foreground shadow-sm hover:bg-accent hover:text-accent-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                              className="absolute cursor-zoom-in rounded border border-border bg-muted px-1.5 text-left text-meta font-semibold text-muted-foreground shadow-sm hover:bg-accent hover:text-accent-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                               style={{
                                 left: item.left,
                                 width: item.right - item.left,
@@ -1307,9 +1304,9 @@ export function AgentActivityTimeline({
                             <div className="text-xs font-medium">
                               {item.tasks.length} tasks in a burst
                             </div>
-                            <div className="text-[10px] text-background/70">
-                              {formatTime(item.startMs)} – {formatTime(item.endMs)} · click to zoom
-                              in
+                            <div className="text-meta">
+                              {formatTime(item.startMs)} to {formatTime(item.endMs)}. Click to zoom
+                              in.
                             </div>
                           </TooltipContent>
                         </Tooltip>
@@ -1328,7 +1325,7 @@ export function AgentActivityTimeline({
                           <button
                             type="button"
                             className={cn(
-                              "absolute rounded border px-2 text-left text-[10px] font-medium shadow-sm transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-ring",
+                              "absolute rounded border px-2 text-left text-meta font-medium shadow-sm transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-ring",
                               statusBarClass(task.status),
                               // Running tasks get a sweeping highlight so "live
                               // right now" reads at a glance.
@@ -1366,38 +1363,45 @@ export function AgentActivityTimeline({
                               <div className="line-clamp-3 text-xs font-medium">
                                 {taskTitle(task)}
                               </div>
-                              <div className="flex items-center gap-1.5 text-[10px]">
+                              <div className="flex items-center gap-1.5 text-meta">
                                 <TaskStatusIcon
                                   status={task.status}
                                   surface="inverse"
                                   className="size-3.5"
                                 />
-                                <span className="font-medium uppercase tracking-wide">
-                                  {task.status.replace(/_/g, " ")}
-                                </span>
-                                <span className="text-background/60">·</span>
-                                <span className="text-background/70">{duration}</span>
+                                <span className="font-medium">{statusLabel(task.status)}</span>
+                                <span className="ml-1 font-mono tabular-nums">{duration}</span>
                               </div>
                             </div>
-                            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-background/70">
+                            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-meta">
                               <span>Started</span>
-                              <span className="text-right text-background">
+                              <span className="text-right font-mono tabular-nums">
                                 {formatTime(start)}
                               </span>
-                              <span>Ended</span>
-                              <span className="text-right text-background">
-                                {task.finishedAt ? formatTime(end) : "Live"}
-                              </span>
-                              <span>Tokens</span>
-                              <span className="text-right text-background">
-                                {task.peakContextTokens
-                                  ? formatTokens(task.peakContextTokens)
-                                  : "—"}
-                              </span>
-                              <span>Cost</span>
-                              <span className="text-right text-background">
-                                {formatCost(task.totalCostUsd, { precision: "compact" })}
-                              </span>
+                              {task.finishedAt ? (
+                                <>
+                                  <span>Ended</span>
+                                  <span className="text-right font-mono tabular-nums">
+                                    {formatTime(end)}
+                                  </span>
+                                </>
+                              ) : null}
+                              {task.peakContextTokens ? (
+                                <>
+                                  <span>Peak context</span>
+                                  <span className="text-right font-mono tabular-nums">
+                                    {formatTokens(task.peakContextTokens)} tokens
+                                  </span>
+                                </>
+                              ) : null}
+                              {task.totalCostUsd ? (
+                                <>
+                                  <span>Cost</span>
+                                  <span className="text-right font-mono tabular-nums">
+                                    {formatCost(task.totalCostUsd, { precision: "compact" })}
+                                  </span>
+                                </>
+                              ) : null}
                             </div>
                           </div>
                         </TooltipContent>
@@ -1427,7 +1431,6 @@ export function AgentActivityTimeline({
                       stroke="currentColor"
                       strokeWidth={1.5}
                       strokeDasharray="3 3"
-                      strokeLinecap="round"
                     />
                     <circle
                       cx={edge.from.right}

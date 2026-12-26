@@ -149,24 +149,17 @@ export function UsageSummary(props: UsageSummaryProps) {
       <div
         className={`grid gap-3 sm:grid-cols-2 ${attributedPct === null ? "lg:grid-cols-5" : "lg:grid-cols-6"}`}
       >
-        <StatCard label="Total Cost" value={formatCost(stats.totalCost)} icon={DollarSign} />
+        <StatCard label="Total cost" value={formatCost(stats.totalCost)} icon={DollarSign} />
         <StatCard label="Tokens" value={formatCompactNumber(stats.totalTokens)} icon={Coins} />
         <StatCard label="Sessions" value={String(stats.sessions)} icon={Activity} />
-        <StatCard label="Total Time" value={formatDuration(stats.totalDuration)} icon={Clock} />
-        <StatCard label="Avg/Session" value={formatCost(stats.avgCost)} icon={TrendingUp} />
+        <StatCard label="Total time" value={formatDuration(stats.totalDuration)} icon={Clock} />
+        <StatCard label="Cost per session" value={formatCost(stats.avgCost)} icon={TrendingUp} />
         {attributedPct !== null && (
           <StatCard
             label="Attributed spend"
             value={`${attributedPct.toFixed(1)}%`}
             icon={UserCheck}
-            hint={
-              `Share of spend on tasks with a named human requester, out of spend that could ` +
-              `plausibly carry one. Excludes ${formatCompactNumber(excludedTaskCount ?? 0)} ` +
-              `heartbeat / boot-triage / scheduled tasks and their self-maintenance follow-ups ` +
-              `(these have no human requester by construction, so counting them against ` +
-              `coverage would misrepresent it). The remainder of the denominator is still ` +
-              `unattributed autonomous or unmatched work.`
-            }
+            hint={`Share of the spend on tasks a named person asked for. ${formatCompactNumber(excludedTaskCount ?? 0)} heartbeat, boot and scheduled tasks and their follow-ups are left out, because no person asks for those.`}
           />
         )}
       </div>

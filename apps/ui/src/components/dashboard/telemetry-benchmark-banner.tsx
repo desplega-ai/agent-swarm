@@ -83,7 +83,7 @@ export function TelemetryBenchmarkBanner({
     <HomeCard icon={BarChart3} title={TITLE} onDismiss={onDismiss}>
       <p className="text-sm text-muted-foreground">
         {local
-          ? `Your last 30 days next to ${fleetPeersLabel(local.bucket ?? "all")}. Your numbers are computed on this server and stay here until you turn telemetry on.`
+          ? `Your last 30 days next to ${fleetPeersLabel(local.bucket ?? "all")}. Your numbers stay on this server until you turn telemetry on.`
           : "Turn on telemetry to compare your swarm with similar swarms."}
       </p>
       {local ? (
@@ -119,7 +119,7 @@ export function TelemetryBenchmarkBanner({
         </HomeCardNote>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <Button size="sm" disabled={enableTelemetry.isPending} onClick={turnOn}>
+        <Button size="sm" variant="outline" disabled={enableTelemetry.isPending} onClick={turnOn}>
           {enableTelemetry.isPending ? "Turning on…" : "Turn on telemetry"}
         </Button>
         <span className="text-xs text-muted-foreground">
@@ -162,7 +162,7 @@ function ProfileQuestions({
         type: "text",
         required: true,
         label: "Organization name",
-        description: `${suggestedFrom && profile.suggestedName ? `Suggested from ${suggestedFrom}. ` : ""}The benchmark needs it. Other swarms never see it.`,
+        description: `${suggestedFrom && profile.suggestedName ? `Suggested from ${suggestedFrom}. ` : ""}Other swarms never see it.`,
         placeholder: "Acme",
       },
       {
@@ -208,9 +208,7 @@ function ProfileQuestions({
   return (
     <>
       {saved ? null : (
-        <p className="text-sm text-muted-foreground">
-          One step to your benchmark: it needs your organization name. The rest is optional.
-        </p>
+        <p className="text-sm text-muted-foreground">Only the organization name is required.</p>
       )}
       <QuestionFlow
         questions={form.questions}

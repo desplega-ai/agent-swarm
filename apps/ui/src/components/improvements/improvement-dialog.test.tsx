@@ -89,9 +89,9 @@ beforeEach(async () => {
 afterEach(async () => unmount());
 
 test("send is disabled until there is text, then submits with sendNow from the ui", async () => {
-  expect(button("Send")?.disabled).toBe(true);
+  expect(button("Send improvement")?.disabled).toBe(true);
   await type("#improvement-text", "Bulk retry");
-  await act(async () => button("Send")?.click());
+  await act(async () => button("Send improvement")?.click());
   expect(submitted).toEqual([
     { text: "Bulk retry", email: "dana@acme.com", sendNow: true, source: "ui" },
   ]);
@@ -102,5 +102,5 @@ test("send is disabled until there is text, then submits with sendNow from the u
 test("an invalid email blocks send", async () => {
   await type("#improvement-text", "Bulk retry");
   await type("#improvement-email", "not-an-email");
-  expect(button("Send")?.disabled).toBe(true);
+  expect(button("Send improvement")?.disabled).toBe(true);
 });

@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { isOnboardingOpen, useOnboarding } from "@/api/hooks/use-onboarding";
 import { useTestConnection } from "@/api/hooks/use-status";
 import { useResumeSetup } from "@/components/onboarding/use-resume-setup";
+import { harnessLabel } from "@/components/shared/harness-cell";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -64,8 +65,8 @@ export function LeadCredentialDialog() {
             <DialogTitle>Lead agent needs credentials</DialogTitle>
           </div>
           <DialogDescription>
-            {issue.agentName} cannot start tasks until its {issue.provider ?? "LLM"} credentials are
-            available.
+            {issue.agentName} cannot start tasks until its{" "}
+            {issue.provider ? harnessLabel(issue.provider) : "LLM"} credentials are set.
           </DialogDescription>
         </DialogHeader>
 
@@ -93,8 +94,8 @@ export function LeadCredentialDialog() {
               {testError instanceof Error
                 ? testError.message
                 : testResult?.ok
-                  ? "Credential check passed. The lead will become available shortly."
-                  : testResult?.error || "Credentials are still unavailable."}
+                  ? "The check passed. The lead can start tasks soon."
+                  : testResult?.error || "The credentials are still missing."}
             </output>
           )}
           <a
@@ -117,7 +118,7 @@ export function LeadCredentialDialog() {
               disabled={testConnection.isPending}
             >
               <RefreshCw className="size-4" aria-hidden="true" />
-              {testConnection.isPending ? "Checking…" : "Re-check"}
+              {testConnection.isPending ? "Checking…" : "Check again"}
             </Button>
           )}
           {setupOpen ? (

@@ -41,6 +41,7 @@ import { useSessionTree } from "@/api/hooks/use-session-tree";
 import { useWorkflow } from "@/api/hooks/use-workflows";
 import type { UserFavorite } from "@/api/types";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { appTitle } from "@/lib/app-title";
@@ -200,7 +201,7 @@ export function FavoritesView({
   const newUseCaseLink = canSeeHref(NEW_USE_CASE_HREF) ? (
     <Link
       to={NEW_USE_CASE_HREF}
-      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
     >
       <Plus className="size-3.5" aria-hidden />
       New use case
@@ -255,7 +256,7 @@ export function FavoritesView({
               <Star aria-hidden className="size-4 shrink-0" />
               <span
                 aria-hidden
-                className="rotate-180 text-xs font-semibold tracking-wide [writing-mode:vertical-rl]"
+                className="rotate-180 text-xs font-semibold [writing-mode:vertical-rl]"
               >
                 Favorites
               </span>
@@ -294,17 +295,18 @@ export function FavoritesView({
               }}
               className="rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
             >
-              {open ? "Show fewer" : `Show all ${favorites.length}`}
+              {open ? "Show fewer" : "Show all"}
             </button>
           ) : null
         }
       >
         <SectionBody query={state} what="favorites">
           {favorites.length === 0 ? (
-            state.isLoading ? null : (
+            state.isLoading ? (
+              <LoadingRows />
+            ) : (
               <HomeWidgetEmpty>
-                Nothing starred yet. Star a use case in Sessions, or a page, workflow, schedule, app
-                or file, and it shows here.
+                Star a use case, page, workflow, schedule, app or file to list it here.
               </HomeWidgetEmpty>
             )
           ) : (
@@ -338,6 +340,19 @@ export function FavoritesView({
           )}
         </SectionBody>
       </HomeWidget>
+    </div>
+  );
+}
+
+function LoadingRows() {
+  return (
+    <div className="divide-y divide-border-subtle" aria-busy="true">
+      {["w-1/2", "w-2/3", "w-2/5"].map((width) => (
+        <div key={width} className="flex h-12 items-center gap-3 px-4">
+          <Skeleton className="size-4 shrink-0 rounded" />
+          <Skeleton className={cn("h-4", width)} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -494,11 +509,14 @@ function Row({
   }, [report, rowKey, title]);
   const body = (
     <>
-      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="shrink-0" title={kind}>
+        <Icon className="size-4 text-muted-foreground" aria-hidden />
+        <span className="sr-only">{kind}</span>
+      </span>
       <span
         className={cn(
           "min-w-0 flex-1 truncate",
-          mono ? "font-mono text-[13px]" : "text-sm",
+          mono ? "font-mono text-xs" : "text-sm",
           muted && "text-muted-foreground",
         )}
       >
@@ -509,7 +527,6 @@ function Row({
           {meta}
         </span>
       ) : null}
-      <span className="w-16 shrink-0 text-xs text-muted-foreground max-sm:hidden">{kind}</span>
     </>
   );
   const className = "flex h-12 items-center gap-3 px-4";

@@ -98,7 +98,7 @@ export function DashboardNudges() {
         <NudgeBanner
           priority="primary"
           icon={Wrench}
-          title="Automations waiting on setup"
+          title="Automations that need setup"
           description={<AutomationSetupRows automations={waitingAutomations} />}
         />
       )}
@@ -173,14 +173,16 @@ export function NudgeBanner({
     <div
       className={cn(
         "w-full rounded-lg border px-3 py-2.5 shadow-none",
-        isPrimary ? "border-primary/30 bg-primary/[0.04]" : "border-border/60 bg-muted/30",
+        isPrimary ? "border-status-warning/40 bg-status-warning/5" : "border-border/60 bg-muted/30",
       )}
     >
       <div className="flex items-start gap-2.5 sm:items-center">
         <div
           className={cn(
             "flex size-7 shrink-0 items-center justify-center rounded-md text-xs",
-            isPrimary ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+            isPrimary
+              ? "bg-status-warning/10 text-status-warning-strong"
+              : "bg-muted text-muted-foreground",
           )}
         >
           <Icon className="size-3.5" aria-hidden="true" />

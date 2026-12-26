@@ -35,10 +35,7 @@ export function AgentFsMentionsSection({ drive, query, onNavigate }: AgentFsMent
   return (
     <section aria-labelledby="agent-fs-mentions-heading" className="flex flex-col py-1">
       <div className="flex items-center justify-between gap-2 py-1 pr-2 pl-4">
-        <h4
-          id="agent-fs-mentions-heading"
-          className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-        >
+        <h4 id="agent-fs-mentions-heading" className="text-xs font-medium text-muted-foreground">
           Mentions
         </h4>
         <Button

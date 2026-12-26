@@ -301,21 +301,21 @@ function SlackPerk() {
         <MessagesSquare className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
         <span>
           <span className="font-medium text-foreground">Slack Connect:</span> a shared channel with
-          the team that builds it. We reply within a business day.
+          the Agent Swarm team. We reply within a business day.
         </span>
       </p>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         <Input
           type="email"
           required
           placeholder="you@company.com"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className="h-8 w-48 text-sm"
+          className="h-8 w-full text-sm sm:w-48"
           aria-label="Your email"
         />
-        <Button type="submit" size="sm" disabled={!email.trim()}>
-          Ask
+        <Button type="submit" size="sm" variant="outline" disabled={!email.trim()}>
+          Request channel
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={invite.dismiss}>
           No thanks

@@ -11,7 +11,6 @@ import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/quest
 import { useFinePointer } from "@/components/shared/questions/keyboard";
 import { OptionChoices } from "@/components/shared/questions/question-field";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingsRow } from "@/components/ui/settings-row";
@@ -451,30 +450,15 @@ export function IdentityForm({
   }
 
   if (stage.kind === "details") {
-    const company = companyDomain(email);
-    const teammates = company
-      ? users.filter((u) => u.email && companyDomain(u.email) === company).length
-      : 0;
     return (
       <FadeIn key="details" className="flex flex-col gap-3">
-        <p className="text-sm text-muted-foreground">
-          {email.trim()} is new on this swarm. Answer these, then you are in.
-        </p>
+        <p className="text-sm text-muted-foreground">{email.trim()} is new on this swarm.</p>
         <QuestionFlow
           questions={detailQuestions(stage.askWebsite)}
           initialValues={{ name: pendingIdentity?.name?.trim() || nameFromEmail(email) }}
           onSubmit={create}
           footer={
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {teammates > 0 ? (
-                <Badge variant="outline">
-                  {teammates === 1
-                    ? `1 teammate from ${company} is on this swarm`
-                    : `${teammates} teammates from ${company} are on this swarm`}
-                </Badge>
-              ) : (
-                <span />
-              )}
+            <div className="flex justify-end">
               <Button type="button" variant="ghost" size="sm" onClick={restart}>
                 Use another email
               </Button>
@@ -511,7 +495,7 @@ export function IdentityForm({
               <UserCircle2 className="text-muted-foreground" />
               <span className="truncate">{user.name}</span>
               <span className="truncate text-xs text-muted-foreground">
-                {user.email ?? "no email"}
+                {user.email ?? "No email"}
               </span>
             </Button>
           ))}

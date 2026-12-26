@@ -57,8 +57,8 @@ export function IdentityModal() {
         <DialogHeader>
           <DialogTitle>Who are you?</DialogTitle>
           <DialogDescription>
-            Enter your email. We find your user on this swarm, or create one. New tasks and chat
-            sessions are attributed to that user.
+            Your email finds your user on this swarm, or creates one. New tasks and chat sessions
+            are attributed to that user.
           </DialogDescription>
         </DialogHeader>
         <IdentityForm

@@ -11,6 +11,7 @@ import { type ReactNode, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useTasks } from "@/api/hooks/use-tasks";
+import { MetaItems } from "@/components/shared/meta-items";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -90,11 +91,6 @@ export function ActivityDensity({
   );
   const peak = densityPeak(lanes);
   const total = lanes.reduce((sum, lane) => sum + lane.total, 0);
-  const failed = lanes.reduce((sum, lane) => sum + lane.failed, 0);
-  const running = lanes.reduce(
-    (sum, lane) => sum + lane.bins.reduce((n, bin) => n + bin.running, 0),
-    0,
-  );
   const partial = tasks.length >= TASK_LIMIT;
   const [axisRef, axisWidth] = useElementWidth<HTMLDivElement>();
   // Thin the hour labels to the width at hand (every 2h or 3h on a phone) and
@@ -117,7 +113,7 @@ export function ActivityDensity({
         tasksQ.data && !isMobile ? (
           <HomeWidgetCount>
             {total.toLocaleString()}
-            {partial ? "+" : ""} tasks · {failed} failed · {running} running · 8h
+            {partial ? "+" : ""} {total === 1 ? "task" : "tasks"} in 8 hours
           </HomeWidgetCount>
         ) : null
       }
@@ -194,13 +190,16 @@ function LaneRow({ lane, peak, binMs }: { lane: DensityLane; peak: number; binMs
         className="flex min-w-0 items-baseline gap-2 md:block md:pr-3"
         title={lane.members?.join(", ")}
       >
-        <p className="min-w-0 truncate text-[13px] font-medium">{lane.name}</p>
-        <p className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground md:truncate">
-          {lane.total} tasks
-          {lane.failed > 0 ? (
-            <span className="text-status-error-strong"> · {lane.failed} failed</span>
-          ) : null}
-        </p>
+        <p className="min-w-0 truncate text-sm font-medium leading-tight">{lane.name}</p>
+        <MetaItems
+          items={[
+            `${lane.total} ${lane.total === 1 ? "task" : "tasks"}`,
+            lane.failed > 0 && (
+              <span className="text-status-error-strong">{lane.failed} failed</span>
+            ),
+          ]}
+          className="shrink-0 flex-nowrap text-xs tabular-nums text-muted-foreground"
+        />
       </div>
       <div className="flex h-9 items-end gap-px py-1.5 md:h-full">
         {lane.bins.map((bin) => (
@@ -264,10 +263,11 @@ function Bar({
       </PopoverTrigger>
       <PopoverContent align="center" className="w-80 p-0">
         <div className="border-b border-border-subtle px-3 py-2">
-          <p className="text-sm font-medium">
-            {lane.name} · {range}
-          </p>
-          <p className="text-xs text-muted-foreground">{parts}</p>
+          <p className="text-sm font-medium">{lane.name}</p>
+          <MetaItems
+            items={[range, parts]}
+            className="text-xs tabular-nums text-muted-foreground"
+          />
         </div>
         <ul className="max-h-72 overflow-y-auto py-1">
           {bin.tasks.slice(0, LIST_ROWS).map((task) => (
@@ -275,13 +275,13 @@ function Bar({
               {canSeeHref(`/tasks/${task.id}`) ? (
                 <Link
                   to={`/tasks/${task.id}`}
-                  className="grid grid-cols-[14px_minmax(0,1fr)] items-center gap-2 px-3 py-1.5 text-[13px] outline-none hover:bg-accent focus-visible:bg-accent"
+                  className="grid grid-cols-[14px_minmax(0,1fr)] items-center gap-2 px-3 py-1.5 text-sm outline-none hover:bg-accent focus-visible:bg-accent"
                 >
                   <TaskStatusIcon status={task.status} className="size-3.5" />
                   <span className="truncate">{taskListTitle(task)}</span>
                 </Link>
               ) : (
-                <div className="grid grid-cols-[14px_minmax(0,1fr)] items-center gap-2 px-3 py-1.5 text-[13px]">
+                <div className="grid grid-cols-[14px_minmax(0,1fr)] items-center gap-2 px-3 py-1.5 text-sm">
                   <TaskStatusIcon status={task.status} className="size-3.5" />
                   <span className="truncate">{taskListTitle(task)}</span>
                 </div>

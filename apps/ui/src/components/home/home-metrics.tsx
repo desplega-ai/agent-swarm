@@ -1,12 +1,11 @@
 /**
  * The Home metrics strip: the few numbers worth a glance, each a link to the
  * page behind it. Spend today (with what subscriptions saved today against API
- * prices), sessions today and the failures of the last 24 hours, cost per
- * session over the week, tokens and the cache share, what the swarm's
- * workflows and scripts saved in 30 days, and what runs now. No vanity counts
- * (agents online, totals of everything). Plan use lives on Connect › AI
- * providers. A tile whose page the caller's role hides keeps its number and
- * loses its link.
+ * prices), sessions today, cost per session over the week, what the swarm's
+ * workflows and scripts saved in 30 days (left out until they saved
+ * something), and the tasks that run now. Failures live in Needs you below,
+ * tokens on Usage, plan use on Connect › AI providers. A tile whose page the
+ * caller's role hides keeps its number and loses its link.
  */
 
 import type { ReactNode } from "react";
@@ -16,21 +15,16 @@ import { useDashboardCosts, useUsageSummary } from "@/api/hooks/use-costs";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useMetrics } from "@/api/hooks/use-metrics";
 import { useHomeSavings } from "@/api/hooks/use-savings";
-import { useTasks } from "@/api/hooks/use-tasks";
 import { formatHours } from "@/components/savings/workflow-savings";
 import { useMinuteClock } from "@/hooks/use-minute-clock";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { formatCost } from "@/lib/cost-format";
-import { formatTokens } from "@/lib/format-tokens";
-import { cacheShare, costPerSessionSeries, spendStats, usageDay } from "@/lib/home-metrics";
-import { summarizeRecentFailures } from "@/lib/recent-failures";
+import { costPerSessionSeries, spendStats, usageDay } from "@/lib/home-metrics";
 import { subscriptionSavings } from "@/lib/subscription-savings";
 import { cn } from "@/lib/utils";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const QUERY = { refetchInterval: 60_000, keepPreviousData: true } as const;
-/** The same failed-task page Needs you reads, so the two share one query. */
-const FAILURE_PAGE = 50;
 
 export function HomeMetrics({ className }: { className?: string }) {
   const { supported } = useFeatureGate("1.82.0");
@@ -42,13 +36,12 @@ function HomeMetricsStrip({ className }: { className?: string }) {
   const now = useMinuteClock();
   const today = usageDay(now);
   const week = useUsageSummary({ startDate: usageDay(now - 7 * DAY_MS), groupBy: "day" }, QUERY);
-  // `both` adds the per-credential rows that "Subs saved today" needs.
+  // `both` adds the per-credential rows that "Subscriptions saved" needs.
   const todaySummary = useUsageSummary({ startDate: today, groupBy: "both" }, QUERY);
   const { data: plans } = useSubscriptionPlans();
   const costs = useDashboardCosts();
   const metrics = useMetrics();
   const savings = useHomeSavings();
-  const failed = useTasks({ status: "failed", limit: FAILURE_PAGE, orderBy: "lastUpdatedAt" });
 
   const spend = spendStats(week.data?.daily ?? [], today);
   // The sidebar's "today" figure, so the two never disagree.
@@ -67,21 +60,18 @@ function HomeMetricsStrip({ className }: { className?: string }) {
   const subsSaved = subs && subs.counted.length > 0 ? subs.saved : null;
   const totals = todaySummary.data?.totals;
   const weekTotals = week.data?.totals;
-  const failures = summarizeRecentFailures(failed.data?.tasks ?? [], FAILURE_PAGE, now);
-  const failedCount = failed.data
-    ? `${failures.tasks.length}${failures.complete ? "" : "+"}`
-    : null;
   const savedTotal = savings.summary.data?.valid ? savings.summary.data.total : null;
+  // Loading keeps the tile, so the strip does not jump on a swarm that saves.
+  const showSaved =
+    !savings.summary.isError && (!savings.summary.data || (savedTotal?.savingUsd.p50 ?? 0) > 0);
   const running = metrics.data?.tasks.by_status.in_progress;
-  const share = totals
-    ? cacheShare(totals.totalInputTokens, totals.totalCacheReadTokens, totals.totalCacheWriteTokens)
-    : null;
 
   return (
     <section
       aria-label="Key metrics"
       className={cn(
-        "grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-card shadow-sm @3xl/home:grid-cols-3 @5xl/home:auto-cols-fr @5xl/home:grid-flow-col @5xl/home:grid-cols-none",
+        // The gaps show the container colour as rules between tiles. A short last row fills up.
+        "flex flex-wrap gap-px overflow-hidden rounded-xl border border-border bg-border-subtle shadow-sm",
         className,
       )}
     >
@@ -93,7 +83,7 @@ function HomeMetricsStrip({ className }: { className?: string }) {
         detail={
           subsSaved !== null && subsSaved > 0 ? (
             <span className="text-status-success-strong">
-              Subs saved {formatCost(subsSaved, { placeholder: "$0" })} today
+              Subscriptions saved {formatCost(subsSaved, { placeholder: "$0" })}
             </span>
           ) : (
             "At API prices"
@@ -104,13 +94,6 @@ function HomeMetricsStrip({ className }: { className?: string }) {
         label="Sessions today"
         to="/sessions"
         value={totals ? totals.totalSessions.toLocaleString("en-US") : null}
-        detail={
-          failedCount === null ? null : (
-            <span className={cn(failures.tasks.length > 0 && "text-status-error-strong")}>
-              {failedCount} failed in 24h
-            </span>
-          )
-        }
       />
       <Metric
         label="Cost per session"
@@ -119,41 +102,22 @@ function HomeMetricsStrip({ className }: { className?: string }) {
         aside={perSession.series.length > 1 ? <Sparkline values={perSession.series} /> : null}
         detail={
           weekTotals
-            ? `7-day avg ${formatCost(weekTotals.avgCostPerSession, { placeholder: "$0" })}`
+            ? `7-day average ${formatCost(weekTotals.avgCostPerSession, { placeholder: "$0" })}`
             : null
         }
       />
-      <Metric
-        label="Tokens today"
-        to="/usage"
-        value={totals ? formatTokens(totals.totalInputTokens + totals.totalOutputTokens) : null}
-        detail={share === null ? null : `${share}% from cache reads`}
-      />
-      {savings.summary.isError ? null : (
+      {showSaved ? (
         <Metric
-          label="Swarm saved (30d)"
+          label="Saved in 30 days"
           to="/usage/savings"
-          value={
-            savings.summary.data
-              ? formatCost(savedTotal?.savingUsd.p50 ?? 0, { placeholder: "$0" })
-              : null
-          }
-          detail={
-            savedTotal
-              ? `${formatHours(savedTotal.hoursSaved.p50)} of agent time`
-              : savings.summary.data
-                ? "No workflow or script runs yet"
-                : null
-          }
+          value={savedTotal ? formatCost(savedTotal.savingUsd.p50, { placeholder: "$0" }) : null}
+          detail={savedTotal ? `${formatHours(savedTotal.hoursSaved.p50)} of agent time` : null}
         />
-      )}
+      ) : null}
       <Metric
-        label="Running now"
+        label="Tasks running"
         to="/tasks?status=in_progress"
         value={running === undefined ? null : running.toLocaleString("en-US")}
-        detail={
-          running === undefined ? null : running === 1 ? "task in progress" : "tasks in progress"
-        }
       />
     </section>
   );
@@ -169,24 +133,25 @@ function Metric({
   label: string;
   to: string;
   value: ReactNode | null;
-  detail: ReactNode | null;
+  /** `null` while it loads: the line keeps its height. Left out when the tile has none. */
+  detail?: ReactNode | null;
   aside?: ReactNode;
 }) {
   const linked = useCanSeeHref()(to);
   const className =
-    "flex min-w-0 flex-col gap-1 border-border-subtle px-4 py-3 [&:not(:first-child)]:border-l @max-3xl/home:[&:nth-child(odd)]:border-l-0 @max-3xl/home:[&:nth-child(n+3)]:border-t @3xl/home:@max-5xl/home:[&:nth-child(3n+1)]:border-l-0 @3xl/home:@max-5xl/home:[&:nth-child(n+4)]:border-t";
+    "flex min-w-0 grow basis-[calc(50%-1px)] flex-col gap-1 bg-card px-4 py-3 @3xl/home:basis-0";
   const body = (
     <>
-      <span className="line-clamp-2 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-        {label}
-      </span>
+      <span className="truncate text-xs font-medium text-muted-foreground">{label}</span>
       <span className="flex min-w-0 items-end justify-between gap-2">
         <span className="min-w-0 flex-1 truncate font-mono text-xl tabular-nums">
           {value ?? <span className="text-muted-foreground">–</span>}
         </span>
         {aside}
       </span>
-      <span className="line-clamp-2 text-xs text-muted-foreground">{detail ?? " "}</span>
+      {detail === undefined ? null : (
+        <span className="line-clamp-2 text-xs text-muted-foreground">{detail ?? " "}</span>
+      )}
     </>
   );
   if (!linked) return <div className={className}>{body}</div>;
@@ -221,17 +186,15 @@ function Sparkline({ values }: { values: number[] }) {
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      className="shrink-0 overflow-visible text-muted-foreground"
+      className="shrink-0 overflow-visible text-muted-foreground @3xl/home:@max-5xl/home:hidden"
     >
       <polyline
         points={points.map(([x, y]) => `${x},${y}`).join(" ")}
         fill="none"
         stroke="currentColor"
         strokeWidth={1.5}
-        strokeLinejoin="round"
-        strokeLinecap="round"
       />
-      <circle cx={last[0]} cy={last[1]} r={2.5} className="fill-primary" />
+      <rect x={last[0] - 2} y={last[1] - 2} width={4} height={4} className="fill-foreground" />
     </svg>
   );
 }

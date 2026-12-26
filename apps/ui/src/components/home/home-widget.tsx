@@ -152,17 +152,17 @@ export function HomeWidgetLink({ to, children }: { to: string; children: ReactNo
   return (
     <Link
       to={to}
-      className="inline-flex h-7 items-center rounded-md px-2 text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+      className="inline-flex h-7 items-center rounded-md px-2 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
     >
       {children}
     </Link>
   );
 }
 
-/** A count next to a widget title, in the muted mono style. */
+/** A count or a short fact next to a widget title. */
 export function HomeWidgetCount({ children }: { children: ReactNode }) {
   return (
-    <span className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
+    <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
       {children}
     </span>
   );
