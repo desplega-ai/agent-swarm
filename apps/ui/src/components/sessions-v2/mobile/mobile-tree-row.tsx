@@ -24,6 +24,7 @@ import {
   FolderPlus,
   Hash,
   Inbox,
+  type LucideIcon,
   Users,
 } from "lucide-react";
 import {
@@ -43,7 +44,8 @@ import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useLongPress } from "@/hooks/use-long-press";
-import { type SwipeSide, useSwipeRow } from "@/hooks/use-swipe-row";
+import type { SwipeSide, useSwipeRow } from "@/hooks/use-swipe-row";
+import { useTouchRow } from "@/hooks/use-touch-row";
 import { peerColor } from "@/lib/comb/presence";
 import { chatSourceOf, groupLabel } from "@/lib/session-groups";
 import { showsUnread } from "@/lib/session-status";
@@ -93,6 +95,46 @@ function swipeAction(session: SessionListItem, side: SwipeSide) {
     : { icon: AlarmClock, label: "Later" };
 }
 
+/** The action behind a swiped row. At 80 px it counts: it has its color, and its name fits there. */
+export function SwipeAction({
+  swipe: { side, armed },
+  icon: Icon,
+  label,
+  className,
+}: {
+  swipe: Pick<ReturnType<typeof useSwipeRow>, "side" | "armed">;
+  icon: LucideIcon;
+  label: string;
+  className?: string;
+}) {
+  const isLeft = side === "left";
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        "absolute inset-0 flex items-center",
+        isLeft ? "justify-end" : "justify-start",
+        !armed
+          ? "bg-muted text-muted-foreground"
+          : isLeft
+            ? "bg-status-success text-status-success-foreground"
+            : "bg-primary text-primary-foreground",
+        className,
+      )}
+    >
+      <span className="flex w-20 flex-col items-center gap-1 text-meta font-medium">
+        <Icon
+          className={cn(
+            "size-5 transition-transform duration-150 ease-snappy",
+            armed && "scale-115",
+          )}
+        />
+        {label}
+      </span>
+    </div>
+  );
+}
+
 interface MobileSessionRowProps {
   rowKey: string;
   session: SessionListItem;
@@ -139,14 +181,10 @@ function MobileSessionRowView({
   onSwipe,
   onLongPress,
 }: MobileSessionRowProps) {
-  const swipe = useSwipeRow({
+  const { swipe, handlers } = useTouchRow({
     enabled: canTriage && !selecting,
     onSwipe: (side) => onSwipe(rowKey, side),
-  });
-  // A long-press starts a selection: a sideways drag after it is no swipe.
-  const press = useLongPress(() => {
-    swipe.cancel();
-    onLongPress(rowKey);
+    onHold: () => onLongPress(rowKey),
   });
   const title = sessionDisplayTitle(session.root);
   const unread = showsUnread(session);
@@ -157,7 +195,6 @@ function MobileSessionRowView({
   const others = othersOf(session, me);
   const nowDate = new Date(now);
   const behind = swipe.side ? swipeAction(session, swipe.side) : null;
-  const BehindIcon = behind?.icon;
   const label = rowLabel(session, me, title, group, nowDate);
   // The second line: the group (not the list's own), and when a Later session comes back.
   const more = [
@@ -179,55 +216,10 @@ function MobileSessionRowView({
       // A list item has no selected state: the name says it.
       aria-label={as === "list" && selected ? `Selected. ${label}` : label}
       onClick={(event) => onRowClick(rowKey, event)}
-      onClickCapture={(event) => {
-        swipe.handlers.onClickCapture(event);
-        press.onClickCapture(event);
-      }}
-      onPointerDown={(event) => {
-        swipe.handlers.onPointerDown(event);
-        press.onPointerDown(event);
-      }}
-      onPointerMove={(event) => {
-        swipe.handlers.onPointerMove(event);
-        press.onPointerMove(event);
-      }}
-      onPointerUp={(event) => {
-        swipe.handlers.onPointerUp(event);
-        press.onPointerUp();
-      }}
-      onPointerCancel={(event) => {
-        swipe.handlers.onPointerCancel(event);
-        press.onPointerCancel();
-      }}
-      onContextMenu={press.onContextMenu}
+      {...handlers}
       className={cn("relative overflow-hidden", TOUCH_ROW)}
     >
-      {behind && BehindIcon ? (
-        <div
-          aria-hidden
-          className={cn(
-            "absolute inset-0 flex items-center px-6 text-sm font-semibold",
-            swipe.side === "left" ? "justify-end" : "justify-start",
-            !swipe.armed
-              ? "bg-muted text-muted-foreground"
-              : swipe.side === "left"
-                ? "bg-status-success text-status-success-foreground"
-                : "bg-primary text-primary-foreground",
-          )}
-        >
-          <span
-            className={cn("flex items-center gap-2", swipe.side === "left" && "flex-row-reverse")}
-          >
-            <BehindIcon
-              className={cn(
-                "size-5 transition-transform duration-150 ease-snappy",
-                swipe.armed && "scale-115",
-              )}
-            />
-            {behind.label}
-          </span>
-        </div>
-      ) : null}
+      {behind ? <SwipeAction swipe={swipe} {...behind} /> : null}
       <div
         data-cursor={cursor ? "true" : undefined}
         style={{ ...(flat ? indent(0) : indentIn(level)), ...swipe.style }}
@@ -354,7 +346,6 @@ function MobileContainerRowView({
       aria-label={label}
       aria-describedby={describedBy}
       onClick={(event) => onRowClick(row.key, event)}
-      onClickCapture={press.onClickCapture}
       onPointerDown={press.onPointerDown}
       onPointerMove={press.onPointerMove}
       onPointerUp={press.onPointerUp}

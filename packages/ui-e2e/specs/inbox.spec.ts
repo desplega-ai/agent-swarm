@@ -1,6 +1,7 @@
 import type { Locator, Page, Response } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import { FEEDBACK, openFeedbackPopup, stubFeedback } from "../fixtures/feedback";
+import { hold, swipe } from "../fixtures/touch";
 
 const FLAG = "AS_FF_NEW_INBOX";
 /** Without live updates, the page asks again every 10 s. An answer goes out after 5 s. */
@@ -5569,6 +5570,145 @@ test.describe("with a finger", () => {
     await times.getByRole("button", { name: /^Tomorrow/ }).tap();
     await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
     await expect(receipt(page, "Later, back tomorrow at 09:00 5 things")).toBeVisible();
+    await sessions.close();
+  });
+
+  test("a swipe and a hold on the rows of the list do what the buttons do", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const { id: userId } = seed!.user;
+    const sessions = await sessionRunner(api, swarm, userId);
+    for (let n = 1; n <= 3; n += 1)
+      await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+    await sessions.finished("Write the letter");
+    await sessions.finished("Write the plan");
+    await askApproval(api, "Merge the cart");
+    await putInLater(swarm, userId, await sessions.finished("Write the report"));
+    await page.goto("/inbox");
+    const list = theList(page);
+    const row = (name: string) => list.getByRole("treeitem", { name });
+    const undo = (text: string) => receipt(page, text).getByRole("button", { name: "Undo" });
+    await page.getByRole("button", { name: "1 of 4, open the list" }).tap();
+    await expect(row("Write the plan")).toBeVisible();
+    // The sheet is up: it does not hear a finger before.
+    await expect.poll(() => topOf(list)).toBeLessThan(100);
+
+    // A short way does nothing. Left is Done, and Undo is over the list.
+    await swipe(page, row("Write the plan"), -60);
+    await expect(row("Write the plan")).toBeVisible();
+    await swipe(page, row("Write the plan"), -140, () =>
+      expect(row("Write the plan")).toContainText("Done"),
+    );
+    await expect(row("Write the plan")).toHaveCount(0);
+    await undo("Done Write the plan").tap();
+    await expect(row("Write the plan")).toBeVisible();
+
+    // A stack goes with all its things, and says how many.
+    const stack = row("Answers for your other tools");
+    await swipe(page, stack, -140, async () => {
+      // Its words fit in the 80 px where it counts.
+      const words = (await stack.getByText("Done 3", { exact: true }).boundingBox())!;
+      const { x, width } = (await stack.boundingBox())!;
+      expect(words.x).toBeGreaterThanOrEqual(x + width - 80);
+    });
+    await expect(stack).toHaveCount(0);
+    await undo("Done 3 answers").tap();
+    await expect(stack).toBeVisible();
+
+    // A question stays, and the check opens.
+    const cart = row("Merge the cart");
+    await swipe(page, cart, -140, () => expect(cart).toContainText("Discard"));
+    const check = page.getByRole("alertdialog", { name: "Discard this question?" });
+    await expect(check).toContainText("Merge the cart");
+    await check.getByRole("button", { name: "Keep" }).tap();
+    await expect(check).toHaveCount(0);
+    await expect(cart).toBeVisible();
+
+    // Right is Later.
+    await swipe(page, row("Write the letter"), 140);
+    const times = page.getByRole("dialog", { name: "Later: Write the letter" });
+    await times.getByRole("button", { name: /^Tomorrow/ }).tap();
+    await expect(times).toHaveCount(0);
+    await expect(row("Write the letter")).toHaveCount(0);
+    await undo("Later, back tomorrow at 09:00 Write the letter").tap();
+    await expect(row("Write the letter")).toBeVisible();
+
+    // In Later, both sides go back to the inbox.
+    await list.getByRole("tab", { name: "Later 1" }).tap();
+    const report = row("Write the report");
+    await swipe(page, report, -140, () => expect(report).toContainText("Bring back"));
+    await expect(list.getByText("Nothing is in Later.")).toBeVisible();
+    await list.getByRole("tab", { name: "Inbox 5" }).tap();
+
+    // A hold selects, and then a tap does, and a swipe does nothing.
+    const [top, acts] = [selectBar(page).first(), selectBar(page).last()];
+    const isHeld = () => expect(top).toContainText("1 selected");
+    await hold(page, report, isHeld);
+    await row("Write the plan").tap();
+    await expect(top).toContainText("2 selected");
+    await swipe(page, row("Write the letter"), -140);
+    await expect(row("Write the letter")).toBeVisible();
+    await expect(undo("Done")).toHaveCount(0);
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+    await expect(selectBar(page)).toHaveCount(0);
+
+    // The acts come up under a finger on the lowest row, and hear nothing of it.
+    await stack.getByRole("button", { name: "Show the things of" }).tap();
+    await page.setViewportSize({ width: 390, height: 460 });
+    const lowest = row("Count the shelf 1");
+    const toTheEnd = () => lowest.evaluate((row) => row.scrollIntoView({ block: "end" }));
+    await toTheEnd();
+    // The line about the report stands over the lowest row for 5 s.
+    await expect(receipt(page, "Back in the inbox")).toHaveCount(0, NEXT_POLL);
+    // A swipe that asks first leaves the list where it is, also when the keys were at another row.
+    const scrolled = () =>
+      page.locator("[data-slot=tabs-content]").evaluate((rows) => rows.scrollTop);
+    const end = await scrolled();
+    await cart.scrollIntoViewIfNeeded();
+    await hold(page, cart, isHeld);
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+    await expect(selectBar(page)).toHaveCount(0);
+    await toTheEnd();
+    expect(await scrolled()).toBe(end);
+    await swipe(page, lowest, 140);
+    await expect(page.getByRole("dialog", { name: /^Later: / })).toBeVisible();
+    expect(await scrolled()).toBe(end);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: /^Later: / })).toHaveCount(0);
+
+    await hold(page, lowest, isHeld);
+    await expect(lowest).toBeInViewport({ ratio: 1 });
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+    await expect(selectBar(page)).toHaveCount(0);
+    await expect(lowest).toBeVisible();
+    await expect(receipt(page, "Count the shelf")).toHaveCount(0);
+
+    // The acts push the line with Undo up, and it does not cover the held row either.
+    const plan = row("Write the plan");
+    await plan.scrollIntoViewIfNeeded();
+    await swipe(page, plan, -140);
+    const line = receipt(page, "Done Write the plan");
+    await expect(line).toBeVisible();
+    await toTheEnd();
+    const held = row("Count the shelf 3");
+    await hold(page, held, isHeld);
+    await expect
+      .poll(async () => {
+        const { y, height } = (await held.boundingBox())!;
+        return y + height - (await topOf(line));
+      })
+      .toBeLessThanOrEqual(0);
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+    await expect(selectBar(page)).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 664 });
+
+    await page.goBack();
+    await expect(list).toHaveCount(0);
+    await expect(card(page, "Merge the cart")).toBeVisible();
     await sessions.close();
   });
 

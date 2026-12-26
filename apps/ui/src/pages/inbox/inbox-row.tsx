@@ -3,14 +3,10 @@
 import { ChevronRight, Undo2 } from "lucide-react";
 import type { InboxItem } from "@/api/types";
 import { MatchedTitle, shortAgo } from "@/components/sessions-v2/sidebar/session-row";
-import {
-  keepTreeFocus,
-  NO_KEYBOARD_MOTION,
-  TreeRow,
-} from "@/components/sessions-v2/sidebar/tree-row";
+import { keepTreeFocus, NO_KEYBOARD_MOTION } from "@/components/sessions-v2/sidebar/tree-row";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { comesBack } from "@/lib/inbox-acts";
+import { type ActName, comesBack } from "@/lib/inbox-acts";
 import {
   endsSoon,
   hasTime,
@@ -25,7 +21,7 @@ import { type Card, contentsOf, isStack, lineText, type Stack } from "@/lib/inbo
 import type { CheckState } from "@/lib/json-render/table-selection";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { wordPattern } from "../../../../../src/utils/search-words";
-import { SelectBox } from "./inbox-select";
+import { SelectBox, SwipeRow, type swipesOf } from "./inbox-select";
 import { ItemTile, StateMark, sourceLabel, stateOf } from "./inbox-source";
 import { useInboxPlainText } from "./use-inbox-text";
 
@@ -62,11 +58,13 @@ export function InboxRow({
   byRequest,
   checked,
   selecting,
+  swipes,
   error,
   onPick,
   onSelect,
+  onHold,
+  onAct,
   onFold,
-  onBringBack,
 }: {
   item: Card;
   /** The row is a line of this stack, under its row. */
@@ -89,13 +87,17 @@ export function InboxRow({
   checked: CheckState | null;
   /** The person selects: a press does not open it. */
   selecting: boolean;
+  /** Null: no finger, or nothing to do with it. */
+  swipes: ReturnType<typeof swipesOf> | null;
   /** Why the last act did not work. */
   error: string | undefined;
   onPick: () => void;
   onSelect: (isRange?: boolean) => void;
+  /** A finger stays on the row. */
+  onHold: () => void;
+  onAct: (name: ActName) => void;
   /** Shows the lines of this stack, or hides them. */
   onFold: () => void;
-  onBringBack: () => void;
 }) {
   const shelf = shelfOf(item);
   const readable = useInboxPlainText();
@@ -115,7 +117,11 @@ export function InboxRow({
     ? "text-foreground"
     : "text-muted-foreground group-hover/row:text-foreground group-data-[kb=true]/tree:group-data-[cursor=true]/row:text-foreground";
   return (
-    <TreeRow
+    <SwipeRow
+      swipes={swipes}
+      selecting={selecting}
+      onAct={onAct}
+      onHold={onHold}
       id={id}
       level={stack ? 1 : 0}
       guide={false}
@@ -126,7 +132,7 @@ export function InboxRow({
       aria-label={nameOf(item, stack ? item.title : title, ends, reason)}
       onClick={({ shiftKey }) => (selecting || shiftKey ? onSelect(shiftKey) : onPick())}
       className={cn(
-        "mx-0 h-10 cursor-pointer gap-3 rounded-lg px-2.5 text-sm max-md:h-15",
+        "mx-0 h-10 cursor-pointer rounded-lg p-0 text-sm max-md:h-15",
         stack && "h-9 max-md:h-12",
         checked === true
           ? "bg-primary/10 hover:bg-primary/15 group-data-[kb=true]/tree:data-[cursor=true]:bg-primary/15"
@@ -194,7 +200,7 @@ export function InboxRow({
               onClick={(event) => {
                 // The row under it opens its thing.
                 event.stopPropagation();
-                onBringBack();
+                onAct("back");
               }}
             >
               <Undo2 />
@@ -227,6 +233,6 @@ export function InboxRow({
       ) : aligns ? (
         <span aria-hidden className="w-6 shrink-0 max-md:hidden" />
       ) : null}
-    </TreeRow>
+    </SwipeRow>
   );
 }

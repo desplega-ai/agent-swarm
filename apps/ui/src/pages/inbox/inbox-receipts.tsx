@@ -163,11 +163,12 @@ export function Line({
           <span className={cn("block font-medium", waits ? "truncate" : small && "line-clamp-2")}>
             {text}
           </span>{" "}
-          <span className="block truncate text-xs text-muted-foreground empty:hidden">{title}</span>
+          <span className="flex gap-1.5 text-xs text-muted-foreground">
+            {title ? <span className="truncate">{title}</span> : null}{" "}
+            {/* Here, and not next to the text: that can end with a time. */}
+            {waits && more > 0 ? <span className="shrink-0 tabular-nums">{more} more</span> : null}
+          </span>
         </span>{" "}
-        {waits && more > 0 ? (
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{more} more</span>
-        ) : null}
         {waits ? (
           <Button
             size="xs"

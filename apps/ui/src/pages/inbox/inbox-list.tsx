@@ -41,7 +41,7 @@ import { InboxFilter } from "./inbox-filter";
 import { LANES, NewTaskButton } from "./inbox-header";
 import { LaterMenu } from "./inbox-later";
 import { InboxRow } from "./inbox-row";
-import { SelectActs, SelectBar, SelectBox } from "./inbox-select";
+import { SelectActs, SelectBar, SelectBox, swipesOf } from "./inbox-select";
 import { sourceLabel } from "./inbox-source";
 import { DEAF_MS, FAST_MS } from "./inbox-stack";
 import type { Act, Return } from "./use-inbox-actions";
@@ -593,7 +593,7 @@ function ListBody({
       tabIndex={-1}
       onKeyDown={isOpen ? onKeyDown : undefined}
       data-sheet-tall=""
-      className="relative min-h-0 flex-1 gap-0 outline-none"
+      className="group/list relative min-h-0 flex-1 gap-0 outline-none"
     >
       <div className="relative flex h-12 shrink-0 items-center gap-3 border-b px-2 max-md:h-auto max-md:flex-col-reverse max-md:items-stretch max-md:gap-1 max-md:px-3 max-md:pt-1 max-md:pb-1">
         {/* On a phone, Select stands here: the search needs its row. */}
@@ -677,7 +677,7 @@ function ListBody({
           <SelectBar
             {...bar}
             hasLanes={groups.some(({ label }) => label)}
-            onAll={selection.stateOf(things) === true ? undefined : selection.addAll}
+            onAll={bar.count < things.filter(canSelect).length ? selection.addAll : undefined}
           />
         ) : null}
       </div>
@@ -685,7 +685,11 @@ function ListBody({
         ref={scroller}
         value={tab}
         tabIndex={-1}
-        className="relative min-h-0 scroll-pt-8 scroll-pb-2 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-gutter:auto]"
+        className={cn(
+          "relative min-h-0 scroll-pt-8 scroll-pb-2 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-gutter:auto]",
+          // A held row and the last one stand over the line with Undo, and not under it.
+          selection.isOn && "max-md:pb-20 max-md:group-has-[output>div]/list:scroll-pb-20",
+        )}
         // A search keeps the height of the list until the answer is there.
         style={{ minHeight: searching && isLoading ? scroller.current?.clientHeight : undefined }}
       >
@@ -741,16 +745,26 @@ function ListBody({
                     byRequest={searching && !isFound(item)}
                     checked={selection.stateOf(linesOf(item))}
                     selecting={selection.isOn}
+                    swipes={
+                      phone && linesOf(item).some(canSelect)
+                        ? swipesOf(takenBy(linesOf(item), mayDiscard))
+                        : null
+                    }
                     error={linesOf(item)
                       .map(({ id }) => returns.get(id)?.error)
                       .find(Boolean)}
                     onPick={() => onPick(item)}
                     onSelect={(isRange) => select(item, isRange)}
-                    onFold={() => fold(item)}
-                    onBringBack={() => {
-                      startAt(rowOf(item));
-                      run("back", linesOf(item));
+                    onHold={() => {
+                      // The bar comes up from below, and can cover the row.
+                      flushSync(() => select(item));
+                      document.getElementById(idOf(item))?.scrollIntoView({ block: "nearest" });
                     }}
+                    onAct={(name) => {
+                      startAt(rowOf(item));
+                      run(name, linesOf(item), document.getElementById(idOf(item)) ?? undefined);
+                    }}
+                    onFold={() => fold(item)}
                   />
                 ))}
               </div>

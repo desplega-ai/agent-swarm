@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Locator } from "@playwright/test";
 import { expect, test } from "../fixtures";
+import { hold, swipe } from "../fixtures/touch";
 
 /**
  * Sessions v2 (`apps/ui/src/components/sessions-v2/`): the sidebar tree, triage, the move
@@ -883,6 +884,32 @@ test.describe("phone", () => {
     await expect(tree).toBeVisible();
     await expect(detail).toBeHidden();
     await clean.assertClean();
+  });
+
+  test("a swipe is Done or Later, and a hold only selects", async ({ page, api, swarm, seed }) => {
+    const userId = seed!.user.id;
+    const session = await startSession(api, userId, "phone finger");
+    const stateOf = async () => (await sessionFor(swarm, userId, session.id)).readState;
+    await page.goto("/sessions");
+    const row = sessionRow(page.getByRole("tree", { name: "Sessions" }), session.title);
+    const bar = page.getByRole("group", { name: "1 selected" });
+    await expect(row).toBeVisible();
+    await hold(page, row, () => expect(bar).toBeVisible());
+    await bar.getByRole("button", { name: "Cancel" }).tap();
+    await expect(bar).toHaveCount(0);
+    await expect(row).toBeVisible();
+    expect(await stateOf()).toBe("unread");
+
+    await swipe(page, row, 140, () => expect(row).toContainText("Later"));
+    const times = page.getByRole("dialog", { name: /^Later/ });
+    await expect(times.getByRole("button", { name: /^Tomorrow/ })).toBeVisible();
+    // Before that, it does not hear a key.
+    await expect(times).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(times).toHaveCount(0);
+    await swipe(page, row, -140, () => expect(row).toContainText("Done"));
+    await expect(row).toBeHidden();
+    await expect.poll(stateOf).toBe("done");
   });
 
   test("a tap on the filter button opens the filter sheet, not search", async ({ page, clean }) => {
