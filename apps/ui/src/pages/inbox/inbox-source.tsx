@@ -23,6 +23,7 @@ import { BrandLogo } from "@/components/shared/brand-logo";
 import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
 import { TASK_STATUS_TEXT, TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { markOf, needOf, providerOf, shelfOf, shortRef, thingOf } from "@/lib/inbox-names";
+import { type Card, isStack } from "@/lib/inbox-stacks";
 import { isPlainClick } from "@/lib/link-preview";
 import { VCS_STATE_LOOKS } from "@/lib/status-marks";
 import { cn } from "@/lib/utils";
@@ -50,23 +51,30 @@ export function SourceMark({ source, className }: { source: string; className?: 
   return <TaskSourceMark source={source} className={className} />;
 }
 
+const markOfCard = (card: Card) => (isStack(card) ? card.mark : markOf(card));
+
 /** What the item is about, without its tile. */
-export function ItemMark({ item }: { item: InboxItem }) {
-  if (item.main?.kind !== "file") return <SourceMark source={markOf(item)} />;
+export function ItemMark({ item }: { item: Card }) {
+  if (item.main?.kind !== "file") return <SourceMark source={markOfCard(item)} />;
   return <FileKindIcon name={item.main.ref} isFolder={false} className="size-3.5 text-current" />;
 }
 
-/** Its border says whether it needs you, or has a thing to look at. A plain answer has none. */
-export function ItemTile({ item }: { item: InboxItem }) {
+/**
+ * Its border says whether it needs you, or has a thing to look at. A plain answer has none. A stack
+ * has a second edge behind it.
+ */
+export function ItemTile({ item }: { item: Card }) {
   const isPlain = needOf(item) === "review" && !item.main;
   return (
     <span
       role="img"
-      aria-label={sourceLabel(markOf(item))}
+      aria-label={sourceLabel(markOfCard(item))}
       className={cn(
-        "flex size-6 shrink-0 items-center justify-center rounded-md",
+        "relative flex size-6 shrink-0 items-center justify-center rounded-md",
         isPlain ? "text-muted-foreground" : "border bg-card text-foreground",
         item.lane === "blocking" && "border-primary/60",
+        isStack(item) &&
+          "border before:absolute before:-top-1 before:-right-1 before:bottom-1 before:left-1 before:rounded-md before:border-t before:border-r before:border-inherit",
       )}
     >
       <ItemMark item={item} />

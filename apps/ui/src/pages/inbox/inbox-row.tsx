@@ -1,40 +1,64 @@
-/** One item as a row of the list: what it is about, its title and reason, its state and its time. */
+/** One card as a row of the list: what it is about, its title and reason, its state and its time. */
 
-import { Undo2 } from "lucide-react";
+import { ChevronRight, Undo2 } from "lucide-react";
 import { useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { MatchedTitle, shortAgo } from "@/components/sessions-v2/sidebar/session-row";
-import { keepTreeFocus, TreeRow } from "@/components/sessions-v2/sidebar/tree-row";
+import {
+  keepTreeFocus,
+  NO_KEYBOARD_MOTION,
+  TreeRow,
+} from "@/components/sessions-v2/sidebar/tree-row";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { endsSoon, hasTime, reasonOf, shelfOf, sourceOf, timeLabel } from "@/lib/inbox-names";
+import { type Card, contentsOf, isStack, lineText, type Stack } from "@/lib/inbox-stacks";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { wordPattern } from "../../../../../src/utils/search-words";
 import { ItemTile, StateMark, sourceLabel, stateOf } from "./inbox-source";
 import { useInboxPlainText } from "./use-inbox-text";
 
 /** "PR stalled: acme/shop#212. GitHub, open. Asked 14 hours ago.": the row in one name. */
-function nameOf(item: InboxItem, ends: string | null, reason: string): string {
-  const { title, at } = item;
+function nameOf(item: InboxItem, title: string, ends: string | null, reason: string): string {
   const shelf = shelfOf(item);
   const place = [sourceLabel(sourceOf(item)), stateOf(item)?.label.toLowerCase()]
     .filter(Boolean)
     .join(", ");
-  const ago = hasTime(item) && `${timeLabel(item)} ${formatRelativeTime(at)}`;
+  const ago = hasTime(item) && `${timeLabel(item)} ${formatRelativeTime(item.at)}`;
   const last = shelf === "queue" || shelf === "closed" ? ago : reason;
   return `${[title, place, ends ?? last].filter(Boolean).join(". ")}.`;
 }
 
+/** "PR stalled (7)" and its first things. A line of a stack starts with its number. */
+function textOf(item: Card, stack: Stack | undefined, readable: (text: string | null) => string) {
+  if (stack) {
+    const { number, name, text } = lineText(item, stack, readable);
+    return { title: [number, name].filter(Boolean).join(" "), reason: text };
+  }
+  if (!isStack(item)) return { title: item.title, reason: reasonOf(item, readable) };
+  return { title: `${item.title} (${item.lines.length})`, reason: contentsOf(item, readable) };
+}
+
 export function InboxRow({
   item,
+  stack,
+  unfolded,
+  aligns,
   id,
   current,
   cursor,
   words,
   onPick,
+  onFold,
   onBringBack,
 }: {
-  item: InboxItem;
+  item: Card;
+  /** The row is a line of this stack, under its row. */
+  stack: Stack | undefined;
+  /** The lines of this stack show. */
+  unfolded: boolean;
+  /** Other rows have a button at the end: the states and the times stay in one column. */
+  aligns: boolean;
   /** The id of its element: the list keeps the focus, and points at it. */
   id: string;
   /** It is the open item. */
@@ -44,6 +68,8 @@ export function InboxRow({
   /** Words of the search, to mark. */
   words: readonly string[];
   onPick: () => void;
+  /** Shows the lines of this stack, or hides them. */
+  onFold: () => void;
   /** Rejects when the server does not answer. */
   onBringBack: () => Promise<void>;
 }) {
@@ -51,7 +77,8 @@ export function InboxRow({
   const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
   const readable = useInboxPlainText();
   const hasFailed = state === "failed";
-  const reason = hasFailed ? "Not brought back. Try again." : reasonOf(item, readable);
+  const { title, reason: told } = textOf(item, stack, readable);
+  const reason = hasFailed ? "Not brought back. Try again." : told;
   const ends = endsSoon(item, Date.now());
   // In Later, its time is when it comes back.
   const time = hasTime(item) && shelf !== "later" ? shortAgo(item.at, Date.now()) : null;
@@ -64,22 +91,27 @@ export function InboxRow({
   return (
     <TreeRow
       id={id}
-      level={0}
+      level={stack ? 1 : 0}
       guide={false}
       cursor={cursor}
       aria-selected={current}
-      aria-label={nameOf(item, ends, reason)}
+      aria-expanded={isStack(item) ? unfolded : undefined}
+      aria-label={nameOf(item, stack ? item.title : title, ends, reason)}
       onClick={onPick}
       className={cn(
         "mx-0 h-10 cursor-pointer gap-3 rounded-lg px-2.5 text-sm max-md:h-15",
+        // Its text starts where the title of its stack starts.
+        stack && "h-9 pl-11.5 max-md:h-12 max-md:pl-11",
         isGray && "bg-accent",
       )}
     >
       <span className="flex min-w-0 flex-1 items-center gap-3 max-md:items-start max-md:gap-2.5">
         {/* The name of the row says it. */}
-        <span aria-hidden className="contents">
-          <ItemTile item={item} />
-        </span>
+        {stack ? null : (
+          <span aria-hidden className="contents">
+            <ItemTile item={item} />
+          </span>
+        )}
         {/* A phone has two lines. A long title of the queue takes both, and its reason does not show. */}
         <span className="min-w-0 flex-1 max-md:max-h-10 max-md:overflow-hidden md:flex md:gap-3">
           {/* On a phone the title goes around it, and the reason has the full width. */}
@@ -98,7 +130,7 @@ export function InboxRow({
               reason && "md:max-w-3/5 md:shrink-0",
             )}
           >
-            <MatchedTitle title={item.title} words={words} patternOf={wordPattern} />
+            <MatchedTitle title={title} words={words} patternOf={wordPattern} />
           </span>
           <span
             role={hasFailed ? "alert" : undefined}
@@ -139,8 +171,29 @@ export function InboxRow({
           </TooltipTrigger>
           <TooltipContent>Bring back</TooltipContent>
         </Tooltip>
-      ) : words.length > 0 ? (
-        // The search mixes the shelves: the states and the times stay in one column.
+      ) : isStack(item) ? (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          // The keys have Right and Left for it.
+          tabIndex={-1}
+          aria-label={`${unfolded ? "Hide" : "Show"} the things of ${item.title}`}
+          className="text-muted-foreground max-md:size-11 max-md:[&_svg]:size-4!"
+          onMouseDown={keepTreeFocus}
+          onClick={(event) => {
+            event.stopPropagation();
+            onFold();
+          }}
+        >
+          <ChevronRight
+            className={cn(
+              "transition-transform motion-reduce:transition-none",
+              NO_KEYBOARD_MOTION,
+              unfolded && "rotate-90",
+            )}
+          />
+        </Button>
+      ) : aligns ? (
         <span aria-hidden className="w-6 shrink-0 max-md:hidden" />
       ) : null}
     </TreeRow>

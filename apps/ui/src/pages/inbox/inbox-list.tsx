@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { sourceOf } from "@/lib/inbox-names";
 import { searchTexts } from "@/lib/inbox-search";
+import { type Card, isStack, linesOf, type Stack } from "@/lib/inbox-stacks";
 import { cn } from "@/lib/utils";
 import { hasWords, searchWords } from "../../../../../src/utils/search-words";
 import { LANES } from "./inbox-header";
@@ -53,17 +54,17 @@ export interface ListProps {
   start: ListStart | null;
   onStart: (start: ListStart | null) => void;
   /** What waits, as the page shows it. */
-  items: InboxItem[];
+  items: Card[];
   /** All that waits, also what the filter hides. */
-  queue: InboxItem[];
+  queue: Card[];
   /** More things wait than the queue has. */
   truncated: boolean;
   counts: InboxResponse["counts"];
   /** Things with an answer that is on its way. */
   hidden: ReadonlySet<string>;
-  /** The open item. */
-  current: InboxItem | undefined;
-  onPick: (item: InboxItem) => void;
+  /** The open card. */
+  current: Card | undefined;
+  onPick: (item: Card) => void;
   /** Rejects when the server does not answer. */
   onBringBack: (item: InboxItem) => Promise<void>;
 }
@@ -90,7 +91,7 @@ export function InboxList({
   const opener = useRef<Element | null>(null);
   /** An item opened: the focus goes there. */
   const picked = useRef(false);
-  const onPick = (item: InboxItem) => {
+  const onPick = (item: Card) => {
     picked.current = true;
     list.onPick(item);
   };
@@ -157,9 +158,15 @@ export function InboxList({
 
 interface Group {
   id: string;
-  rows: InboxItem[];
+  cards: Card[];
   label?: string;
   icon?: LucideIcon;
+}
+
+interface Row {
+  item: Card;
+  /** It is a line of this stack. */
+  stack?: Stack;
 }
 
 function ListBody({
@@ -198,9 +205,9 @@ function ListBody({
     later: useInbox(whoFor("later"), "later"),
     closed: useInbox(whoFor("closed"), "closed"),
   };
-  const rowsOn = (shelf: InboxShelf) =>
+  const thingsOn = (shelf: InboxShelf) =>
     shelf === "queue"
-      ? queue
+      ? queue.flatMap(linesOf)
       : (shelves[shelf].data?.items ?? []).filter((item) => !hidden.has(item.id));
   const isFound = (item: InboxItem) =>
     hasWords(words, searchTexts(item, readable, sourceLabel(sourceOf(item))));
@@ -208,12 +215,22 @@ function ListBody({
     ? FOUND.map((shelf) => ({
         id: shelf,
         label: SHELVES[shelf].label,
-        rows: rowsOn(shelf).filter(isFound),
+        cards: thingsOn(shelf).filter(isFound),
       }))
     : tab === "queue"
-      ? LANES.map((lane) => ({ ...lane, rows: items.filter((item) => item.lane === lane.id) }))
-      : [{ id: tab, rows: rowsOn(tab) }];
-  const rows = groups.flatMap((group) => group.rows);
+      ? LANES.map((lane) => ({ ...lane, cards: items.filter((item) => item.lane === lane.id) }))
+      : [{ id: tab, cards: thingsOn(tab) }];
+  /** The stacks that show their lines under them. */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const rowsOf = (card: Card): Row[] => [
+    { item: card },
+    ...(isStack(card) && unfolded.has(card.id)
+      ? card.lines.map((item) => ({ item, stack: card }))
+      : []),
+  ];
+  const rows = groups.flatMap((group) => group.cards.flatMap(rowsOf));
+  // Some rows have a button at the end.
+  const aligns = searching || rows.some(({ item }) => isStack(item));
   const loads = (searching ? FOUND : [tab]).flatMap((shelf) =>
     shelf === "queue" ? [] : [{ ...SHELVES[shelf], ...shelves[shelf] }],
   );
@@ -227,17 +244,25 @@ function ListBody({
     moved?.list === list ? moved : { id: searching ? undefined : current?.id, index: 0 };
   /** The keys drive the list, and not the pointer. */
   const [keys, setKeys] = useState(false);
-  const found = rows.findIndex((item) => item.id === cursor.id);
+  const found = rows.findIndex(({ item }) => item.id === cursor.id);
   // When the row of the keys leaves, the next one moves up into its place.
   const at = found < 0 ? Math.min(cursor.index, rows.length - 1) : found;
   const row = rows[at];
-  const idOf = (item: InboxItem) => `${id}${item.id}`;
-  const rowId = row && idOf(row);
+  const idOf = (item: Card) => `${id}${item.id}`;
+  const rowId = row && idOf(row.item);
   const moveTo = (index: number) => {
     const next = Math.max(0, Math.min(index, rows.length - 1));
     tree.current?.focus({ preventScroll: true });
     setKeys(true);
-    setMoved({ list, id: rows[next]?.id, index: next });
+    setMoved({ list, id: rows[next]?.item.id, index: next });
+  };
+  const rowOf = (card: Card | undefined) => rows.findIndex(({ item }) => item === card);
+  /** Shows the lines of a stack, or hides them. The keys go on from its row. */
+  const fold = (card: Card) => {
+    const next = new Set(unfolded);
+    if (!next.delete(card.id)) next.add(card.id);
+    setUnfolded(next);
+    setMoved({ list, id: card.id, index: rowOf(card) });
   };
   const onKeyDown = useListKeys({
     // From a tab, the first press only goes into the list.
@@ -245,7 +270,18 @@ function ListBody({
     prev: () => moveTo(at - 1),
     first: () => moveTo(0),
     last: () => moveTo(rows.length - 1),
-    open: () => row && onPick(row),
+    open: () => row && onPick(row.item),
+    expand: () => {
+      if (!row || !isStack(row.item)) return;
+      setKeys(true);
+      if (unfolded.has(row.item.id)) moveTo(at + 1);
+      else fold(row.item);
+    },
+    collapse: () => {
+      setKeys(true);
+      if (row?.stack) moveTo(rowOf(row.stack));
+      else if (row && unfolded.has(row.item.id)) fold(row.item);
+    },
   });
   useInboxKeys(
     {
@@ -323,8 +359,9 @@ function ListBody({
           inputRef={field}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === "ArrowDown") moveTo(at);
-            else if (event.key === "Enter" && row) onPick(row);
+            // In a search, Enter opens the first row already.
+            if (event.key === "ArrowDown") moveTo(searching ? at + 1 : at);
+            else if (event.key === "Enter" && row) onPick(row.item);
             else return;
             event.preventDefault();
           }}
@@ -350,13 +387,13 @@ function ListBody({
           onPointerDown={() => setKeys(false)}
           className="group/tree outline-none"
         >
-          {groups.map(({ id: group, label, icon: Icon, rows }) =>
-            rows.length === 0 ? null : (
+          {groups.map(({ id: group, label, icon: Icon, cards }) =>
+            cards.length === 0 ? null : (
               // biome-ignore lint/a11y/useSemanticElements: a tree groups its items with role="group"; a fieldset is a form control group
               <div
                 key={group}
                 role="group"
-                aria-label={label && `${label} ${rows.length}`}
+                aria-label={label && `${label} ${cards.length}`}
                 className={label ? undefined : "pt-2"}
               >
                 {label ? (
@@ -365,18 +402,22 @@ function ListBody({
                     className="sticky top-0 z-10 flex h-8 items-center gap-1.5 bg-popover px-2.5 text-xs text-muted-foreground max-md:bg-background"
                   >
                     {Icon ? <Icon className="size-3.5" /> : null}
-                    {label} <span className="tabular-nums">{rows.length}</span>
+                    {label} <span className="tabular-nums">{cards.length}</span>
                   </div>
                 ) : null}
-                {rows.map((item) => (
+                {cards.flatMap(rowsOf).map(({ item, stack }) => (
                   <InboxRow
                     key={item.id}
                     id={idOf(item)}
                     item={item}
+                    stack={stack}
+                    unfolded={unfolded.has(item.id)}
+                    aligns={aligns}
                     current={item.id === current?.id}
-                    cursor={item === row}
+                    cursor={item === row?.item}
                     words={words}
                     onPick={() => onPick(item)}
+                    onFold={() => fold(item)}
                     onBringBack={() => onBringBack(item)}
                   />
                 ))}

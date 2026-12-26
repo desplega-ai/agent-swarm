@@ -62,7 +62,7 @@ test.each([
 test.each([
   ["PR stalled: acme/shop#212", "shop#212 PR stalled"],
   ["Merge acme/shop#212?", "shop#212 Merge"],
-  ["Is shop#212 ready?", "shop#212 Is shop#212 ready?"],
+  ["Is shop#212 ready?", "shop#212 Is ready?"],
   ["Goal: a faster cart", "Goal: a faster cart"],
   ["acme/shop#212", "shop#212"],
 ])("the short name of %j starts with what differs", (title, name) => {

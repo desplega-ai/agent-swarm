@@ -3,7 +3,7 @@
  * there is room, stands the filter you had before, so a switch between two is one click.
  */
 
-import { Inbox as InboxIcon } from "lucide-react";
+import { ArrowLeft, Inbox as InboxIcon } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import {
   type KeyboardEvent,
@@ -13,47 +13,54 @@ import {
   useRef,
   useState,
 } from "react";
-import type { InboxItem } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { isTypingTarget } from "@/lib/approval-shortcuts";
 import { sourceOf } from "@/lib/inbox-names";
+import { type Card, isStack, isStackId, type Stack, stackIdOf } from "@/lib/inbox-stacks";
 import { cn } from "@/lib/utils";
 import { LANES } from "./inbox-header";
 import { SourceMark, sourceLabel } from "./inbox-source";
 import { useTakesFocus } from "./use-inbox-focus";
 import { useInboxKeys } from "./use-inbox-keys";
 
-/** A lane, a source, or `all`. */
+/** A lane, a source, `all`, or a stack: then its things show one by one. */
 export type Filter = string;
 export const ALL: Filter = "all";
 
 const laneOf = (filter: Filter) => LANES.find(({ id }) => id === filter);
 
-export const matches = (item: InboxItem, filter: Filter) =>
-  filter === ALL || item.lane === filter || sourceOf(item) === filter;
+export const matches = (item: Card, filter: Filter) =>
+  filter === ALL ||
+  item.lane === filter ||
+  sourceOf(item) === filter ||
+  (!isStack(item) && stackIdOf(item) === filter);
 
 const labelOf = (filter: Filter) =>
   filter === ALL ? "All" : (laneOf(filter)?.label ?? sourceLabel(filter));
 
 interface Option {
   id: Filter;
+  label: string;
   icon: ReactNode;
   count: number;
 }
 
-function optionsOf(items: InboxItem[], inUse: Filter[]): Option[] {
+function optionsOf(items: Card[], stack: Stack | undefined, inUse: Filter[]): Option[] {
   const option = (id: Filter, icon: ReactNode): Option => ({
     id,
+    label: labelOf(id),
     icon,
     count: items.filter((item) => matches(item, id)).length,
   });
   // A source without items stays while it is in use: you just answered its last item.
-  const kept = inUse.filter((id) => id !== ALL && !laneOf(id));
+  const kept = inUse.filter((id) => id !== ALL && !laneOf(id) && !isStackId(id));
   const sources = new Set([...items.map(sourceOf), ...kept]);
+  const back = <ArrowLeft className="size-4" aria-hidden />;
   return [
+    ...(stack ? [{ id: stack.id, label: stack.title, icon: back, count: stack.lines.length }] : []),
     option(ALL, <InboxIcon className="size-4" aria-hidden />),
     ...LANES.map(({ id, icon: Icon }) => option(id, <Icon className="size-4" aria-hidden />)),
     ...[...sources]
@@ -69,28 +76,33 @@ const GAP = 9;
 
 export function InboxFilter({
   items,
+  stack,
   truncated,
   filter,
+  previous,
   onFilter,
 }: {
   /** The whole queue. */
-  items: InboxItem[];
+  items: Card[];
+  /** The filter shows its things, one by one. */
+  stack: Stack | undefined;
   /** More things wait than the queue has. */
   truncated: boolean;
   filter: Filter;
+  previous: Filter;
   onFilter: (filter: Filter) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [previous, setPrevious] = useState<Filter | null>(filter === ALL ? null : ALL);
   const calm = useReducedMotion();
   const rowHeight = useIsPhone() ? 44 : 32;
   const root = useRef<HTMLFieldSetElement | null>(null);
-  const pill = useRef<HTMLSpanElement | null>(null);
+  /** Not there while a link names a stack that did not load yet. */
+  const [pill, setPill] = useState<HTMLSpanElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const [pillWidth, setPillWidth] = useState(0);
 
-  const options = optionsOf(items, [filter, previous ?? ALL]);
+  const options = optionsOf(items, stack, [filter, previous]);
   const current = options.find(({ id }) => id === filter);
   const before = options.find(({ id, count }) => id === previous && id !== filter && count > 0);
   // The current one stays under the pointer, and the rest opens below it.
@@ -98,14 +110,13 @@ export function InboxFilter({
   const split = rows.findIndex(({ id }) => id !== ALL && !laneOf(id));
 
   useLayoutEffect(() => {
-    const element = pill.current;
-    if (!element) return;
-    const measure = () => setPillWidth(element.offsetWidth);
+    if (!pill) return;
+    const measure = () => setPillWidth(pill.offsetWidth);
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(element);
+    observer.observe(pill);
     return () => observer.disconnect();
-  }, []);
+  }, [pill]);
   useEffect(() => {
     if (!open) return;
     // A finger does not move the focus: a touch elsewhere closes the list too.
@@ -157,7 +168,6 @@ export function InboxFilter({
   };
   const pick = (id: Filter) => {
     close();
-    setPrevious(filter);
     onFilter(id);
   };
   useInboxKeys({
@@ -178,10 +188,12 @@ export function InboxFilter({
     move(event.key === "ArrowDown" ? 1 : -1, "");
   };
   const plus = truncated ? "+" : "";
-  const content = ({ id, icon, count }: Option) => (
+  const content = ({ label, icon, count }: Option) => (
     <>
       {icon}
-      <span className={cn(!open && "@max-2xl/bar:sr-only")}>{labelOf(id)}</span>
+      <span className={cn("max-w-32 shrink-0 truncate", !open && "@max-2xl/bar:sr-only")}>
+        {label}
+      </span>
       <span className="tabular-nums">
         {count}
         {plus}
@@ -203,12 +215,12 @@ export function InboxFilter({
       <span className="relative h-8 shrink-0 max-md:h-11">
         {/* Keeps the place of the pill, and gives its width. */}
         <span
-          ref={pill}
+          ref={setPill}
           aria-hidden
           className="invisible flex h-full items-center gap-2 px-2.5 whitespace-nowrap"
         >
           {current.icon}
-          <span className="@max-2xl/bar:hidden">{labelOf(current.id)}</span>
+          <span className="max-w-32 shrink-0 truncate @max-2xl/bar:hidden">{current.label}</span>
           <span className="tabular-nums">
             {current.count}
             {plus}
@@ -254,11 +266,13 @@ export function InboxFilter({
             <button
               ref={button}
               type="button"
-              data-filter-row={labelOf(current.id)}
+              data-filter-row={current.label}
               data-inbox-filter
               aria-expanded={open}
               aria-keyshortcuts="F"
+              aria-label={stack && `Back to ${stack.title} ${stack.lines.length}`}
               onClick={() => {
+                if (stack) return pick(previous);
                 window.clearTimeout(timer.current);
                 setOpen(!open);
               }}
@@ -274,7 +288,7 @@ export function InboxFilter({
               <motion.button
                 key={option.id}
                 type="button"
-                data-filter-row={labelOf(option.id)}
+                data-filter-row={option.label}
                 tabIndex={open ? 0 : -1}
                 aria-hidden={!open}
                 onClick={() => pick(option.id)}
@@ -310,7 +324,7 @@ export function InboxFilter({
               initial={calm ? false : { opacity: 0, x: -8 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-              aria-label={`Previous filter: ${labelOf(before.id)}, ${before.count}${plus}`}
+              aria-label={`Previous filter: ${before.label}, ${before.count}${plus}`}
               onClick={() => pick(before.id)}
               className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 @max-3xl/bar:hidden"
             >
@@ -321,7 +335,7 @@ export function InboxFilter({
               </span>
             </motion.button>
           </TooltipTrigger>
-          <TooltipContent>Previous filter: {labelOf(before.id)}</TooltipContent>
+          <TooltipContent>Previous filter: {before.label}</TooltipContent>
         </Tooltip>
       ) : null}
     </fieldset>

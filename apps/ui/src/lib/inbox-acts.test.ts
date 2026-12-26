@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxItem } from "@/api/types";
-import { backText, createOutbox, nameOf, partsByMarks } from "./inbox-acts";
+import { backText, createOutbox, goneText, nameOf, partsByMarks } from "./inbox-acts";
 
 const thing = (id: string, marks = 1) =>
   ({
@@ -81,4 +81,8 @@ test("a line names one thing, and counts several", () => {
   expect(backText(0, [inLater, waits])).toBe("Back in the queue");
   expect(backText(6, [waits])).toBe("6 sent. 1 is back");
   expect(backText(5, [waits, inLater])).toBe("5 sent. 2 are back");
+  const why = "Robin answered this first.";
+  expect(goneText(0, 1, why)).toBe(why);
+  expect(goneText(6, 1, why)).toBe("6 sent. Robin answered this first.");
+  expect(goneText(4, 3, why)).toBe("4 sent. 3 did not wait any more.");
 });

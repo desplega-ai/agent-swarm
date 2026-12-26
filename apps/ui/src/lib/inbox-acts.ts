@@ -2,6 +2,7 @@
 
 import type { InboxItem } from "@/api/types";
 import { shelfOf } from "./inbox-names";
+import { countOf } from "./inbox-stacks";
 
 /** Groups things so that one write has at most `limit` marks. */
 export function partsByMarks(items: InboxItem[], limit: number): InboxItem[][] {
@@ -69,10 +70,10 @@ export function createOutbox(atOnce: number) {
   };
 }
 
-/** One thing has its title, several have their number. */
+/** One thing has its title, several have their number: "7 pull requests". */
 export function nameOf(items: InboxItem[]): string {
   const [first, ...others] = items;
-  return first && others.length === 0 ? first.title : `${items.length} things`;
+  return first && others.length === 0 ? first.title : countOf(items);
 }
 
 /** An act that did not go out as a whole. */
@@ -82,3 +83,9 @@ export function backText(sent: number, back: InboxItem[]): string {
 }
 
 export const isFromLater = (item: InboxItem) => shelfOf(item) === "later";
+
+/** Things that did not wait any more. For one of them, `why` says what happened. */
+export function goneText(sent: number, gone: number, why: string): string {
+  const text = gone === 1 ? why : `${gone} did not wait any more.`;
+  return sent === 0 ? text : `${sent} sent. ${text}`;
+}

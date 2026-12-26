@@ -30,7 +30,8 @@ export function LaterButton({
   const [menu, setMenu] = useState(false);
   const [date, setDate] = useState(false);
   const until = useRef<string | null>(null);
-  useInboxKeys({ l: () => setMenu(true) });
+  const disabled = items.length === 0;
+  useInboxKeys({ l: disabled ? undefined : () => setMenu(true) });
 
   /** The item leaves after the menu closed: only then the next item can take the focus. */
   const closed = (event?: Event) => {
@@ -57,6 +58,7 @@ export function LaterButton({
   const trigger: ComponentProps<typeof Button> = {
     ref: button,
     type: "button",
+    disabled,
     size: "sm",
     variant: "ghost",
     className: "-mr-2.5 max-md:h-11",

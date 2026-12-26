@@ -86,15 +86,20 @@ export function markOf(item: InboxItem): string {
   return needOf(item) === "blocking" && !isPlace ? "question" : source;
 }
 
+/** The title without the reference, which differs in each question: "PR stalled". */
+export function titleWithoutRef({ title, about }: InboxItem): string {
+  const ref = (about && shortRef(about)) ?? "";
+  const rest = title.replace(/https?:\/\/\S+|\S*[#!]\d+/g, "").replace(ref, "");
+  if (rest === title) return title;
+  return rest.replace(/^[\s:,()-]+|[\s:,()-]+$|\s[?!.]+$/g, "").replace(/\s+(?=[\s:,?!.])/g, "");
+}
+
 /** A name for little room. It starts with what differs: "shop#212 PR stalled". */
-export function shortName({ title, about }: InboxItem): string {
-  const ref = about && shortRef(about);
+export function shortName(item: InboxItem): string {
+  const ref = item.about && shortRef(item.about);
   // A goal can be about a pull request that its title does not name.
-  if (!ref || !title.includes(ref)) return title;
-  // "PR stalled: acme/shop#212", "Merge acme/shop#212?"
-  const text = title.replace(/[?!.]+$/, "");
-  const rest = text.endsWith(ref) ? text.slice(0, -ref.length).replace(/[\s:(]*\S*$/, "") : title;
-  return `${ref} ${rest}`.trim();
+  if (!ref || !item.title.includes(ref)) return item.title;
+  return `${ref} ${titleWithoutRef(item)}`.trim();
 }
 
 /**

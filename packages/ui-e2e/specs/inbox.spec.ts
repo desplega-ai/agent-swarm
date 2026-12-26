@@ -77,6 +77,76 @@ async function answerAs(api: Api, id: string) {
   });
 }
 
+/** A workflow that asks the same question about each pull request. */
+async function pullRequestWatch(api: Api) {
+  const { id: workflowId } = await api.post<{ id: string }>("/api/workflows", {
+    name: `pr-watch-${Date.now()}`,
+    definition: {
+      nodes: [
+        {
+          id: "ask",
+          type: "human-in-the-loop",
+          config: {
+            title: "PR stalled: acme/shop#{{trigger.number}}",
+            questions: [
+              {
+                id: "go",
+                type: "single-select",
+                label:
+                  "Reason {{trigger.number}}. https://github.com/acme/shop/pull/{{trigger.number}}",
+                options: ["Merge it", "Close"].map((label) => ({ value: label, label })),
+                required: true,
+              },
+            ],
+            approvers: { policy: "any" },
+          },
+        },
+      ],
+    },
+  });
+  const ids = new Map<number, string>();
+  const requestOf = async (number: number) =>
+    (
+      await api.get<{
+        approvalRequest: { status: string; responses: Record<string, unknown> | null };
+      }>(`/api/approval-requests/${ids.get(number)}`)
+    ).approvalRequest;
+  return {
+    ids,
+    /** One question for each number, the oldest first. */
+    ask: async (...numbers: number[]) => {
+      for (const number of numbers) {
+        await api.post(`/api/workflows/${workflowId}/trigger`, { number });
+        await expect
+          .poll(async () => {
+            const { approvalRequests } = await api.get<{
+              approvalRequests: { id: string; title: string }[];
+            }>("/api/approval-requests?status=pending");
+            const title = `PR stalled: acme/shop#${number}`;
+            const id = approvalRequests.find((request) => request.title === title)?.id;
+            if (id) ids.set(number, id);
+            return id;
+          })
+          .toBeTruthy();
+      }
+    },
+    /** Another person answers it. */
+    answer: (number: number) =>
+      api.post(`/api/approval-requests/${ids.get(number)}/respond`, {
+        responses: { go: "Merge it" },
+      }),
+    statusOf: async (number: number) => (await requestOf(number)).status,
+    answerOf: async (number: number) => (await requestOf(number)).responses?.go,
+  };
+}
+
+/** The card for all of them, and not the one of a single question. */
+const stalledCard = (page: Page) => page.getByRole("article", { name: "PR stalled", exact: true });
+
+/** The lines of an open stack that are checked, or the others. */
+const linesOf = (stack: Locator, checked?: boolean) =>
+  stack.getByRole("list").getByRole("checkbox", { checked });
+
 type Swarm = { apiUrl: string; apiKey: string };
 type Marks = { itemType: string; itemId: string }[];
 
@@ -352,6 +422,17 @@ const topOf = async (item: Locator) => (await item.boundingBox())?.y ?? 0;
 
 /** The line that says what happened, and then to which thing. */
 const receipt = (page: Page, text: string) => page.locator("output", { hasText: text });
+
+/** The lines at the bottom cover no answer. */
+async function expectFreeAnswers(page: Page) {
+  const boxOf = async (part: Locator) => (await part.boundingBox())!;
+  await expect(async () => {
+    const lines = await boxOf(page.locator("output"));
+    const answers = await boxOf(phoneAnswers(page));
+    const isOver = lines.y + lines.height <= answers.y;
+    expect(isOver || lines.y >= answers.y + answers.height).toBe(true);
+  }).toPass({ timeout: 3_000 });
+}
 
 const sidePanel = (page: Page) => page.getByRole("complementary", { name: "Side panel" });
 
@@ -929,6 +1010,606 @@ test("acts that fail come back with their reason, and Undo of the others stays",
   await expect(back).toContainText("Write the invoice");
   await emptyInbox(swarm, seed!.user.id);
   await expect(back).toHaveCount(0, NEXT_POLL);
+  await sessions.close();
+});
+
+test("questions with the same answer are one card, and one answer goes to the checked ones", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the plan");
+  const watch = await pullRequestWatch(api);
+  await watch.ask(101, 102, 103, 104);
+  const responses: string[] = [];
+  page.on("request", (request) => {
+    if (/\/respond$/.test(request.url())) responses.push(request.url());
+  });
+  await page.goto("/inbox");
+  const stack = stalledCard(page);
+  const line = (number: number) => stack.getByRole("checkbox", { name: `shop#${number}` });
+  await expect(stack).toBeFocused();
+  await expect(stack.getByText("4 pull requests wait for the same answer.")).toBeVisible();
+  await expect(stack.getByRole("img", { name: "GitHub" })).toBeVisible();
+  await expect(page.getByText(/^pr-watch-\d+ continues$/)).toBeVisible();
+
+  // A number counts cards, everywhere. The tooltip says it in full.
+  const counter = page.getByRole("button", { name: "1 of 2, open the list" });
+  const filter = page.getByRole("group", { name: "Filter" });
+  await expect(filter.getByRole("button", { name: "All 2" })).toBeVisible();
+  await counter.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("5 things on 2 cards");
+  await counter.click();
+  const lane = theList(page).getByRole("group", { name: "Waiting on you 1" });
+  const row = lane.getByRole("treeitem", { name: /^PR stalled \(4\)\. GitHub\. Asked / });
+  await expect(row).toContainText("shop#101, shop#102 and 2 more");
+  await row.click();
+  await expect(stack).toBeFocused();
+
+  // All lines are checked, and no answer is picked. The lines are one stop for Tab.
+  await expect(linesOf(stack, true)).toHaveCount(4);
+  await expect(stack.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(stack.getByRole("button", { name: "Pick one" })).toBeVisible();
+  await stack.getByRole("button", { name: "Later" }).focus();
+  await page.keyboard.press("Tab");
+  const all = stack.getByRole("checkbox", { name: "All 4" });
+  await expect(all).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(line(102)).toBeFocused();
+  await page.keyboard.press("x");
+  await expect(line(102)).not.toBeChecked();
+  await expect(all).toHaveAttribute("aria-checked", "mixed");
+  await page.keyboard.press("Tab");
+  await expect(stack.getByRole("radio").first()).toBeFocused();
+  // Without a line, nothing goes out.
+  await all.click();
+  await all.click();
+  await expect(linesOf(stack, true)).toHaveCount(0);
+  await page.keyboard.press("2");
+  await expect(stack.getByRole("button", { name: "Check a line" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  for (const number of [101, 103, 104]) await line(number).click();
+
+  // The rest is checked again, and has no answer. A second press does nothing.
+  await stack.getByRole("button", { name: "Send to 3: Close" }).click();
+  await expect(receipt(page, "Close 3 pull requests")).toBeVisible();
+  await expect(linesOf(stack)).toHaveCount(1);
+  await expect(line(102)).toBeChecked();
+  await expect(stack).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(stack.getByRole("button", { name: "Pick one" })).toBeVisible();
+
+  // One Undo for all of them. The line that was left out is not checked now either.
+  await page.keyboard.press("z");
+  await expect(linesOf(stack)).toHaveCount(4);
+  await expect(linesOf(stack, true)).toHaveCount(3);
+  await expect(line(102)).not.toBeChecked();
+  await line(102).click();
+  const closeAll = async () => {
+    await expect(stack.getByRole("button", { name: "Pick one" })).toBeVisible();
+    await page.keyboard.press("2");
+    await expect(stack.getByRole("button", { name: "Send to 4: Close" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Enter");
+  };
+  // Undo also works while the card is still on its way out.
+  await closeAll();
+  await page.keyboard.press("z");
+  await expect(linesOf(stack, true)).toHaveCount(4);
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await closeAll();
+  await expect(card(page, "Write the plan")).toBeFocused();
+  await expect(receipt(page, "Close 4 pull requests")).toBeVisible();
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "1 of 1, open the list" })).toBeVisible();
+  expect(responses).toHaveLength(0);
+  await expect.poll(() => responses.length, NEXT_POLL).toBe(4);
+  for (const number of [101, 102, 103, 104])
+    await expect.poll(() => watch.answerOf(number)).toBe("Close");
+  await page.keyboard.press("z");
+  await expect(receipt(page, "Too late to take back. 4 pull requests")).toBeVisible();
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("in a stack, a new line is not checked, and Discard and Later take the checked ones", async ({
+  page,
+  api,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const watch = await pullRequestWatch(api);
+  await watch.ask(1, 2, 3);
+  await page.goto("/inbox");
+  const stack = stalledCard(page);
+  const line = (number: number) => stack.getByRole("checkbox", { name: `shop#${number}` });
+  await expect(linesOf(stack, true)).toHaveCount(3);
+  await watch.ask(4);
+  await expect(stack.getByRole("checkbox", { name: "shop#4 New" })).not.toBeChecked(LIVE);
+  await expect(stack.getByText("New", { exact: true })).toBeVisible();
+
+  await line(1).click();
+  await page.keyboard.press("Backspace");
+  const check = page.getByRole("alertdialog", { name: "Discard 2 questions?" });
+  await expect(check).toContainText("Nobody can answer them after this");
+  await expect(check).toContainText("their 2 workflow runs stop");
+  await page.keyboard.press("Backspace");
+  await expect(receipt(page, "Questions discarded 2 pull requests")).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(stack).toBeFocused();
+  await expect(linesOf(stack, true)).toHaveCount(2);
+  await expect(stack.getByText("New", { exact: true })).toHaveCount(0);
+
+  await line(4).click();
+  await page.keyboard.press("l");
+  await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+  const later = "Later, back tomorrow at 09:00 PR stalled: acme/shop#1";
+  await expect(receipt(page, later)).toBeVisible();
+  // An open stack stays one until its last line is gone, also after a reload.
+  await expect(linesOf(stack)).toHaveCount(1);
+  await expect(line(4)).toBeChecked();
+  for (const number of [2, 3])
+    await expect.poll(() => watch.statusOf(number), NEXT_POLL).toBe("cancelled");
+  for (const number of [1, 4]) expect(await watch.statusOf(number)).toBe("pending");
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await page.reload();
+  await expect(line(4)).toBeChecked();
+  await clean.assertClean();
+});
+
+test("of a stack, only what fails comes back checked, with its reason, and somebody can be first", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the plan");
+  const watch = await pullRequestWatch(api);
+  await watch.ask(1, 2, 3, 4, 5);
+  const fails = new RegExp(`${watch.ids.get(2)}/respond$`);
+  await page.route(fails, (route) => route.abort());
+  await page.goto("/inbox");
+  const stack = stalledCard(page);
+  const line = (number: number) =>
+    stack.getByRole("listitem").filter({ hasText: `shop#${number}` });
+  await line(1).getByRole("checkbox").click();
+  await page.keyboard.press("2");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(linesOf(stack)).toHaveCount(1);
+  await watch.answer(3);
+  // The answer that failed waits for the person in the stack. They are at another card already.
+  await page.keyboard.press("j");
+  await expect(card(page, "Write the plan")).toBeFocused();
+  await expect(
+    receipt(page, "2 sent. Somebody else answered this first. PR stalled: acme/shop#3"),
+  ).toBeVisible(NEXT_POLL);
+  const back = receipt(page, "2 sent. 1 is back PR stalled: acme/shop#2");
+  await back.getByRole("button", { name: "Show" }).click(NEXT_POLL);
+  // 2 questions are no stack any more.
+  const failed = card(page, "PR stalled: acme/shop#2");
+  await expect(failed).toBeFocused();
+  await expect(failed.getByRole("alert")).toHaveText("Not sent. Try again.");
+  await expect(back).toHaveCount(0);
+
+  // In an open stack, it comes back to its line.
+  await watch.ask(6, 7);
+  await page.keyboard.press("j");
+  await expect(card(page, "Write the plan")).toBeFocused();
+  await expect(page.getByRole("button", { name: "2 of 2, open the list" })).toBeVisible(LIVE);
+  await page.keyboard.press("k");
+  // The person left one out before, and did not see 2 of them yet.
+  await expect(linesOf(stack, true)).toHaveCount(1);
+  await expect(line(2).getByRole("checkbox")).toBeChecked();
+  await expect(stack.getByText("New", { exact: true })).toHaveCount(2);
+  await stack.getByText("All 4", { exact: true }).click();
+  await expect(linesOf(stack, true)).toHaveCount(4);
+  await line(1).getByRole("checkbox").click();
+  await page.keyboard.press("1");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(linesOf(stack)).toHaveCount(1);
+  await expectFreeAnswers(page);
+  // An answer for the rest does not go to what comes back, and the line that was left out stays so.
+  await expect(stack.getByRole("button", { name: "Pick one" })).toBeVisible();
+  await page.keyboard.press("2");
+  await expect(stack.getByRole("button", { name: "Send to 1: Close" })).toBeVisible();
+  await expect(line(2).getByRole("alert")).toHaveText("Not sent. Try again.", NEXT_POLL);
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(line(2).getByRole("checkbox")).toBeChecked();
+  await expect(line(1).getByRole("checkbox")).not.toBeChecked();
+  await expect(stack.getByRole("button", { name: "Pick one" })).toBeVisible();
+  await line(1).getByRole("checkbox").click();
+  // The same for a thing with an answer of its own, one by one.
+  await line(2).getByRole("button").click();
+  await expect(failed).toBeFocused();
+  await page.keyboard.press("1");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await page.keyboard.press("Escape");
+  await expect(stack).toBeFocused();
+  await expect(linesOf(stack)).toHaveCount(1);
+  await page.keyboard.press("2");
+  await expect(stack.getByRole("button", { name: "Send to 1: Close" })).toBeVisible();
+  await expect(line(2).getByRole("alert")).toHaveText("Not sent. Try again.", NEXT_POLL);
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(linesOf(stack, true)).toHaveCount(2);
+  await expect(stack.getByRole("button", { name: "Pick one" })).toBeVisible();
+  for (const number of [4, 5]) expect(await watch.answerOf(number)).toBe("Close");
+  for (const number of [6, 7]) expect(await watch.answerOf(number)).toBe("Merge it");
+  await page.unroute(fails);
+  await page.keyboard.press("2");
+  await stack.getByRole("button", { name: "Send to 2: Close" }).click();
+  for (const number of [1, 2])
+    await expect.poll(() => watch.answerOf(number), NEXT_POLL).toBe("Close");
+  await sessions.close();
+});
+
+test("the things of a stack open one by one, and Escape goes back to the stack", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the plan");
+  const watch = await pullRequestWatch(api);
+  await watch.ask(1, 2, 3);
+  await page.goto("/inbox");
+  const stack = stalledCard(page);
+  const single = (number: number) => card(page, `PR stalled: acme/shop#${number}`);
+  const plan = card(page, "Write the plan");
+  const counter = (text: string) => page.getByRole("button", { name: `${text}, open the list` });
+  const filter = page.getByRole("group", { name: "Filter" });
+
+  // A stack has no side panel. An open one comes back with the next single card.
+  await expect(stack).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("d");
+  await expect(sidePanel(page)).toBeVisible();
+  await page.keyboard.press("k");
+  await expect(stack).toBeVisible();
+  await expect(sidePanel(page)).toHaveCount(0);
+  await page.keyboard.press("d");
+  await expect(page.getByRole("button", { name: "Details", exact: true })).toHaveCount(0);
+
+  await page.keyboard.press("Enter");
+  await expect(single(1)).toBeFocused();
+  await expect(sidePanel(page)).toBeVisible();
+  await expect(counter("1 of 3")).toBeVisible();
+  await expect(filter.getByRole("button", { name: "PR stalled 3" })).toBeVisible();
+  await page.keyboard.press("j");
+  await expect(single(2)).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(stack).toBeFocused();
+  await expect(sidePanel(page)).toHaveCount(0);
+  await expect(counter("1 of 2")).toBeVisible();
+  await expect(filter.getByRole("button", { name: "All 2" })).toBeVisible();
+
+  // A line that is not checked stays so while the person reads, and a line that comes is new.
+  const line = (name: string) => stack.getByRole("checkbox", { name, exact: true });
+  await line("shop#2").click();
+  await stack.getByRole("button", { name: /^shop#2/ }).click();
+  await expect(single(2)).toBeFocused();
+  await watch.ask(4);
+  await expect(counter("2 of 4")).toBeVisible(LIVE);
+  // The pill goes back too.
+  await filter.getByRole("button", { name: "Back to PR stalled 4" }).click();
+  await expect(stack).toBeFocused();
+  await expect(line("shop#2")).not.toBeChecked();
+  await expect(line("shop#4 New")).not.toBeChecked();
+  await expect(linesOf(stack, true)).toHaveCount(2);
+
+  // Undo of one thing brings it back to its line in the open stack.
+  await line("shop#4 New").click();
+  await stack.getByRole("button", { name: /^shop#4/ }).click();
+  await expect(single(4)).toBeFocused();
+  await page.keyboard.press("1");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await page.keyboard.press("Escape");
+  await expect(stack).toBeFocused();
+  await expect(linesOf(stack)).toHaveCount(3);
+  await page.keyboard.press("z");
+  await expect(linesOf(stack)).toHaveCount(4);
+  await expect(counter("1 of 2")).toBeVisible();
+  await watch.answer(4);
+  await expect(linesOf(stack)).toHaveCount(3, LIVE);
+
+  // A click on a line opens that one, and it is still there after a reload.
+  await stack.getByRole("button", { name: /^shop#3/ }).click();
+  await expect(single(3)).toBeFocused();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await page.reload();
+  await expect(single(3)).toBeVisible();
+  await expect(counter("3 of 3")).toBeVisible();
+  await filter.getByRole("button", { name: "Previous filter: All, 2" }).click();
+  await expect(stack).toBeFocused();
+
+  // Tab stops at the line that was open. From a line, Enter opens it. After the last one, the page
+  // shows all that waits.
+  await stack.getByRole("button", { name: "Later" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(line("shop#3")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  for (const number of [2, 3, 1]) {
+    await expect(single(number)).toBeFocused();
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await page.keyboard.press("1");
+    await expect(single(number).getByRole("button", { name: "Send: Merge it" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Enter");
+  }
+  await expect(plan).toBeFocused();
+  await expect(filter.getByRole("button", { name: "All 1" })).toBeVisible();
+  await expect(page).not.toHaveURL(/filter=/);
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("answers for other tools are one card, and fast presses of Done do not close it", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  for (let n = 1; n <= 6; n += 1)
+    await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+  await sessions.finished("Write the plan");
+  const writes = countWrites(page);
+  /** Time stands still in the page: in a slow browser, the presses are fast too. */
+  const holdTime = async () => page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await page.clock.install();
+  await page.goto("/inbox");
+  const stack = card(page, "Answers for your other tools");
+  await expect(card(page, "Write the plan")).toBeFocused();
+  await holdTime();
+  for (let press = 0; press < 10; press += 1) await page.keyboard.press("e");
+  await expect(stack).toBeFocused();
+  await page.clock.runFor(500);
+  await page.keyboard.press("e");
+  // It does not hear a press that comes so soon after the one before.
+  await page.clock.runFor(200);
+  await page.keyboard.press("e");
+  await page.clock.resume();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(
+    stack.getByRole("heading", { name: "6 answers for your other tools" }),
+  ).toBeVisible();
+  await expect(page.getByText("They move to Done")).toBeVisible();
+
+  // The newest 5 at first. The keyboard goes on with the first one that comes.
+  await expect(linesOf(stack, true)).toHaveCount(5);
+  const newest = stack.getByRole("listitem").first();
+  await expect(newest).toContainText("Count the shelf 6");
+  await expect(newest).toContainText("It has 6 books.");
+  await stack.getByRole("button", { name: "One by one" }).click();
+  await expect(card(page, "Count the shelf 6")).toBeFocused();
+  await expect(page.getByRole("button", { name: "1 of 6, open the list" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(stack).toBeFocused();
+  await stack.getByRole("button", { name: "Show all 6" }).click();
+  await expect(linesOf(stack, true)).toHaveCount(6);
+  const last = stack.getByRole("checkbox", { name: "Count the shelf 1" });
+  await expect(last).toBeFocused();
+  // From one thing back to the stack: all lines still show, and Tab stops at the one that was open.
+  await page.keyboard.press("Enter");
+  await expect(card(page, "Count the shelf 1")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(stack).toBeFocused();
+  await expect(linesOf(stack)).toHaveCount(6);
+  await stack.getByRole("button", { name: "Later" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(last).not.toBeChecked();
+  await expect(stack.getByRole("button", { name: "Done with 5" })).toBeEnabled();
+  await holdTime();
+  // The rest takes its place by itself too.
+  await page.keyboard.press("e");
+  await page.keyboard.press("e");
+  await expect(stack.getByRole("button", { name: "Done with 1" })).toBeDisabled();
+  await page.clock.resume();
+  await expect(receipt(page, "Done 5 answers")).toBeVisible();
+  await stack.getByRole("button", { name: "Done with 1" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await expect(receipt(page, "Done Count the shelf 1")).toBeVisible();
+
+  // One write for all things of an act.
+  await expect.poll(() => writes.count, NEXT_POLL).toBe(3);
+  for (const count of [1, 5]) {
+    await page.keyboard.press("z");
+    await expect(page.getByRole("button", { name: `Done with ${count}` })).toBeVisible();
+    // The card before is gone, not on its way out.
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(stack).toBeFocused();
+  }
+  const all = stack.getByRole("checkbox", { name: "All 6" });
+  await expect(all).toHaveAttribute("aria-checked", "mixed");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toHaveCount(0);
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("in the list a stack is one row that unfolds, and the search finds each of its things", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  for (let n = 1; n <= 10; n += 1) {
+    const id = await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+    if (n > 7) await putInLater(swarm, seed!.user.id, id);
+  }
+  await sessions.finished("Write the plan");
+  const stack = card(page, "Answers for your other tools");
+  const shelf = (n: number) => card(page, `Count the shelf ${n}`);
+  const list = theList(page);
+  const rows = list.getByRole("treeitem", { level: 1 });
+  const lines = list.getByRole("treeitem", { level: 2 });
+  const row = list.getByRole("treeitem", {
+    name: /^Answers for your other tools \(7\)\. Other tools\. Finished /,
+  });
+  const counter = (text: string) => page.getByRole("button", { name: `${text}, open the list` });
+  /** The keys are at this row. */
+  const isAt = async (part: Locator) =>
+    expect(list.getByRole("tree")).toHaveAttribute(
+      "aria-activedescendant",
+      (await part.getAttribute("id")) as string,
+    );
+  await page.goto("/inbox");
+  await expect(card(page, "Write the plan")).toBeFocused();
+
+  // All numbers count cards. Right and Left unfold the row, and go in and out.
+  await page.keyboard.press("q");
+  await expect(list.getByRole("tab", { name: "Inbox 2" })).toBeVisible();
+  await expect(list.getByRole("group", { name: "To review 2" })).toBeVisible();
+  await expect(row).toContainText("Count the shelf 7, Count the shelf 6 and 5 more");
+  await expect(row).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("j");
+  await page.keyboard.press("ArrowRight");
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await expect(lines).toHaveCount(7);
+  await isAt(row);
+  await page.keyboard.press("ArrowRight");
+  await isAt(lines.first());
+  await page.keyboard.press("j");
+  await isAt(lines.nth(1));
+  await page.keyboard.press("ArrowLeft");
+  await isAt(row);
+  await page.keyboard.press("ArrowLeft");
+  await expect(lines).toHaveCount(0);
+  await expect(rows).toHaveCount(2);
+
+  // The arrow does the same. A line opens its thing, one by one.
+  await list
+    .getByRole("button", { name: "Show the things of Answers for your other tools" })
+    .click();
+  await expect(lines).toHaveCount(7);
+  await expect(lines.nth(3)).toContainText("It has 4 books.");
+  expect((await lines.nth(3).boundingBox())?.height).toBe(36);
+  await lines.nth(3).click();
+  await expect(list).toHaveCount(0);
+  await expect(shelf(4)).toBeFocused();
+  await expect(counter("4 of 7")).toBeVisible();
+  // The main menu goes back to the stack too.
+  await sidebarEntry(page).getByRole("link").click();
+  await expect(stack).toBeVisible();
+  await expect(counter("2 of 2")).toBeVisible();
+
+  // What is in Later is in no stack. The row opens the card.
+  await page.keyboard.press("q");
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  await list.getByRole("tab", { name: "Later 3" }).click();
+  await expect(rows).toHaveCount(3);
+  await rows.first().click();
+  await expect(shelf(8)).toBeFocused();
+  await expect(counter("1 of 3")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back to 2" })).toBeVisible();
+  await page.keyboard.press("q");
+  await list.getByRole("tab", { name: "Inbox 2" }).click();
+  await row.click();
+  await expect(stack).toBeFocused();
+  await expect(page).not.toHaveURL(/view=/);
+
+  // A match in a stack is a row of its own. From an old thing too, it opens one by one.
+  await page.keyboard.press("q");
+  await list.getByRole("tab", { name: "Later 3" }).click();
+  await rows.first().click();
+  await expect(shelf(8)).toBeFocused();
+  await page.keyboard.press("/");
+  await page.keyboard.type("shelf books");
+  await expect(list.getByRole("group", { name: "Inbox 7" })).toBeVisible();
+  await expect(list.getByRole("group", { name: "Later 3" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("shelf 2");
+  await expect(list.getByRole("group", { name: "Inbox 1" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(list).toHaveCount(0);
+  await expect(shelf(2)).toBeFocused();
+  await expect(counter("6 of 7")).toBeVisible();
+  await expect(page).not.toHaveURL(/view=/);
+  // Its line is under the first 5 of the stack.
+  await page.keyboard.press("Escape");
+  await expect(stack).toBeFocused();
+  await expect(linesOf(stack, true)).toHaveCount(7);
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("Z goes back over a stack, and a page that hides sends the answers of all its lines", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the plan");
+  await askApproval(api, "Merge the cart");
+  const watch = await pullRequestWatch(api);
+  const numbers = [1, 2, 3, 4, 5];
+  await watch.ask(...numbers);
+  const calls = { count: 0 };
+  let go = () => {};
+  const held = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route(/\/respond$|\/api\/inbox-state\/bulk$/, async (route) => {
+    calls.count += 1;
+    await held;
+    await route.fallback();
+  });
+  await page.goto("/inbox");
+  const stack = stalledCard(page);
+  const [cart, plan] = [card(page, "Merge the cart"), card(page, "Write the plan")];
+  const actThreeTimes = async () => {
+    await expect(cart).toBeFocused();
+    await expect(cart.getByRole("radio", { name: "Approve" })).toBeVisible();
+    await page.keyboard.press("a");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(stack).toBeFocused();
+    await page.keyboard.press("1");
+    await expect(stack.getByRole("button", { name: "Send to 5: Merge it" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(plan).toBeFocused();
+    await page.keyboard.press("e");
+    await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+    // The last card is gone, not on its way out.
+    await expect(page.getByRole("article")).toHaveCount(0);
+  };
+  await actThreeTimes();
+  await expect(receipt(page, "Done Write the plan 2 more")).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("z");
+  await expect(stack).toBeFocused();
+  await expect(linesOf(stack, true)).toHaveCount(5);
+  await page.keyboard.press("z");
+  await expect(page.getByRole("article")).toHaveCount(1);
+  expect(calls.count).toBe(0);
+
+  await actThreeTimes();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  // One call for each answer, and one for Done.
+  await expect.poll(() => calls.count, { timeout: 1_000 }).toBe(7);
+  go();
+  for (const number of numbers) await expect.poll(() => watch.answerOf(number)).toBe("Merge it");
   await sessions.close();
 });
 
@@ -1648,6 +2329,9 @@ test("the search finds words in any order on all shelves, and a merge request by
     await expect(list.getByRole("group", { name: "Later 1" })).toContainText("Plan the payment");
     // In the title, and in the start of the result.
     await expect(rows.first().locator("mark")).toHaveText(["pay", "pay"]);
+    // Enter opens the first match, so the arrow goes to the second one.
+    await page.keyboard.press("ArrowDown");
+    await expect(rows.nth(1)).toHaveAttribute("data-cursor", "true");
 
     await field.fill("page PLAN");
     await expect(rows).toHaveCount(1);
@@ -3115,6 +3799,107 @@ test.describe("with a finger", () => {
     await expect(page.getByRole("main")).toBeVisible();
     await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
     expect(await pinch()).toBe(true);
+    await sessions.close();
+  });
+
+  test("the answers of a stack stand at the bottom, also under many lines", async ({
+    page,
+    api,
+  }) => {
+    await setFlag(api, "true");
+    const watch = await pullRequestWatch(api);
+    const numbers = Array.from({ length: 9 }, (_, index) => index + 1);
+    await watch.ask(...numbers);
+    await page.goto("/inbox");
+    const stack = stalledCard(page);
+    const answers = phoneAnswers(page);
+    await expect(linesOf(stack, true)).toHaveCount(9);
+    await expect(linesOf(stack).last()).not.toBeInViewport();
+    await expect(answers).toHaveCount(1);
+    await expect(answers.getByRole("button", { name: "Discard 9" })).toBeInViewport({ ratio: 1 });
+    await expectBigControls(page);
+    await linesOf(stack).first().tap();
+    await answers.getByRole("radio", { name: "Close" }).tap();
+    const send = answers.getByRole("button", { name: "Send to 8: Close" });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await send.tap();
+    await expect(linesOf(stack)).toHaveCount(1);
+    await expect(receipt(page, "Close 8 pull requests")).toBeVisible();
+    await expectFreeAnswers(page);
+    await page.locator("output").getByRole("button", { name: "Undo" }).tap();
+    await expect(linesOf(stack)).toHaveCount(9);
+    await expect(linesOf(stack, true)).toHaveCount(8);
+
+    // Back from its last thing, the stack starts at that line. Also when it was on its way out.
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(linesOf(stack).last()).not.toBeInViewport();
+    const last = card(page, "PR stalled: acme/shop#9");
+    for (const isGone of [false, true]) {
+      await stack.getByRole("button", { name: /^shop#9/ }).tap();
+      await expect(last).toBeVisible();
+      if (isGone) await expect(stack).toHaveCount(0);
+      await page.goBack();
+      await expect(last).toHaveCount(0);
+      await expect(linesOf(stack).last()).toBeInViewport({ ratio: 1 });
+    }
+  });
+
+  test("Back from a thing of a stack goes to the stack, and stays in the inbox", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const watch = await pullRequestWatch(api);
+    await watch.ask(1, 2, 3);
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await putInLater(swarm, seed!.user.id, await sessions.finished("Plan the sale"));
+    await page.goto("/approval-requests");
+    await page.goto("/inbox");
+    const stack = stalledCard(page);
+    const second = card(page, "PR stalled: acme/shop#2");
+    const openSecond = () => stack.getByRole("button", { name: /^shop#2/ }).tap();
+    await linesOf(stack).first().tap();
+    await openSecond();
+    await expect(second).toBeVisible();
+    await page.goBack();
+    await expect(stack).toBeVisible();
+    await expect(second).toHaveCount(0);
+    await expect(page).not.toHaveURL(/filter=/);
+    await expect(linesOf(stack, true)).toHaveCount(2);
+
+    // The same from the list. An old thing over it is one more step.
+    const list = theList(page);
+    await page.getByRole("button", { name: "1 of 1, open the list" }).tap();
+    const unfold = list.getByRole("button", { name: "Show the things of PR stalled" });
+    await expect(unfold).toBeVisible();
+    await expectBigControls(page, list);
+    await unfold.tap();
+    await list.getByRole("treeitem", { name: /^PR stalled: acme\/shop#2\./ }).tap();
+    await expect(second).toBeVisible();
+    await page.getByRole("button", { name: "2 of 3, open the list" }).tap();
+    await list.getByRole("tab", { name: "Later 1" }).tap();
+    await list.getByRole("treeitem", { name: "Plan the sale" }).tap();
+    await expect(card(page, "Plan the sale")).toBeVisible();
+    await expect(second).toHaveCount(0);
+    await page.reload();
+    await expect(card(page, "Plan the sale")).toBeVisible();
+    await page.goBack();
+    await expect(second).toBeVisible();
+    await page.goBack();
+    await expect(stack).toBeVisible();
+    await expect(second).toHaveCount(0);
+    await expect(page).not.toHaveURL(/filter=|view=/);
+
+    // The pill goes the same way: nothing is left of it.
+    await openSecond();
+    await expect(page).toHaveURL(/filter=/);
+    await page.getByRole("button", { name: "Back to PR stalled 3" }).tap();
+    await expect(stack).toBeVisible();
+    await expect(page).not.toHaveURL(/filter=/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/approval-requests/);
     await sessions.close();
   });
 });

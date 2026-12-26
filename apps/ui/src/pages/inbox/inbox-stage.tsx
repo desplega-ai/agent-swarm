@@ -25,7 +25,7 @@ const MOVE_MS = 340;
 
 const StageFocus = createContext<(part: HTMLElement | null) => void>(() => {});
 
-/** Shows a part of the history. `null` goes back to the item. */
+/** Shows a part of the history, or a line of a tall item. `null` goes back to the item. */
 export const useStageFocus = () => useContext(StageFocus);
 
 export function CenterStage({
@@ -54,7 +54,8 @@ export function CenterStage({
   /**
    * Sets the free space around the content. Returns the scroll position that
    * puts the item `y` pixels under the top edge, and the `y` it should have: an open part of
-   * the history moves the item down only as far as its first line needs.
+   * the history moves the item down only as far as its first line needs, and a line of a tall item
+   * moves it up.
    */
   const measure = useCallback(() => {
     const [view, item, content] = [scroller.current, target.current, body.current];
@@ -77,10 +78,14 @@ export function CenterStage({
     const focus = document.activeElement;
     const inside = focus instanceof HTMLElement && focus !== item && item.contains(focus);
     const typing = inside && focus.matches('input, textarea, [contenteditable="true"]');
+    const at = part?.isConnected ? part.getBoundingClientRect() : null;
+    let y = center;
+    if (at && !item.contains(part)) y = Math.max(center, box.top - at.top + edge);
+    // A line of a tall item goes to the middle.
+    else if (at && !fits)
+      y = Math.min(center, Math.round((room - at.height) / 2 - (at.top - box.top)));
     return {
-      y: part?.isConnected
-        ? Math.max(center, box.top - part.getBoundingClientRect().top + edge)
-        : center,
+      y,
       focus: inside && (typing || !fits) ? focus : null,
       now: box.top - view.getBoundingClientRect().top,
       scrollFor: (to: number) => before + above - to,
@@ -192,7 +197,7 @@ export function CenterStage({
     <div data-inbox-stage="" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scroller}
-        className="min-h-0 flex-1 scroll-py-11 overflow-y-auto overscroll-contain [--fade:2.5rem] [mask-image:linear-gradient(to_bottom,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] max-md:scroll-py-4 max-md:[--fade:0.75rem] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
+        className="min-h-0 flex-1 scroll-py-11 overflow-y-auto overscroll-contain [--fade:2.5rem] [mask-image:linear-gradient(to_bottom,transparent,black_var(--fade),black_calc(100%-var(--fade-end,var(--fade))),transparent)] has-data-sticks:[--fade-end:0rem] max-md:scroll-py-4 max-md:[--fade:0.75rem] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
       >
         <div ref={top} aria-hidden />
         <div ref={body}>
