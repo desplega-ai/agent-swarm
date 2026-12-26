@@ -29,7 +29,8 @@ const GO = { id: "go", type: "approval", label: "Go?" };
 
 /**
  * `GET /api/inbox/history` has what left the inbox, the last one first, and `ended` tells how. What
- * waits again is not in it. The unread mark brings an item back for longer than a quiet day.
+ * waits again is not in it. The unread mark brings an item back for longer than a quiet day. `q`
+ * finds what has all its words.
  */
 export const inboxHistory: Scenario = {
   name: "inbox-history",
@@ -38,8 +39,17 @@ export const inboxHistory: Scenario = {
     const ana: string = crypto.randomUUID();
     const cleo: string = crypto.randomUUID();
     const labels = new Map<string, string>();
+    const ofCleo = { owner: cleo, days: 8 };
     /** Sessions from before the test: their last activity, their read mark and their pull request. */
-    const old: { label: string; days: number; status?: string; mark?: string; pr?: number }[] = [
+    const old: {
+      label: string;
+      days: number;
+      title?: string;
+      status?: string;
+      mark?: string;
+      pr?: number;
+      owner?: string;
+    }[] = [
       { label: "quiet for a week", days: 8 },
       { label: "opened, then a quiet day", days: 3, mark: daysAgo(2) },
       { label: "brought back 25 hours ago", days: 3, mark: UNREAD },
@@ -48,6 +58,15 @@ export const inboxHistory: Scenario = {
       { label: "opened while it ran, merged", days: 25, mark: daysAgo(26), pr: 32 },
       { label: "brought back, then merged", days: 30, mark: UNREAD, pr: 33 },
       { label: "cancelled", days: 10, status: "cancelled" },
+      { label: "Make it blue, and pay for the paint", days: 12, title: "Colors of the menu" },
+      { label: "Change the écran of the CAFÉ", days: 13 },
+      { label: "A plain ecran", days: 14 },
+      { label: 'Say "hi", 100%_off* NEAR(x) ^y: \\z', days: 15 },
+      { label: "Rename the help page", days: 16, pr: 4711 },
+      // One search reads 200 sessions, and gives 30 items.
+      ...Array.from({ length: 40 }, () => ({ ...ofCleo, label: "Paint the shop", pr: 40 })),
+      ...Array.from({ length: 165 }, () => ({ ...ofCleo, label: "Paint a wall" })),
+      { ...ofCleo, label: "Name the shop", days: 9, pr: 7 },
     ];
     const { fixture } = editDbFixture(
       await loadDbFixture("base-db"),
@@ -60,15 +79,15 @@ export const inboxHistory: Scenario = {
              (?, 'Cleo', 'cleo@example.test', 'active', ?, ?)`,
           [ana, at, at, cleo, at, at],
         );
-        for (const { label, days, status, mark, pr: number } of old) {
+        for (const { label, days, title, status, mark, pr: number, owner = ana } of old) {
           const id = crypto.randomUUID();
           const active = daysAgo(days);
           labels.set(id, label);
           db.run(
             `INSERT INTO agent_tasks
-               (id, task, status, source, requestedByUserId, output, createdAt, lastUpdatedAt, finishedAt)
-             VALUES (?, ?, ?, 'ui', ?, 'It works', ?, ?, ?)`,
-            [id, label, status ?? "completed", ana, active, active, active],
+               (id, task, title, status, source, requestedByUserId, output, createdAt, lastUpdatedAt, finishedAt)
+             VALUES (?, ?, ?, ?, 'ui', ?, 'It works', ?, ?, ?)`,
+            [id, label, title ?? null, status ?? "completed", owner, active, active, active],
           );
           if (mark) {
             db.run(
@@ -140,7 +159,11 @@ export const inboxHistory: Scenario = {
         expectStatus(minted, [200], "mint a token");
         return asString(asRecord(minted.json).plaintext, "token");
       };
-      const tokens = { [ana]: await token(ana, ["admin"]), [ben]: await token(ben, ["admin"]) };
+      const tokens = {
+        [ana]: await token(ana, ["admin"]),
+        [ben]: await token(ben, ["admin"]),
+        [cleo]: await token(cleo, ["admin"]),
+      };
       const benName = `Core inbox-history-ben ${ctx.nonce}`;
       const lead = await registerWorker(ctx, "inbox-history", { isLead: true });
       const { github, pull } = codeHosts(ctx);
@@ -200,6 +223,17 @@ export const inboxHistory: Scenario = {
       };
       const labelsOf = (item: Row) =>
         (item.seeds as string[]).map((seed) => labels.get(seed.split(":")[1]!) ?? "?").sort();
+      /** The search has these items, in this order. Sessions of one item are joined with a plus. */
+      const expectFound = async (q: string, expected: string[], user = ana, truncated = false) => {
+        const page = await read(`/api/inbox/history?q=${encodeURIComponent(q)}`, user);
+        const found = asRecords(page, "items").map((item) => labelsOf(item).join(" + "));
+        expect(
+          Bun.deepEquals(found, expected) &&
+            page.nextCursor === null &&
+            page.truncated === truncated,
+          `the search ${q}: ${JSON.stringify([found, page.nextCursor, page.truncated])}`,
+        );
+      };
       const find = (items: Row[], label: string) =>
         items.find((item) => labelsOf(item).includes(label));
       const queued = async (label: string, shelf = "queue") =>
@@ -352,6 +386,7 @@ export const inboxHistory: Scenario = {
         thing.id === `task:${said}` && thing.title === "Fix the checkout, part 1",
         `a pull request that a person talked about: ${JSON.stringify(thing)}`,
       );
+      await expectFound("part checkout", ["Fix the checkout"]);
       await mark(thing.marks, BACK);
       expect(
         (await queued("Fix the checkout")) !== undefined,
@@ -527,6 +562,10 @@ export const inboxHistory: Scenario = {
         await expectNot(label, "Ana sees it");
         expect(find(await itemsOf(ben), label) !== undefined, `Ben does not see "${label}"`);
       }
+      await expectFound("private work", []);
+      await expectFound("private work", ["Private work of Ben"], ben);
+      await expectFound("question ben", []);
+      await expectFound("question ben", ["a question for Ben"], ben);
       const role = `inbox-history-${ctx.nonce}`;
       const areas = { approvals: "manage" };
       const created = await ctx.api("POST", "/api/rbac/roles", {
@@ -539,6 +578,7 @@ export const inboxHistory: Scenario = {
         limited.length > 0 && limited.every((item) => String(item.id).startsWith("approval:")),
         `a role without Sessions: ${JSON.stringify(limited.map(({ id }) => id))}`,
       );
+      await expectFound("private work", [], ben);
 
       // ── Pages: each item once, in one order, also when many ended at one time. ──
       const names = ["one", "two at once", "three", "four", "five"];
@@ -560,6 +600,65 @@ export const inboxHistory: Scenario = {
         );
       }
       expect(new Set(all.map(({ id }) => id)).size === all.length, "an item is there twice");
+
+      // ── The search: all words, in any order, each at the start of a word. ──
+      const blue = "Make it blue, and pay for the paint";
+      const signs = old.find(({ days }) => days === 15)!.label;
+      // The item has only the first 400 characters of it.
+      const backups = { ...PICK, label: `May the ${"old ".repeat(100)}backups go?` };
+      await answered("Which door", byAna, close, { questions: [backups] });
+      for (const [q, expected] of [
+        ["pay blue", [blue]],
+        // One word is in the title, and the other one in the prompt.
+        ["blue menu", [blue]],
+        ["aint", []],
+        ["zebra", []],
+        ["blue zebra", []],
+        // The index is not for one letter.
+        ["m c t", [blue]],
+        ["blue x", []],
+        // Only one of the two sessions has these words.
+        ["search test", ["Fix the search + Test the search"]],
+        ["quiet merged ago", ["quiet, merged long ago"]],
+        ["opened ran", ["opened while it ran, merged"]],
+        ["brought hours", []],
+        // Capitals do not count, accents do.
+        ["ÉCRAN", ["Change the écran of the CAFÉ"]],
+        ["café", ["Change the écran of the CAFÉ"]],
+        ["Ecran", ["A plain ecran"]],
+        // The signs of a search language only separate words.
+        [signs, [signs]],
+        ['"hi" OR', []],
+        ["100%", [signs]],
+        ["hi* say", [signs]],
+        // The number of its pull request.
+        ["4711", ["Rename the help page"]],
+        ["help #4711", ["Rename the help page"]],
+        ["471", []],
+        ["4711 zebra", []],
+        ["nightly failed", ["nightly failed"]],
+        ["backups door", ["Which door"]],
+      ] as [string, string[]][]) {
+        await expectFound(q, expected);
+      }
+      const plain = await read("/api/inbox/history");
+      for (const q of ["", "%20", "%25"]) {
+        const noWords = await read(`/api/inbox/history?q=${q}`);
+        expect(Bun.deepEquals(noWords, plain), `a search without words is no search: "${q}"`);
+      }
+      // All sessions of one pull request are one of the 30 items.
+      const painted = Array(40).fill("Paint the shop").join(" + ");
+      await expectFound("shop", [painted, "Name the shop"], cleo);
+      // The index is not for one digit, and the session is older than the newest 200.
+      await expectFound("#7", ["Name the shop"], cleo, true);
+      // Cleo has 201 of them. A search gives 30, and has no second page.
+      const many = await read("/api/inbox/history?limit=100&q=question+old", cleo);
+      expect(
+        asRecords(many, "items").length === 30 &&
+          many.truncated === true &&
+          many.nextCursor === null,
+        `more than a search gives: ${asRecords(many, "items").length}, ${many.truncated}`,
+      );
 
       // ── One old item, with its story. Without `ended=true` it stays a 404. ──
       const [askedId] = (question.seeds as string[])[0]!.split(":").slice(1);
@@ -596,6 +695,8 @@ export const inboxHistory: Scenario = {
       // ── Bad requests. ──
       const url = "/api/inbox/history";
       expectStatus(await ctx.api("GET", `${url}?cursor=abc`, byAna), [400], "an unknown cursor");
+      const long = `${url}?q=${"a".repeat(201)}`;
+      expectStatus(await ctx.api("GET", long, byAna), [400], "a search that is too long");
       expectStatus(await ctx.api("GET", url), [400], "the key without a person");
       expectStatus(await ctx.api("GET", url, { agentId: lead }), [403], "an agent");
       expectStatus(await ctx.api("GET", url, { apiKey: null }), [401], "no key");

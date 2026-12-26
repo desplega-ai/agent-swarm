@@ -3,6 +3,7 @@ import {
   type AttributionRootRow,
   type AttributionWindow,
   BaseTasksRepository,
+  caseForms,
   greatestStrict,
   HUMAN_FREE_TAGS,
   type HumanFreeClassifyInput,
@@ -318,6 +319,23 @@ export class PostgresTasksRepository extends BaseTasksRepository {
     if (arms.length === 0) return sql`false`;
     return sql`agent_tasks.id IN (
       WITH hits AS MATERIALIZED (${sqlJoin(arms, sql` UNION `)}) SELECT id FROM hits)`;
+  }
+
+  async searchRootTasks(words: readonly string[], limit: number): Promise<string[]> {
+    // One read of the index for each word. In one WHERE, the planner can test a word on each found
+    // document, and unpacks it for that. The subselects hide how common a word is, so it can not
+    // take the whole table either.
+    const found = words.map((word) => {
+      const forms = caseForms(word).map((form) => `'${form}':*`);
+      const query = sql`(SELECT to_tsquery('simple', ${forms.join(" | ")}))`;
+      return sql`SELECT task_id FROM agent_tasks_search
+        WHERE task_doc @@ ${query} OR title_doc @@ ${query}`;
+    });
+    const rows = await this.db.query<{ id: string }>(sql`
+      SELECT s."rootId" AS id FROM session_summaries s
+      WHERE s."rootId" IN (${sqlJoin(found, sql` INTERSECT `)})
+      ORDER BY s."createdAt" DESC, s."rootId" DESC LIMIT ${limit}`);
+    return rows.map(({ id }) => id);
   }
 
   listTaskDescendants(startId: string, maxDepth: number, limit: number): Promise<TaskLineageRow[]> {

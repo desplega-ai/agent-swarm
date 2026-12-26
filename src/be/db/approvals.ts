@@ -76,8 +76,11 @@ export function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
 }
 
 /** Requests that waited and do not any more, the last one that ended first. */
-export async function listSettledApprovalRequests(page: HistoryPage): Promise<ApprovalRequest[]> {
-  const rows = await getStorage().repos.workflows.listSettledApprovals(page);
+export async function listSettledApprovalRequests(
+  page: HistoryPage,
+  words?: string[],
+): Promise<ApprovalRequest[]> {
+  const rows = await getStorage().repos.workflows.listSettledApprovals(page, words);
   return rows.map(rowToApprovalRequest);
 }
 
