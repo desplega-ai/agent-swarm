@@ -61,8 +61,14 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
         { keys: ["↵"], label: "Open the thing" },
         { keys: ["→", "←"], label: "Open and fold a stack" },
         { keys: ["Home", "End"], label: "First and last" },
-        { keys: ["E", "L", ...(may.discard ? ["Backspace"] : [])], label: "The same as on a card" },
-        { keys: ["Esc"], label: "Clear the search, then close the list" },
+        { keys: ["X"], label: "Select. From a card, it opens the list" },
+        { keys: ["Shift"], label: "With a click, select all up to there" },
+        { keys: [MOD, "A"], label: "Select all" },
+        {
+          keys: ["E", "L", ...(may.discard ? ["Backspace"] : [])],
+          label: "As on a card, for all that is selected",
+        },
+        { keys: ["Esc"], label: "Clear the selection, then the search, then close the list" },
       ],
     },
     {

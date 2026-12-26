@@ -3,6 +3,7 @@
 import { Activity, AlarmClock, Archive, Inbox, type LucideIcon, Search } from "lucide-react";
 import {
   type ComponentProps,
+  type KeyboardEvent,
   type ReactNode,
   type RefObject,
   useId,
@@ -10,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { useHistorySearch, useInbox, useInboxHistory } from "@/api/hooks/use-inbox";
 import type { InboxItem, InboxTab } from "@/api/types";
 import { useListKeys } from "@/components/sessions-v2/use-list-keys";
@@ -39,11 +41,13 @@ import { InboxFilter } from "./inbox-filter";
 import { LANES, NewTaskButton } from "./inbox-header";
 import { LaterMenu } from "./inbox-later";
 import { InboxRow } from "./inbox-row";
+import { SelectActs, SelectBar, SelectBox } from "./inbox-select";
 import { sourceLabel } from "./inbox-source";
 import { DEAF_MS, FAST_MS } from "./inbox-stack";
 import type { Act, Return } from "./use-inbox-actions";
 import { focusBack, focusItem } from "./use-inbox-focus";
 import { keySheetGroups, useInboxKeys } from "./use-inbox-keys";
+import { canSelect, useInboxSelection } from "./use-inbox-selection";
 import { useInboxPlainText } from "./use-inbox-text";
 
 export const SHELVES: Record<InboxTab, { label: string; icon: LucideIcon; empty: string }> = {
@@ -68,6 +72,8 @@ export interface ListStart {
   search?: boolean;
   /** What the search has, when the person comes back to it. */
   text?: string;
+  /** The open card is selected in it. */
+  selects?: boolean;
   /** It opened over the empty page, and that page stays behind it: another one closes the list. */
   overEmpty?: boolean;
 }
@@ -139,6 +145,8 @@ export function InboxList({
   const opener = useRef<Element | null>(null);
   /** An item opened: the focus goes there. */
   const picked = useRef(false);
+  /** Ends the selection. Null when there is none. */
+  const unselect = useRef<(() => void) | null>(null);
   const onPick = (item: Card) => {
     picked.current = true;
     list.onPick(item, text);
@@ -173,9 +181,10 @@ export function InboxList({
           else focusBack(opener.current);
         }}
         onEscapeKeyDown={(event) => {
-          if (!text) return;
+          if (!unselect.current && !text) return;
           event.preventDefault();
-          setText("");
+          if (unselect.current) unselect.current();
+          else setText("");
           tree.current?.focus({ preventScroll: true });
         }}
       >
@@ -186,6 +195,7 @@ export function InboxList({
           onText={setText}
           tree={tree}
           field={field}
+          unselect={unselect}
           onPick={onPick}
         />
       </ResponsiveOverlayContent>
@@ -218,6 +228,33 @@ function byDay(items: InboxItem[]): Group[] {
   return groups;
 }
 
+/** The name of a lane, a shelf or a day stays over its rows. Its checkbox takes all of them. */
+function GroupName({
+  label,
+  icon: Icon,
+  count,
+  ...box
+}: {
+  label: string;
+  icon?: LucideIcon;
+  /** A day has none. */
+  count?: string;
+} & Omit<ComponentProps<typeof SelectBox>, "children">) {
+  return (
+    <div
+      // The group has the name, and Cmd+A selects.
+      aria-hidden
+      onClick={box.selecting ? () => box.onToggle(false) : undefined}
+      className="group/row sticky top-0 z-10 flex h-8 items-center gap-3 bg-popover px-2.5 text-xs text-muted-foreground max-md:gap-2.5 max-md:bg-background"
+    >
+      <SelectBox {...box}>{Icon ? <Icon className="size-3.5" /> : null}</SelectBox>
+      <span>
+        {label} <span className="tabular-nums">{count}</span>
+      </span>
+    </div>
+  );
+}
+
 function ListBody({
   userId,
   start,
@@ -226,6 +263,7 @@ function ListBody({
   onText,
   tree,
   field,
+  unselect,
   items,
   queue,
   truncated,
@@ -250,6 +288,7 @@ function ListBody({
   onText: (text: string) => void;
   tree: RefObject<HTMLDivElement | null>;
   field: RefObject<HTMLInputElement | null>;
+  unselect: RefObject<(() => void) | null>;
 }) {
   const id = useId();
   const phone = useIsPhone();
@@ -288,7 +327,7 @@ function ListBody({
   const groups: Group[] = searching
     ? FOUND.map((shelf) => ({
         id: shelf,
-        label: names[shelf].label,
+        ...names[shelf],
         cards: foundOn(shelf),
       }))
     : tab === "queue"
@@ -305,6 +344,8 @@ function ListBody({
       : []),
   ];
   const rows = groups.flatMap((group) => group.cards.flatMap(rowsOf));
+  const things = groups.flatMap((group) => group.cards.flatMap(linesOf));
+  const selection = useInboxSelection(things, start?.selects && current ? linesOf(current) : []);
   const inDone = groups.find(({ id }) => id === "done")?.cards.length ?? 0;
   /** Why older things of Done can be missing in a search. */
   let note = "";
@@ -377,6 +418,15 @@ function ListBody({
     setUnfolded(next);
     startAt(rowOf(card));
   };
+  const select = (card: Card, isRange = false) => {
+    if (isRange) selection.addRange(linesOf(card), row ? linesOf(row.item) : []);
+    else selection.toggle(linesOf(card));
+    startAt(rowOf(card));
+    focusTree();
+  };
+  useLayoutEffect(() => {
+    unselect.current = selection.isOn ? selection.clear : null;
+  });
 
   /** Later asks when, and Discard asks first. */
   const [ask, setAsk] = useState<{
@@ -389,6 +439,7 @@ function ListBody({
     focusTree();
   };
   const ended = () => {
+    selection.stop();
     endAsk();
     // The next key acts on the next row: it must show, also after a click.
     setKeys(!phone);
@@ -403,7 +454,7 @@ function ListBody({
     // The page says that nothing waits. A search and the other tabs still have their things.
     if (tab === "queue" && !searching && [...waiting].every((id) => ids.has(id))) onStart(null);
   };
-  const run = (name: ActName, items: InboxItem[]) => {
+  const run = (name: ActName, items: InboxItem[], from?: Element) => {
     const { [name]: taken, later } = takenBy(items, mayDiscard);
     if (taken.length === 0) {
       if (name === "done" && later.some(({ approval }) => approval)) onNoDone();
@@ -412,32 +463,36 @@ function ListBody({
       void onBringBack(taken);
       ended();
     } else {
-      // The menu opens under the row of the keys.
-      const place = rowId ? document.getElementById(rowId) : null;
+      // The menu opens under its button, or under the row of the keys.
+      const place = from ?? (rowId ? document.getElementById(rowId) : null);
       place?.scrollIntoView({ block: "nearest" });
       const { left = 0, bottom = 0 } = place?.getBoundingClientRect() ?? {};
       setAsk({ name, items: taken, at: { x: left, y: bottom } });
     }
   };
-  /** What a key acts on. */
-  const targets = row ? linesOf(row.item) : [];
+  /** What a key acts on: all that is selected, else its row. */
+  const targets = selection.isOn ? selection.items : row ? linesOf(row.item) : [];
   const runKey = (name: ActName) => {
     // After a click, no row can have a mark: the first press only shows it.
-    if (!keys && !searching && row?.item.id !== currentId) return moveTo(at);
+    if (!selection.isOn && !keys && !searching && row?.item.id !== currentId) return moveTo(at);
     startAt(at);
     run(name, targets);
   };
 
-  const onKeyDown = useListKeys({
+  const onListKey = useListKeys({
     // From a tab, the first press only goes into the list.
     next: () => moveTo(document.activeElement === tree.current ? at + 1 : at),
     prev: () => moveTo(at - 1),
     first: () => moveTo(0),
     last: () => moveTo(rows.length - 1),
     open: () => row && onPick(row.item),
+    select: () => {
+      setKeys(true);
+      if (row) select(row.item);
+    },
     done: () => {
       const now = Date.now();
-      if (now < deafUntil.current && row && isStack(row.item))
+      if (now < deafUntil.current && !selection.isOn && row && isStack(row.item))
         deafUntil.current = Math.max(deafUntil.current, now + FAST_MS);
       else runKey("done");
     },
@@ -454,6 +509,15 @@ function ListBody({
       else if (row && unfolded.has(row.item.id)) fold(row.item);
     },
   });
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const isAll = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a";
+    if (!isAll || event.shiftKey || event.altKey || event.target === field.current)
+      return onListKey(event);
+    event.preventDefault();
+    selection.addAll();
+    // The bar hides the tab that has the focus after a click on it.
+    focusTree();
+  };
   const [help, setHelp] = useState(false);
   // On its way out, it hears only Q, which opens it again. Another key would act on a row that the
   // person left.
@@ -466,6 +530,8 @@ function ListBody({
           Backspace: () => runKey("discard"),
           "?": () => setHelp(true),
           "/": () => {
+            // The bar is over the search.
+            flushSync(selection.clear);
             field.current?.focus();
             field.current?.select();
           },
@@ -490,46 +556,89 @@ function ListBody({
     placed.current = list;
   }, [list, rowId, at, keys, searching]);
 
+  const bar = {
+    offered: takenBy(things, mayDiscard),
+    taken: takenBy(selection.items, mayDiscard),
+    count: selection.items.length,
+    onAct: (name: ActName, from?: Element) => run(name, selection.items, from),
+    onClear: () => {
+      selection.clear();
+      focusTree();
+    },
+  };
+  const selectButton = (
+    <Button
+      size="sm"
+      variant="ghost"
+      className={cn("max-md:ml-auto max-md:h-11", selection.isOn && "invisible")}
+      disabled={!things.some(canSelect)}
+      onClick={() => {
+        selection.start();
+        focusTree();
+      }}
+    >
+      Select
+    </Button>
+  );
+  /** The bar takes the place of the tabs. On a phone it stands over them. */
+  const underBar = selection.isOn && "md:invisible";
   return (
     <Tabs
       value={tab}
-      onValueChange={(next) => setTab(next as InboxTab)}
+      onValueChange={(next) => {
+        setTab(next as InboxTab);
+        selection.clear();
+      }}
       // A press next to a control keeps the keys here.
       tabIndex={-1}
       onKeyDown={isOpen ? onKeyDown : undefined}
       data-sheet-tall=""
       className="relative min-h-0 flex-1 gap-0 outline-none"
     >
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b px-2 max-md:h-auto max-md:flex-col-reverse max-md:items-stretch max-md:gap-1 max-md:px-3 max-md:pt-1 max-md:pb-1">
-        {searching ? (
-          <output className="flex items-center gap-2 px-2 text-sm tabular-nums max-md:leading-11">
-            {isLoading && rows.length === 0
-              ? "Searching"
-              : `${rows.length}${more} ${rows.length === 1 && !more ? "match" : "matches"}`}
-            {isLoading ? <Spinner aria-hidden className="size-3.5 text-muted-foreground" /> : null}
-          </output>
-        ) : (
-          <TabsList
-            variant="line"
-            className="p-0 max-md:h-11! max-md:w-full max-md:justify-start max-md:gap-0 max-md:overflow-x-auto [scrollbar-width:none]"
-          >
-            {TABS.filter(
-              (shelf) => shelf === tab || shelf === "queue" || shelf === "done" || counts[shelf],
-            ).map((shelf) => (
-              <TabsTrigger
-                key={shelf}
-                value={shelf}
-                className="h-8 flex-none px-2.5 after:hidden data-[state=active]:bg-accent! max-md:h-11 max-md:px-2"
-              >
-                {names[shelf].label}{" "}
-                <span className="tabular-nums empty:hidden">
-                  {shelf === "queue" ? `${items.length}${truncated ? "+" : ""}` : counts[shelf]}
-                </span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        )}
-        <div className="flex items-center gap-2 md:ml-auto">
+      <div className="relative flex h-12 shrink-0 items-center gap-3 border-b px-2 max-md:h-auto max-md:flex-col-reverse max-md:items-stretch max-md:gap-1 max-md:px-3 max-md:pt-1 max-md:pb-1">
+        {/* On a phone, Select stands here: the search needs its row. */}
+        <div className="flex min-w-0 items-center md:contents">
+          {searching ? (
+            <output
+              className={cn(
+                "flex items-center gap-2 px-2 text-sm tabular-nums max-md:leading-11",
+                underBar,
+              )}
+            >
+              {isLoading && rows.length === 0
+                ? "Searching"
+                : `${rows.length}${more} ${rows.length === 1 && !more ? "match" : "matches"}`}
+              {isLoading ? (
+                <Spinner aria-hidden className="size-3.5 text-muted-foreground" />
+              ) : null}
+            </output>
+          ) : (
+            <TabsList
+              variant="line"
+              className={cn(
+                "p-0 max-md:h-11! max-md:w-full max-md:justify-start max-md:gap-0 max-md:overflow-x-auto [scrollbar-width:none]",
+                underBar,
+              )}
+            >
+              {TABS.filter(
+                (shelf) => shelf === tab || shelf === "queue" || shelf === "done" || counts[shelf],
+              ).map((shelf) => (
+                <TabsTrigger
+                  key={shelf}
+                  value={shelf}
+                  className="h-8 flex-none px-2.5 after:hidden data-[state=active]:bg-accent! max-md:h-11 max-md:px-2"
+                >
+                  {names[shelf].label}{" "}
+                  <span className="tabular-nums empty:hidden">
+                    {shelf === "queue" ? `${items.length}${truncated ? "+" : ""}` : counts[shelf]}
+                  </span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          )}
+          {phone ? selectButton : null}
+        </div>
+        <div className={cn("flex items-center gap-2 md:ml-auto", selection.isOn && "invisible")}>
           {/* It has no effect on another tab or on the search. */}
           {filter && tab === "queue" && !searching ? (
             <InboxFilter
@@ -562,7 +671,15 @@ function ListBody({
             }}
           />
           {onNewTask ? <NewTaskButton onClick={onNewTask} /> : null}
+          {phone ? null : selectButton}
         </div>
+        {selection.isOn ? (
+          <SelectBar
+            {...bar}
+            hasLanes={groups.some(({ label }) => label)}
+            onAll={selection.stateOf(things) === true ? undefined : selection.addAll}
+          />
+        ) : null}
       </div>
       <TabsContent
         ref={scroller}
@@ -575,13 +692,14 @@ function ListBody({
         <div
           ref={tree}
           role="tree"
+          aria-multiselectable
           aria-label={searching ? "Search results" : names[tab].label}
           aria-describedby={`${id}notes`}
           aria-activedescendant={rowId}
           aria-busy={isLoading || undefined}
           tabIndex={0}
           // A menu or a dialog has the focus, and its row keeps the ring.
-          data-kb={keys || ask ? "true" : undefined}
+          data-kb={keys || (ask && !selection.isOn) ? "true" : undefined}
           onFocus={(event) => event.currentTarget.matches(":focus-visible") && setKeys(true)}
           onBlur={() => setKeys(false)}
           onPointerDown={() => setKeys(false)}
@@ -597,16 +715,17 @@ function ListBody({
                 className={label ? undefined : "pt-2"}
               >
                 {label ? (
-                  <div
-                    aria-hidden
-                    className="sticky top-0 z-10 flex h-8 items-center gap-1.5 bg-popover px-2.5 text-xs text-muted-foreground max-md:bg-background"
-                  >
-                    {Icon ? <Icon className="size-3.5" /> : null}
-                    {label}{" "}
-                    {isHistory ? null : (
-                      <span className="tabular-nums">{countOf(group, cards)}</span>
-                    )}
-                  </div>
+                  <GroupName
+                    label={label}
+                    icon={Icon}
+                    count={isHistory ? undefined : countOf(group, cards)}
+                    state={selection.stateOf(cards.flatMap(linesOf))}
+                    selecting={selection.isOn}
+                    onToggle={() => {
+                      selection.toggle(cards.flatMap(linesOf));
+                      focusTree();
+                    }}
+                  />
                 ) : null}
                 {cards.flatMap(rowsOf).map(({ item, stack }) => (
                   <InboxRow
@@ -620,10 +739,13 @@ function ListBody({
                     cursor={item === row?.item}
                     words={words}
                     byRequest={searching && !isFound(item)}
+                    checked={selection.stateOf(linesOf(item))}
+                    selecting={selection.isOn}
                     error={linesOf(item)
                       .map(({ id }) => returns.get(id)?.error)
                       .find(Boolean)}
                     onPick={() => onPick(item)}
+                    onSelect={(isRange) => select(item, isRange)}
                     onFold={() => fold(item)}
                     onBringBack={() => {
                       startAt(rowOf(item));
@@ -700,7 +822,9 @@ function ListBody({
           ) : null}
         </div>
       </TabsContent>
-      {receipts}
+      {/* Over the lower edge of the rows. */}
+      <div className="relative">{receipts}</div>
+      {selection.isOn ? <SelectActs {...bar} /> : null}
       {/* Their keys are not for the list. */}
       <span className="contents" onKeyDown={(event) => event.stopPropagation()}>
         {ask?.name === "later" ? (

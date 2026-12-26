@@ -22,8 +22,10 @@ import {
   timeLabel,
 } from "@/lib/inbox-names";
 import { type Card, contentsOf, isStack, lineText, type Stack } from "@/lib/inbox-stacks";
+import type { CheckState } from "@/lib/json-render/table-selection";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { wordPattern } from "../../../../../src/utils/search-words";
+import { SelectBox } from "./inbox-select";
 import { ItemTile, StateMark, sourceLabel, stateOf } from "./inbox-source";
 import { useInboxPlainText } from "./use-inbox-text";
 
@@ -58,8 +60,11 @@ export function InboxRow({
   cursor,
   words,
   byRequest,
+  checked,
+  selecting,
   error,
   onPick,
+  onSelect,
   onFold,
   onBringBack,
 }: {
@@ -80,9 +85,14 @@ export function InboxRow({
   words: readonly string[];
   /** The words are only in its request, which the row does not show. */
   byRequest: boolean;
+  /** It is selected, or some of the things of a stack are. Null: it cannot be selected. */
+  checked: CheckState | null;
+  /** The person selects: a press does not open it. */
+  selecting: boolean;
   /** Why the last act did not work. */
   error: string | undefined;
   onPick: () => void;
+  onSelect: (isRange?: boolean) => void;
   /** Shows the lines of this stack, or hides them. */
   onFold: () => void;
   onBringBack: () => void;
@@ -99,7 +109,7 @@ export function InboxRow({
   const at = item.ended?.at ?? item.at;
   const time = hasTime(item) && shelf !== "later" ? shortAgo(at, Date.now()) : null;
   // While the person types a search, Enter opens the row of the keys.
-  const isGray = words.length > 0 ? cursor : current;
+  const isGray = checked === true || (words.length > 0 ? cursor : current);
   // Small gray text is too pale on a gray row.
   const quiet = isGray
     ? "text-foreground"
@@ -110,24 +120,30 @@ export function InboxRow({
       level={stack ? 1 : 0}
       guide={false}
       cursor={cursor}
-      aria-selected={current}
+      aria-selected={checked === null ? undefined : checked === true}
+      aria-current={current || undefined}
       aria-expanded={isStack(item) ? unfolded : undefined}
       aria-label={nameOf(item, stack ? item.title : title, ends, reason)}
-      onClick={onPick}
+      onClick={({ shiftKey }) => (selecting || shiftKey ? onSelect(shiftKey) : onPick())}
       className={cn(
         "mx-0 h-10 cursor-pointer gap-3 rounded-lg px-2.5 text-sm max-md:h-15",
-        // Its text starts where the title of its stack starts.
-        stack && "h-9 pl-11.5 max-md:h-12 max-md:pl-11",
-        isGray && "bg-accent",
+        stack && "h-9 max-md:h-12",
+        checked === true
+          ? "bg-primary/10 hover:bg-primary/15 group-data-[kb=true]/tree:data-[cursor=true]:bg-primary/15"
+          : isGray && "bg-accent",
       )}
     >
-      <span className="flex min-w-0 flex-1 items-center gap-3 max-md:items-start max-md:gap-2.5">
-        {/* The name of the row says it. */}
-        {stack ? null : (
-          <span aria-hidden className="contents">
-            <ItemTile item={item} />
-          </span>
+      <span
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-3 max-md:items-start max-md:gap-2.5",
+          // Also with checkboxes, a line stands under its stack.
+          stack && "pl-6",
         )}
+      >
+        <SelectBox state={checked} selecting={selecting} onToggle={onSelect}>
+          {/* A line has the tile of its stack over it. */}
+          {stack ? null : <ItemTile item={item} />}
+        </SelectBox>
         {/* A phone has two lines. A long title of the queue takes both, and its reason does not show. */}
         <span className="min-w-0 flex-1 max-md:max-h-10 max-md:overflow-hidden md:flex md:gap-3">
           {/* On a phone the title goes around it, and the reason has the full width. */}
@@ -172,6 +188,7 @@ export function InboxRow({
                 "text-muted-foreground max-md:size-11 max-md:[&_svg]:size-4!",
                 // On a phone, the titles in Done need the room, and the open thing has the button.
                 shelf === "done" && "max-md:hidden",
+                selecting && "invisible",
               )}
               onMouseDown={keepTreeFocus}
               onClick={(event) => {
