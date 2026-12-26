@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useIsPhone } from "@/hooks/use-mobile";
+import { nameOf } from "@/lib/inbox-acts";
 import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 
@@ -66,7 +67,7 @@ function useLaterTimes(items: InboxItem[], act: Act, onCancel: () => void, isOpe
 const focusFirst = (menu: HTMLElement | null) =>
   menu?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
 
-/** Later for things of the list: a menu that is open from the start. */
+/** Later for things of the list. It is open from the start: a sheet on a phone, else a menu. */
 export function LaterMenu({
   items,
   at,
@@ -82,21 +83,31 @@ export function LaterMenu({
   const { menu, setMenu, closed, times, dateDialog } = useLaterTimes(items, act, onCancel, true);
   return (
     <>
-      {/* The place is on the screen, and the list has a place of its own. */}
-      {createPortal(
-        <PointMenu
-          state={menu ? at : null}
-          onClose={() => setMenu(false)}
-          onRestoreFocus={closed}
-          className="min-w-60"
-        >
-          {() => (
-            <span ref={focusFirst} className="contents">
-              <SnoozeMenuItems {...times} />
-            </span>
-          )}
-        </PointMenu>,
-        document.body,
+      {useIsPhone() ? (
+        <SnoozeSheet
+          open={menu}
+          onOpenChange={setMenu}
+          what={nameOf(items)}
+          onCloseAutoFocus={closed}
+          {...times}
+        />
+      ) : (
+        // The place is on the screen, and the list has a place of its own.
+        createPortal(
+          <PointMenu
+            state={menu ? at : null}
+            onClose={() => setMenu(false)}
+            onRestoreFocus={closed}
+            className="min-w-60"
+          >
+            {() => (
+              <span ref={focusFirst} className="contents">
+                <SnoozeMenuItems {...times} />
+              </span>
+            )}
+          </PointMenu>,
+          document.body,
+        )
       )}
       {dateDialog}
     </>

@@ -21,18 +21,21 @@ import { useLastValue } from "../sidebar/point-menu";
 
 const SNAPPY = [0.2, 0, 0, 1] as const;
 
-function BarButton({
+export function BarButton({
   icon: Icon,
   label,
   onClick,
+  disabled,
 }: {
   icon: LucideIcon;
   label: string;
   onClick: () => void;
+  disabled?: boolean;
 }) {
   return (
     <Button
       variant="ghost"
+      disabled={disabled}
       onClick={onClick}
       className="h-14 min-w-0 flex-1 flex-col gap-1 px-1 text-meta font-medium text-muted-foreground active:text-foreground"
     >

@@ -452,6 +452,12 @@ async function holdStory(page: Page) {
   return () => send();
 }
 
+/** The checkbox of a row or a lane. The row says to a screen reader whether it is selected. */
+const checkboxOf = (part: Locator) => part.locator("[data-slot=checkbox]").first();
+
+/** The bar of the list while something is selected. */
+const selectBar = (page: Page) => theList(page).getByRole("group", { name: "Selection" });
+
 const topOf = async (item: Locator) => (await item.boundingBox())?.y ?? 0;
 const boxOf = async (part: Locator) => (await part.boundingBox())!;
 
@@ -1602,7 +1608,7 @@ test("in the list a stack is one row that unfolds, and the search finds each of 
 
   // What is in Later is in no stack. The row opens the card.
   await page.keyboard.press("q");
-  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(row).toHaveAttribute("aria-current", "true");
   await list.getByRole("tab", { name: "Later 3" }).click();
   await expect(rows).toHaveCount(3);
   await rows.first().click();
@@ -1980,7 +1986,7 @@ test("the list opens at the open item, and the keys go through it to another one
     await expect(tree).toHaveAttribute("aria-activedescendant", id);
   };
   await expect(tree).toBeFocused();
-  await expect(row(6)).toHaveAttribute("aria-selected", "true");
+  await expect(row(6)).toHaveAttribute("aria-current", "true");
   await isAt(6);
   // It is in the middle, with rows on both sides.
   const middle = async (part: Locator) => {
@@ -2023,7 +2029,7 @@ test("the list opens at the open item, and the keys go through it to another one
   await isAt(2);
   // It is one stop for Tab.
   await page.keyboard.press("Shift+Tab");
-  await expect(list.getByRole("textbox", { name: "Search the inbox" })).toBeFocused();
+  await expect(list.getByRole("button", { name: "Select" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(tree).toBeFocused();
   await page.keyboard.press("q");
@@ -2458,7 +2464,7 @@ test("the search finds words in any order on all shelves, and a merge request by
     await expect(field).toHaveValue("");
     await expect(list.getByRole("tab", { name: "Inbox 2" })).toBeVisible();
     await expect(list.getByRole("tree", { name: "Inbox" })).toBeFocused();
-    await expect(list.getByRole("treeitem", { selected: true })).toContainText("Repay the shop");
+    await expect(list.locator("[aria-current=true]")).toContainText("Repay the shop");
     // The keys go on from the row where they were before a search.
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("/");
@@ -2597,7 +2603,7 @@ test("the keys of a card work for the row of the list, and the list stays open",
   await expect(rows).toHaveCount(5);
   await page.keyboard.press("?");
   const keys = page.getByRole("dialog", { name: "Keyboard shortcuts" });
-  await expect(keys.getByText("The same as on a card")).toBeVisible();
+  await expect(keys.getByText("As on a card, for all that is selected")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(keys).toHaveCount(0);
   await expect(tree).toBeFocused();
@@ -2750,8 +2756,22 @@ test("fast presses on Done in the list do not close a stack", async ({
   await page.keyboard.press("q");
   await expect(rows).toHaveCount(5);
 
+  // Two rows leave at once, and the pointer did it: the row after them shows a ring.
+  for (const n of [0, 1]) {
+    await rows.nth(n).hover();
+    await checkboxOf(rows.nth(n)).click();
+  }
+  await selectBar(page).getByRole("button", { name: "Done" }).click();
+  await expect(rows).toHaveCount(3);
+  await isAt("Paint the door");
+  // With nothing selected, Done has nothing to do.
+  await list.getByRole("button", { name: "Select", exact: true }).click();
+  await page.keyboard.press("e");
+  await page.keyboard.press("Escape");
+  await expect(rows).toHaveCount(3);
+
   await holdTime();
-  for (let press = 0; press < 8; press += 1) await page.keyboard.press("e");
+  for (let press = 0; press < 6; press += 1) await page.keyboard.press("e");
   await expect(rows).toHaveCount(1);
   await isAt("Answers for your other tools (4)");
   await page.clock.resume();
@@ -2813,6 +2833,446 @@ test("the line with Undo stands over the open list, and a click on Undo keeps th
   // It has the same place on the page.
   expect(await line.boundingBox()).toEqual(place);
   await sessions.close();
+});
+
+test("things of the list are selected by key, checkbox, range and lane, and a stack is its things", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  for (let n = 1; n <= 4; n += 1)
+    await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+  for (const what of ["wall", "door", "roof"]) await sessions.finished(`Paint the ${what}`);
+  await askApproval(api, "Merge the cart");
+  await askApproval(api, "Merge the menu");
+  await withEmptyDone(page);
+  await page.goto("/inbox");
+  await expect(card(page, "Merge the cart")).toBeFocused();
+
+  // From a card, X opens the list with it selected.
+  await page.keyboard.press("x");
+  const list = theList(page);
+  const tree = list.getByRole("tree", { name: "Inbox" });
+  const bar = selectBar(page).first();
+  const row = (name: string) => list.getByRole("treeitem", { name });
+  const lane = (name: string) => checkboxOf(list.getByRole("group", { name }));
+  const isSelected = (name: string, on: boolean) =>
+    expect(row(name)).toHaveAttribute("aria-selected", String(on));
+  await expect(tree).toHaveAttribute("aria-multiselectable", "true");
+  await expect(tree).toBeFocused();
+  await expect(bar.getByRole("status")).toHaveText("1 selected");
+  await isSelected("Merge the cart", true);
+  await isSelected("Merge the menu", false);
+  await expect(row("Merge the cart")).toHaveAttribute("aria-current", "true");
+  await expect(lane("Waiting on you 2")).toHaveAttribute("data-state", "indeterminate");
+  await expect(list.getByRole("tab")).toHaveCount(0);
+
+  // The key, a click on the row, and the checkbox do the same, and nothing opens.
+  await page.keyboard.press("j");
+  await page.keyboard.press("x");
+  await expect(lane("Waiting on you 2")).toHaveAttribute("data-state", "checked");
+  await row("Paint the roof").click();
+  await expect(bar).toContainText("3 selected");
+  await checkboxOf(row("Paint the roof")).click();
+  await expect(bar).toContainText("2 selected");
+  await lane("Waiting on you 2").click();
+  await expect(list.getByRole("tab", { name: "Inbox 6" })).toBeVisible();
+
+  // Under the pointer, the checkbox takes the place of the tile. A range goes over two lanes.
+  await expect(checkboxOf(row("Merge the menu"))).toBeHidden();
+  await row("Merge the menu").hover();
+  // A press next to it counts too.
+  await checkboxOf(row("Merge the menu")).click({ position: { x: -3, y: 8 } });
+  await row("Paint the door").click({ modifiers: ["Shift"] });
+  await expect(bar).toContainText("3 selected");
+  await isSelected("Paint the wall", false);
+  await expect(lane("To review 4")).toHaveAttribute("data-state", "indeterminate");
+  await checkboxOf(row("Paint the wall")).click({ modifiers: ["Shift"] });
+  await expect(bar).toContainText("4 selected");
+
+  // A stack is its things. One line is out, and the stack has a mixed box.
+  const stack = row("Answers for your other tools");
+  await stack.click();
+  await expect(bar).toContainText("8 selected");
+  await page.keyboard.press("ArrowRight");
+  const lines = list.getByRole("treeitem", { level: 2 });
+  await expect(lines).toHaveCount(4);
+  await lines.nth(1).click();
+  await expect(bar).toContainText("7 selected");
+  await expect(checkboxOf(stack)).toHaveAttribute("data-state", "indeterminate");
+  await expect(stack).toHaveAttribute("aria-selected", "false");
+  // A range to one of its lines does not take the stack over it.
+  await bar.getByRole("button", { name: "Clear" }).click();
+  await list.getByRole("button", { name: "Select", exact: true }).click();
+  await expect(bar).toContainText("0 selected");
+  await expect(bar.getByRole("button", { name: "Done" })).toBeDisabled();
+  await row("Paint the wall").click();
+  await lines.nth(1).click({ modifiers: ["Shift"] });
+  await expect(bar).toContainText("3 selected");
+  // After Clear, a range starts at the row of the keys.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Home");
+  await row("Merge the menu").click({ modifiers: ["Shift"] });
+  await expect(bar).toContainText("2 selected");
+
+  // Cmd+A takes all things. In the search, it takes the text.
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(bar).toContainText("9 selected");
+  await expect(bar.getByRole("button", { name: "Done 7" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Discard 2" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Later", exact: true })).toBeVisible();
+  // The search takes the place of the bar, and its letters are no keys of the list.
+  await page.keyboard.press("/");
+  await page.keyboard.type("paint the");
+  await expect(list.getByRole("textbox", { name: "Search the inbox" })).toHaveValue("paint the");
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(selectBar(page)).toHaveCount(0);
+
+  // Escape clears the selection, then the search, and then it closes the list.
+  await expect(list.getByText("3 matches")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(bar).toContainText("3 selected");
+  await page.keyboard.press("Escape");
+  await expect(selectBar(page)).toHaveCount(0);
+  await expect(list.getByText("3 matches")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list.getByRole("textbox", { name: "Search the inbox" })).toHaveValue("");
+  await page.keyboard.press("?");
+  const keys = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(keys.getByText("Select. From a card, it opens the list")).toBeVisible();
+  await expect(keys.getByText("Clear the selection, then the search")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(keys).toHaveCount(0);
+  await expect(tree).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(card(page, "Merge the cart")).toBeFocused();
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("Done, Later and Discard take many things, each with one line and one Undo", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const agentId = seed!.agents.workerB;
+  await api.put(`/api/agents/${agentId}/credential-status`, { ready: false, missing: ["E2E_KEY"] });
+  try {
+    for (let n = 1; n <= 3; n += 1)
+      await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+    await sessions.finished("Write the plan");
+    await sessions.failed("Send the letter");
+    const ids = [
+      await askApproval(api, "Merge the cart"),
+      await askApproval(api, "Merge the menu"),
+    ];
+    const writes = countWrites(page);
+    await page.goto("/inbox");
+    const cart = card(page, "Merge the cart");
+    await expect(cart).toBeFocused();
+    const list = theList(page);
+    const tree = list.getByRole("tree");
+    const rows = list.getByRole("treeitem");
+    const bar = selectBar(page).first();
+    await page.keyboard.press("q");
+    await expect(rows).toHaveCount(6);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(bar).toContainText("8 selected");
+
+    // Done leaves the questions and the agent without keys out, and they stay selected.
+    await bar.getByRole("button", { name: "Done 5" }).click();
+    await expect(rows).toHaveCount(3);
+    await expect(bar).toContainText("3 selected");
+    await expect(receipt(page, "Done 5 things")).toBeVisible();
+    await expect(tree).toBeFocused();
+    await expect(bar.getByRole("button", { name: "Done" })).toBeDisabled();
+    await page.keyboard.press("e");
+    await expect(page.getByText("A question has no Done.")).toBeVisible();
+    // One Undo for all of them. The open card stays open.
+    await page.keyboard.press("z");
+    await expect(rows).toHaveCount(6);
+    await expect(bar).toContainText("8 selected");
+    await expect(tree).toBeFocused();
+    await expect(list.locator("[aria-current=true]")).toContainText("Merge the cart");
+    expect(writes.count).toBe(0);
+
+    // Discard asks first, also when the key comes twice.
+    const check = page.getByRole("alertdialog", { name: "Discard 2 questions?" });
+    await bar.getByRole("button", { name: "Discard 2" }).click();
+    await expect(check).toContainText(
+      "Nobody can answer them after this. The agents get no answer.",
+    );
+    await check.getByRole("button", { name: "Keep" }).click();
+    await expect(check).toHaveCount(0);
+    await expect(tree).toBeFocused();
+    await expect(bar).toContainText("8 selected");
+    await page.keyboard.press("Backspace");
+    await expect(check.getByRole("button", { name: "Discard" })).toBeFocused();
+    await page.keyboard.press("Backspace");
+    await expect(receipt(page, "Questions discarded 2 questions")).toBeVisible();
+    await expect(bar).toContainText("6 selected");
+    await expect(tree).toBeFocused();
+    await page.keyboard.press("z");
+    await expect(bar).toContainText("8 selected");
+    // The open card was one of them: it opens again.
+    await expect(list.locator("[aria-current=true]")).toContainText("Merge the cart");
+
+    // Later has one time for all. A menu that closes changes nothing.
+    await page.keyboard.press("l");
+    await expect(page.getByRole("menuitem").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(tree).toBeFocused();
+    await bar.getByRole("button", { name: "Later" }).click();
+    await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+    await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(0);
+    const later = receipt(page, "Later, back tomorrow at 09:00 8 things");
+    await later.getByRole("button", { name: "Undo" }).click();
+    await expect(cart).toBeFocused();
+    await expect(page.getByRole("button", { name: "1 of 6, open the list" })).toBeVisible();
+
+    await page.keyboard.press("q");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("x");
+    await page.keyboard.press("j");
+    await page.keyboard.press("x");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    await expect(check).toHaveCount(0);
+    await expect(rows).toHaveCount(4);
+    for (const id of ids)
+      await expect
+        .poll(async () => {
+          const path = `/api/approval-requests/${id}`;
+          const { approvalRequest } = await api.get<{ approvalRequest: { status: string } }>(path);
+          return approvalRequest.status;
+        }, NEXT_POLL)
+        .toBe("cancelled");
+    await clean.assertClean();
+  } finally {
+    await api.put(`/api/agents/${agentId}/credential-status`, { ready: true });
+    await sessions.close();
+  }
+});
+
+test("of many things, only what fails comes back, selected and with its reason", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const ids: string[] = [];
+  for (const what of ["letter", "invoice", "plan"])
+    ids.push(await sessions.finished(`Write the ${what}`));
+  const fails = [ids[1]!];
+  for (let n = 1; n <= 3; n += 1)
+    fails.push(await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false));
+  // So many marks that each thing goes out alone.
+  await page.route(/\/api\/inbox\?shelf=queue/, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const json = await response.json();
+    for (const item of json.items) item.marks = Array(150).fill(item.marks[0]);
+    await route.fulfill({ response, json });
+  });
+  await page.route(/\/api\/inbox-state\/bulk$/, (route) =>
+    fails.some((id) => route.request().postData()?.includes(id)) ? route.abort() : route.fallback(),
+  );
+  await page.goto("/inbox");
+  await expect(card(page, "Write the plan")).toBeFocused();
+  const list = theList(page);
+  const invoice = list.getByRole("treeitem", { name: "Write the invoice" });
+  await page.keyboard.press("q");
+  await page.keyboard.press("ControlOrMeta+a");
+  // The list stays open: this one is not selected.
+  await list.getByRole("treeitem", { name: "Write the letter" }).click();
+  await page.keyboard.press("e");
+  await expect(list.getByRole("treeitem")).toHaveCount(1);
+  await expect(selectBar(page)).toHaveCount(0);
+  await expect(receipt(page, "1 sent. 4 are back 4 things")).toBeVisible(NEXT_POLL);
+  await expect(list.getByRole("treeitem")).toHaveCount(3);
+  for (const row of [
+    invoice,
+    list.getByRole("treeitem", { name: "Answers for your other tools" }),
+  ]) {
+    await expect(row).toHaveAttribute("aria-selected", "true");
+    await expect(row.getByRole("alert")).toHaveText("Not sent. Try again.");
+  }
+  await expect(selectBar(page).first()).toContainText("4 selected");
+  await sessions.close();
+});
+
+test("what leaves or changes while it is selected is not selected any more", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  const rose = await sessions.finished("Water the rose");
+  const fern = await sessions.finished("Water the fern");
+  await sessions.finished("Water the lily");
+  await putInLater(swarm, userId, await sessions.finished("Water the tree"));
+  let isNew = false;
+  await page.route(/\/api\/inbox\?shelf=queue/, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const json = await response.json();
+    for (const item of json.items)
+      if (isNew && item.id === `task:${fern}`) item.at = new Date().toISOString();
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/inbox");
+  await expect(card(page, "Water the lily")).toBeFocused();
+  const list = theList(page);
+  const bar = selectBar(page).first();
+  await page.keyboard.press("/");
+  await page.keyboard.type("water");
+  await expect(list.getByText("4 matches")).toBeVisible();
+  // The search finds things of two shelves. Each act takes its own.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(bar).toContainText("4 selected");
+  await expect(bar.getByRole("button", { name: "Later 3" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Bring back 1" })).toBeVisible();
+  isNew = true;
+  await callAs(swarm, { "X-Swarm-User-Id": userId }, "PATCH", "/api/inbox-state/bulk", {
+    userId,
+    items: [{ itemType: "to_read", itemId: rose, status: "done" }],
+  });
+  await expect(bar).toContainText("2 selected", LIVE);
+  await expect(list.getByRole("treeitem", { name: "Water the fern" })).toHaveAttribute(
+    "aria-selected",
+    "false",
+  );
+  await expect(bar.getByRole("button", { name: "Done 1" })).toBeVisible();
+  await sessions.close();
+});
+
+test("many things come back from Later and from Done at once", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  const list = theList(page);
+  const rows = list.getByRole("treeitem");
+  const bar = selectBar(page).first();
+  const suffix = Date.now();
+  // Other tests left their things in Done.
+  await page.route(HISTORY, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const json = await response.json();
+    json.items = json.items.filter(({ title }: { title: string }) => title.includes(`${suffix}`));
+    await route.fulfill({ response, json });
+  });
+  try {
+    for (const what of ["cart", "menu"]) {
+      const mr = await mergeRequest(api, swarm, `Change the ${what}`);
+      await sessions.finished(`Repair the ${what} ${suffix}`, mr.vcs);
+      await mr.merge();
+    }
+    const asked = `Which name is best ${suffix}?`;
+    await api.post(`/api/approval-requests/${await askWhichName(api, asked)}/respond`, {
+      responses: { name: "acme" },
+    });
+    await callAs(swarm, { "X-Swarm-User-Id": userId }, "PATCH", "/api/inbox-state/bulk", {
+      userId,
+      items: [
+        {
+          itemType: "to_read",
+          itemId: await sessions.finished(`Paint the shop ${suffix}`),
+          status: "done",
+        },
+      ],
+    });
+    for (const what of ["letter", "invoice", "plan"])
+      await putInLater(swarm, userId, await sessions.finished(`Write the ${what}`));
+    await sessions.finished("Write the report");
+    await page.goto("/inbox");
+    await expect(card(page, "Write the report")).toBeFocused();
+    await page.keyboard.press("q");
+    await list.getByRole("tab", { name: "Later 3" }).click();
+    await expect(rows).toHaveCount(3);
+    await list.getByRole("button", { name: "Select", exact: true }).click();
+    // This tab has no lanes, whose checkboxes take many.
+    await bar.getByRole("button", { name: "Select all" }).click();
+    await expect(bar).toContainText("3 selected");
+    await expect(bar.getByRole("button")).toHaveText([/Bring back/, /Clear/]);
+
+    // What fails stays here, selected.
+    await page.route(/\/api\/inbox-state\/bulk$/, (route) => route.abort(), { times: 1 });
+    await bar.getByRole("button", { name: "Bring back" }).click();
+    await expect(receipt(page, "Not brought back. Try again. 3 things")).toBeVisible();
+    await expect(rows.first().getByRole("alert")).toHaveText("Not brought back. Try again.");
+    await expect(bar).toContainText("3 selected");
+    await page.keyboard.press("l");
+    await expect(receipt(page, "Back in the inbox 3 things")).toBeVisible();
+    await expect(list.getByText("Nothing is in Later.")).toBeVisible();
+    await expect(list.getByRole("tab", { name: "Inbox 4" })).toBeVisible();
+
+    // The same in Done. The question does not come back: it has no checkbox, and nothing takes it.
+    await list.getByRole("tab", { name: "Done" }).click();
+    await expect(rows).toHaveCount(4);
+    const question = rows.filter({ hasText: asked });
+    await list.getByRole("button", { name: "Select", exact: true }).click();
+    await checkboxOf(list.getByRole("group", { name: "Today", exact: true })).click();
+    await expect(bar).toContainText("3 selected");
+    await expect(checkboxOf(question)).toHaveCount(0);
+    await question.click();
+    await expect(bar).toContainText("3 selected");
+    await page.keyboard.press("Escape");
+    await expect(selectBar(page)).toHaveCount(0);
+    // A range can end on it, and the next one still starts where the first one did.
+    await expect(rows.nth(1)).toContainText(asked);
+    await page.keyboard.press("End");
+    await page.keyboard.press("x");
+    await expect(bar).toContainText("1 selected");
+    await question.click({ modifiers: ["Shift"] });
+    await expect(bar).toContainText("2 selected");
+    await rows.first().click({ modifiers: ["Shift"] });
+    await expect(bar).toContainText("3 selected");
+    await page.keyboard.press("Escape");
+    // All by key. The person stays in the list, and at the open card.
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(bar).toContainText("3 selected");
+    await page.keyboard.press("l");
+    await expect(list.getByRole("tab", { name: "Inbox 7" })).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await expect(question).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(card(page, "Write the report")).toBeFocused();
+
+    // X opens the shelf of an old thing, with this thing.
+    await putInLater(swarm, userId, await sessions.finished("Write the book"));
+    await page.keyboard.press("q");
+    await list.getByRole("tab", { name: "Later 1" }).click();
+    await rows.click();
+    await expect(card(page, "Write the book")).toBeFocused();
+    await page.keyboard.press("x");
+    await expect(bar).toContainText("1 selected");
+    await page.keyboard.press("l");
+    await expect(receipt(page, "Back in the inbox Write the book")).toBeVisible();
+  } finally {
+    await removeConfig(api, Object.keys(GITLAB));
+    await sessions.close();
+  }
 });
 
 test("what left is in Done, by day, with how it ended", async ({
@@ -2992,6 +3452,9 @@ test("Done loads page by page, also over an empty one, and J goes on at the end"
   load();
   await expect(rows).toHaveCount(4, LIVE);
   await expect(rows.first()).toHaveAttribute("data-cursor", "true");
+  // All that is loaded.
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(selectBar(page)).toContainText("4 selected");
   await sessions.close();
 });
 
@@ -4776,7 +5239,7 @@ test("on a phone, Back goes from an old thing to its row in the list, and stays 
       "true",
     );
     const open = list.getByRole("treeitem", { name: title });
-    await expect(open).toHaveAttribute("aria-selected", "true");
+    await expect(open).toHaveAttribute("aria-current", "true");
     const id = await open.getAttribute("id");
     await expect(list.getByRole("tree")).toHaveAttribute("aria-activedescendant", id as string);
   };
@@ -5067,6 +5530,46 @@ test.describe("with a finger", () => {
     await expect(last).not.toBeInViewport();
     await phoneBar(page).getByRole("button", { name: "Pick one" }).tap();
     await expect(last).toBeInViewport({ ratio: 1 });
+  });
+
+  test("on a phone, the button Select and the bar at the bottom take many things", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    for (let n = 1; n <= 3; n += 1)
+      await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+    await sessions.finished("Write the plan");
+    await askApproval(api, "Merge the cart");
+    await page.goto("/inbox");
+    const list = theList(page);
+    const rows = list.getByRole("treeitem");
+    const [top, acts] = [selectBar(page).first(), selectBar(page).last()];
+    await page.getByRole("button", { name: "1 of 3, open the list" }).tap();
+    await list.getByRole("button", { name: "Select", exact: true }).tap();
+    await expect(top).toContainText("0 selected");
+    await rows.filter({ hasText: "Write the plan" }).tap();
+    await expect(top).toContainText("1 selected");
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+    await expect(selectBar(page)).toHaveCount(0);
+    await list.getByRole("button", { name: "Select", exact: true }).tap();
+    await top.getByRole("button", { name: "Select all" }).tap();
+    await expect(top).toContainText("5 selected");
+    await expectBigControls(page, acts);
+    await acts.getByRole("button", { name: "Done 4" }).tap();
+    await expect(rows).toHaveCount(1);
+    // Undo stands over the list.
+    await receipt(page, "Done 4 things").getByRole("button", { name: "Undo" }).tap();
+    await expect(top).toContainText("5 selected");
+    await acts.getByRole("button", { name: "Later" }).tap();
+    const times = page.getByRole("dialog", { name: "Later: 5 things" });
+    await times.getByRole("button", { name: /^Tomorrow/ }).tap();
+    await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+    await expect(receipt(page, "Later, back tomorrow at 09:00 5 things")).toBeVisible();
+    await sessions.close();
   });
 
   test("Back from a thing of a stack goes to the stack, and stays in the inbox", async ({

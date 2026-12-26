@@ -73,18 +73,13 @@ export function DiscardCheck({
         throw new Error("Not discarded. Try again.");
       });
     });
-  const [title, text] =
+  const runs = new Set(items.flatMap(({ approval }) => approval?.workflowRunId ?? [])).size;
+  const [title, them, their, agents] =
     items.length > 1
-      ? [
-          `Discard ${items.length} questions?`,
-          `Nobody can answer them after this, and their ${items.length} workflow runs stop.`,
-        ]
-      : [
-          "Discard this question?",
-          items[0]?.approval?.workflowRunId
-            ? "Nobody can answer it after this, and its workflow run stops."
-            : "Nobody can answer it after this. The agent gets no answer.",
-        ];
+      ? [`Discard ${items.length} questions?`, "them", "their", "The agents get"]
+      : ["Discard this question?", "it", "its", "The agent gets"];
+  const stops = runs > 1 ? `${runs} workflow runs stop` : "workflow run stops";
+  const end = runs > 0 ? `, and ${their} ${stops}.` : `. ${agents} no answer.`;
   // The dialog can cover the row in the list that it is about.
   const [card, other] = children ? [] : cardsOf(items, []);
   return (
@@ -108,7 +103,7 @@ export function DiscardCheck({
             {card && !other ? (
               <span className="mb-1 block font-medium text-foreground">{card.title}</span>
             ) : null}
-            {text}
+            Nobody can answer {them} after this{end}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

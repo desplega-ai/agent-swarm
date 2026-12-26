@@ -59,12 +59,19 @@ export function shownOf(receipts: Receipt[]) {
   return { news, act: acts.at(-1), more: acts.length - 1 };
 }
 
-export function Receipts({ receipts, ...actions }: LineActions & { receipts: Receipt[] }) {
+export function Receipts({
+  receipts,
+  className,
+  ...actions
+}: LineActions & { receipts: Receipt[]; className?: string }) {
   const { news, act, more } = shownOf(receipts);
   return (
     <output
       ref={useFreeAnswers(receipts.length > 0)}
-      className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 transition-[bottom] duration-200 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-96 motion-reduce:transition-none"
+      className={cn(
+        "pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 transition-[bottom] duration-200 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-96 motion-reduce:transition-none",
+        className,
+      )}
     >
       <AnimatePresence initial={false}>
         {[news, act].map((receipt) =>
@@ -95,7 +102,7 @@ export function ListReceipts({
       onMouseDown={keepTreeFocus}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <Receipts {...lines} />
+      <Receipts {...lines} className="max-md:bottom-3" />
     </span>
   );
   if (phone || !page) return all;

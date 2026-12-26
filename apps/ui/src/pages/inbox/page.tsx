@@ -71,6 +71,7 @@ import { useInboxAddress, useInboxLink } from "./use-inbox-address";
 import { focusItem, focusItemAfter } from "./use-inbox-focus";
 import { keySheetGroups, useInboxKeys } from "./use-inbox-keys";
 import { DETAILS, isInPanel, useInboxPanel } from "./use-inbox-panel";
+import { canSelect } from "./use-inbox-selection";
 
 const SNAPPY = [0.2, 0, 0, 1] as const;
 
@@ -469,14 +470,14 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     if (!isInPanel(document.activeElement)) focusItem();
   };
   const [next, before] = [move(1), move(-1)];
-  const openList = (search = false) => {
+  const openList = (start?: Partial<ListStart>) => {
     if (!counts) return false;
     // The empty page has a button for each shelf with things, and for Done. The list opens there.
     const tab = empty
       ? (["working", "later", "done"] as const).find((id) => counts[id] !== 0)
       : view;
     if (!tab) return false;
-    setList({ tab, search, overEmpty: empty });
+    setList({ tab, overEmpty: empty, ...start });
   };
   const scrolls = () => {
     const focused = document.activeElement;
@@ -499,7 +500,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     c: mayStart ? startTask : undefined,
     d: toggleDetails,
     q: () => openList(),
-    "/": () => openList(true),
+    "/": () => openList({ search: true }),
+    x: () => (selected && linesOf(selected).some(canSelect) ? openList({ selects: true }) : false),
     Escape: () => {
       // The feedback card, and a panel with the focus, close with their own Escape.
       if (document.querySelector(OPEN_OVERLAY) || isInPanel(document.activeElement)) return false;
