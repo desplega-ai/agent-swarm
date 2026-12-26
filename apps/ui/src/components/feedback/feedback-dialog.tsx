@@ -14,7 +14,6 @@ import {
 import type { ApprovalQuestion, FeedbackInput } from "@/api/types";
 import { useStatusContext } from "@/app/status-context";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
-import { BorderBeam } from "@/components/shared/border-beam";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { SetupChip } from "@/components/shared/setup-chip";
 import { StatusLine } from "@/components/shared/status-icon";
@@ -455,17 +454,15 @@ export function FeedbackDialog() {
       data-feedback-popup
       className="fixed right-4 bottom-4 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md flex-col rounded-lg border bg-background shadow-lg"
     >
-      <BorderBeam className={cn("rounded-lg", shownScore !== null && "opacity-0")} />
-      {/* The body scrolls, so the beam on the border is never clipped. */}
       <div className="min-h-0 space-y-4 overflow-y-auto p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-xs text-muted-foreground">
-              {FEEDBACK_TRIGGER_LINES[active.trigger]}
-            </p>
             <h2 id="feedback-card-title" className="text-sm font-medium leading-snug">
               How likely are you to recommend Agent Swarm to a friend or colleague?
             </h2>
+            <p className="text-xs text-muted-foreground">
+              {FEEDBACK_TRIGGER_LINES[active.trigger]}
+            </p>
           </div>
           <Button
             type="button"
@@ -600,9 +597,7 @@ function FeedbackFollowUp({
             maxLength: COLLEAGUE_MESSAGE_MAX,
             description: `${messageLength}/${COLLEAGUE_MESSAGE_MAX}`,
           }
-        : {
-            description: `Keep it under about ${MESSAGE_MAX_BYTES.toLocaleString("en-US")} characters.`,
-          }),
+        : {}),
     },
   ];
 
@@ -676,10 +671,10 @@ function FeedbackFollowUp({
 
   const note =
     asked.length === 0
-      ? "Submit sends your answer to Desplega with your score."
+      ? "Your answer goes to Desplega with your score."
       : canSave
-        ? "One tap each. Submit sends these answers to Desplega with your score and saves them in your swarm, so we never ask the same question twice."
-        : "One tap each. Submit sends these answers to Desplega with your score.";
+        ? "Your answers go to Desplega with your score, and your swarm saves them."
+        : "Your answers go to Desplega with your score.";
 
   return (
     <QuestionFlow
@@ -691,7 +686,7 @@ function FeedbackFollowUp({
       }}
       onSubmit={submit}
       footer={
-        <div className="space-y-2 rounded-lg border bg-surface p-3">
+        <div className="space-y-2 rounded-lg bg-surface p-3">
           <p className="text-xs text-muted-foreground">{note}</p>
           {showOrgNameOptIn ? (
             <CheckboxRow checked={includeOrgName} onChange={onIncludeOrgName}>

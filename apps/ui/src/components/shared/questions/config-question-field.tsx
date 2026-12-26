@@ -1,4 +1,4 @@
-import { ExternalLink, KeyRound } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { useEffect } from "react";
 import type { ApprovalConfigAnswer, ApprovalConfigState, ApprovalQuestion } from "@/api/types";
 import { Input } from "@/components/ui/input";
@@ -95,13 +95,10 @@ export function ConfigQuestionField({
 
   return (
     <div className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <KeyRound className="size-3.5 shrink-0" aria-hidden />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <code className="font-mono text-foreground">{settings.key}</code>
-        <span aria-hidden>·</span>
         <span className="font-mono">{where}</span>
-        <span aria-hidden>·</span>
-        <span>{isSecret ? "secret, stored encrypted" : "plain value"}</span>
+        <span>{isSecret ? "Secret, stored encrypted" : "Plain value"}</span>
       </div>
       <p
         className={cn("text-sm", exists ? "text-foreground" : "text-muted-foreground")}

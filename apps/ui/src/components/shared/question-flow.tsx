@@ -45,16 +45,15 @@ const ANSWER_KEYS: ReadonlySet<DetailShortcut["type"]> = new Set([
 ]);
 
 function keyHintFor(question: ApprovalQuestion) {
-  if (question.type === "multi-select") return "1–9 · Space";
+  if (question.type === "multi-select") return "1–9, Space";
   if (question.type === "text") return "↵ to type";
   return null;
 }
 
 /**
  * The Approvals answer flow (`pages/approval-requests/[id]/page.tsx`) for
- * short in-product forms: the QuestionCard + QuestionField stack, the amber
- * beam on the first open question, J/K/1-9/Enter keys, the SubmitBar with its
- * ticking counter, and a fade swap to `done` once `onSubmit` resolves.
+ * short in-product forms: the QuestionCard + QuestionField stack,
+ * J/K/1-9/Enter keys, the SubmitBar with its ticking counter, and a fade swap to `done` once `onSubmit` resolves.
  *
  * Keys listen only while the pointer or focus is inside the flow, because
  * several flows can be mounted at once. Focus wins over hover: a hovered flow
@@ -91,7 +90,7 @@ export function QuestionFlow({
   onChange?: (values: QuestionFlowValues) => void;
   /** Fold answered cards to one line. Approvals does this above 5 questions. */
   foldAnswered?: boolean;
-  /** The submit button text. Unset, it reads "Submit" (or "Submit · reject"). */
+  /** The submit button text. Unset, it reads "Submit answers" (or "Submit and reject"). */
   submitLabel?: string;
   /**
    * Inside a host card: one question per tab (no strip for a single question),
@@ -323,7 +322,6 @@ export function QuestionFlow({
         statusTone={tone}
         statusLabel={label}
         focused={focused}
-        beam={!embedded && !submitting && index === firstOpenIndex}
         plain={embedded}
         collapsed={collapsed}
         onToggleCollapsed={() =>

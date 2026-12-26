@@ -8,7 +8,6 @@ import type { InboxItem, InboxResponse } from "@/api/types";
 import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
 import { LinkPreviewOpener, LinkPreviewScope } from "@/components/link-preview/link-preview-state";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
-import { BorderBeam } from "@/components/shared/border-beam";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { ShortcutSheet } from "@/components/shared/questions/keyboard";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -403,8 +402,6 @@ function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
               aria-label={item.title}
               className="relative rounded-xl border border-primary/40 bg-card shadow-md outline-none"
             >
-              {/* The same light as on a question that waits for you. */}
-              <BorderBeam />
               {/* Ties the card to its mark on the line. */}
               <span
                 aria-hidden
