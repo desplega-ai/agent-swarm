@@ -33,7 +33,7 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from "@/components/ui/drawer";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +77,11 @@ export function ResponsiveOverlayTrigger(props: ComponentProps<typeof PopoverTri
   if (kind === "drawer") return <DrawerTrigger {...props} />;
   if (kind === "dialog") return <DialogTrigger {...props} />;
   return <PopoverTrigger {...props} />;
+}
+
+/** The popover opens at this element, and not at its trigger. Put it after the trigger. */
+export function ResponsiveOverlayAnchor(props: ComponentProps<typeof PopoverAnchor>) {
+  return useOverlayKind() === "popover" ? <PopoverAnchor {...props} /> : null;
 }
 
 export function ResponsiveOverlayContent({

@@ -23,15 +23,16 @@ import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { FirstLoad, Gone, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
 import { ALL, type Filter, InboxFilter, matches, NoMatch } from "./inbox-filter";
-import { DetailsButton, InboxHeader, NewTaskButton, Queue, Step } from "./inbox-header";
+import { Counter, DetailsButton, InboxHeader, LANES, NewTaskButton, Step } from "./inbox-header";
 import { Item, ItemAnswer, type ItemProps, sessionOf } from "./inbox-item";
+import { InboxList, type ListProps, type ListStart } from "./inbox-list";
 import { hasNewTaskDraft, NewTaskDialog } from "./inbox-new-task";
 import { SidePanel, useTabRules } from "./inbox-panel";
 import { Receipts } from "./inbox-receipts";
 import { OpenThing, RelatedThings } from "./inbox-source";
 import { CenterStage } from "./inbox-stage";
 import { Timeline } from "./inbox-timeline";
-import { useInboxActions, useWhyLeft } from "./use-inbox-actions";
+import { markItems, useInboxActions, useWhyLeft } from "./use-inbox-actions";
 import { useInboxAddress, useInboxLink } from "./use-inbox-address";
 import { focusItem, focusItemAfter, useTakesFocus } from "./use-inbox-focus";
 import { keySheetGroups, useInboxKeys } from "./use-inbox-keys";
@@ -94,6 +95,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const address = useInboxLink();
   const [link] = useState(followsLink ? address : null);
   const [picked, setPicked] = useState<Pick>(link?.item ? { ...FIRST, seeds: [link.item] } : FIRST);
+  const [list, setList] = useState<ListStart | null>(link?.list ? { tab: "queue" } : null);
   const panel = useInboxPanel(link);
   const { tabOf, tabOfLink } = useTabRules();
   const [frame, frameWidth] = useElementWidth<HTMLDivElement>();
@@ -119,8 +121,10 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const { item: last } = picked;
   // A link opens its item, also when its filter does not have it any more.
   if (found < 0 && !last && queue.some(isPicked)) setFilter(ALL);
-  // It left, and the person still reads or writes in its panel: it stays until they go on.
-  const left = found < 0 && last && !hidden.has(last.id) && panel.isUsedFor(last) ? last : null;
+  // It left, and it stays until the person goes on: while they read or write in its panel, and as
+  // the last one behind the open list.
+  const stays = last && (panel.isUsedFor(last) || (list && queue.length === 0));
+  const left = found < 0 && stays && !hidden.has(last.id) ? last : null;
   if (left) {
     found = Math.min(picked.index, items.length);
     items.splice(found, 0, left);
@@ -130,19 +134,20 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const isLoading = !data || (isUnknown && isFetching && !isFetchedAfterMount);
   // The open item left: the next one takes its place.
   const index = found >= 0 ? found : isUnknown ? -1 : Math.min(picked.index, items.length - 1);
-  const selected = items[index];
+  const empty = list?.overEmpty || (queue.length === 0 && !left);
+  const selected = empty ? undefined : items[index];
   useEffect(() => {
     if (selected) setPicked({ seeds: selected.seeds, index, item: selected });
     // Nothing shows now: the item that left must not come back with its panel.
     else setPicked((before) => (before.item ? FIRST : before));
   }, [selected, index]);
   useAnnounceLeft(data?.items, selected, say);
-  const empty = queue.length === 0 && !left;
   useEffect(() => {
     if (isLoading || !empty) return;
     // The empty page has no filter: the next thing that comes must show.
     setFilter(ALL);
     setPicked(FIRST);
+    setList(null);
   }, [isLoading, empty]);
   useEffect(() => {
     // New task opens ready to type: its editor is a chunk of its own.
@@ -174,13 +179,15 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
           item: selected?.id ?? null,
           tab: panel.open && selected ? panel.of(selected.seeds).active : null,
           filter: filter === ALL ? null : filter,
+          list: !panel.inline && list !== null,
         },
-    ({ item, tab, filter }) => {
+    ({ item, tab, filter, list }, isBack) => {
       setFilter(filter || ALL);
       // The open item keeps its place in the list, also when it does not wait any more.
-      if (item && item !== selected?.id) setPicked({ ...FIRST, seeds: [item] });
-      if (item && tab) panel.show([item], tab, null);
-      else panel.close();
+      if (item && !isBack && item !== selected?.id) setPicked({ ...FIRST, seeds: [item] });
+      setList(list ? { tab: "queue" } : null);
+      if (!tab) panel.close();
+      else if (item && !isBack) panel.show([item], tab, null);
     },
     !panel.inline,
   );
@@ -214,6 +221,11 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     setPicked((now) => (now.item?.id === selected.id ? { ...FIRST, index } : now));
     if (!panel.inline) panel.close();
   });
+  /** From Later or Closed, the thing goes to the queue again. */
+  const bringBack = async (item: InboxItem) => {
+    await markItems(userId, [item], { status: "open" });
+    await refreshInbox(queryClient);
+  };
   const openThing: ContextType<typeof OpenThing> = (thing, options) => {
     if (!selected) return undefined;
     const tab = tabOf(thing, sessionOf(selected)?.ref);
@@ -237,6 +249,14 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     if (!isInPanel(document.activeElement)) focusItem();
   };
   const [next, before] = [move(1), move(-1)];
+  const openList = () => {
+    // The empty page has a button for each shelf with things, and the list opens there.
+    const tab = empty
+      ? (["working", "later", "closed"] as const).find((id) => data?.counts[id])
+      : "queue";
+    if (!tab) return false;
+    setList({ tab, overEmpty: empty });
+  };
   const scrolls = () => {
     const focused = document.activeElement;
     // A press on text gives the focus to the page around the panel.
@@ -252,6 +272,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     n: mayStart ? startTask : undefined,
     c: mayStart ? startTask : undefined,
     d: toggleDetails,
+    q: openList,
     "?": () => setHelp(true),
     // A Done button hears E itself.
     e: selected?.approval
@@ -261,10 +282,23 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   });
 
   if (isLoading) return isError ? <LoadFailed onRetry={() => void refetch()} /> : <FirstLoad />;
-  const shelves = { userId, counts: data.counts, onBack: show };
   // An older server only knows whether any shelf was cut.
   const truncated = data.queueTruncated ?? data.truncated;
   const back = selected && returns.get(selected.id);
+  const theList: ListProps = {
+    userId,
+    start: list,
+    onStart: (start) => setList(start && { ...start, overEmpty: empty }),
+    items: listed,
+    truncated,
+    counts: data.counts,
+    current: selected,
+    onPick: (item) => {
+      setList(null);
+      show(item);
+    },
+    onBringBack: bringBack,
+  };
   return (
     <>
       {empty ? null : (
@@ -286,13 +320,13 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
             </>
           }
         >
-          <Queue
-            items={listed}
-            truncated={truncated}
-            index={index}
-            onSelect={select}
-            shelves={shelves}
-          />
+          <InboxList {...theList} tab="queue" open={list !== null}>
+            <Counter
+              index={index}
+              count={`${listed.length}${truncated ? "+" : ""}`}
+              icon={LANES.find(({ id }) => id === selected?.lane)?.icon}
+            />
+          </InboxList>
         </InboxHeader>
       )}
       {isError ? (
@@ -342,7 +376,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
                         act={act}
                       />
                     ) : empty ? (
-                      <Zero {...shelves} onStarted={onStarted} />
+                      <Zero {...theList} onStarted={onStarted} />
                     ) : isUnknown ? (
                       <Gone onShow={() => setPicked(FIRST)} />
                     ) : (

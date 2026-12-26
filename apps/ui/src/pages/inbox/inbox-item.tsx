@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
 import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
-import { askerOf, endsSoon, hasTime, sourceOf, TIME_LABEL, thingOf } from "@/lib/inbox-names";
+import { askerOf, endsSoon, hasTime, runOf, sourceOf, thingOf, timeLabel } from "@/lib/inbox-names";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
@@ -109,7 +109,7 @@ export function Item({ item, act }: Pick<ItemProps, "item" | "act">) {
             ) : null}
             <RelativeTime
               at={(ends && item.endsAt) || item.at}
-              label={ends ? "Ends" : TIME_LABEL[item.lane ?? "blocking"]}
+              label={ends ? "Ends" : timeLabel(item)}
               focusable={!session}
               className={cn("shrink-0", ends && "text-foreground")}
             >
@@ -243,10 +243,11 @@ function LinkAnswer({ to, children, aside }: { to: string; children: string; asi
 }
 
 /** Where to look first: at a run that failed, at what a person said, or at an open pull request. */
-function placeOf({ lane, main, marks, source }: InboxItem) {
-  const run = marks.find(({ itemType }) => itemType === "workflow_run");
+function placeOf(item: InboxItem) {
+  const { lane, main, source } = item;
+  const run = runOf(item);
   if (run) {
-    const thing = { kind: "workflow-run", ref: run.itemId, title: null, url: null, state: null };
+    const thing = { kind: "workflow-run", ref: run, title: null, url: null, state: null };
     return { thing, label: "Open run" };
   }
   if (lane === "outside" && main) {

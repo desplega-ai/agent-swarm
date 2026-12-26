@@ -1,5 +1,5 @@
 import { useIsPresent } from "motion/react";
-import { useRef } from "react";
+import { type RefObject, useRef } from "react";
 import {
   MOD,
   type ShortcutGroup,
@@ -13,11 +13,14 @@ const MOVES = new Set(["j", "k", "ArrowDown", "ArrowUp"]);
 /**
  * Single keys of the inbox. They do nothing while a person types, holds a modifier or has a menu
  * open, and an item that leaves does not hear them any more. A handler returns false when its key
- * does not apply now.
+ * does not apply now. With a `root`, the menu or the list around it hears them.
  */
 export function useInboxKeys(
   keys: Record<string, ((event: KeyboardEvent) => unknown) | undefined>,
+  root?: RefObject<HTMLElement | null>,
 ) {
+  // The whole page listens, also next to the feedback card.
+  const page = useRef(document.body);
   useKeyboardShortcuts(
     (event: ShortcutKeyEvent & { shiftKey?: boolean }, { overlayOpen }) => {
       if (event.defaultPrevented || event.isComposing || overlayOpen) return null;
@@ -31,8 +34,7 @@ export function useInboxKeys(
     },
     (run, event) => run(event) !== false,
     useIsPresent(),
-    // The whole page listens, also next to the feedback card.
-    useRef(document.body),
+    root ?? page,
   );
 }
 
@@ -48,6 +50,15 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
         { keys: ["O"], label: "Open the session" },
         { keys: ["D"], label: "Details" },
         { keys: ["Esc"], label: "Close the side panel" },
+      ],
+    },
+    {
+      title: "List",
+      rows: [
+        { keys: ["Q"], label: "Open or close the list" },
+        { keys: ["↵"], label: "Open the thing" },
+        { keys: ["Home", "End"], label: "First and last" },
+        { keys: ["Esc"], label: "Close the list" },
       ],
     },
     {

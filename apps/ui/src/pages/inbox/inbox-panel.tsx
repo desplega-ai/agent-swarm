@@ -43,7 +43,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
 import { isTypingTarget, OPEN_OVERLAY, overlayBlocks } from "@/lib/approval-shortcuts";
-import { askerOf, hasTime, sourceOf, TIME_LABEL, thingOf } from "@/lib/inbox-names";
+import { askerOf, hasTime, sourceOf, thingOf, timeLabel } from "@/lib/inbox-names";
 import {
   assetTabId,
   assetTabTarget,
@@ -528,8 +528,7 @@ function Details({ item, userId }: { item: InboxItem; userId: string }) {
   if (item.agent) facts.push(["Agent", item.agent.name]);
   if (others.length > 0) facts.push(["With", others.join(", ")]);
   if (first) facts.push(["Started", <RelativeTime key="started" at={first.at} />]);
-  if (hasTime(item))
-    facts.push([TIME_LABEL[item.lane ?? "blocking"], <RelativeTime key="at" at={item.at} />]);
+  if (hasTime(item)) facts.push([timeLabel(item), <RelativeTime key="at" at={item.at} />]);
   if (endsAt)
     facts.push([
       "Ends",

@@ -45,6 +45,12 @@ test.each([
     "swarm",
     "credentials",
   ],
+  [
+    "a question in Later",
+    question({ lane: null, approval: { id: "1", workflowRunId: null } }),
+    "workflow",
+    "question",
+  ],
   ["a workflow that failed", item({ lane: "problem", source: "workflow" }), "workflow", "workflow"],
   ["an answer for another tool", item({ source: "mcp" }), "mcp", "mcp"],
   ["work that an agent started", item({ source: "mcp", asker: byAgent }), "swarm", "swarm"],
@@ -94,6 +100,12 @@ describe("the reason of a row", () => {
       "No access",
     ],
     ["nothing, from an older server", question({}), ""],
+    [
+      "who works on it, and the step",
+      item({ lane: null, agent: { id: "a1", name: "Nova" }, why: "Reads the logs" }),
+      "Nova: Reads the logs",
+    ],
+    ["how it ended", item({ lane: null, main: pr, closedReason: "merged" }), "Merged, shop#212"],
   ])("%s", (_name, of, reason) => {
     expect(reasonOf(of, (text) => text ?? "")).toBe(reason);
   });
