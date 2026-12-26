@@ -654,6 +654,7 @@ test("the browse page shows the Giveaway until January 7, and examples on hover"
     const flow = page.getByRole("figure", { name: "Example flow for Deploy awareness" });
     for (const view of ["List", "Grid"]) {
       await page.getByRole("radio", { name: view }).click();
+      await expect(page.getByRole("radio", { name: view })).toBeChecked();
       await page.getByRole("link", { name: "Deploy awareness" }).hover();
       await expect(flow.locator(".react-flow__node").first()).toBeVisible();
       await page.mouse.move(0, 0);
