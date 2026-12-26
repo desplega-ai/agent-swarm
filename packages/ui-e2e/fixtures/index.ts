@@ -56,16 +56,34 @@ interface WorkerFixtures {
   swarm: SwarmHandle;
 }
 
+const UNROUTE_TIMEOUT_MS = 5_000;
+
+async function raceTimeout(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      promise.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function unrouteContext(context: BrowserContext): Promise<void> {
   // Drop routes before coverage stops or context.close() disposes in-flight
   // route.fetch() responses, which otherwise reject with "Response has been
-  // disposed" and fail an already-green test.
+  // disposed" and fail an already-green test. Bound each unrouteAll() call so a
+  // wedged CDP setNetworkInterceptionPatterns during teardown cannot hit the
+  // 60 s test timeout.
   for (const openPage of context.pages()) {
     if (!openPage.isClosed()) {
-      await openPage.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+      await raceTimeout(openPage.unrouteAll({ behavior: "ignoreErrors" }), UNROUTE_TIMEOUT_MS);
     }
   }
-  await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+  await raceTimeout(context.unrouteAll({ behavior: "ignoreErrors" }), UNROUTE_TIMEOUT_MS);
 }
 
 const packageRoot = resolve(import.meta.dirname, "..");
