@@ -1,6 +1,7 @@
 import type { InboxItem, InboxShelf, InboxThing } from "../api/types";
 import { wakePhrase } from "../components/sessions-v2/sidebar/snooze-times";
 import { plainText } from "./inbox-text";
+import { formatRelative } from "./relative-time";
 
 /** "shop#482", or "shop!482" for a merge request on GitLab. Nothing for a thing without a number. */
 export function shortRef({ kind, ref }: InboxThing): string | null {
@@ -45,6 +46,14 @@ const ENDS = { merged: "Merged", closed: "Closed" };
 /** What happened at the time of an item. */
 export const timeLabel = ({ lane, closedReason }: InboxItem) =>
   lane ? TIME_LABEL[lane] : closedReason ? ENDS[closedReason] : "Last activity";
+
+/** The step under a card that does not wait. Null for one that does: the server tells its steps. */
+export function stepOf(item: InboxItem): string | null {
+  const shelf = shelfOf(item);
+  if (shelf === "later") return `Back ${wakePhrase(item.snoozeUntil ?? "", new Date())}`;
+  if (shelf === "closed") return `${timeLabel(item)}, ${formatRelative(item.at)}`;
+  return shelf === "working" ? "It comes back when it ends" : null;
+}
 
 /** An agent without credentials has no start: its time is only its last report. */
 export const hasTime = ({ id }: InboxItem) => !id.startsWith("agent:");
@@ -97,7 +106,7 @@ export function reasonOf(item: InboxItem, readable: (text: string | null) => str
   const text = plainText(readable(why || question || null));
   const shelf = shelfOf(item);
   if (shelf === "working") return [agent?.name, text].filter(Boolean).join(": ") || "Starts soon";
-  if (shelf === "later") return `Back ${wakePhrase(item.snoozeUntil ?? "", new Date())}`;
+  if (shelf === "later") return stepOf(item) ?? "";
   if (shelf === "closed")
     return [timeLabel(item), main && shortRef(main)].filter(Boolean).join(", ");
   const named = lane === "review" && main ? (shortRef(main) ?? main.title) : null;

@@ -1,26 +1,29 @@
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
+import type { InboxShelf } from "@/api/types";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 
 /**
- * What an address names: `/inbox?item=<id>&tab=<tab>&filter=<filter>`. Without a tab, the panel is
- * closed.
+ * What an address names: `/inbox?item=<id>&view=<shelf>&tab=<tab>&filter=<filter>`. Without a view
+ * it is the queue, and without a tab the panel is closed.
  */
 export interface InboxLink {
   item: string | null;
+  view: Exclude<InboxShelf, "queue"> | null;
   tab: string | null;
   filter: string | null;
   /** The list is open. Only a step of a phone knows it, and no address. */
   list: boolean;
 }
 
-const PARAMS = ["item", "tab", "filter"] as const;
+const PARAMS = ["item", "view", "tab", "filter"] as const;
+const VIEWS = ["working", "later", "closed"] as const;
 
-/** On a phone, what opens over the page is a step of its own: Back and its x take it away. */
+/** On a phone, what opens over the queue is a step of its own: Back and its x take it away. */
 type StepState = { inboxSteps?: number; inboxList?: boolean } | null;
 
-/** How many things lie over the page: the panel, the list. */
-const depthOf = ({ tab, list }: InboxLink) => [tab, list].filter(Boolean).length;
+/** How many things lie over the queue: a thing of another shelf, the panel, the list. */
+const depthOf = ({ view, tab, list }: InboxLink) => [view, tab, list].filter(Boolean).length;
 
 /** What the address of this page names. */
 export function useInboxLink(): InboxLink {
@@ -29,6 +32,7 @@ export function useInboxLink(): InboxLink {
   const item = params.get("item");
   return {
     item,
+    view: VIEWS.find((view) => view === params.get("view")) ?? null,
     tab: item && params.get("tab"),
     filter: params.get("filter"),
     list: (state as StepState)?.inboxList === true,
@@ -110,5 +114,5 @@ export function useInboxAddress(
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new view writes the address.
   useEffect(() => {
     write();
-  }, [view?.item, view?.tab, view?.filter, view?.list, view === null, write]);
+  }, [view?.item, view?.view, view?.tab, view?.filter, view?.list, view === null, write]);
 }

@@ -161,13 +161,16 @@ export function useInboxActions(userId: string, waiting: InboxItem[] | undefined
       if (note) show({ text: note, title: nameOf(sent) });
       if (failed.length > 0) await giveBack(failed, sent.length);
       const ids = idsOf(sent);
-      const queueKey = inboxKey(userId, "queue");
-      queryClient.setQueryData<InboxResponse>(
-        queueKey,
-        (queue) => queue && { ...queue, items: queue.items.filter(({ id }) => !ids.has(id)) },
-        // The rest of the list is as old as before: only an answer of the server makes it new.
-        { updatedAt: queryClient.getQueryState(queueKey)?.dataUpdatedAt },
-      );
+      // An old thing can have its answer too: it leaves its shelf.
+      for (const shelf of ["queue", "working", "later", "closed"] as const) {
+        const key = inboxKey(userId, shelf);
+        queryClient.setQueryData<InboxResponse>(
+          key,
+          (list) => list && { ...list, items: list.items.filter(({ id }) => !ids.has(id)) },
+          // The rest of the list is as old as before: only an answer of the server makes it new.
+          { updatedAt: queryClient.getQueryState(key)?.dataUpdatedAt },
+        );
+      }
       unhide(ids);
       // This also stops a read that started before the write: it would show them again.
       void refreshInbox(queryClient);

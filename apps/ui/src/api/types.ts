@@ -1402,8 +1402,8 @@ export interface InboxEvent {
   detail: string | null;
 }
 
-/** The story of an item (`GET /api/inbox/items/{kind}/{id}`). */
-export interface InboxStory {
+/** An item with its story (`GET /api/inbox/items/{kind}/{id}`). */
+export interface InboxStory extends InboxItem {
   /** The newest 100, the oldest first. */
   events: InboxEvent[];
   eventsTruncated: boolean;

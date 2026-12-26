@@ -135,12 +135,16 @@ function SourceNode({ event }: { event: InboxEvent }) {
   );
 }
 
-const NOW_NODE = (
+/** The open item. It has the accent while it waits. */
+const nowNode = (waits: boolean) => (
   <span
     aria-hidden
-    className="flex size-5 items-center justify-center rounded-full border-2 border-primary bg-background"
+    className={cn(
+      "flex size-5 items-center justify-center rounded-full border-2 bg-background",
+      waits ? "border-primary" : "border-foreground/40",
+    )}
   >
-    <span className="size-2 rounded-full bg-primary" />
+    <span className={cn("size-2 rounded-full", waits ? "bg-primary" : "bg-foreground/40")} />
   </span>
 );
 const NEXT_NODE = (
@@ -331,11 +335,14 @@ const FADE_IN = "animate-in fade-in-0 duration-200 ease-snappy";
 export function Timeline({
   item,
   story,
+  step,
   children,
 }: {
   item: InboxItem;
   /** Not there while it loads. */
   story: InboxStory | undefined;
+  /** The step under an item that does not wait. */
+  step: string | null;
   /** The card of the open item. */
   children: ReactNode;
 }) {
@@ -349,7 +356,7 @@ export function Timeline({
   const split = kept < 0 ? Math.max(stops.length - SHOWN, 0) : kept;
   const firstShown = stops[split]?.events[0].id;
   if (firstShown !== shownFrom) setShownFrom(firstShown);
-  const next = story?.next ?? [];
+  const next = step ? [step] : (story?.next ?? []);
   const more = story?.eventsTruncated ? "+" : "";
   const row = (stop: Stop, index: number) => (
     <StopRow
@@ -400,7 +407,7 @@ export function Timeline({
       <Row
         key="now"
         aria-current="step"
-        mark={NOW_NODE}
+        mark={nowNode(!step)}
         drop={20}
         wide
         first={stops.length === 0}

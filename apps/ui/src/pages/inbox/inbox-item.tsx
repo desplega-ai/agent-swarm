@@ -1,7 +1,7 @@
 /** The open item: what is asked, why, and the answer. */
 
 import { ArrowRight, MessageSquare } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import { api } from "@/api/client";
@@ -22,7 +22,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
 import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
-import { askerOf, endsSoon, hasTime, runOf, sourceOf, thingOf, timeLabel } from "@/lib/inbox-names";
+import {
+  askerOf,
+  endsSoon,
+  hasTime,
+  needOf,
+  runOf,
+  shelfOf,
+  sourceOf,
+  thingOf,
+  timeLabel,
+} from "@/lib/inbox-names";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
@@ -60,9 +70,12 @@ export interface ItemProps {
   /** Why the last answer did not work. */
   error?: string;
   act: Act;
+  /** From Later or Closed to the queue. */
+  onBringBack: () => Promise<void>;
 }
 
-export function Item({ item, act }: Pick<ItemProps, "item" | "act">) {
+export function Item({ item, act, onBringBack }: Pick<ItemProps, "item" | "act" | "onBringBack">) {
+  const shelf = shelfOf(item);
   const session = sessionOf(item);
   const { open } = useOpenThing(session);
   useInboxKeys({ o: session && open });
@@ -118,15 +131,24 @@ export function Item({ item, act }: Pick<ItemProps, "item" | "act">) {
           </SessionLink>
         ) : null}
         <span className="ml-auto md:pl-2">
-          <LaterButton
-            title={item.title}
-            onLater={(snoozeUntil) =>
-              act([item], `Later, back ${wakePhrase(snoozeUntil, new Date())}`, {
-                status: "snoozed",
-                snoozeUntil,
-              })
-            }
-          />
+          {shelf === "queue" ? (
+            <LaterButton
+              title={item.title}
+              onLater={(snoozeUntil) =>
+                act([item], `Later, back ${wakePhrase(snoozeUntil, new Date())}`, {
+                  status: "snoozed",
+                  snoozeUntil,
+                })
+              }
+            />
+          ) : shelf === "later" ? (
+            <BringBackButton
+              shortcut="L"
+              variant="ghost"
+              className="-mr-2.5 max-md:h-11"
+              onBringBack={onBringBack}
+            />
+          ) : null}
         </span>
       </div>
       <h1 className="text-2xl font-semibold text-balance wrap-anywhere max-md:text-xl max-md:leading-snug">
@@ -144,7 +166,16 @@ export function Item({ item, act }: Pick<ItemProps, "item" | "act">) {
  * The answer is the band at the bottom of the card. On a phone, buttons stand at the bottom of the
  * screen, always in the same place. A form stays in the card, with its question.
  */
-export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps & { bar: boolean }) {
+export function ItemAnswer({
+  item,
+  userId,
+  draft,
+  error,
+  act,
+  onBringBack,
+  bar,
+}: ItemProps & { bar: boolean }) {
+  const shelf = shelfOf(item);
   return (
     <section
       aria-label="Your answer"
@@ -162,7 +193,9 @@ export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps &
           {error}
         </p>
       ) : null}
-      {item.approval ? (
+      {shelf === "working" || shelf === "closed" ? (
+        <OldAnswer item={item} onBringBack={shelf === "closed" ? onBringBack : undefined} />
+      ) : item.approval ? (
         <ApprovalAnswer item={item} approval={item.approval} draft={draft} act={act} />
       ) : item.agent && !hasTime(item) ? (
         <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
@@ -244,19 +277,19 @@ function LinkAnswer({ to, children, aside }: { to: string; children: string; asi
 
 /** Where to look first: at a run that failed, at what a person said, or at an open pull request. */
 function placeOf(item: InboxItem) {
-  const { lane, main, source } = item;
+  const { main, source } = item;
   const run = runOf(item);
   if (run) {
     const thing = { kind: "workflow-run", ref: run, title: null, url: null, state: null };
     return { thing, label: "Open run" };
   }
-  if (lane === "outside" && main) {
+  if (item.lane === "outside" && main) {
     const label = main.kind === "file" ? "Open file" : `Open on ${sourceLabel(source)}`;
     return { thing: main, label };
   }
   const isOpenPr =
     main?.kind === "pull-request" && main.state !== "merged" && main.state !== "closed";
-  return lane === "review" && isOpenPr ? { thing: main, label: "Open PR" } : null;
+  return needOf(item) === "review" && isOpenPr ? { thing: main, label: "Open PR" } : null;
 }
 
 /** On a phone, the buttons share the width. */
@@ -286,8 +319,10 @@ function DoneButton({
   );
 }
 
+type Session = NonNullable<ReturnType<typeof sessionOf>>;
+
 /** At the end of the answers. */
-function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessionOf>> }) {
+function OpenSession({ session }: { session: Session }) {
   const { to, onClick } = useOpenThing(session);
   return (
     <Button
@@ -304,25 +339,88 @@ function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessi
   );
 }
 
+function Reply({ session }: { session: Session }) {
+  const { to, open, onClick } = useOpenThing(session, { write: true });
+  useInboxKeys({ r: open });
+  return (
+    <Button asChild size="sm" variant="outline">
+      <Link to={to} onClick={onClick} aria-keyshortcuts="R">
+        Reply <KeyHint>R</KeyHint>
+      </Link>
+    </Button>
+  );
+}
+
+function BringBackButton({
+  shortcut,
+  onBringBack,
+  className,
+  ...props
+}: { shortcut: "A" | "L"; onBringBack: () => Promise<void> } & ComponentProps<typeof Button>) {
+  const [sends, setSends] = useState(false);
+  const send = () => {
+    if (sends) return;
+    setSends(true);
+    void onBringBack().finally(() => setSends(false));
+  };
+  useInboxKeys({ [shortcut.toLowerCase()]: send });
+  return (
+    <Button
+      size="sm"
+      aria-keyshortcuts={shortcut}
+      // Not `disabled`: it keeps the focus for a second try.
+      aria-disabled={sends}
+      className={cn("aria-disabled:opacity-50", className)}
+      onClick={send}
+      {...props}
+    >
+      Bring back <KeyHint tone={shortcut === "A" ? "inverted" : "default"}>{shortcut}</KeyHint>
+    </Button>
+  );
+}
+
+/** What works now, or what closed: nothing waits for an answer. */
+function OldAnswer({
+  item,
+  onBringBack,
+}: Pick<ItemProps, "item"> & Partial<Pick<ItemProps, "onBringBack">>) {
+  const session = sessionOf(item);
+  const { to, open, onClick } = useOpenThing(session);
+  useInboxKeys({ a: onBringBack ? undefined : open });
+  return (
+    <div className={ANSWERS}>
+      {onBringBack ? (
+        <BringBackButton shortcut="A" onBringBack={onBringBack} />
+      ) : (
+        <Button asChild size="sm">
+          <Link to={to} onClick={onClick} aria-keyshortcuts="A O">
+            Open session <KeyHint tone="inverted">A</KeyHint>
+          </Link>
+        </Button>
+      )}
+      {session ? <Reply session={session} /> : null}
+      {session && onBringBack ? <OpenSession session={session} /> : null}
+    </div>
+  );
+}
+
 /** An item is done, or its session gets a reply. What to look at comes first, else Retry. */
 function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | "act">) {
   const session = sessionOf(item);
   const place = placeOf(item);
   const { to, open } = useOpenThing(place?.thing);
   const hasPlace = place && (to || place.thing.url);
-  const reply = useOpenThing(session, { write: true });
-  const mayReply = session && item.lane !== "outside";
   const mayStart = useCan("task.create.own");
   const { failedTaskId } = item;
   const retry =
-    item.lane === "problem" && failedTaskId && mayStart
+    needOf(item) === "problem" && failedTaskId && mayStart
       ? () =>
           act([item], "Started again", async () =>
             api.createTask(buildRetryInput(await api.fetchTask(failedTaskId), userId)),
           )
       : undefined;
   const first = hasPlace ? open : retry;
-  useInboxKeys({ a: first, r: mayReply ? reply.open : undefined });
+  useInboxKeys({ a: first });
   return (
     <div className={ANSWERS}>
       {hasPlace ? (
@@ -337,13 +435,7 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
         </Button>
       ) : null}
       <DoneButton item={item} act={act} main={!first} />
-      {mayReply ? (
-        <Button asChild size="sm" variant="outline">
-          <Link to={reply.to} onClick={reply.onClick} aria-keyshortcuts="R">
-            Reply <KeyHint>R</KeyHint>
-          </Link>
-        </Button>
-      ) : null}
+      {session && item.lane !== "outside" ? <Reply session={session} /> : null}
       {session ? <OpenSession session={session} /> : null}
     </div>
   );
