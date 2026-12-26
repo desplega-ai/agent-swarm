@@ -8,9 +8,19 @@ const ITEM = "[data-inbox-card], [data-no-match]";
 /** What goes away with an item: also its answers, and the lines with Undo. */
 const LEAVES = "[data-inbox-stage], [data-inbox-answer], [data-no-match], output";
 
+/** The one before can still be on its way out. */
+const openItem = () => [...document.querySelectorAll<HTMLElement>(ITEM)].at(-1);
+
 export function focusItem() {
-  // The one before can still be on its way out.
-  [...document.querySelectorAll<HTMLElement>(ITEM)].at(-1)?.focus({ preventScroll: true });
+  openItem()?.focus({ preventScroll: true });
+}
+
+/** Gives the focus back. When nothing had it, or when its item left, the open item takes it. */
+export function focusBack(from: Element | null) {
+  const item = from?.closest(ITEM);
+  const isThere = from?.isConnected && from !== document.body && (!item || item === openItem());
+  if (isThere && from instanceof HTMLElement) from.focus({ preventScroll: true });
+  else focusItem();
 }
 
 /** For a dialog that a key opens: it has no button to give the focus back to. */

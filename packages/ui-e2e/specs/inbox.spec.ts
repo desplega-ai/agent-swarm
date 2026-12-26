@@ -1259,10 +1259,12 @@ test("of a stack, only what fails comes back checked, with its reason, and someb
   await expect(failed.getByRole("alert")).toHaveText("Not sent. Try again.");
   await expect(back).toHaveCount(0);
 
-  // In an open stack, it comes back to its line.
+  // In an open stack, it comes back to its line. The stack can be there before J, and is next then.
   await watch.ask(6, 7);
-  await page.keyboard.press("j");
-  await expect(card(page, "Write the plan")).toBeFocused();
+  await expect(async () => {
+    await page.keyboard.press("j");
+    await expect(card(page, "Write the plan")).toBeFocused({ timeout: 500 });
+  }).toPass();
   await expect(page.getByRole("button", { name: "2 of 2, open the list" })).toBeVisible(LIVE);
   await page.keyboard.press("k");
   // The person left one out before, and did not see 2 of them yet.
@@ -1809,6 +1811,10 @@ test("a problem goes to Later, comes back, and starts again", async ({
   // Z stops here, and does not take back what the person did before.
   await page.keyboard.press("z");
   await expect(receipt(page, "Bring back has no Undo.")).toBeVisible();
+  // The one that failed is no step: the next Z is for Later.
+  const write = page.waitForRequest(/\/api\/inbox-state\/bulk$/);
+  await page.keyboard.press("z");
+  await write;
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
   await expect(item).toBeVisible();
@@ -2692,6 +2698,35 @@ test("in the list the keys go on with the next row, and the list stays while it 
   await sessions.close();
 });
 
+test("while the list closes, Q opens it again, and no other key acts on its rows", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  for (const what of ["letter", "plan"]) await sessions.finished(`Write the ${what}`);
+  await page.goto("/inbox");
+  await expect(card(page, "Write the plan")).toBeFocused();
+  const rows = theList(page).getByRole("treeitem");
+  await page.keyboard.press("q");
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toHaveAttribute("data-cursor", "true");
+  // Now it takes some seconds to close.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.enable");
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
+  await page.keyboard.press("q");
+  await expect(theList(page)).toHaveAttribute("data-state", "closed");
+  await page.keyboard.press("e");
+  await page.keyboard.press("q");
+  await expect(theList(page)).toHaveAttribute("data-state", "open");
+  await expect(rows).toHaveCount(2);
+  await expect(receipt(page, "Done")).toHaveCount(0);
+  await sessions.close();
+});
+
 test("fast presses on Done in the list do not close a stack", async ({
   page,
   api,
@@ -2927,6 +2962,8 @@ test("Done loads page by page, also over an empty one, and J goes on at the end"
   await expect(card(page, title)).toBeVisible();
   await expect(ending(page, "You marked it done")).toBeVisible();
   await expect(page).toHaveURL(/view=done/);
+  // The list comes after the thing, and before that K has no one before it.
+  await expect(page.getByRole("button", { name: /^Previous: / })).toBeVisible();
   await page.keyboard.press("k");
   await expect(card(page, title)).toHaveCount(0);
 
@@ -3207,6 +3244,7 @@ test("a result comes back from Done and stays, and a question that ended does no
   await page.getByRole("button", { name: `Next: ${name}` }).click();
   await expect(bar.getByRole("link", { name: "Open the request" })).toBeVisible();
   expect(await boxOf(bar)).toEqual(place);
+  await expect(page.getByRole("article")).toHaveCount(1);
   await expectBigControls(page);
   await bar.getByRole("button", { name: "Back to the inbox" }).click();
   await openDone(page);

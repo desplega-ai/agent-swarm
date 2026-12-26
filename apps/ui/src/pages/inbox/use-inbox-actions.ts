@@ -331,11 +331,14 @@ export function useInboxActions(
       forget,
       /** Things from Later and Done go to the queue now. What fails stays where it is. */
       bringBack: async (items: InboxItem[]) => {
-        steps.current.push("back");
+        // Z stops here at once.
+        steps.current = [...steps.current, "back" as const].slice(-MAX_STEPS);
         const ids = idsOf(items);
         setReturning(plus(ids));
         const { sent, failed } = await write(items, { status: "open" });
         const back = failed.map(({ item }) => item);
+        const step = steps.current.lastIndexOf("back");
+        if (sent.length === 0 && step >= 0) steps.current.splice(step, 1);
         forget(sent);
         for (const { id } of back) renew(id, NOT_BACK);
         setReturning(minus(idsOf(back)));

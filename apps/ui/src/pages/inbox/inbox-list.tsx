@@ -42,7 +42,7 @@ import { InboxRow } from "./inbox-row";
 import { sourceLabel } from "./inbox-source";
 import { DEAF_MS, FAST_MS } from "./inbox-stack";
 import type { Act, Return } from "./use-inbox-actions";
-import { focusItem } from "./use-inbox-focus";
+import { focusBack, focusItem } from "./use-inbox-focus";
 import { keySheetGroups, useInboxKeys } from "./use-inbox-keys";
 import { useInboxPlainText } from "./use-inbox-text";
 
@@ -169,12 +169,8 @@ export function InboxList({
           event.preventDefault();
           // A press elsewhere took the focus already.
           if (document.activeElement !== document.body) return;
-          const { current: from } = opener;
-          // A card can be on its way out: then the next one is there already.
-          const isCard = from?.matches("[data-inbox-card]");
-          if (!picked.current && !isCard && from instanceof HTMLElement && from.isConnected)
-            from.focus({ preventScroll: true });
-          else focusItem();
+          if (picked.current) focusItem();
+          else focusBack(opener.current);
         }}
         onEscapeKeyDown={(event) => {
           if (!text) return;
@@ -459,17 +455,22 @@ function ListBody({
     },
   });
   const [help, setHelp] = useState(false);
+  // On its way out, it hears only Q, which opens it again. Another key would act on a row that the
+  // person left.
+  const isOpen = start !== null;
   useInboxKeys(
-    {
-      q: () => onStart(null),
-      z: onUndo,
-      Backspace: () => runKey("discard"),
-      "?": () => setHelp(true),
-      "/": () => {
-        field.current?.focus();
-        field.current?.select();
-      },
-    },
+    isOpen
+      ? {
+          q: () => onStart(null),
+          z: onUndo,
+          Backspace: () => runKey("discard"),
+          "?": () => setHelp(true),
+          "/": () => {
+            field.current?.focus();
+            field.current?.select();
+          },
+        }
+      : { q: () => onStart({ tab }) },
     tree,
   );
 
@@ -495,7 +496,7 @@ function ListBody({
       onValueChange={(next) => setTab(next as InboxTab)}
       // A press next to a control keeps the keys here.
       tabIndex={-1}
-      onKeyDown={onKeyDown}
+      onKeyDown={isOpen ? onKeyDown : undefined}
       data-sheet-tall=""
       className="relative min-h-0 flex-1 gap-0 outline-none"
     >
