@@ -996,6 +996,8 @@ async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
   return { asks, truncated: recent.length > FAILED_RUN_LIMIT };
 }
 
+export const failureTitle = (workflow: string) => `${workflow} failed`;
+
 /** The items of failed runs, in the order of the runs. */
 export function failureAsks(principal: RbacPrincipal, failures: FailedWorkflowRow[]) {
   return Promise.all(
@@ -1006,7 +1008,7 @@ export function failureAsks(principal: RbacPrincipal, failures: FailedWorkflowRo
         id: `workflow:${id}`,
         seeds: [`workflow:${id}`],
         source: "workflow",
-        title: `${name} failed`,
+        title: failureTitle(name),
         why: error && (await readsRun(principal, runId)) ? error.split("\n")[0]! : null,
         agent: null,
         asker: { kind: "workflow", id, name },

@@ -34877,10 +34877,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "`nextCursor` of the page before"
+              "description": "`nextCursor` of the page before. Not for a search."
             },
             "required": false,
-            "description": "`nextCursor` of the page before",
+            "description": "`nextCursor` of the page before. Not for a search.",
             "name": "cursor",
             "in": "query"
           },
@@ -34889,10 +34889,23 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "default": 50
+              "default": 50,
+              "description": "At most 30 with `q`"
             },
             "required": false,
+            "description": "At most 30 with `q`",
             "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Only the first 10 different words count. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search."
+            },
+            "required": false,
+            "description": "Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Only the first 10 different words count. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search.",
+            "name": "q",
             "in": "query"
           }
         ],
@@ -34920,7 +34933,7 @@
                     },
                     "truncated": {
                       "type": "boolean",
-                      "description": "True when unread work on something that closed can be missing"
+                      "description": "True when unread work on something that closed can be missing. With `q`: when more can match."
                     }
                   },
                   "required": [

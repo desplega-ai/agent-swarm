@@ -23,6 +23,9 @@ export type SessionObjectRow = InboxObject & {
   linkedAt: string;
 };
 
+/** What a session was asked to do. */
+export type SessionRequestRow = { id: string; title: string | null; request: string };
+
 export type ObjectSessionCountRow = InboxObject & { sessions: number };
 
 export type NewestEventRow = InboxObject & {
@@ -110,6 +113,8 @@ export type SessionLinkRow = InboxObject & {
 const OBJECTS_PER_KIND = 5;
 /** Ids per statement. */
 const BATCH_IDS = 200;
+/** The start of a prompt that a search compares. The text index can know more of it. */
+const SEARCHED_CHARS = 20_000;
 
 function batches<T>(ids: readonly T[]): T[][] {
   const out: T[][] = [];
@@ -147,6 +152,9 @@ function afterBlock(text: SqlQuery, { open, close }: { open: string; close: stri
   return sql`CASE WHEN substr(${text}, 1, ${open.length}) = ${open} AND ${end} > 0
           THEN ltrim(substr(${text}, ${end} + ${close.length}), ${"\n "}) ELSE ${text} END`;
 }
+
+/** What a person wrote in a chat, or all of the `prompt`. */
+const MESSAGE = afterBlock(afterBlock(sql`prompt`, CHAT_HEADER), THREAD_BLOCK);
 
 /** Who commented on a file: the swarm stores it for a person only. See `recordFileWebhook`. */
 const personOf = (data: SqlQuery) =>
@@ -343,13 +351,44 @@ export class InboxRepository {
     return rows.map((row) => row.rootId);
   }
 
+  /** The sessions that link to a pull request or an issue with one of the numbers, newest link first. */
+  async listNumberedSessions(
+    numbers: readonly string[],
+    relations: readonly string[],
+    limit: number,
+  ): Promise<{ id: string; ref: string }[]> {
+    if (numbers.length === 0) return [];
+    const isNumbered = numbers.map((number) => sql`l."toRef" LIKE ${`%#${number}`}`);
+    return this.db.query<{ id: string; ref: string }>(sql`
+      SELECT m."rootId" AS id, l."toRef" AS ref
+      FROM links l CROSS JOIN session_members m
+      WHERE l."toKind" IN ('pull-request', 'issue') AND (${sqlJoin(isNumbered, sql` OR `)})
+        AND l.relation IN (${sqlList(relations)}) AND m."taskId" = l."fromRef"
+      GROUP BY m."rootId", l."toRef"
+      ORDER BY MAX(l."createdAt") DESC, m."rootId" LIMIT ${limit}`);
+  }
+
+  /** The title and the first message of each session, as a search reads them. In no order. */
+  async listSessionRequests(rootIds: readonly string[]): Promise<SessionRequestRow[]> {
+    const rows = await Promise.all(
+      batches(rootIds).map((ids) =>
+        this.db.query<SessionRequestRow>(sql`
+          SELECT id, title, substr(${MESSAGE}, 1, ${SEARCHED_CHARS}) AS request
+          FROM (
+            SELECT id, title, ${afterBlock(sql`task`, TASK_SIBLING_BLOCK)} AS prompt
+            FROM agent_tasks WHERE id IN (${sqlList(ids)})
+          ) asked`),
+      ),
+    );
+    return rows.flat();
+  }
+
   /** The newest tasks of the sessions, newest first. */
   async listSessionTasks(rootIds: readonly string[], limit: number): Promise<SessionTaskRow[]> {
     if (rootIds.length === 0) return [];
-    const message = afterBlock(afterBlock(sql`prompt`, CHAT_HEADER), THREAD_BLOCK);
     return this.db.query<SessionTaskRow>(sql`
       SELECT id, "rootId", "parentTaskId", "agentId", source, "taskType", status, "statusKind",
-        title, substr(${message}, 1, ${TASK_PREVIEW_LENGTH}) AS task,
+        title, substr(${MESSAGE}, 1, ${TASK_PREVIEW_LENGTH}) AS task,
         CASE WHEN "parentStatus" = 'failed' AND prompt = "parentPrompt" THEN 1 ELSE 0 END AS "isRetry",
         "askedBy", "failureReason", "createdAt", "finishedAt"
       FROM (
@@ -436,7 +475,7 @@ export class InboxRepository {
     keys: readonly string[],
   ): Promise<{ id: string; name: string; email: string | null }[]> {
     if (keys.length === 0) return [];
-    const some = sqlList(keys);
+    const some = sqlList([...new Set(keys)]);
     return this.db.query(
       sql`SELECT id, name, email FROM users WHERE id IN (${some}) OR email IN (${some}) OR name IN (${some})`,
     );

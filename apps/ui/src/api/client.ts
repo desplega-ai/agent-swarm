@@ -4690,10 +4690,10 @@ class ApiClient {
     return res.json();
   }
 
-  /** What left the inbox. An older API server has no such route. */
-  async fetchInboxHistory(cursor?: string): Promise<InboxHistoryResponse> {
-    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-    const url = `${this.getBaseUrl()}/api/inbox/history${query}`;
+  /** What left the inbox. With `q`, only what has all its words. An older API server has no such route. */
+  async fetchInboxHistory(cursor?: string, q?: string): Promise<InboxHistoryResponse> {
+    const query = new URLSearchParams({ ...(cursor && { cursor }), ...(q && { q }) });
+    const url = `${this.getBaseUrl()}/api/inbox/history?${query}`;
     const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to load the history of the inbox: ${res.status}`);
     return res.json();

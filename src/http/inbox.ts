@@ -42,8 +42,15 @@ const getHistory = route({
     "What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.",
   tags: ["Inbox"],
   query: z.object({
-    cursor: z.string().optional().describe("`nextCursor` of the page before"),
-    limit: z.coerce.number().int().min(1).max(100).default(50),
+    cursor: z.string().optional().describe("`nextCursor` of the page before. Not for a search."),
+    limit: z.coerce.number().int().min(1).max(100).default(50).describe("At most 30 with `q`"),
+    q: z
+      .string()
+      .max(200)
+      .optional()
+      .describe(
+        "Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Only the first 10 different words count. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search.",
+      ),
   }),
   responses: {
     200: { description: "One page, the last one that left first", schema: InboxHistorySchema },
@@ -95,14 +102,14 @@ export async function handleInbox(
   if (getHistory.match(req.method, pathSegments)) {
     const parsed = await getHistory.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    const { cursor, limit } = parsed.query;
+    const { cursor, limit, q } = parsed.query;
     const before = cursor ? placeOf(cursor) : null;
     if (cursor && !before) {
       jsonError(res, "Unknown cursor. Use `nextCursor` of the page before.", 400);
       return true;
     }
     const viewer = await inboxViewer(req, res, myAgentId);
-    if (viewer) getHistory.respond(res, 200, await inboxHistory(viewer, { before, limit }));
+    if (viewer) getHistory.respond(res, 200, await inboxHistory(viewer, { before, limit }, q));
     return true;
   }
   if (getInboxItem.match(req.method, pathSegments)) {

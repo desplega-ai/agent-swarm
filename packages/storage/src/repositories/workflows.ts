@@ -11,6 +11,7 @@ import {
   sqlWhere,
 } from "../sql";
 import type { AutomationPreflightRowText } from "./schedules";
+import { caseForms } from "./tasks";
 
 /**
  * Domain: workflows (`workflows`, `workflow_versions`, `workflow_runs`,
@@ -734,8 +735,11 @@ export interface WorkflowsRepository {
   setApprovalNotificationChannels(id: string, channels: string, now: string): Promise<void>;
   /** Newest `createdAt` first, ties in insertion order. */
   listApprovals(filter: ApprovalListFilter): Promise<ApprovalRequestRow[]>;
-  /** Requests that waited and do not any more, the last one that ended first. */
-  listSettledApprovals(page: HistoryPage): Promise<ApprovalRequestRow[]>;
+  /**
+   * Requests that waited and do not any more, the last one that ended first. With `words`, only
+   * those with each word somewhere in the title or in the first question.
+   */
+  listSettledApprovals(page: HistoryPage, words?: readonly string[]): Promise<ApprovalRequestRow[]>;
   /** `listApprovals` projected to summary rows, same order. */
   listApprovalSummaries(filter: ApprovalListFilter): Promise<ApprovalRequestSummaryRow[]>;
   /**
@@ -1666,13 +1670,22 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     );
   }
 
-  listSettledApprovals({ before, limit }: HistoryPage): Promise<ApprovalRequestRow[]> {
+  listSettledApprovals(
+    { before, limit }: HistoryPage,
+    words: readonly string[] = [],
+  ): Promise<ApprovalRequestRow[]> {
+    const found = words.map((word) => {
+      const isIn = (text: SqlQuery) =>
+        caseForms(word).map((form) => sql`${likeAsciiCi(text, sql`${`%${form}%`}`)}`);
+      const forms = [...isIn(sql`title`), ...isIn(sql`(questions -> 0 ->> 'label')`)];
+      return sql`(${sqlJoin(forms, sql` OR `)})`;
+    });
     // A request of a run that had ended already is cancelled from its start: it never waited.
     return this.db.query<ApprovalRequestRow>(sql`
       SELECT * FROM approval_requests
        WHERE status <> 'pending' AND "resolvedAt" IS NOT NULL
          AND ("resolvedBy" IS NOT NULL OR "resolvedAt" > "createdAt")
-         AND ${sqlBefore(sql`"resolvedAt"`, sql`id`, before)}
+         AND ${sqlJoin([sqlBefore(sql`"resolvedAt"`, sql`id`, before), ...found], sql` AND `)}
        ORDER BY "resolvedAt" DESC, id DESC LIMIT ${limit}`);
   }
 
