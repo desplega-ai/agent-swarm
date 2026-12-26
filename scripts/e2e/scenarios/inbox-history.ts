@@ -144,6 +144,9 @@ export const inboxHistory: Scenario = {
       GITHUB_DISABLE: "false",
       GITHUB_WEBHOOK_SECRET: SECRET,
       VCS_LINK_POLL_MINUTES: "0",
+      // The boot sweep, 5 s after start, would cancel "Nobody answers" before the test reads it.
+      // Only the POST /api/heartbeat/sweep below sweeps.
+      HEARTBEAT_DISABLE: "true",
     });
     const ctx: ScenarioContext = { ...shared, ...sut };
 
