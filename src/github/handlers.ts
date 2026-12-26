@@ -8,6 +8,7 @@ import { githubContextKey } from "../tasks/context-key";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { parseEnvFlag } from "../utils/env-flag";
 import { getGitHubGraphqlUrl, githubApiUrl } from "../utils/github-host";
+import { scrubSecrets } from "../utils/secret-scrubber";
 import { getInstallationToken } from "./app";
 import {
   detectMention,
@@ -240,10 +241,46 @@ function logUntrustedSender(eventType: string, login: string, repo: string, numb
 }
 
 /**
+ * The review pipeline starts its run from a delivery of its own, seen up to 5 s after the review
+ * request. GitHub gives up on a delivery after 10 s, so the bound sits between the two.
+ */
+const REVIEW_RUN_WAIT = {
+  intervalMs: 500,
+  boundMs: 7_000,
+  now: Date.now,
+  sleep: (ms: number): Promise<void> => Bun.sleep(ms),
+};
+
+/** Id of a review run on this head that is active now or starts within the bound, or null. */
+async function waitForReviewRun(
+  repo: string,
+  pr: number,
+  headSha: string,
+  wait: typeof REVIEW_RUN_WAIT,
+): Promise<string | null> {
+  const deadline = wait.now() + wait.boundMs;
+  try {
+    while (true) {
+      const runId = await findActivePrReviewRun(repo, pr, headSha);
+      if (runId || wait.now() + wait.intervalMs > deadline) return runId;
+      await wait.sleep(wait.intervalMs);
+    }
+  } catch (error) {
+    // Fail open: a failed lookup must not lose the review request.
+    console.error(
+      `[GitHub] Review run lookup failed for PR #${pr}, creating the task:`,
+      scrubSecrets(error instanceof Error ? error.message : String(error)),
+    );
+    return null;
+  }
+}
+
+/**
  * Handle pull_request events (opened, edited)
  */
 export async function handlePullRequest(
   event: PullRequestEvent,
+  reviewRunWait: Partial<typeof REVIEW_RUN_WAIT> = {},
 ): Promise<{ created: boolean; taskId?: string }> {
   const {
     action,
@@ -381,20 +418,24 @@ export async function handlePullRequest(
     }
 
     // Check if there's an existing active task for this PR — skip duplicate review tasks
-    const existingTask = await findTaskByVcs(repository.full_name, pr.number, "github");
-    if (existingTask) {
-      console.log(
-        `[GitHub] Skipping review task for PR #${pr.number} — active task ${existingTask.id} already exists`,
-      );
-      return { created: false };
-    }
+    const hasActiveTask = async () => {
+      const existingTask = await findTaskByVcs(repository.full_name, pr.number, "github");
+      if (existingTask) {
+        console.log(
+          `[GitHub] Skipping review task for PR #${pr.number} — active task ${existingTask.id} already exists`,
+        );
+      }
+      return existingTask !== null;
+    };
+    if (await hasActiveTask()) return { created: false };
 
     // The review pipeline claims a new head seconds before its review task exists, so look
     // for its run, not its task. A refused claim or a new head has no run and creates the task.
-    const reviewRunId = await findActivePrReviewRun(
+    const reviewRunId = await waitForReviewRun(
       repository.full_name,
       pr.number,
       pr.head?.sha ?? "",
+      { ...REVIEW_RUN_WAIT, ...reviewRunWait },
     );
     if (reviewRunId) {
       console.log(
@@ -402,6 +443,9 @@ export async function handlePullRequest(
       );
       return { created: false };
     }
+
+    // Another event can open a task for this PR during the wait.
+    if (await hasActiveTask()) return { created: false };
 
     // Create review task
     const lead = await findLeadAgent();
