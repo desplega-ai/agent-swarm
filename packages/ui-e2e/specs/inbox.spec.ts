@@ -2697,6 +2697,8 @@ test("a result comes back from Done and stays, and a question that ended does no
   await expect(old.getByRole("link", { name: "Open session" })).toBeVisible();
   await expect(old.getByRole("button", { name: "Later" })).toHaveCount(0);
 
+  // The list of Done comes after the thing that a link opens, and before that J has no next one.
+  await expect(page.getByRole("button", { name: `Next: ${name}` })).toBeVisible();
   // Its form is gone, but not what was asked.
   await page.keyboard.press("j");
   await expect(question).toBeFocused();
@@ -3456,6 +3458,26 @@ test("the keys answer the question that is open, and J and K go to the next item
     await new Promise((done) => setTimeout(done));
     send();
   });
+  await expect(receipt(page, "Zenith Which name is best?")).toBeVisible();
+});
+
+test("the next question is loaded before it opens, so a fast answer counts", async ({
+  page,
+  api,
+}) => {
+  await setFlag(api, "true");
+  await askApproval(api, "Merge the cart");
+  const id = await askWhichName(api);
+  const loaded = page.waitForResponse(new RegExp(`/api/approval-requests/${id}$`));
+  await page.goto("/inbox");
+  await hasAnswers(card(page, "Merge the cart"));
+  await loaded;
+  await page.keyboard.press("a");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  // Its key comes at once, before a request could end.
+  await expect(card(page, "Which name is best?")).toBeFocused();
+  await page.keyboard.press("2");
+  await page.keyboard.press("ControlOrMeta+Enter");
   await expect(receipt(page, "Zenith Which name is best?")).toBeVisible();
 });
 

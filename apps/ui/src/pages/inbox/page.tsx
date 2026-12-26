@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type ContextType, useEffect, useMemo, useRef, useState } from "react";
+import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import {
   findInboxItem,
   inboxKey,
@@ -294,6 +295,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const inView = isOld ? inFilter : items;
   const waiting: Card[] = inView.length > 0 ? inView : queue;
   const listed = isOld ? items : waiting;
+  // The next question is loaded before it opens: it hears a fast key.
+  useSessionApprovalRequest(listed[index + 1]?.approval?.id ?? "");
   const select = (next: number) => {
     const item = listed[next];
     // A thing from a link can be further down than the first pages.
