@@ -2697,6 +2697,8 @@ test("a result comes back from Done and stays, and a question that ended does no
   await expect(old.getByRole("link", { name: "Open session" })).toBeVisible();
   await expect(old.getByRole("button", { name: "Later" })).toHaveCount(0);
 
+  // The list of Done comes after the thing that a link opens, and before that J has no next one.
+  await expect(page.getByRole("button", { name: `Next: ${name}` })).toBeVisible();
   // Its form is gone, but not what was asked.
   await page.keyboard.press("j");
   await expect(question).toBeFocused();
