@@ -368,6 +368,7 @@ export const inboxPeople: Scenario = {
         lane: "problem",
         source: "workflow",
         title: `nightly-${ctx.nonce} failed`,
+        asker: { kind: "workflow", id: nightly, name: `nightly-${ctx.nonce}` },
         marks: [{ itemType: "workflow_run", itemId: runId }],
       });
       await expectItem(flow, failure(await run(false)), "the first failure");

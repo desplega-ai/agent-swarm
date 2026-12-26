@@ -16,6 +16,7 @@ import {
   sessionAccessForRoot,
 } from "../be/session-shares";
 import { getStorage } from "../be/storage";
+import { type ApproversShape, approvalProgress } from "../http/approval-requests";
 import { type ObjectKind, RELATION_NAMES, type Relation } from "../links/refs";
 import { AgentTaskStatusSchema } from "../types";
 import { z } from "../utils/zod-openapi";
@@ -114,12 +115,6 @@ export const InboxDetailSchema = InboxItemSchema.extend({
 type InboxDetail = z.infer<typeof InboxDetailSchema>;
 type Thing = z.infer<typeof InboxThingSchema>;
 
-const NEXT: Record<NonNullable<InboxItem["lane"]>, string[]> = {
-  blocking: ["Agent continues"],
-  problem: ["Fixed", "Checked"],
-  review: ["Closed"],
-  outside: ["Reply sent"],
-};
 const TONES: Partial<Record<StoryEvent["verb"], "good" | "bad">> = {
   finished: "good",
   merged: "good",
@@ -153,7 +148,22 @@ export async function inboxDetail(
   const item = await inboxItemWith(viewer, `${kind}:${id}`, rootIds);
   if (!item) return null;
   const story = await storyOf(userId, item, rootIds, shows("approvals"));
-  return { ...item, ...story, next: item.lane ? NEXT[item.lane] : [] };
+  return { ...item, ...story, next: await nextOf(item) };
+}
+
+/** What follows. Nothing, when nobody waits for the answer or when other people must answer too. */
+async function nextOf(item: InboxItem): Promise<string[]> {
+  const { lane, approval, asker, agent, failedTaskId } = item;
+  if (!lane) return [];
+  if (lane !== "blocking") return [failedTaskId ? "Starts again" : "Moves to Done"];
+  const request = approval && (await getApprovalRequestById(approval.id));
+  if (request) {
+    const { approvers, approvals } = request;
+    const votes = await approvalProgress(approvers as ApproversShape, approvals ?? []);
+    if (votes.required - votes.approved > 1) return [];
+  }
+  if (asker) return [`${asker.name ?? "Workflow"} continues`];
+  return agent ? ["Agent continues"] : [];
 }
 
 /** The session, then the others that this person can read with the same main object, newest first. */

@@ -30,7 +30,7 @@ export const inboxTimeline: Scenario = {
   name: "inbox-timeline",
   order: 714,
   async run(shared) {
-    const userA = crypto.randomUUID();
+    const [userA, carl] = [crypto.randomUUID(), crypto.randomUUID()];
     const [long, polled, filed] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     const stuck = crypto.randomUUID();
     const file = "agent-fs|org/drive/notes/plan.md";
@@ -58,6 +58,27 @@ export const inboxTimeline: Scenario = {
             `INSERT INTO links (id, fromKind, fromRef, relation, toKind, toRef, writer, createdAt)
              VALUES (?, 'task', ?, 'changed', ?, ?, 'rule:task-vcs', ?)`,
             [crypto.randomUUID(), id, kind, ref, minutesAgo(500)],
+          );
+        }
+        // Carl has one new result, and more old ones in Done than one answer reads.
+        db.run("INSERT INTO users (id, name, status) VALUES (?, 'Carl', 'active')", [carl]);
+        for (let n = 0; n <= 201; n++) {
+          const at = minutesAgo(n === 0 ? 5 : 10 * 24 * 60 + n);
+          db.run(
+            `INSERT INTO agent_tasks
+               (id, task, status, source, requestedByUserId, createdAt, lastUpdatedAt, finishedAt)
+             VALUES (?, 'Count the orders', 'completed', 'ui', ?, ?, ?, ?)`,
+            [crypto.randomUUID(), carl, at, at, at],
+          );
+        }
+        // Old failures in a group never go to Done by themselves. They are no problem any more.
+        for (let n = 0; n <= 201; n++) {
+          const at = minutesAgo(20 * 24 * 60 + n);
+          db.run(
+            `INSERT INTO agent_tasks
+               (id, "key", task, status, source, createdAt, lastUpdatedAt, finishedAt)
+             VALUES (?, 'shared/nightly/', 'Count the stock', 'failed', 'schedule', ?, ?, ?)`,
+            [crypto.randomUUID(), at, at, at],
           );
         }
         // 21 sessions on one PR. The oldest one failed, and it is the one that needs Ana.
@@ -126,6 +147,7 @@ export const inboxTimeline: Scenario = {
       GITHUB_DISABLE: "false",
       GITHUB_WEBHOOK_SECRET: SECRET,
       VCS_LINK_POLL_MINUTES: "0",
+      APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS: "0",
     });
     const ctx: ScenarioContext = { ...shared, ...sut };
 
@@ -137,7 +159,7 @@ export const inboxTimeline: Scenario = {
           `give the role ${role}`,
         );
       const userB = await createUser(ctx, "inbox-timeline-b");
-      for (const id of [userA, userB]) await setRole(id, "admin");
+      for (const id of [userA, userB, carl]) await setRole(id, "admin");
       const lead = await registerWorker(ctx, "inbox-timeline", { isLead: true });
       const { github, pull } = codeHosts(ctx);
 
@@ -227,23 +249,32 @@ export const inboxTimeline: Scenario = {
         ctx.db.get(sql`SELECT id FROM object_events WHERE verb = ${verb}
           AND ref = ${`github|${REPO}#1`}`) !== null;
       expect(await pollUntil(() => sees("checks-failed"), 5_000), "no event of the failed checks");
-      const ask = async (title: string) => {
+      const ask = async (title: string, over: Row = {}) => {
         const response = await ctx.api("POST", "/api/approval-requests", {
           body: {
             title,
             questions: [{ id: "go", type: "approval", label: "Go?" }],
-            sourceTaskId: work,
             approvers: { users: [userA], policy: "any" },
+            ...over,
           },
         });
         expectStatus(response, [201], title);
         return asString(asRecord(asRecord(response.json).approvalRequest).id, "approval");
       };
-      const approval = await ask("Change the cart too?");
+      const approval = await ask("Change the cart too?", { sourceTaskId: work });
       await finish(work);
       const before = ["started", "opened", "checks-failed"];
       // The open question is the item itself. It is not a part of the history.
-      await expectStory(userA, `approval:${approval}`, [...before, "finished"], "an open question");
+      const waits = await expectStory(
+        userA,
+        `approval:${approval}`,
+        [...before, "finished"],
+        "an open question",
+      );
+      expect(
+        Bun.deepEquals(waits.item.next, ["Agent continues"]) && waits.item.endsAt === null,
+        `a question of an agent, without a time limit: ${waits.text}`,
+      );
       const answered = await ctx.api("POST", `/api/approval-requests/${approval}/respond`, {
         body: { responses: { go: { approved: false } }, respondedBy: "Ana" },
       });
@@ -321,7 +352,7 @@ export const inboxTimeline: Scenario = {
           failed.item.lane === "problem" &&
           // The card has the reason already.
           failed.events[1]!.detail === null &&
-          Bun.deepEquals(failed.item.next, ["Fixed", "Checked"]),
+          Bun.deepEquals(failed.item.next, ["Starts again"]),
         `a failed session: ${failed.text}`,
       );
       expectStatus(
@@ -412,8 +443,72 @@ export const inboxTimeline: Scenario = {
       expect(
         notes.verbs === "started,changed,commented,finished" &&
           notes.events[2]!.who === "Robin" &&
-          Bun.deepEquals(notes.item.next, ["Closed"]),
+          Bun.deepEquals(notes.item.next, ["Moves to Done"]),
         `the story of a file: ${notes.text}`,
+      );
+
+      // ── A question without a session is about the one PR that its text names. ──
+      const go = { id: "go", type: "approval" };
+      const link = pr(1).vcsUrl;
+      const label = `May [this](${link}/files) go? It is ${link}. `;
+      const toBoth = { users: [userA, carl], policy: "any" };
+      const longQuestion = [{ ...go, label: label.repeat(20) }];
+      const onePr = `approval:${await ask("One PR", { questions: longQuestion, approvers: toBoth })}`;
+      const alone = await read(userA, onePr);
+      expect(
+        Bun.deepEquals(alone.item.about, {
+          kind: "pull-request",
+          ref: `github|${REPO}#1`,
+          title: "Fix the checkout for all",
+          url: `${link}/files`,
+          state: "merged",
+        }) &&
+          alone.item.main === null &&
+          String(alone.item.question).length === 400 &&
+          label.repeat(20).startsWith(String(alone.item.question)) &&
+          // Nobody waits for the answer.
+          Bun.deepEquals(alone.item.next, []),
+        `a question about one PR: ${alone.text}`,
+      );
+      // Carl can read no session about it: he gets its state, and not its title.
+      const { item: forCarl, text } = await read(carl, onePr);
+      const seen = asRecord(forCarl.about);
+      expect(
+        seen.title === null &&
+          seen.state === "merged" &&
+          !text.includes("Fix the checkout for all"),
+        `a question about a PR that Carl does not know: ${text}`,
+      );
+      // The inbox of Carl is read again below, with one thing in it.
+      const ended = await ctx.api("POST", `/api/approval-requests/${onePr.split(":")[1]}/cancel`, {
+        body: {},
+      });
+      expectStatus(ended, [200], "cancel the question about one PR");
+      const description = `Compare it with ${pr(2).vcsUrl}`;
+      const both = await read(
+        userA,
+        `approval:${await ask(`${link} or not?`, { questions: [{ ...go, label: "Go?", description }] })}`,
+      );
+      expect(both.item.about === null, `a question about two PRs: ${both.text}`);
+
+      // ── A question that two people must answer: nothing follows the first answer. ──
+      const pair = { users: [userA, userB], policy: "all" };
+      const joint = `approval:${await ask("Ship it?", { sourceTaskId: asked, approvers: pair })}`;
+      const { item: forTwo } = await read(userA, joint);
+      expect(
+        forTwo.agent !== null && Bun.deepEquals(forTwo.next, []),
+        `a question for two people: ${JSON.stringify(forTwo)}`,
+      );
+
+      // ── Old sessions that one answer leaves out do not make the queue longer. ──
+      const list = await ctx.api("GET", "/api/inbox", { headers: asUser(carl) });
+      expectStatus(list, [200], "read the inbox of Carl");
+      const ofCarl = asRecord(list.json);
+      expect(
+        asRecord(ofCarl.counts).queue === 1 &&
+          ofCarl.truncated === true &&
+          ofCarl.queueTruncated === false,
+        `the queue before many old sessions: ${list.text}`,
       );
 
       // ── The things around it. A memory never shows, and an app only to who may open it. ──

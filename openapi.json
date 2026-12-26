@@ -5112,12 +5112,114 @@
               "name"
             ]
           },
+          "asker": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "workflow",
+                  "tool",
+                  "agent"
+                ]
+              },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "name"
+            ],
+            "description": "Who asked for it: a workflow, another tool of this person (over MCP), or an agent in the name of this person. Null for all others. A workflow has no name for a person who does not see Workflows."
+          },
+          "question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The start of the first question that waits"
+          },
+          "choice": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "questionId": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "single-select",
+                  "boolean",
+                  "approval"
+                ]
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "label"
+                  ]
+                },
+                "description": "Empty for `boolean` and `approval`"
+              }
+            },
+            "required": [
+              "questionId",
+              "type",
+              "options"
+            ],
+            "description": "The answers to pick from, when one pick of one person answers all of it"
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the question ends without an answer. Null when it waits forever."
+          },
           "at": {
             "type": "string",
             "description": "When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. For something a person said: when they said it."
           },
           "main": {
             "$ref": "#/components/schemas/InboxThing"
+          },
+          "about": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InboxThing"
+              },
+              {
+                "description": "The one pull request or issue that the text of a question names. Only for a question without a session. It has a title only when this person can read a session about it."
+              }
+            ]
           },
           "approval": {
             "type": [
@@ -5164,7 +5266,8 @@
                     "to_read",
                     "to_start_template",
                     "notification",
-                    "workflow_run"
+                    "workflow_run",
+                    "workflow"
                   ]
                 },
                 "itemId": {
@@ -5204,8 +5307,13 @@
           "title",
           "why",
           "agent",
+          "asker",
+          "question",
+          "choice",
+          "endsAt",
           "at",
           "main",
+          "about",
           "approval",
           "failedTaskId",
           "sessionCount",
@@ -5502,7 +5610,8 @@
               "to_read",
               "to_start_template",
               "notification",
-              "workflow_run"
+              "workflow_run",
+              "workflow"
             ]
           },
           "itemId": {
@@ -34636,12 +34745,40 @@
                     "truncated": {
                       "type": "boolean",
                       "description": "True when more needs exist than this answer counts or lists"
+                    },
+                    "queueTruncated": {
+                      "type": "boolean",
+                      "description": "True when a read of the queue was cut, or when `limit` cut its list. What people said on older Done work does not count."
+                    },
+                    "muted": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      },
+                      "description": "The workflows that this person muted, the last one first. Their questions stay in the queue and in its count. Mute one with `PATCH /api/inbox-state`, the type `workflow` and the status `dismissed`. The status `open` ends it."
                     }
                   },
                   "required": [
                     "items",
                     "counts",
-                    "truncated"
+                    "truncated",
+                    "queueTruncated",
+                    "muted"
                   ]
                 }
               }
@@ -34815,7 +34952,8 @@
                 "to_read",
                 "to_start_template",
                 "notification",
-                "workflow_run"
+                "workflow_run",
+                "workflow"
               ]
             },
             "required": false,
@@ -34895,7 +35033,8 @@
                       "to_read",
                       "to_start_template",
                       "notification",
-                      "workflow_run"
+                      "workflow_run",
+                      "workflow"
                     ]
                   },
                   "itemId": {
@@ -35030,7 +35169,8 @@
                             "to_read",
                             "to_start_template",
                             "notification",
-                            "workflow_run"
+                            "workflow_run",
+                            "workflow"
                           ]
                         },
                         "itemId": {

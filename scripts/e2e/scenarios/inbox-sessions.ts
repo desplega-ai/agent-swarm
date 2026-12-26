@@ -75,10 +75,9 @@ export const inboxSessions: Scenario = {
         await mcp.close();
       }
     };
-    const read = async (user: string, shelf = "queue", apiKey?: string) => {
-      const headers = apiKey ? {} : asUser(user);
+    const read = async (user: string, shelf = "queue") => {
       const query = `/api/inbox?limit=200&shelf=${shelf}`;
-      const response = await ctx.api("GET", query, { headers, apiKey });
+      const response = await ctx.api("GET", query, { headers: asUser(user) });
       expectStatus(response, [200], `read the shelf ${shelf}`);
       return asRecord(response.json);
     };
@@ -87,8 +86,8 @@ export const inboxSessions: Scenario = {
       asRecords(await read(user, name), "items").flatMap(({ seeds }) =>
         (seeds as string[]).flatMap((seed) => labels.get(seed.replace("task:", "")) ?? []),
       );
-    const itemOf = async (user: string, id: string, name?: string, apiKey?: string) =>
-      asRecords(await read(user, name, apiKey), "items").find(({ seeds }) =>
+    const itemOf = async (user: string, id: string, name?: string) =>
+      asRecords(await read(user, name), "items").find(({ seeds }) =>
         (seeds as string[]).includes(`task:${id}`),
       );
     const expectShelf = async (user: string, name: string, expected: string[], why: string) => {
@@ -198,15 +197,25 @@ export const inboxSessions: Scenario = {
       );
 
       // Only a person who may write in a session without an owner can start its task again.
+      // And a role that starts no tasks can start none again.
       const member = await person("inbox-sessions-member", ["requester"]);
-      const minted = await ctx.api("POST", `/api/users/${member}/mcp-tokens`, { body: {} });
-      expectStatus(minted, [200], "mint a token for the member");
-      const token = asString(asRecord(minted.json).plaintext, "token of the member");
-      const ofMember = await itemOf(member, failedOpen, "queue", token);
-      expect(
-        ofMember !== undefined && ofMember.failedTaskId === null,
-        `the failure without an owner, for a member: ${JSON.stringify(ofMember)}`,
-      );
+      const viewer = await person("inbox-sessions-viewer", ["viewer"]);
+      const failedOfViewer = await task("failed of a viewer", viewer, failure);
+      for (const [user, id] of [
+        [member, failedOpen],
+        [viewer, failedOfViewer],
+      ] as const) {
+        const minted = await ctx.api("POST", `/api/users/${user}/mcp-tokens`, { body: {} });
+        expectStatus(minted, [200], "mint a token");
+        const apiKey = asString(asRecord(minted.json).plaintext, "token");
+        const story = await ctx.api("GET", `/api/inbox/items/task/${id}`, { apiKey });
+        expectStatus(story, [200], `read ${labels.get(id)}`);
+        const { failedTaskId, next } = asRecord(story.json);
+        expect(
+          failedTaskId === null && Bun.deepEquals(next, ["Moves to Done"]),
+          `${labels.get(id)}, for a person who may not start it again: ${story.text}`,
+        );
+      }
 
       // Done in the Inbox is Done in Sessions.
       await mark(userA, review.marks, { status: "done" });
@@ -358,6 +367,96 @@ export const inboxSessions: Scenario = {
       await expectShelf(userA, "queue", ["failed of A"], "only the open question waits");
       const count = asRecord((await read(userA)).counts);
       expect(Number(count.closed) === 0, "a session without a pull request is on Closed");
+
+      // Who asked for the work: a chat, the dashboard, another tool of A, or an agent for A.
+      const tokenOfA = await ctx.api("POST", `/api/users/${userA}/mcp-tokens`, { body: {} });
+      expectStatus(tokenOfA, [200], "mint a token for A");
+      const apiKey = asString(asRecord(tokenOfA.json).plaintext, "token of A");
+      const contextKey = `task:chat-sdk:telegram:${encodeURIComponent(`-${Date.now()}:7`)}`;
+      const inChat = await task("in a chat", userA, undefined, { source: "chat", contextKey });
+      await claimTask(ctx, workerId, inChat);
+      const send = async (
+        mcp: Awaited<ReturnType<typeof ctx.connectMcp>>,
+        label: string,
+        args: Record<string, unknown> = {},
+      ) => {
+        try {
+          const text = `${label} ${ctx.nonce}`;
+          const { data } = await expectToolOk(mcp, "send-task", { task: text, ...args });
+          const id = asString(asRecord(data.task).id, label);
+          labels.set(id, label);
+          return id;
+        } finally {
+          await mcp.close();
+        }
+      };
+      const byTool = await send(
+        await ctx.connectMcp("", { path: "/mcp-user", apiKey }),
+        "sent by a tool of A",
+      );
+      const byAgent = await send(await ctx.connectMcp(workerId), "sent by an agent", {
+        agentId: busyId,
+        routingReason: "human_pinned",
+        routingNote: "The person picked this worker.",
+        offerMode: true,
+        requestedByUserId: userA,
+      });
+      const byLead = await send(
+        await ctx.connectMcp(workerId, { headers: { "X-Source-Task-Id": inChat } }),
+        "started in the dashboard",
+        { startSession: true, leadOnly: true, key: `shared/inbox-sessions-${ctx.nonce}/` },
+      );
+      const share = await ctx.api("PUT", `/api/sessions/${byTool}/shares`, {
+        headers: asUser(userA),
+        body: { everyone: "none", users: [{ userId: userB, access: "read" }] },
+      });
+      expectStatus(share, [200], "A shares a session with B");
+      const agentName = `core-inbox-sessions-${ctx.nonce}`;
+      for (const [user, id, source, asker] of [
+        [userA, inChat, "telegram", null],
+        [userA, byLead, "ui", null],
+        [userA, byTool, "mcp", { kind: "tool", id: null, name: null }],
+        [userA, byAgent, "mcp", { kind: "agent", id: workerId, name: agentName }],
+        // The tool of A is not a tool of B.
+        [userB, byTool, "mcp", null],
+      ] as const) {
+        const item = await itemOf(user, id, "working");
+        expect(
+          item?.source === source &&
+            Bun.deepEquals(item.asker, asker) &&
+            item.about === null &&
+            item.question === null &&
+            item.choice === null &&
+            item.endsAt === null,
+          `who asked, ${labels.get(id)}: ${JSON.stringify(item)}`,
+        );
+      }
+      const oneOfWorking = await ctx.api("GET", "/api/inbox?shelf=working&limit=1", {
+        headers: asUser(userA),
+      });
+      expectStatus(oneOfWorking, [200], "read one running session");
+      const { truncated, queueTruncated } = asRecord(oneOfWorking.json);
+      expect(
+        truncated === true && queueTruncated === (await read(userA)).queueTruncated,
+        "a cut list of Working says that the queue is cut",
+      );
+      const inThread = await ctx.api("POST", "/api/approval-requests", {
+        body: {
+          title: "Two questions",
+          questions: [QUESTION, { ...QUESTION, id: "then" }],
+          sourceTaskId: inChat,
+          approvers: { policy: "any" },
+        },
+      });
+      expectStatus(inThread, [201], "ask in the chat of A");
+      approvals.push(
+        asString(asRecord(asRecord(inThread.json).approvalRequest).id, "question in the chat"),
+      );
+      const two = await itemOf(userA, inChat);
+      expect(
+        two?.source === "telegram" && two.question === QUESTION.label && two.choice === null,
+        `two questions in a chat: ${JSON.stringify(two)}`,
+      );
     } finally {
       for (const id of approvals) {
         await ctx.api("POST", `/api/approval-requests/${id}/cancel`, { body: {} });
