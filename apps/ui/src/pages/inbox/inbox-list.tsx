@@ -677,7 +677,7 @@ function ListBody({
           <SelectBar
             {...bar}
             hasLanes={groups.some(({ label }) => label)}
-            onAll={selection.stateOf(things) === true ? undefined : selection.addAll}
+            onAll={bar.count < things.filter(canSelect).length ? selection.addAll : undefined}
           />
         ) : null}
       </div>

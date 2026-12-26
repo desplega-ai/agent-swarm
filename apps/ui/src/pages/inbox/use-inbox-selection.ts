@@ -14,7 +14,7 @@ export const canSelect = (item: InboxItem) => shelfOf(item) === "queue" || comes
 
 /** A thing that changes gets another key: the person did not see it like this. */
 const keyOf = (item: InboxItem) =>
-  [item.id, item.lane, item.approval?.id, hasTime(item) && item.at].join(" ");
+  [shelfOf(item), item.id, item.lane, item.approval?.id, hasTime(item) && item.at].join(" ");
 const keysOf = (items: InboxItem[]) => items.filter(canSelect).map(keyOf);
 
 /**
