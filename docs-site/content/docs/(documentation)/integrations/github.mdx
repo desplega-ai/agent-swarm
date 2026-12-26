@@ -77,7 +77,7 @@ agent-swarm set-config global github.cancelOnReviewRequestRemoved false
 | Event | What happens |
 |-------|-------------|
 | Bot assigned to PR/issue | Creates a task for the lead agent |
-| Review requested from bot | Creates a review task, unless a `pr-review` workflow run with `{repo, pr, sha, sideEffects: true}` is already reviewing the same head |
+| Review requested from bot | Creates a review task, unless a `pr-review` workflow run with `{repo, pr, sha, sideEffects: true}` is already reviewing the same head or starts within 7 seconds. The webhook waits that long before it creates the task |
 | PR review submitted | Creates a review task for submitted human reviews, including inline comments bundled into the task description when present |
 | `@bot-name` or `@alias` in comment/issue/PR | Creates a task with the mention context |
 | `swarm-review` label added to PR/issue | Creates a task for review (configurable via `GITHUB_EVENT_LABELS`) |
