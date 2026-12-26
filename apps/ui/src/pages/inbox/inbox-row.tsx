@@ -1,51 +1,82 @@
-/** One item as a row of a list: what it is about, its title and reason, its state and its time. */
+/** One item as a row of the list: what it is about, its title and reason, its state and its time. */
 
+import { Undo2 } from "lucide-react";
+import { useState } from "react";
 import type { InboxItem } from "@/api/types";
 import { shortAgo } from "@/components/sessions-v2/sidebar/session-row";
-import { endsSoon, hasTime, reasonOf, sourceOf, TIME_LABEL } from "@/lib/inbox-names";
+import { keepTreeFocus, TreeRow } from "@/components/sessions-v2/sidebar/tree-row";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { endsSoon, hasTime, reasonOf, shelfOf, sourceOf, timeLabel } from "@/lib/inbox-names";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { ItemTile, StateMark, sourceLabel, stateOf } from "./inbox-source";
 import { useInboxPlainText } from "./use-inbox-text";
 
 /** "PR stalled: acme/shop#212. GitHub, open. Asked 14 hours ago.": the row in one name. */
-function nameOf(item: InboxItem, ends: string | null): string {
-  const { title, lane, at } = item;
+function nameOf(item: InboxItem, ends: string | null, reason: string): string {
+  const { title, at } = item;
+  const shelf = shelfOf(item);
   const place = [sourceLabel(sourceOf(item)), stateOf(item)?.label.toLowerCase()]
     .filter(Boolean)
     .join(", ");
-  const ago = hasTime(item) && `${TIME_LABEL[lane ?? "blocking"]} ${formatRelativeTime(at)}`;
-  return `${[title, place, ends ?? ago].filter(Boolean).join(". ")}.`;
+  const ago = hasTime(item) && `${timeLabel(item)} ${formatRelativeTime(at)}`;
+  const last = shelf === "queue" || shelf === "closed" ? ago : reason;
+  return `${[title, place, ends ?? last].filter(Boolean).join(". ")}.`;
 }
 
 export function InboxRow({
   item,
+  id,
   current,
+  cursor,
   onPick,
+  onBringBack,
 }: {
   item: InboxItem;
+  /** The id of its element: the list keeps the focus, and points at it. */
+  id: string;
+  /** It is the open item. */
   current: boolean;
-  onPick: () => void;
+  /** The keys are here. */
+  cursor: boolean;
+  /** Not there for what does not open. */
+  onPick: (() => void) | undefined;
+  /** Rejects when the server does not answer. */
+  onBringBack: () => Promise<void>;
 }) {
-  const reason = reasonOf(item, useInboxPlainText());
+  const shelf = shelfOf(item);
+  const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
+  const readable = useInboxPlainText();
+  const hasFailed = state === "failed";
+  const reason = hasFailed ? "Not brought back. Try again." : reasonOf(item, readable);
   const ends = endsSoon(item, Date.now());
+  // In Later, its time is when it comes back.
+  const time = hasTime(item) && shelf !== "later" ? shortAgo(item.at, Date.now()) : null;
   // Small gray text is too pale on a gray row.
   const quiet = current
     ? "text-foreground"
-    : "text-muted-foreground group-hover/row:text-foreground";
+    : "text-muted-foreground group-hover/row:text-foreground group-data-[kb=true]/tree:group-data-[cursor=true]/row:text-foreground";
   return (
-    <button
-      type="button"
+    <TreeRow
+      id={id}
+      level={0}
+      guide={false}
+      cursor={cursor}
+      aria-selected={current}
+      aria-label={nameOf(item, ends, reason)}
       onClick={onPick}
-      aria-label={nameOf(item, ends)}
-      aria-current={current ? "true" : undefined}
       className={cn(
-        "group/row flex h-10 w-full cursor-pointer items-center rounded-lg px-2.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/60 max-md:h-15",
+        "mx-0 h-10 gap-3 rounded-lg px-2.5 text-sm max-md:h-15",
+        onPick && "cursor-pointer",
         current && "bg-accent",
       )}
     >
       <span className="flex min-w-0 flex-1 items-center gap-3 max-md:items-start max-md:gap-2.5">
-        <ItemTile item={item} />
-        {/* A phone has two lines: a long title takes both, and its reason does not show. */}
+        {/* The name of the row says it. */}
+        <span aria-hidden className="contents">
+          <ItemTile item={item} />
+        </span>
+        {/* A phone has two lines. A long title of the queue takes both, and its reason does not show. */}
         <span className="min-w-0 flex-1 max-md:max-h-10 max-md:overflow-hidden md:flex md:gap-3">
           {/* On a phone the title goes around it, and the reason has the full width. */}
           <span className="flex h-5 items-center gap-2 text-xs tabular-nums max-md:float-right max-md:pl-2 md:order-last md:shrink-0">
@@ -53,21 +84,55 @@ export function InboxRow({
             <span
               className={cn("min-w-7 text-right md:min-w-18", ends ? "text-foreground" : quiet)}
             >
-              {hasTime(item) ? (ends ?? shortAgo(item.at, Date.now())) : null}
+              {ends ?? time}
             </span>
           </span>
           <span
             className={cn(
-              "max-md:line-clamp-2 md:truncate",
+              shelf === "queue" ? "max-md:line-clamp-2 md:truncate" : "block truncate",
               current && "font-medium",
               reason && "md:max-w-3/5 md:shrink-0",
             )}
           >
             {item.title}
           </span>
-          <span className={cn("block min-w-0 flex-1 truncate", quiet)}>{reason}</span>
+          <span
+            role={hasFailed ? "alert" : undefined}
+            className={cn(
+              "block min-w-0 flex-1 truncate",
+              hasFailed ? "text-status-error-strong" : quiet,
+            )}
+          >
+            {reason}
+          </span>
         </span>
       </span>
-    </button>
+      {shelf === "later" || shelf === "closed" ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              // The next stop for Tab after the list is the button of the row where the keys are.
+              tabIndex={cursor ? 0 : -1}
+              disabled={state === "sending"}
+              aria-label={`Bring back: ${item.title}`}
+              className="text-muted-foreground max-md:size-11 max-md:[&_svg]:size-4!"
+              onMouseDown={keepTreeFocus}
+              onClick={() => {
+                setState("sending");
+                onBringBack().then(
+                  () => setState("idle"),
+                  () => setState("failed"),
+                );
+              }}
+            >
+              <Undo2 />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Bring back</TooltipContent>
+        </Tooltip>
+      ) : null}
+    </TreeRow>
   );
 }

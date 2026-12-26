@@ -12,20 +12,14 @@ import {
   TriangleAlert,
   Users,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useMediaQuery } from "@/hooks/use-media-query";
 import { shortName } from "@/lib/inbox-names";
 import { cn } from "@/lib/utils";
-import { InboxRow } from "./inbox-row";
-import { Shelves, type ShelvesProps } from "./inbox-shelves";
 import { ItemMark } from "./inbox-source";
-import { focusItemAfter } from "./use-inbox-focus";
 
 /** What an item asks for: the same names and icons in the filter, the list and the details. */
 export const LANES: { id: NonNullable<InboxItem["lane"]>; label: string; icon: LucideIcon }[] = [
@@ -144,110 +138,31 @@ export function Step({
   );
 }
 
-/** The counter. It opens the list of all that waits, and starts with what the open item asks for. */
-export function Queue({
-  items,
-  truncated,
+/** "5 of 46", with what the open item asks for. It opens the list. */
+export function Counter({
   index,
-  onSelect,
-  shelves,
+  count,
+  icon: Icon,
+  ...props
 }: {
-  items: InboxItem[];
-  /** More things wait than the list has. */
-  truncated: boolean;
   index: number;
-  onSelect: (index: number) => void;
-  shelves: ShelvesProps;
-}) {
-  const [open, setOpen] = useState(false);
-  const wide = useMediaQuery("(min-width: 768px)");
-  /** The person picked an item: the focus goes there, and not back to the counter. */
-  const picked = useRef(false);
-  const onOpenChange = (next: boolean) => {
-    picked.current = false;
-    setOpen(next);
-  };
-  const pick = () => {
-    onOpenChange(false);
-    picked.current = true;
-  };
-  const onCloseAutoFocus = (event: Event) => picked.current && focusItemAfter(event);
-  const count = `${index + 1} of ${items.length}${truncated ? "+" : ""}`;
-  const Lane = LANES.find(({ id }) => id === items[index]?.lane)?.icon;
-  const trigger = (
+  /** With a plus when more things wait. */
+  count: string;
+  icon: LucideIcon | undefined;
+} & ComponentProps<typeof Button>) {
+  const text = `${index + 1} of ${count}`;
+  return (
     <Button
       size="sm"
       variant="ghost"
-      aria-label={`${count}, open the list`}
+      aria-label={`${text}, open the list`}
+      aria-keyshortcuts="Q"
       className="max-md:h-11"
+      {...props}
     >
-      {Lane ? <Lane aria-hidden className="text-muted-foreground" /> : null}
-      <span className="tabular-nums">{count}</span>
+      {Icon ? <Icon aria-hidden className="text-muted-foreground" /> : null}
+      <span className="tabular-nums">{text}</span>
       <ChevronDown />
     </Button>
-  );
-  const lanes = LANES.map(({ id, label, icon: Icon }) => {
-    const rows = items.filter((item) => item.lane === id);
-    if (rows.length === 0) return null;
-    return (
-      <section key={id} aria-label={label} className="pb-2">
-        <h3 className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground">
-          <Icon aria-hidden className="size-3.5" />
-          {label} <span className="tabular-nums">{rows.length}</span>
-        </h3>
-        {rows.map((item) => (
-          <InboxRow
-            key={item.id}
-            item={item}
-            current={item === items[index]}
-            onPick={() => {
-              onSelect(items.indexOf(item));
-              pick();
-            }}
-          />
-        ))}
-      </section>
-    );
-  });
-  const under = (
-    <Shelves
-      {...shelves}
-      onBack={(item) => {
-        pick();
-        shelves.onBack(item);
-      }}
-    />
-  );
-  if (!wide) {
-    return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetTrigger asChild>{trigger}</SheetTrigger>
-        <SheetContent
-          side="bottom"
-          showCloseButton={false}
-          aria-describedby={undefined}
-          onCloseAutoFocus={onCloseAutoFocus}
-          className="max-h-[75dvh] gap-0 overflow-y-auto rounded-t-xl p-2"
-        >
-          <SheetTitle className="sr-only">What waits for you</SheetTitle>
-          {lanes}
-          {under}
-        </SheetContent>
-      </Sheet>
-    );
-  }
-  return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent
-        align="center"
-        aria-label="What waits for you"
-        onCloseAutoFocus={onCloseAutoFocus}
-        className="max-h-[min(50rem,calc(100dvh-8rem))] w-[52rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl p-2 [scrollbar-gutter:auto]"
-      >
-        {lanes}
-        {under}
-      </PopoverContent>
-    </Popover>
   );
 }
