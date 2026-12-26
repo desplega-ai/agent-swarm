@@ -1,6 +1,14 @@
 /** The list behind the counter: the one place to look over everything, by shelf or with the search. */
 
-import { Activity, AlarmClock, Archive, Inbox, type LucideIcon, Search } from "lucide-react";
+import {
+  Activity,
+  AlarmClock,
+  Archive,
+  BellOff,
+  Inbox,
+  type LucideIcon,
+  Search,
+} from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent,
@@ -32,7 +40,7 @@ import { useIsPhone } from "@/hooks/use-mobile";
 import { type ActName, takenBy } from "@/lib/inbox-acts";
 import { dayName, shelfOf, sourceOf } from "@/lib/inbox-names";
 import { inOrder, searchTexts } from "@/lib/inbox-search";
-import { type Card, isStack, linesOf, type Stack } from "@/lib/inbox-stacks";
+import { type Card, isMuted, isStack, linesOf, type Stack } from "@/lib/inbox-stacks";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { hasWords, searchWords } from "../../../../../src/utils/search-words";
@@ -46,7 +54,7 @@ import { sourceLabel } from "./inbox-source";
 import { DEAF_MS, FAST_MS } from "./inbox-stack";
 import type { Act, Return } from "./use-inbox-actions";
 import { focusBack, focusItem } from "./use-inbox-focus";
-import { keySheetGroups, useInboxKeys } from "./use-inbox-keys";
+import { useInboxKeys } from "./use-inbox-keys";
 import { canSelect, useInboxSelection } from "./use-inbox-selection";
 import { useInboxPlainText } from "./use-inbox-text";
 
@@ -54,6 +62,7 @@ export const SHELVES: Record<InboxTab, { label: string; icon: LucideIcon; empty:
   queue: { label: "Inbox", icon: Inbox, empty: "Nothing waits for you." },
   working: { label: "Working", icon: Activity, empty: "Nothing is running." },
   later: { label: "Later", icon: AlarmClock, empty: "Nothing is in Later." },
+  muted: { label: "Muted", icon: BellOff, empty: "Nothing is muted." },
   done: { label: "Done", icon: Archive, empty: "What you close comes here." },
 };
 /** An older server has only the shelf Closed in place of Done. */
@@ -62,10 +71,11 @@ export const shelvesOf = (hasHistory: boolean) =>
   hasHistory ? SHELVES : { ...SHELVES, done: CLOSED };
 const TABS = ["queue", "working", "later", "done"] as const;
 /** The search starts with what waits, and what waits later. */
-const FOUND = ["queue", "later", "working", "done"] as const;
+const FOUND = ["queue", "later", "working", "muted", "done"] as const;
 
 /** The tab at which the list opens, or its search. */
 export interface ListStart {
+  /** For "muted", the first tab, where the muted questions show. */
   tab: InboxTab;
   /** The row to start at, when it is not the open item. */
   row?: string;
@@ -87,6 +97,8 @@ export interface ListProps {
   items: Card[];
   /** All that waits, also what the filter hides. */
   queue: Card[];
+  /** A line for each muted workflow, after all that waits. */
+  muted: Stack[];
   /** More things wait than the queue has. */
   truncated: boolean;
   /** Null for Done: it has thousands of things. */
@@ -112,6 +124,8 @@ export interface ListProps {
   undone: InboxItem[];
   /** The lines with Undo stand over the list. */
   receipts: ReactNode;
+  /** The rows of the key sheet. */
+  keySheet: ComponentProps<typeof ShortcutSheet>["groups"];
   /** On a phone, the filter and New task stand here, and not in a header. */
   filter?: ComponentProps<typeof InboxFilter>;
   onNewTask?: () => void;
@@ -258,7 +272,7 @@ function GroupName({
 function ListBody({
   userId,
   start,
-  tab: first,
+  tab: opened,
   text,
   onText,
   tree,
@@ -266,6 +280,7 @@ function ListBody({
   unselect,
   items,
   queue,
+  muted,
   truncated,
   counts,
   hasHistory,
@@ -280,6 +295,7 @@ function ListBody({
   returns,
   undone,
   receipts,
+  keySheet,
   filter,
   onNewTask,
 }: ListProps & {
@@ -293,10 +309,10 @@ function ListBody({
   const id = useId();
   const phone = useIsPhone();
   const mayDiscard = useCan("approval.cancel.any");
-  const mayStart = useCan("task.create.own");
   const readable = useInboxPlainText();
   const scroller = useRef<HTMLDivElement | null>(null);
-  const [tab, setTab] = useState(first);
+  const first = opened === "muted" ? "queue" : opened;
+  const [tab, setTab] = useState<InboxTab>(first);
   const words = searchWords(text);
   const searching = words.length > 0;
   /** Done has its days in place of the lanes. */
@@ -314,8 +330,11 @@ function ListBody({
   /** What came back can be on its old shelf a little longer. */
   const waiting = new Set(queue.flatMap(linesOf).map(({ id }) => id));
   const isHere = ({ id }: InboxItem) => !hidden.has(id) && !waiting.has(id);
-  const thingsOn = (shelf: InboxTab) =>
-    shelf === "queue" ? queue.flatMap(linesOf) : (shelves[shelf].data?.items ?? []).filter(isHere);
+  const thingsOn = (shelf: InboxTab) => {
+    if (shelf === "queue") return queue.flatMap(linesOf);
+    if (shelf === "muted") return muted.flatMap(linesOf);
+    return (shelves[shelf].data?.items ?? []).filter(isHere);
+  };
   const isFound = (item: InboxItem) =>
     hasWords(words, searchTexts(item, readable, sourceLabel(sourceOf(item))));
   const foundOn = (shelf: InboxTab) => {
@@ -331,12 +350,20 @@ function ListBody({
         cards: foundOn(shelf),
       }))
     : tab === "queue"
-      ? LANES.map((lane) => ({ ...lane, cards: items.filter((item) => item.lane === lane.id) }))
+      ? [
+          ...LANES.map((lane) => ({
+            ...lane,
+            cards: items.filter((item) => item.lane === lane.id),
+          })),
+          { id: "muted", cards: muted },
+        ]
       : isHistory
         ? byDay(thingsOn(tab))
         : [{ id: tab, cards: thingsOn(tab) }];
   /** The stacks that show their lines under them. */
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(
+    () => new Set(opened === "muted" ? muted.map(({ id }) => id) : []),
+  );
   const rowsOf = (card: Card): Row[] => [
     { item: card },
     ...(isStack(card) && unfolded.has(card.id)
@@ -344,7 +371,10 @@ function ListBody({
       : []),
   ];
   const rows = groups.flatMap((group) => group.cards.flatMap(rowsOf));
-  const things = groups.flatMap((group) => group.cards.flatMap(linesOf));
+  // Not the muted questions that do not show: nobody selects them by mistake.
+  const things = groups.flatMap(({ cards }) =>
+    cards.flatMap((card) => (isMuted(card) && !unfolded.has(card.id) ? [] : linesOf(card))),
+  );
   const selection = useInboxSelection(things, start?.selects && current ? linesOf(current) : []);
   const inDone = groups.find(({ id }) => id === "done")?.cards.length ?? 0;
   /** Why older things of Done can be missing in a search. */
@@ -362,7 +392,7 @@ function ListBody({
   // Some rows have a button at the end.
   const aligns = searching || tab === "done" || rows.some(({ item }) => isStack(item));
   const loads = (searching ? FOUND : [tab]).flatMap((shelf) =>
-    shelf === "queue" ? [] : [{ ...names[shelf], ...shelves[shelf] }],
+    shelf === "queue" || shelf === "muted" ? [] : [{ ...names[shelf], ...shelves[shelf] }],
   );
   const isLoading =
     loads.some(({ data, isError }) => !data && !isError) || (searching && history.isLoading);
@@ -396,7 +426,9 @@ function ListBody({
   if (undone !== seen) {
     setSeen(undone);
     const ids = new Set(undone.map((item) => item.id));
-    const back = rows.findIndex(({ item }) => linesOf(item).every((line) => ids.has(line.id)));
+    const back = rows.findIndex(
+      ({ item }) => !isMuted(item) && linesOf(item).every((line) => ids.has(line.id)),
+    );
     if (back >= 0) {
       startAt(back);
       setKeys(!phone);
@@ -415,8 +447,14 @@ function ListBody({
   const fold = (card: Card) => {
     const next = new Set(unfolded);
     if (!next.delete(card.id)) next.add(card.id);
-    setUnfolded(next);
-    startAt(rowOf(card));
+    flushSync(() => {
+      setUnfolded(next);
+      startAt(rowOf(card));
+    });
+    if (!next.has(card.id)) return;
+    // The lines can open under the edge. When there are too many, the row over them shows.
+    for (const item of [...linesOf(card).slice(-1), card])
+      document.getElementById(idOf(item))?.scrollIntoView({ block: "nearest" });
   };
   const select = (card: Card, isRange = false) => {
     if (isRange) selection.addRange(linesOf(card), row ? linesOf(row.item) : []);
@@ -452,7 +490,13 @@ function ListBody({
     act(taken, text, answer, leaves ? current : null);
     ended();
     // The page says that nothing waits. A search and the other tabs still have their things.
-    if (tab === "queue" && !searching && [...waiting].every((id) => ids.has(id))) onStart(null);
+    if (
+      tab === "queue" &&
+      !searching &&
+      waiting.size > 0 &&
+      [...waiting].every((id) => ids.has(id))
+    )
+      onStart(null);
   };
   const run = (name: ActName, items: InboxItem[], from?: Element) => {
     const { [name]: taken, later } = takenBy(items, mayDiscard);
@@ -470,8 +514,12 @@ function ListBody({
       setAsk({ name, items: taken, at: { x: left, y: bottom } });
     }
   };
-  /** What a key acts on: all that is selected, else its row. */
-  const targets = selection.isOn ? selection.items : row ? linesOf(row.item) : [];
+  /** What a key acts on: all that is selected, else its row. The line of a mute has no act. */
+  const targets = selection.isOn
+    ? selection.items
+    : row && !isMuted(row.item)
+      ? linesOf(row.item)
+      : [];
   const runKey = (name: ActName) => {
     // After a click, no row can have a mark: the first press only shows it.
     if (!selection.isOn && !keys && !searching && row?.item.id !== currentId) return moveTo(at);
@@ -479,16 +527,17 @@ function ListBody({
     run(name, targets);
   };
 
+  const openRow = ({ item }: Row) => (isMuted(item) ? fold(item) : onPick(item));
   const onListKey = useListKeys({
     // From a tab, the first press only goes into the list.
     next: () => moveTo(document.activeElement === tree.current ? at + 1 : at),
     prev: () => moveTo(at - 1),
     first: () => moveTo(0),
     last: () => moveTo(rows.length - 1),
-    open: () => row && onPick(row.item),
+    open: () => row && openRow(row),
     select: () => {
       setKeys(true);
-      if (row) select(row.item);
+      if (row && !isMuted(row.item)) select(row.item);
     },
     done: () => {
       const now = Date.now();
@@ -665,7 +714,7 @@ function ListBody({
               if (event.nativeEvent.isComposing) return;
               // In a search, Enter opens the first row already.
               if (event.key === "ArrowDown") moveTo(searching ? at + 1 : at);
-              else if (event.key === "Enter" && row) onPick(row.item);
+              else if (event.key === "Enter" && row) openRow(row);
               else return;
               event.preventDefault();
             }}
@@ -765,6 +814,11 @@ function ListBody({
                       run(name, linesOf(item), document.getElementById(idOf(item)) ?? undefined);
                     }}
                     onFold={() => fold(item)}
+                    onUnmute={() => {
+                      startAt(rowOf(item));
+                      void onBringBack([item]);
+                      ended();
+                    }}
                   />
                 ))}
               </div>
@@ -849,7 +903,7 @@ function ListBody({
         <ShortcutSheet
           open={help}
           onOpenChange={setHelp}
-          groups={keySheetGroups({ start: mayStart, discard: mayDiscard })}
+          groups={keySheet}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             focusTree();

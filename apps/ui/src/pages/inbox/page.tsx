@@ -31,11 +31,15 @@ import { shelfOf } from "@/lib/inbox-names";
 import {
   type Card,
   cardsOf,
+  isMuted,
   isStack,
   isStackId,
   linesOf,
+  mutedOf,
+  muteOf,
   type Stack,
   stackIdOf,
+  workflowOf,
 } from "@/lib/inbox-stacks";
 import { type LinkPreviewTarget, linkPreviewOpenHref } from "@/lib/link-preview";
 import { useCan } from "@/lib/use-can";
@@ -123,14 +127,13 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const queryClient = useQueryClient();
   const address = useInboxLink();
   const [link] = useState(followsLink ? address : null);
-  /** The tab that J and K walk. Another one than the queue has only old things. */
+  /** The tab that J and K walk. Another one than the queue has old things, or the muted ones. */
   const [view, setView] = useState<InboxTab>(link?.view ?? "queue");
   const isOld = view !== "queue";
   const live = useInboxRealtime(userId);
   const inbox = useInbox(userId, "queue", live);
   const hasHistory = useHasHistory(inbox.data);
   const numbers = inbox.data?.counts;
-  const counts = numbers && { ...numbers, done: hasHistory ? null : numbers.closed };
   /** The lines of stacks that the person saw, and which of them are checked. */
   const [checks, setChecks] = useState<ReadonlyMap<string, boolean>>(new Map());
   const check = (lines: InboxItem[], isOn: (line: InboxItem) => boolean) =>
@@ -157,14 +160,14 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     // Of a stack, the lines that the person left out are not checked now either.
     (card, items) => {
       const ids = new Set(items.map(({ id }) => id));
-      if (card && isStack(card)) check(card.lines, ({ id }) => ids.has(id));
+      if (card && isStack(card) && !items.some(isMuted)) check(card.lines, ({ id }) => ids.has(id));
     },
   );
   // The queue says first whether there is a history.
-  const history = useInboxHistory(view === "done" && counts ? userId : null, hasHistory);
+  const history = useInboxHistory(view === "done" && numbers ? userId : null, hasHistory);
   const onShelf = view === "working" || view === "later" ? view : null;
   const shelf = useInbox(onShelf && userId, onShelf ?? "later", live);
-  const source = view === "done" ? history : isOld ? shelf : inbox;
+  const source = view === "done" ? history : onShelf ? shelf : inbox;
   const [picked, setPicked] = useState<Pick>(link?.item ? { ...FIRST, seeds: [link.item] } : FIRST);
   /** The card of the queue to go back to from an old thing. */
   const [home, setHome] = useState<Pick>(FIRST);
@@ -195,15 +198,24 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
 
   const isHere = ({ id }: InboxItem) => !hidden.has(id);
   const open = isStackId(filter) ? filter : (isOld ? home : picked).seeds.join("\n");
-  /** All that waits. The list has only what the filter shows. */
-  const queue = useMemo(() => {
+  /** All that waits, without the muted questions. The list has only what the filter shows. */
+  const { queue, muted, mutedLines } = useMemo(() => {
     const items = (inbox.data?.items ?? []).filter(({ id }) => !hidden.has(id));
-    return cardsOf(items, open.split("\n"));
-  }, [inbox.data?.items, hidden, open]);
+    const muted = mutedOf(items, inbox.data?.muted ?? [], hidden);
+    const mutedLines = muted.flatMap(linesOf);
+    const waiting = items.filter((item) => !mutedLines.includes(item));
+    return { queue: cardsOf(waiting, open.split("\n")), muted, mutedLines };
+  }, [inbox.data, hidden, open]);
+  const counts = numbers && {
+    ...numbers,
+    muted: mutedLines.length,
+    done: hasHistory ? null : numbers.closed,
+  };
   /** The filter shows the things of this stack, one by one. */
   const oneByOne = queue.filter(isStack).find(({ id }) => id === filter);
   const inFilter = oneByOne?.lines ?? queue.filter((card) => matches(card, filter));
-  const listing: Card[] = isOld ? (source.data?.items ?? []).filter(isHere) : inFilter;
+  const shown = view === "muted" ? mutedLines : (source.data?.items ?? []).filter(isHere);
+  const listing: Card[] = isOld ? shown : inFilter;
   // A new question of an open session is the same item with a new id: its seeds overlap.
   const isPicked = (item: Card) => item.seeds.some((seed) => picked.seeds.includes(seed));
   const { item: last } = picked;
@@ -216,6 +228,9 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   // An old thing that waits again stays open, in the queue. Its shelf can have it a little longer.
   const again = isOld && queue.flatMap(linesOf).find(isPicked);
   if (again) show(again);
+  // The same for one that is muted. A link finds it too.
+  const quiet = (isOld || !last) && found < 0 && mutedLines.find(isPicked);
+  if (quiet) show(quiet);
   // It left, and it stays: while the person reads or writes in its panel, and an old thing until its
   // story says where it went. The last one stays behind the open list, also after an act there.
   const stays =
@@ -299,15 +314,18 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   }, [waits]);
 
   /** Opens a thing where it is now: what the person has from Later can wait again. */
-  function show(item: Card, at = 0, on = waitsNow(item) ? "queue" : shelfOf(item)) {
+  function show(item: Card, at = 0, on = tabNow(item)) {
     if (on === "queue" && !matches(item, filter)) setFilter(ALL);
     if (!isOld && on !== "queue") setHome(last ? picked : FIRST);
     setView(on);
     setPicked({ seeds: item.seeds, index: at, item });
   }
-  function waitsNow({ id }: InboxItem) {
+  function tabNow(item: Card): InboxTab {
+    // While its answer is on its way, a question is on no line. So ask for its workflow.
+    const workflow = isStack(item) ? null : workflowOf(item);
+    if (workflow && muted.some(({ marks }) => marks[0]?.itemId === workflow.id)) return "muted";
     const now = queryClient.getQueryData<InboxResponse>(inboxKey(userId, "queue"));
-    return now?.items.some((item) => item.id === id);
+    return now?.items.some(({ id }) => id === item.id) ? "queue" : shelfOf(item);
   }
   function toQueue(to = home) {
     setView("queue");
@@ -432,7 +450,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     if (selected) await wake(selected).catch(() => {});
     await refreshInbox(queryClient);
     // A reply always takes it out of Done.
-    const shelf = view === "done" ? "queue" : view;
+    const shelf = onShelf ?? "queue";
     const there = queryClient.getQueryData<InboxResponse>(inboxKey(userId, shelf))?.items;
     if (!selected || there?.some(({ id }) => id === selected.id)) return;
     say("Sent. It is in Working now", "done");
@@ -474,7 +492,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     if (!counts) return false;
     // The empty page has a button for each shelf with things, and for Done. The list opens there.
     const tab = empty
-      ? (["working", "later", "done"] as const).find((id) => counts[id] !== 0)
+      ? (["working", "later", "muted", "done"] as const).find((id) => counts[id] !== 0)
       : view;
     if (!tab) return false;
     setList({ tab, overEmpty: empty, ...start });
@@ -486,9 +504,9 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     return isAround ? pressed.current : isInPanel(focused);
   };
   const waitsForAnswer = selected && !selected.ended && linesOf(selected)[0]?.approval;
-  const sayNoDone = (isOld = false) =>
+  const sayNoDone = (isLater = false) =>
     say(
-      `A question has no Done. Answer it, or use ${isOld ? "Bring back" : "Later"}${mayDiscard ? " or Discard" : ""}.`,
+      `A question has no Done. Answer it, or use ${isLater ? "Bring back" : "Later"}${mayDiscard ? " or Discard" : ""}.`,
     );
   useInboxKeys({
     j: next,
@@ -511,7 +529,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     },
     "?": () => setHelp(true),
     // A Done button hears E itself.
-    e: waitsForAnswer ? () => sayNoDone(isOld) : undefined,
+    e: waitsForAnswer ? () => sayNoDone(view === "later") : undefined,
   });
 
   if (isLoading) {
@@ -523,6 +541,24 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const truncated = data.queueTruncated ?? data.truncated;
   const plus = truncated ? "+" : "";
   const back = selected && returns.get(selected.id);
+  /** An older server has no Mute. */
+  const workflow = data.muted && !isOld && selected && workflowOf(selected);
+  const onMute = workflow
+    ? () => {
+        // From one by one, Undo opens the stack.
+        act([muteOf(workflow)], "Muted", { status: "dismissed" }, oneByOne ?? selected);
+        // The next card opens, also while the panel is in use. Cards before it can leave too.
+        const cards = oneByOne ? queue.filter((card) => matches(card, previous.filter)) : items;
+        const before = cards.slice(0, oneByOne ? cards.indexOf(oneByOne) : index);
+        const stay = before.filter((card) => workflowOf(card)?.id !== workflow.id);
+        setPicked({ ...FIRST, index: stay.length });
+      }
+    : undefined;
+  const keySheet = keySheetGroups({
+    start: mayStart,
+    discard: mayDiscard,
+    mute: data.muted !== undefined,
+  });
   const theFilter: ComponentProps<typeof InboxFilter> = {
     items: left ? [...queue, left] : queue,
     stack: oneByOne,
@@ -555,6 +591,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     onStart: (start) => setList(start && { ...start, overEmpty: empty }),
     items: waiting,
     queue,
+    muted: muted.filter(({ id }) => !returning.has(id)),
     truncated,
     counts,
     hasHistory,
@@ -574,6 +611,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     returns,
     undone,
     receipts: list && <ListReceipts {...lines} page={column} />,
+    keySheet,
     filter: hasBar && !isOld ? theFilter : undefined,
     onNewTask: hasBar && mayStart ? startTask : undefined,
   };
@@ -676,6 +714,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
                           // What is left is checked again.
                           check(stack.lines, () => true);
                         }}
+                        onMute={onMute}
                         onOpen={(line) => openLines(stack, line)}
                       />
                     ) : selected ? (
@@ -695,6 +734,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
                             say("Not brought back. Try again.", "error"),
                           )
                         }
+                        onMute={onMute}
                       />
                     ) : empty ? (
                       <Zero {...theList} onStarted={onStarted} />
@@ -732,7 +772,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       <ShortcutSheet
         open={help}
         onOpenChange={setHelp}
-        groups={keySheetGroups({ start: mayStart, discard: mayDiscard })}
+        groups={keySheet}
         onCloseAutoFocus={focusItemAfter}
       />
     </>
@@ -748,7 +788,7 @@ function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
   const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));
   return (
     <OpenCard card={item} story={story} things={things} answer={<ItemAnswer {...props} />}>
-      <Item item={item} act={props.act} onBringBack={props.onBringBack} />
+      <Item item={item} act={props.act} onBringBack={props.onBringBack} onMute={props.onMute} />
     </OpenCard>
   );
 }
