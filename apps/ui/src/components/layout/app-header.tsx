@@ -56,7 +56,7 @@ function PhoneHeader() {
     <header className="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-0.5 bg-background pt-[env(safe-area-inset-top)] pr-[max(0.25rem,env(safe-area-inset-right))] pl-[max(0.25rem,env(safe-area-inset-left))]">
       <SidebarTrigger className="size-11 [&_svg]:size-5" />
       {isDemoMode ? (
-        <span className="rounded-sm bg-status-info px-1.5 py-0.5 text-[10px] font-medium text-status-info-foreground">
+        <span className="rounded-sm bg-status-info px-1.5 py-0.5 text-meta font-medium text-status-info-foreground">
           Demo
         </span>
       ) : null}
@@ -214,7 +214,7 @@ function DesktopHeader() {
       <SidebarTrigger className="md:hidden" />
       <Separator orientation="vertical" className="mr-2 h-4 md:hidden" />
       {isDemoMode ? (
-        <span className="rounded-sm bg-status-info px-1.5 py-0.5 text-[10px] font-medium text-status-info-foreground md:hidden">
+        <span className="rounded-sm bg-status-info px-1.5 py-0.5 text-meta font-medium text-status-info-foreground md:hidden">
           Demo
         </span>
       ) : null}

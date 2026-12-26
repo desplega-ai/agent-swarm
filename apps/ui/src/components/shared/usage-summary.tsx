@@ -125,9 +125,7 @@ export function UsageSummary(props: UsageSummaryProps) {
   const isEmpty = totals ? totals.totalSessions === 0 : (costs ?? []).length === 0;
 
   if (isEmpty) {
-    return (
-      <p className="text-sm text-muted-foreground py-8 text-center">No usage data available</p>
-    );
+    return <p className="text-sm text-muted-foreground py-8 text-center">No usage yet</p>;
   }
 
   // Share of spend whose task carries a human requester, over the corrected

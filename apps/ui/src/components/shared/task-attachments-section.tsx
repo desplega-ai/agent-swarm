@@ -398,7 +398,7 @@ function AttachmentRow({
                 )}
               </span>
             )}
-            <span className="absolute inset-x-0 bottom-0 flex items-center gap-1 bg-background/80 px-2 py-1 text-[10px] text-foreground opacity-0 backdrop-blur-sm transition group-hover:opacity-100">
+            <span className="absolute inset-x-0 bottom-0 flex items-center gap-1 bg-background/80 px-2 py-1 text-meta text-foreground opacity-0 backdrop-blur-sm transition group-hover:opacity-100">
               <ImageIcon className="h-3 w-3 shrink-0" />
               <MiddleTruncation>{attachment.name}</MiddleTruncation>
             </span>
@@ -527,7 +527,7 @@ function AttachmentRow({
             <MiddleTruncation className="font-medium text-foreground">
               {attachment.name}
             </MiddleTruncation>
-            <MiddleTruncation className="font-mono text-[10px] text-muted-foreground">
+            <MiddleTruncation className="font-mono text-meta text-muted-foreground">
               {pathDisplay ?? ""}
             </MiddleTruncation>
           </span>

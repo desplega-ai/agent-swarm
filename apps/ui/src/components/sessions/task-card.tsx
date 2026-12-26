@@ -205,10 +205,8 @@ export function TaskCard({
                   </Tooltip>
                   <AlertDialogContent>
                     <AlertDialogHeader>
-                      <AlertDialogTitle>Cancel task</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        Are you sure you want to cancel this task? This action cannot be undone.
-                      </AlertDialogDescription>
+                      <AlertDialogTitle>Cancel task?</AlertDialogTitle>
+                      <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>Keep task</AlertDialogCancel>

@@ -152,7 +152,7 @@ export function DetailHeader({
 function FactItem({ fact }: { fact: DetailFact }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+      <dt className="text-meta font-medium uppercase tracking-wider text-muted-foreground">
         {fact.label}
       </dt>
       <dd className="min-w-0 text-sm [overflow-wrap:anywhere]">{fact.value}</dd>

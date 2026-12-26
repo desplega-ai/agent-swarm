@@ -5,7 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 /**
  * Phase 12b — small badge for the `costSource` field on `session_costs` rows.
  *
- *   'pricing-table' — green; the API recomputed USD against the seeded
+ *   'pricing-table' — no badge; the API recomputed USD against the seeded
  *                     pricing rows. This is the trusted path.
  *   'harness'       — neutral; the worker's harness-reported value landed
  *                     as-is (no recompute attempted or no provider tag).
@@ -27,7 +27,8 @@ export function CostSourceBadge({
   harnessCostUsd?: number | null;
   totalCostUsd?: number | null;
 }) {
-  if (!source) return null;
+  // The trusted path needs no badge; the row shows a large drift itself.
+  if (!source || source === "pricing-table") return null;
 
   const driftPercent = costDriftPercent(harnessCostUsd, totalCostUsd);
   const breakdown =
@@ -36,23 +37,14 @@ export function CostSourceBadge({
       : null;
 
   const badge =
-    source === "pricing-table" ? (
-      <Badge
-        variant="outline"
-        size="tag"
-        className="border-status-success/30 text-status-success-strong"
-        title="USD recomputed from the seeded pricing table"
-      >
-        PRICED
-      </Badge>
-    ) : source === "unpriced" ? (
+    source === "unpriced" ? (
       <Badge
         variant="outline"
         size="tag"
         className="border-status-warning/40 text-status-warning-strong"
         title="No pricing row matched this provider/model; USD is the worker-reported value and token counts are shown below"
       >
-        NO RATE
+        No rate
       </Badge>
     ) : source === "estimated" ? (
       <Badge
@@ -61,7 +53,7 @@ export function CostSourceBadge({
         className="border-status-warning/40 text-status-warning-strong"
         title="Estimated: the harness could not report the models it ran, so its token counts were priced at an assumed model"
       >
-        ESTIMATED
+        Estimated
       </Badge>
     ) : (
       <Badge
@@ -69,7 +61,7 @@ export function CostSourceBadge({
         size="tag"
         title="Cost reported by the harness, no recompute applied"
       >
-        HARNESS
+        Harness
       </Badge>
     );
 

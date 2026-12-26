@@ -31,9 +31,9 @@ const HEALTH_DOT: Record<CredHealth, string> = {
 const HEALTH_LABEL: Record<CredHealth, string> = {
   verified: "Verified",
   configured: "Live test failed",
-  untested: "Presence ok, untested",
+  untested: "Not tested yet",
   blocked: "Missing credentials",
-  unreported: "Unreported",
+  unreported: "Not reported",
 };
 
 function formatRelative(ms: number): string {
@@ -82,11 +82,8 @@ export function HarnessCell({
           <HarnessIcon harness={String(harnessProvider)} />
           <span className="font-medium">{label}</span>
           {transport === "sdk" ? (
-            <span
-              data-testid="harness-transport-chip"
-              className="rounded border border-border px-1 text-[10px] font-medium leading-4 text-muted-foreground"
-            >
-              sdk
+            <span data-testid="harness-transport-chip" className="text-xs text-muted-foreground">
+              SDK
             </span>
           ) : null}
           <span
@@ -146,16 +143,16 @@ function CredBreakdown({
 
       {!credStatus ? (
         <p className="opacity-80">
-          Worker hasn't reported credential state yet, or `CRED_CHECK_DISABLE=1` is set.
+          The worker has not reported its credentials, or CRED_CHECK_DISABLE=1 is set.
         </p>
       ) : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 opacity-90">
-          <dt className="opacity-60">Presence</dt>
+          <dt className="opacity-60">Credentials</dt>
           <dd>{credStatus.ready ? "ready" : "not ready"}</dd>
 
           {credStatus.satisfiedBy ? (
             <>
-              <dt className="opacity-60">Satisfied by</dt>
+              <dt className="opacity-60">Found in</dt>
               <dd>{credStatus.satisfiedBy}</dd>
             </>
           ) : null}

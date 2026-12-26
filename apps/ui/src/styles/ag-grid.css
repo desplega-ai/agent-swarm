@@ -53,6 +53,11 @@
   white-space: nowrap;
 }
 
+/* A flex box cuts its text with no ellipsis, so a cell that holds only text is a block. */
+.ag-theme-quartz .ag-cell-value:not(:has(> *)) {
+  display: block;
+}
+
 /* Restore right alignment for numeric and right-aligned cells under flex layout */
 .ag-theme-quartz .ag-cell.ag-numeric-cell,
 .ag-theme-quartz .ag-cell.ag-right-aligned-cell {

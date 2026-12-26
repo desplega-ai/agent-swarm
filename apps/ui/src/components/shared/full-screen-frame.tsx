@@ -40,9 +40,7 @@ export function FullScreenFrame({
         <div className="flex min-w-0 items-center gap-2 text-sm">
           {icon}
           <span className="truncate font-medium">{title}</span>
-          {meta ? (
-            <span className="font-mono text-[10px] text-muted-foreground">{meta}</span>
-          ) : null}
+          {meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           <HeaderIconButton asChild label="Open embed view in a new tab">
