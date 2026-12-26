@@ -1,6 +1,7 @@
 /** The parts of an act in the inbox: what one call takes, how many go at a time, and its words. */
 
 import type { InboxItem } from "@/api/types";
+import { shelfOf } from "./inbox-names";
 
 /** Groups things so that one write has at most `limit` marks. */
 export function partsByMarks(items: InboxItem[], limit: number): InboxItem[][] {
@@ -75,7 +76,9 @@ export function nameOf(items: InboxItem[]): string {
 }
 
 /** An act that did not go out as a whole. */
-export function backText(sent: number, back: number): string {
-  if (sent === 0) return "Back in the queue";
-  return `${sent} sent. ${back} ${back === 1 ? "is" : "are"} back`;
+export function backText(sent: number, back: InboxItem[]): string {
+  if (sent > 0) return `${sent} sent. ${back.length} ${back.length === 1 ? "is" : "are"} back`;
+  return back.every(isFromLater) ? "Back in Later" : "Back in the queue";
 }
+
+export const isFromLater = (item: InboxItem) => shelfOf(item) === "later";

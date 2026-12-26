@@ -43,7 +43,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
 import { isTypingTarget, OPEN_OVERLAY, overlayBlocks } from "@/lib/approval-shortcuts";
-import { askerOf, hasTime, sourceOf, thingOf, timeLabel } from "@/lib/inbox-names";
+import { askerOf, hasTime, shelfOf, sourceOf, thingOf, timeLabel } from "@/lib/inbox-names";
 import {
   assetTabId,
   assetTabTarget,
@@ -56,6 +56,7 @@ import { isAssetTab, latestTask } from "@/lib/sessions-v2";
 import { useCanSee } from "@/lib/use-can";
 import { cn, sessionDisplayTitle } from "@/lib/utils";
 import { LANES } from "./inbox-header";
+import { SHELVES } from "./inbox-list";
 import { MainLink, pathOf, SourceMark, sourceLabel, ThingChip } from "./inbox-source";
 import { DETAILS, type InboxPanel, type PanelFocus } from "./use-inbox-panel";
 
@@ -542,7 +543,9 @@ function Details({ item, userId }: { item: InboxItem; userId: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:auto]">
       <section aria-label="Facts" className="flex flex-col gap-4 p-4">
-        <p className="text-sm font-medium">{LANES.find(({ id }) => id === item.lane)?.label}</p>
+        <p className="text-sm font-medium">
+          {(LANES.find(({ id }) => id === item.lane) ?? SHELVES[shelfOf(item)]).label}
+        </p>
         <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
           {facts.map(([name, value]) => (
             <div key={name} className="contents">

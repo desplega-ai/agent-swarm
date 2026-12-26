@@ -39,8 +39,7 @@ export function InboxRow({
   current: boolean;
   /** The keys are here. */
   cursor: boolean;
-  /** Not there for what does not open. */
-  onPick: (() => void) | undefined;
+  onPick: () => void;
   /** Rejects when the server does not answer. */
   onBringBack: () => Promise<void>;
 }) {
@@ -66,8 +65,7 @@ export function InboxRow({
       aria-label={nameOf(item, ends, reason)}
       onClick={onPick}
       className={cn(
-        "mx-0 h-10 gap-3 rounded-lg px-2.5 text-sm max-md:h-15",
-        onPick && "cursor-pointer",
+        "mx-0 h-10 cursor-pointer gap-3 rounded-lg px-2.5 text-sm max-md:h-15",
         current && "bg-accent",
       )}
     >
@@ -113,13 +111,16 @@ export function InboxRow({
             <Button
               size="icon-xs"
               variant="ghost"
-              // The next stop for Tab after the list is the button of the row where the keys are.
-              tabIndex={cursor ? 0 : -1}
-              disabled={state === "sending"}
+              // The list is one stop for Tab. The open card has the same button.
+              tabIndex={-1}
+              aria-disabled={state === "sending"}
               aria-label={`Bring back: ${item.title}`}
-              className="text-muted-foreground max-md:size-11 max-md:[&_svg]:size-4!"
+              className="text-muted-foreground aria-disabled:opacity-50 max-md:size-11 max-md:[&_svg]:size-4!"
               onMouseDown={keepTreeFocus}
-              onClick={() => {
+              onClick={(event) => {
+                // The row under it opens its thing.
+                event.stopPropagation();
+                if (state === "sending") return;
                 setState("sending");
                 onBringBack().then(
                   () => setState("idle"),
