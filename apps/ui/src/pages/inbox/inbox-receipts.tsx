@@ -1,19 +1,16 @@
 /**
- * Short lines at the bottom right that say what happened. The last answer has Undo for 5 seconds.
- * On a phone they stand over the answer buttons.
+ * Short lines at the bottom right: the newest act that waits, with Undo, and over it what else
+ * happened last. On a phone they stand over the answer buttons.
  */
 
-import { Undo2 } from "lucide-react";
+import { Undo2, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect } from "react";
 import type { InboxItem } from "@/api/types";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { Receipt } from "./use-inbox-actions";
-
-const RECEIPT_MS = 5_000;
+import { type Receipt, WAIT_MS } from "./use-inbox-actions";
 
 export function Receipts({
   receipts,
@@ -26,41 +23,44 @@ export function Receipts({
   onUndo: () => void;
   onShow: (item: InboxItem) => void;
 }) {
+  const acts = receipts.filter(({ waits }) => waits);
+  // What else happened has a line of its own: it must not take Undo away.
+  const shown = [receipts.filter(({ waits }) => !waits).at(-1), acts.at(-1)];
   return (
     <output className="pointer-events-none absolute right-4 bottom-4 z-20 flex flex-col gap-2 max-md:inset-x-3 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:w-96">
       <AnimatePresence initial={false}>
-        {receipts.map((receipt) => (
-          <Line
-            key={receipt.key}
-            receipt={receipt}
-            onClose={() => onClose(receipt)}
-            onUndo={onUndo}
-            onShow={onShow}
-          />
-        ))}
+        {shown.map((receipt) =>
+          receipt ? (
+            <Line
+              key={receipt.waits ? "act" : "news"}
+              receipt={receipt}
+              more={receipt.waits ? acts.length - 1 : 0}
+              onClose={() => onClose(receipt)}
+              onUndo={onUndo}
+              onShow={onShow}
+            />
+          ) : null,
+        )}
       </AnimatePresence>
     </output>
   );
 }
 
 function Line({
-  receipt: { text, tone, waits, back },
+  receipt: { key, text, title, tone, waits, back },
+  more,
   onClose,
   onUndo,
   onShow,
 }: {
   receipt: Receipt;
+  /** Acts that wait too. */
+  more: number;
   onClose: () => void;
   onUndo: () => void;
   onShow: (item: InboxItem) => void;
 }) {
   const reduced = useReducedMotion();
-  const title = (waits?.item ?? back)?.title;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a line closes 5 seconds after it came, whatever renders in between
-  useEffect(() => {
-    const timer = setTimeout(onClose, RECEIPT_MS);
-    return () => clearTimeout(timer);
-  }, []);
   return (
     <motion.div
       initial={{ opacity: 0, y: reduced ? 0 : 8 }}
@@ -78,9 +78,12 @@ function Line({
         ) : null}
         {/* What you did, and to which thing. One line each: a long answer covers no question. */}
         <span className="min-w-0 flex-1 text-pretty wrap-anywhere">
-          <span className={cn("block font-medium", title && "truncate")}>{text}</span>{" "}
+          <span className={cn("block font-medium", waits && "truncate")}>{text}</span>{" "}
           <span className="block truncate text-xs text-muted-foreground empty:hidden">{title}</span>
-        </span>
+        </span>{" "}
+        {more > 0 ? (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{more} more</span>
+        ) : null}
         {waits ? (
           <Button
             size="xs"
@@ -97,19 +100,32 @@ function Line({
             size="xs"
             variant="ghost"
             className="max-md:h-11 max-md:px-3 max-md:text-sm"
-            onClick={() => onShow(back)}
+            onClick={() => onShow(back[0]!)}
           >
             Show
+          </Button>
+        ) : null}
+        {back ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Close"
+            className="max-md:size-11"
+            onClick={onClose}
+          >
+            <X />
           </Button>
         ) : null}
       </div>
       {waits && !reduced ? (
         <motion.span
+          key={key}
           aria-hidden
           className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-foreground/40"
-          initial={{ scaleX: 1 }}
+          // The time that is left: it starts in the middle after Undo of a newer act.
+          initial={{ scaleX: (waits.until - Date.now()) / WAIT_MS }}
           animate={{ scaleX: 0 }}
-          transition={{ duration: RECEIPT_MS / 1000, ease: "linear" }}
+          transition={{ duration: (waits.until - Date.now()) / 1000, ease: "linear" }}
         />
       ) : null}
     </motion.div>

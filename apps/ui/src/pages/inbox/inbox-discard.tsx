@@ -36,7 +36,7 @@ export function DiscardButton({
   useInboxKeys({ Backspace: () => setOpen(true) });
 
   const discard = () =>
-    act(item, "Discarded", async () => {
+    act([item], "Discarded", async () => {
       await cancel.mutateAsync({ id, reason: DISCARD_REASON }).catch(() => {
         throw new Error("Not discarded. Try again.");
       });

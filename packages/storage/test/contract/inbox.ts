@@ -322,6 +322,45 @@ export function inboxContract(engine: ContractEngine): void {
       expect(await list([])).toEqual([]);
     });
 
+    test("the sessions on a pull request or an issue with a number, and what they were asked", async () => {
+      await task("old");
+      await task("child", { parent: "old" });
+      await task("new");
+      await link("old", pull(12), { createdAt: day(1) });
+      await link("child", { ...pull(12), kind: "issue" }, { createdAt: day(2) });
+      await link("new", { ...pull(3), ref: "gitlab|acme/web#12" }, { createdAt: day(3) });
+      await link("new", pull(212), { createdAt: day(4) });
+      await link("new", pull(5), { relation: "attached" });
+      await link("new", page("p#7"));
+
+      const list = async (numbers: string[], limit = 9) =>
+        (await repo.listNumberedSessions(numbers, JOINS, limit)).map(({ id, ref }) => [id, ref]);
+      const [ours, theirs] = [
+        ["old", pull(12).ref],
+        ["new", "gitlab|acme/web#12"],
+      ];
+      expect(await list(["12"])).toEqual([theirs, ours]);
+      expect(await list(["212", "12"])).toEqual([["new", pull(212).ref], theirs, ours]);
+      expect(await list(["12"], 1)).toEqual([theirs]);
+      expect(await list(["2", "5", "7"])).toEqual([]);
+      expect(await list([])).toEqual([]);
+
+      const before = [
+        "<sibling_tasks_in_progress>\nPay it</sibling_tasks_in_progress>\n",
+        "[chat] Telegram, direct message from Robin",
+        "<thread_context>\nRobin: Pay it\n</thread_context>\n",
+      ].join("\n");
+      await storage.executor.run(sql`UPDATE agent_tasks SET title = 'Blue',
+        task = ${`${before}\nMake it blue${"x".repeat(20_000)}`} WHERE id = 'new'`);
+      const requests = await repo.listSessionRequests(["old", "new", "gone"]);
+      const [blue, plain] = requests.toSorted((a, b) => a.id.localeCompare(b.id));
+      expect(blue).toMatchObject({ id: "new", title: "Blue" });
+      expect(blue!.request).toStartWith("Make it blue");
+      expect(blue!.request).toHaveLength(20_000);
+      expect(plain).toEqual({ id: "old", title: null, request: "t" });
+      expect(await repo.listSessionRequests([])).toEqual([]);
+    });
+
     test("the newest tasks of sessions, with who asked and the start of the prompt", async () => {
       await storage.executor.run(sql`INSERT INTO users (id, name) VALUES ('me', 'Me')`);
       await task("root", { owner: "me" });

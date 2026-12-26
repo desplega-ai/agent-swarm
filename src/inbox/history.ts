@@ -2,7 +2,7 @@
  * What left the inbox of one person, and how it ended. Nothing is stored for it: each page reads
  * the Done marks, the sessions that got quiet or whose thing closed, and the settled questions.
  */
-import type { HistoryPage, HistoryPlace, InboxObject } from "@desplega/storage";
+import type { HistoryPage, HistoryPlace } from "@desplega/storage";
 import { AUTO_CANCELLED } from "../be/approval-sweeps";
 import {
   type ApprovalRequest,
@@ -11,7 +11,14 @@ import {
   listSettledApprovalRequests,
 } from "../be/db";
 import { getAgentNamesByIds } from "../be/db/agents";
-import { JOINING, type MainObject, mainObjectsOf, personNames } from "../be/db/inbox";
+import {
+  describeThings,
+  findSessions,
+  JOINING,
+  type MainObject,
+  mainObjectsOf,
+  personNames,
+} from "../be/db/inbox";
 import {
   listDoneSessions,
   listSessionPageRows,
@@ -20,12 +27,15 @@ import {
 } from "../be/db/session-tree";
 import { getStorage } from "../be/storage";
 import { userApprovalResponder } from "../http/person-responder";
+import type { ObjectKind } from "../links/refs";
+import { hasWords, searchWords } from "../utils/search-words";
 import { z } from "../utils/zod-openapi";
 import {
   canWait,
   closedAt,
   type Ended,
   failureAsks,
+  failureTitle,
   type InboxItem,
   InboxItemSchema,
   type InboxViewer,
@@ -41,10 +51,14 @@ import {
   type Thread,
   threadItems,
 } from "./items";
-import { groupByMain, objectKey } from "./threads";
+import { groupByMain, objectKey, type SessionObject } from "./threads";
 
 /** The most sessions about the things of one page. */
-const SESSION_LIMIT = 500;
+const SESSION_LIMIT = 2_000;
+/** The most items that a search gives. */
+const SEARCH_LIMIT = 30;
+/** What a search reads of the things and the failed runs that the person marked Done. */
+const SEARCHED_MARKS: HistoryPage = { before: null, limit: 1_000 };
 /** The most characters of an answer that the person wrote. */
 const ANSWER_CHARS = 400;
 
@@ -58,8 +72,13 @@ export const InboxHistorySchema = z.object({
     .string()
     .nullable()
     .describe("Null at the end. A page can have fewer items than `limit`, also none."),
-  truncated: z.boolean().describe("True when unread work on something that closed can be missing"),
+  truncated: z
+    .boolean()
+    .describe(
+      "True when unread work on something that closed can be missing. With `q`: when more can match.",
+    ),
 });
+type InboxHistory = z.infer<typeof InboxHistorySchema>;
 
 /** The rows of one read, the last one that left first. When more exist, it stops at `end`. */
 type Read<T> = { rows: T[]; end?: HistoryPlace };
@@ -69,6 +88,7 @@ type AskEnd = HistoryPlace & { ask: InboxItem; ended: Ended; rootId?: string };
 type Left = HistoryPlace & { thread: Thread };
 
 const NOTHING = { rows: [] };
+const NEWEST: HistoryPage = { before: null, limit: READ_LIMIT };
 
 const compare = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
 const lastFirst = (a: HistoryPlace, b: HistoryPlace) => compare(b.at, a.at) || compare(b.id, a.id);
@@ -89,13 +109,19 @@ export function placeOf(cursor: string): HistoryPlace | null {
   return at && id && !Number.isNaN(Date.parse(at)) ? { at, id } : null;
 }
 
-/** One page of the history. What waits, runs or is in Later is not in it. */
+/**
+ * One page of the history. What waits, runs or is in Later is not in it. With words in `search`, it
+ * is the only page.
+ */
 export async function inboxHistory(
   viewer: InboxViewer,
   page: HistoryPage,
-): Promise<z.infer<typeof InboxHistorySchema>> {
+  search = "",
+): Promise<InboxHistory> {
   const { userId } = viewer;
   const { before, limit } = page;
+  const words = searchWords(search);
+  if (words.length > 0) return searchHistory(viewer, words, Math.min(limit, SEARCH_LIMIT));
   const shows = await sectionsOf(userId);
   const [inbox, sessions, things, runs, questions] = await Promise.all([
     readThreads(viewer),
@@ -137,6 +163,82 @@ export async function inboxHistory(
   };
 }
 
+/** The items with all the words, the last one that left first. */
+async function searchHistory(
+  viewer: InboxViewer,
+  words: string[],
+  limit: number,
+): Promise<InboxHistory> {
+  const { userId } = viewer;
+  const shows = await sectionsOf(userId);
+  const { threads, mine } = await readThreads(viewer);
+  const [sessions, things, runs, questions] = await Promise.all([
+    shows("sessions")
+      ? searchSessions(userId, words, closedSessions(threads))
+      : { rows: [], truncated: false },
+    shows("sessions") ? searchThings(userId, words) : NOTHING,
+    shows("workflows") ? doneRuns(viewer, SEARCHED_MARKS, { words }) : NOTHING,
+    shows("approvals") ? settledQuestions(userId, shows, null, words) : NOTHING,
+  ]);
+  const found = new Set([...sessions.rows, ...things.rows].map(({ id }) => id));
+  const rootIds = sessions.rows.map(({ id }) => id);
+  const about = await sessionsAbout(userId, rootIds, things.rows.map(thingOfMark));
+  const left = [
+    // The other sessions about one thing are in its item, also without the words.
+    ...(await leftThings(userId, about, threads)).filter(
+      ({ thread: { needs, main, text } }) =>
+        needs.some(({ id }) => found.has(id)) || (text && main && found.has(objectKey(main))),
+    ),
+    ...(await leftAsks(userId, [...runs.rows, ...questions.rows])),
+  ].toSorted(lastFirst);
+  return {
+    items: await threadItems(
+      viewer,
+      left.slice(0, limit).map(({ thread }) => thread),
+    ),
+    nextCursor: null,
+    truncated:
+      mine.truncated ||
+      sessions.truncated ||
+      left.length > limit ||
+      [things, runs, questions].some(({ end }: Read<HistoryPlace>) => end),
+  };
+}
+
+/** The newest sessions that left and have all the words. */
+async function searchSessions(
+  userId: string,
+  words: string[],
+  closed: Map<string, SessionEnd>,
+): Promise<{ rows: HistoryPlace[]; truncated: boolean }> {
+  const { hits, refs, truncated } = await findSessions(words);
+  // Many newer texts have a number too, in a date or an id. So the sessions on it are read apart.
+  const [done, numbered] = await Promise.all([
+    doneSessions(userId, { rootIds: hits }, NEWEST),
+    doneSessions(userId, { rootIds: [...refs.keys()] }, NEWEST),
+  ]);
+  const all = [...done.rows, ...numbered.rows, ...closed.values()];
+  const ends = new Map(all.map((end) => [end.id, end]));
+  // The index tells only which sessions can have the words: their texts decide.
+  const texts = await getStorage().repos.inbox.listSessionRequests([...ends.keys()]);
+  const { rows, end } = cut(
+    texts
+      .filter(({ id, title, request }) => hasWords(words, [title, request], refs.get(id)))
+      .map(({ id }) => ends.get(id)!)
+      .toSorted(lastFirst),
+    READ_LIMIT,
+  );
+  return { rows, truncated: truncated || Boolean(done.end ?? numbered.end ?? end) };
+}
+
+/** The newest marks on things that have all the words in their title. */
+async function searchThings(userId: string, words: string[]): Promise<Read<HistoryPlace>> {
+  const { rows, end } = await doneMarks(userId, "to_read", SEARCHED_MARKS);
+  const things = await describeThings(rows.map(thingOfMark));
+  const named = rows.filter(({ id }) => hasWords(words, [titleOf(things.get(id)!)], [id]));
+  return { end, ...cut(named, READ_LIMIT) };
+}
+
 /** The item with the need `<kind>:<id>` after it left, as in the history. */
 export async function leftItemWith(
   viewer: InboxViewer,
@@ -146,14 +248,15 @@ export async function leftItemWith(
   const { userId } = viewer;
   const shows = await sectionsOf(userId);
   let left: Left[] = [];
-  if (kind === "task") {
+  if (kind === "task" && rootIds.length > 0) {
     left = await leftThings(userId, rootIds, (await readThreads(viewer, rootIds)).threads);
   } else if (kind === "approval" && shows("approvals")) {
     const request = await getApprovalRequestById(id);
     const settled = request?.resolvedAt ? [request] : [];
     left = await leftAsks(userId, await questionEnds(userId, shows, settled));
   } else if (kind === "workflow" && shows("workflows")) {
-    left = await leftAsks(userId, (await doneRuns(viewer, { before: null, limit: 1 }, [id])).rows);
+    const { rows } = await doneRuns(viewer, { before: null, limit: 1 }, { runIds: [id] });
+    left = await leftAsks(userId, rows);
   }
   const found = left.find(({ thread }) =>
     thread.needs.some((need) => seedsOf(need).includes(`${kind}:${id}`)),
@@ -214,13 +317,16 @@ async function doneMarks(
 }
 
 /** The id of a mark on a thing is its `objectKey`. */
-function thingOfMark({ id }: HistoryPlace): InboxObject {
+function thingOfMark({ id }: HistoryPlace): SessionObject {
   const space = id.indexOf(" ");
-  return { kind: id.slice(0, space), ref: id.slice(space + 1) };
+  return { kind: id.slice(0, space) as ObjectKind, ref: id.slice(space + 1), url: null };
 }
 
+/** The title of an item that is about the thing itself. */
+const titleOf = (thing: MainObject) => thing.title ?? shortRef(thing);
+
 /** The sessions, and all others about the same things or about one of `things`. */
-async function sessionsAbout(userId: string, rootIds: string[], things: InboxObject[]) {
+async function sessionsAbout(userId: string, rootIds: string[], things: SessionObject[]) {
   const mains = await mainObjectsOf(userId, rootIds);
   const { inbox } = getStorage().repos;
   const all = [...mains.values(), ...things];
@@ -230,6 +336,7 @@ async function sessionsAbout(userId: string, rootIds: string[], things: InboxObj
 
 /** The sessions that left, those about one thing together. `threads`: what the inbox shows now. */
 async function leftThings(userId: string, rootIds: string[], threads: Thread[]): Promise<Left[]> {
+  if (rootIds.length === 0) return [];
   const [done, mains] = await Promise.all([
     doneSessions(userId, { rootIds }, { before: null, limit: rootIds.length }),
     mainObjectsOf(userId, rootIds),
@@ -268,7 +375,7 @@ function leftThing(group: SessionEnd[], main?: MainObject, mark?: HistoryPlace):
     needs,
     main,
     at: last.row.__lastActivityAt,
-    ...(said && { text: { title: main.title ?? shortRef(main), why: null, failedTaskId: null } }),
+    ...(said && { text: { title: titleOf(main), why: null, failedTaskId: null } }),
     ended: {
       how: byHand ? "done" : closed || "quiet",
       at,
@@ -300,10 +407,11 @@ async function leftAsks(userId: string, asks: AskEnd[]): Promise<Left[]> {
 async function doneRuns(
   { userId, principal }: InboxViewer,
   page: HistoryPage,
-  runIds?: string[],
+  { runIds, words = [] }: { runIds?: string[]; words?: string[] } = {},
 ): Promise<Read<AskEnd>> {
   const { rows, end } = await doneMarks(userId, "workflow_run", page, runIds);
-  const failures = await getStorage().repos.inbox.listFailures(rows.map(({ id }) => id));
+  const runs = await getStorage().repos.inbox.listFailures(rows.map(({ id }) => id));
+  const failures = runs.filter(({ name }) => hasWords(words, [failureTitle(name)]));
   const asks = await failureAsks(principal, failures);
   return {
     rows: failures.map(({ runId, stands }, i): AskEnd => {
@@ -330,14 +438,19 @@ async function settledQuestions(
   userId: string,
   shows: Shows,
   before: HistoryPlace | null,
+  words: string[] = [],
 ): Promise<Read<AskEnd>> {
-  const requests = await listSettledApprovalRequests({ before, limit: READ_LIMIT + 1 });
+  const requests = await listSettledApprovalRequests({ before, limit: READ_LIMIT + 1 }, words);
   const { end } = cut(
     requests.map(({ id, resolvedAt }) => ({ id, at: resolvedAt! })),
     READ_LIMIT,
   );
+  // The query finds a word also in the middle of another one.
+  const matching = requests
+    .slice(0, READ_LIMIT)
+    .filter((request) => hasWords(words, [request.title, questionsOf(request)[0]?.label]));
   const [ends, muted] = await Promise.all([
-    questionEnds(userId, shows, requests.slice(0, READ_LIMIT)),
+    questionEnds(userId, shows, matching),
     listInboxState({ userId, itemType: "workflow", status: "dismissed" }),
   ]);
   const mutedIds = new Set(muted.map(({ itemId }) => itemId));

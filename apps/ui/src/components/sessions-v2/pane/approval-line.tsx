@@ -76,7 +76,7 @@ export function ApprovalLine({
     if (wasPending.current && !pending) void refetch();
     wasPending.current = pending;
   }, [pending, refetch]);
-  const answer = useApprovalAnswer(approval.id);
+  const answer = useApprovalAnswer();
   const whoami = useWhoami(true);
   const canRespond = useCan("approval.respond");
   /** This tab's answer was recorded but the approvers policy needs more. */
@@ -104,7 +104,7 @@ export function ApprovalLine({
   const quorum = request ? quorumLabel(request.approvalProgress) : null;
 
   const submit = async (values: QuestionFlowValues) => {
-    if ((await answer(values)).status === "pending") setRecorded(true);
+    if ((await answer(approval.id, values)).status === "pending") setRecorded(true);
   };
 
   let meta: string | null = null;

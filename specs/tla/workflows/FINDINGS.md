@@ -2077,3 +2077,32 @@ re-run with BFS (the #4167 sync stopped it after 87 minutes). A random simulatio
 four minutes (`-simulate -depth 120`, 469,781 short traces, 5,359,017 states checked), found no
 violation. That is not a verdict. The same 13 workflow test files: 207 pass / 0 fail / 0
 `test.failing`.
+
+## Sync with #4570, #4588 and #4593 (`main` @ `39cf29cb61`)
+
+#4588 and #4593 list and search what left the inbox. In the workflow repository they add one read,
+`listSettledApprovals`, and no workflow guard uses it. #4588 also moves `rowToApprovalRequest` from
+`db.ts` to `db/approvals.ts` without a change, so the approval resume and the recovery sweep still
+read the same row, and changes which inbox writes publish the reload event.
+
+#4570 lets a worker give back a steering message it had already marked `delivered`. The message
+becomes a follow-up task in one transaction, as a rejected `pending` message already did. That task
+has a parent task but no `workflowRunId` or `workflowRunStepId`, so the bound-task reads (`XRun`,
+`P5i`, `H8`) never see it.
+
+One more PR in this range is close to the model but changes no cited file. #4556 lets the scheduler
+fire up to five due schedules at once, so two runs can start and walk at the same time. The model has
+one run, and the cooldown is still rechecked in the transaction that inserts the run, so `IStart` is
+unchanged.
+
+None of these PRs writes a run or a step, moves a guard or changes an ordering, so the `.tla` and
+`.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line (+6, and -45 past
+`upsertChannelActivityCursor`) and every `storage/workflows.ts` line (+15, and +34 past
+`listApprovals`); the cited code is byte-identical.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
+`test.failing`.

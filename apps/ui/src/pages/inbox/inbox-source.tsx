@@ -22,7 +22,7 @@ import { FileKindIcon } from "@/components/comb/file-icon";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { TaskSourceMark, taskSourceLabel } from "@/components/shared/task-source-mark";
 import { TASK_STATUS_TEXT, TaskStatusIcon } from "@/components/shared/task-status-icon";
-import { markOf, providerOf, shortRef, thingOf } from "@/lib/inbox-names";
+import { markOf, needOf, providerOf, shelfOf, shortRef, thingOf } from "@/lib/inbox-names";
 import { isPlainClick } from "@/lib/link-preview";
 import { VCS_STATE_LOOKS } from "@/lib/status-marks";
 import { cn } from "@/lib/utils";
@@ -58,8 +58,7 @@ export function ItemMark({ item }: { item: InboxItem }) {
 
 /** Its border says whether it needs you, or has a thing to look at. A plain answer has none. */
 export function ItemTile({ item }: { item: InboxItem }) {
-  const { lane, main } = item;
-  const isPlain = lane === "review" && !main;
+  const isPlain = needOf(item) === "review" && !item.main;
   return (
     <span
       role="img"
@@ -67,7 +66,7 @@ export function ItemTile({ item }: { item: InboxItem }) {
       className={cn(
         "flex size-6 shrink-0 items-center justify-center rounded-md",
         isPlain ? "text-muted-foreground" : "border bg-card text-foreground",
-        lane === "blocking" && "border-primary/60",
+        item.lane === "blocking" && "border-primary/60",
       )}
     >
       <ItemMark item={item} />
@@ -311,18 +310,25 @@ function ThingState({ thing }: { thing: InboxThing }) {
   return <Icon role="img" aria-label={label} className={cn("size-3.5 shrink-0", tone)} />;
 }
 
-const FAILED = { label: "Failed", tone: TASK_STATUS_TEXT.failed };
+/** A problem, or something that works now. For the others, their pull request or issue says it. */
+function ownState(item: InboxItem) {
+  if (needOf(item) === "problem")
+    return { label: "Failed", variant: "failed", tone: TASK_STATUS_TEXT.failed } as const;
+  if (shelfOf(item) === "working")
+    return { label: "Working", variant: "active", tone: TASK_STATUS_TEXT.active } as const;
+  return null;
+}
 
-/** The state of an item: failed for a problem, else the state of its pull request or issue. */
+/** The state of an item, with its name and its color. */
 export function stateOf(item: InboxItem) {
   const thing = thingOf(item);
-  return item.lane === "problem" ? FAILED : thing && stateLook(thing);
+  return ownState(item) ?? (thing && stateLook(thing));
 }
 
 export function StateMark({ item }: { item: InboxItem }) {
   const thing = thingOf(item);
-  if (item.lane === "problem")
-    return <TaskStatusIcon variant="failed" label={FAILED.label} className="size-3.5" />;
+  const own = ownState(item);
+  if (own) return <TaskStatusIcon variant={own.variant} label={own.label} className="size-3.5" />;
   return thing ? <ThingState thing={thing} /> : null;
 }
 

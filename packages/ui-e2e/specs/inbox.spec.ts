@@ -114,9 +114,8 @@ async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
   const name = `inbox-${Date.now()}`;
   const { id: agentId } = await api.post<{ id: string }>("/api/agents", { name, isLead: true });
   const agent = { "X-Agent-ID": agentId };
-  const run = async (
+  const start = async (
     title: string,
-    end: Record<string, string>,
     vcs: TaskVcs[] = [],
     from = { source: "ui", byAgent: false },
   ) => {
@@ -138,11 +137,24 @@ async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
       // The newest link wins, and two links of one millisecond have no order.
       await new Promise((done) => setTimeout(done, 2));
     }
-    await callAs(swarm, agent, "POST", `/api/tasks/${id}/finish`, end);
+    return id;
+  };
+  const end = (id: string, how: Record<string, string>) =>
+    callAs(swarm, agent, "POST", `/api/tasks/${id}/finish`, how);
+  const run = async (
+    title: string,
+    how: Record<string, string>,
+    ...work: [vcs?: TaskVcs[], from?: { source: string; byAgent: boolean }]
+  ) => {
+    const id = await start(title, ...work);
+    await end(id, how);
     return id;
   };
   return {
     name,
+    /** The session works until `end`. */
+    start,
+    end: (id: string) => end(id, { status: "completed", output: "It is done." }),
     /** The last merge request is the main one. */
     finished: (title: string, ...vcs: TaskVcs[]) =>
       run(title, { status: "completed", output: `The result of **${title}**` }, vcs),
@@ -236,6 +248,20 @@ async function emptyInbox(swarm: Swarm, userId: string) {
   }
 }
 
+/** The person puts a session in Later, for a month. */
+const putInLater = (swarm: Swarm, userId: string, itemId: string) =>
+  callAs(swarm, { "X-Swarm-User-Id": userId }, "PATCH", "/api/inbox-state/bulk", {
+    userId,
+    items: [
+      {
+        itemType: "to_read",
+        itemId,
+        status: "snoozed",
+        snoozeUntil: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      },
+    ],
+  });
+
 /** Counts the writes of Done and Later. */
 function countWrites(page: Page) {
   const writes = { count: 0 };
@@ -243,6 +269,19 @@ function countWrites(page: Page) {
     if (new URL(request.url()).pathname === "/api/inbox-state/bulk") writes.count += 1;
   });
   return writes;
+}
+
+/** Holds the writes of Done and Later until the returned function runs. */
+async function holdWrites(page: Page) {
+  let go = () => {};
+  const held = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route(/\/api\/inbox-state\/bulk$/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  return go;
 }
 
 /** Counts the reads of the inbox. The bell uses `/api/inbox-state`, which does not count. */
@@ -274,6 +313,9 @@ async function searchEntry(page: Page) {
 }
 
 const card = (page: Page, title: string) => page.getByRole("article", { name: title });
+
+/** The list behind the counter. */
+const theList = (page: Page) => page.getByRole("dialog", { name: "What waits for you" });
 
 /** On a phone, the buttons of an answer stand under the card, at the bottom of the screen. */
 const phoneAnswers = (page: Page) => page.getByRole("region", { name: "Your answer" });
@@ -651,6 +693,206 @@ test("a result waits until the person says Done, and Undo takes that back", asyn
   await sessions.close();
 });
 
+test("each act waits its own 5 seconds, and Z takes back the newest one first", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const titles = ["Write the letter", "Write the invoice", "Write the plan"];
+  for (const title of titles) await sessions.finished(title);
+  const [letter, invoice, plan] = titles.map((title) => card(page, title));
+  const writes = countWrites(page);
+  await page.clock.install();
+  await page.goto("/inbox");
+  // The newest result comes first.
+  for (const item of [plan, invoice, letter]) {
+    await expect(item).toBeFocused();
+    await page.keyboard.press("e");
+  }
+  const line = page.locator("output");
+  await expect(line).toContainText("Done Write the letter 2 more");
+  await expect(line).not.toContainText("Write the plan");
+  await expect(line.getByRole("button", { name: "Undo" })).toHaveCount(1);
+  // The last item is gone, not on its way out.
+  await expect(page.getByRole("article")).toHaveCount(0);
+
+  await page.keyboard.press("z");
+  await expect(letter).toBeFocused();
+  await expect(line).toContainText("Done Write the invoice 1 more");
+  await line.getByRole("button", { name: "Undo" }).click();
+  await expect(invoice).toBeFocused();
+  await expect(line).toContainText("Done Write the plan");
+  await expect(line).not.toContainText("more");
+  await page.keyboard.press("z");
+  await expect(plan).toBeFocused();
+  await expect(line.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await page.clock.fastForward(6_000);
+  expect(writes.count).toBe(0);
+
+  // A new act does not send the one before.
+  await page.keyboard.press("e");
+  await expect(invoice).toBeFocused();
+  await page.clock.fastForward(3_000);
+  await page.keyboard.press("e");
+  await expect(letter).toBeFocused();
+  expect(writes.count).toBe(0);
+  await page.clock.fastForward(2_500);
+  await expect.poll(() => writes.count).toBe(1);
+  await expect(line).toContainText("Done Write the invoice");
+  await page.waitForTimeout(300);
+  expect(writes.count).toBe(1);
+  await page.clock.fastForward(3_000);
+  await expect.poll(() => writes.count).toBe(2);
+  await expect(page.getByRole("button", { name: "1 of 1" })).toBeVisible();
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("after the 5 seconds, Z takes back Done and Later, and says when it is too late", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const userId = seed!.user.id;
+  const sessions = await sessionRunner(api, swarm, userId);
+  await sessions.finished("Write the letter");
+  const invoiceId = await sessions.finished("Write the invoice");
+  const planId = await sessions.finished("Write the plan");
+  await askApproval(api, "Merge the cart");
+  const [letter, invoice, plan] = ["letter", "invoice", "plan"].map((what) =>
+    card(page, `Write the ${what}`),
+  );
+  const writes = countWrites(page);
+  await page.goto("/inbox");
+
+  // An answer, a Done and a Later. All three go out.
+  const approve = card(page, "Merge the cart").getByRole("radio", { name: "Approve" });
+  await approve.click();
+  const sent = page.waitForResponse(/\/respond$/, NEXT_POLL);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(invoice).toBeFocused();
+  await page.keyboard.press("l");
+  await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+  await expect(letter).toBeFocused();
+  await sent;
+  await expect.poll(() => writes.count, NEXT_POLL).toBe(2);
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
+
+  // The first try fails, and the next Z tries it again.
+  await page.route(/\/api\/inbox-state\/bulk$/, (route) => route.abort(), { times: 1 });
+  await page.keyboard.press("z");
+  await expect(receipt(page, "Not brought back. Try again. Write the invoice")).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(invoice).toBeFocused();
+  await expect(page.getByRole("button", { name: "1 of 2" })).toBeVisible();
+  // The server is slow, and Z comes again: it takes nothing back, and the plan still opens.
+  const answer = await holdWrites(page);
+  await page.keyboard.press("z");
+  await expect(receipt(page, "Bringing back Write the plan")).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(receipt(page, "Too late to take back. Merge the cart")).toBeVisible();
+  answer();
+  await expect(plan).toBeFocused();
+  await expect(page.getByRole("button", { name: "1 of 3" })).toBeVisible();
+
+  // They are unread, so they do not leave again after a quiet day.
+  const { items } = await api.get<{ items: Record<string, string>[] }>(
+    `/api/inbox-state?userId=${userId}&itemType=to_read&status=open`,
+  );
+  for (const itemId of [planId, invoiceId]) {
+    const mark = items.find((item) => item.itemId === itemId);
+    expect(mark?.lastReadAt).toBe("1970-01-01T00:00:00.000Z");
+  }
+  await page.reload();
+  await expect(page.getByRole("button", { name: "1 of 3" })).toBeVisible();
+  await sessions.close();
+});
+
+test("a page that hides sends all that waits at once", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const titles = ["letter", "invoice", "plan", "report", "book"].map((what) => `Write the ${what}`);
+  for (const title of titles) await sessions.finished(title);
+  const writes = countWrites(page);
+  const answer = await holdWrites(page);
+  await page.goto("/inbox");
+  for (const title of [...titles].reverse()) {
+    await expect(card(page, title)).toBeFocused();
+    await page.keyboard.press("e");
+  }
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  expect(writes.count).toBe(0);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  // More than go out at a time on a page that stays.
+  await expect.poll(() => writes.count, { timeout: 1_000 }).toBe(5);
+  answer();
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await sessions.close();
+});
+
+test("acts that fail come back with their reason, and Undo of the others stays", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const titles = ["Write the letter", "Write the invoice", "Write the plan", "Write the report"];
+  for (const title of titles) await sessions.finished(title);
+  const [letter, invoice, plan, report] = titles.map((title) => card(page, title));
+  await page.route(/\/api\/inbox-state\/bulk$/, (route) => route.abort());
+  await page.goto("/inbox");
+  await expect(report).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(plan).toBeFocused();
+  await page.waitForTimeout(3_000);
+  await page.keyboard.press("e");
+  await expect(invoice).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(letter).toBeFocused();
+
+  // One failed. The other two still wait, and Undo still takes the newest one back.
+  const back = page.locator("output > div", { hasText: "Back in the queue" });
+  await expect(back).toContainText("Write the report");
+  await expect(back).not.toContainText("more");
+  await expect(receipt(page, "Done Write the invoice 1 more")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(invoice).toBeFocused();
+  await back.getByRole("button", { name: "Close" }).click();
+  await expect(back).toHaveCount(0);
+  await expect(invoice).toBeFocused();
+
+  // Also without a network, the page says it at once. The line stays until the person closes it.
+  await page.context().setOffline(true);
+  await page.keyboard.press("e");
+  await expect(letter).toBeFocused();
+  await expect(back).toContainText("Write the plan");
+  await expect(back).toContainText("2 things", NEXT_POLL);
+  await page.waitForTimeout(5_500);
+  await page.context().setOffline(false);
+
+  // Show takes only its own thing out. The other one leaves when it does not wait any more.
+  await back.getByRole("button", { name: "Show" }).click();
+  await expect(plan).toBeFocused();
+  await expect(plan!.getByRole("alert")).toHaveText("Not sent. Try again.");
+  await expect(back).toContainText("Write the invoice");
+  await emptyInbox(swarm, seed!.user.id);
+  await expect(back).toHaveCount(0, NEXT_POLL);
+  await sessions.close();
+});
+
 test.describe("the sources of a result", () => {
   // A tap must open the label too.
   test.use({ hasTouch: true });
@@ -710,8 +952,8 @@ test.describe("the sources of a result", () => {
     await page.keyboard.press("Escape");
 
     await page.getByRole("button", { name: "1 of 1" }).click();
-    const row = page.getByRole("dialog", { name: "What waits for you" }).getByRole("button");
-    await expect(row.filter({ hasText: title })).toContainText(text);
+    const row = theList(page).getByRole("treeitem", { name: new RegExp(`^${title}`) });
+    await expect(row).toContainText(text);
     await clean.assertClean();
     await sessions.close();
   });
@@ -743,10 +985,20 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await expect(item).toHaveCount(0);
   await expect(receipt(page, `Later, back tomorrow at 09:00 ${title}`)).toBeVisible();
   await page.getByRole("button", { name: "1 later" }).click(NEXT_POLL);
-  const shelf = page.getByRole("dialog", { name: "Later" });
-  await expect(shelf.getByText("at 09:00")).toBeVisible();
-  await shelf.getByRole("button", { name: `Bring back: ${title}` }).click();
-  await expect(shelf).toHaveCount(0);
+  const list = theList(page);
+  await expect(list.getByRole("tab", { name: "Later 1", selected: true })).toBeVisible();
+  await expect(list.getByRole("treeitem", { name: title })).toContainText("Back tomorrow at 09:00");
+  const bringBack = list.getByRole("button", { name: `Bring back: ${title}` });
+  await page.route(/\/api\/inbox-state\/bulk/, (route) => route.abort());
+  await bringBack.click();
+  await expect(list.getByRole("alert")).toHaveText("Not brought back. Try again.");
+  await expect(list.getByRole("tree")).toBeFocused();
+  await page.unroute(/\/api\/inbox-state\/bulk/);
+  // The keys reach it too.
+  await page.keyboard.press("Tab");
+  await expect(bringBack).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(list).toHaveCount(0);
   await expect(item).toBeVisible();
 
   // R writes a reply. It does not close the problem.
@@ -762,7 +1014,7 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await page.keyboard.press("a");
   await expect(receipt(page, `Started again ${title}`)).toBeVisible();
   await page.getByRole("button", { name: /^\d+ working$/ }).click();
-  await expect(page.getByRole("dialog", { name: "Working" }).getByText(title)).toBeVisible(
+  await expect(list.getByRole("treeitem", { name: `${title}. Dashboard, working.` })).toBeVisible(
     NEXT_POLL,
   );
   await sessions.close();
@@ -843,9 +1095,10 @@ test("the filter shows one kind of thing, and the one before is one click away",
   await page.goBack();
   await isKept();
 
-  const queue = page.getByRole("dialog", { name: "What waits for you" });
+  const queue = theList(page);
   await page.getByRole("button", { name: "1 of 1, open the list" }).click();
-  const failed = queue.getByRole("button", {
+  await expect(queue.getByRole("tab", { name: "Inbox 1" })).toBeVisible();
+  const failed = queue.getByRole("treeitem", {
     name: /^Send the plan\. Dashboard, failed\. Failed /,
   });
   await expect(failed.getByRole("img", { name: "Failed" })).toBeVisible();
@@ -859,7 +1112,7 @@ test("the filter shows one kind of thing, and the one before is one click away",
   await expect(page.getByText("2 other things need you.")).toBeVisible();
   // The counter stays: it opens the list of all that waits.
   await page.getByRole("button", { name: "0 of 2, open the list" }).click();
-  await expect(queue.getByRole("button", { name: /Merge the plan/ })).toBeVisible();
+  await expect(queue.getByRole("treeitem", { name: /Merge the plan/ })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(queue).toHaveCount(0);
   // The item is gone, not on its way out.
@@ -876,9 +1129,162 @@ test("the filter shows one kind of thing, and the one before is one click away",
 
   // A pick in the list gives the focus to the item, too.
   await page.getByRole("button", { name: "1 of 2, open the list" }).click();
-  await queue.getByRole("button", { name: /Write the plan/ }).click();
+  await queue.getByRole("treeitem", { name: /Write the plan/ }).click();
   await expect(card(page, "Write the plan")).toBeFocused();
   await clean.assertClean();
+  await sessions.close();
+});
+
+test("the list opens at the open item, and the keys go through it to another one", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  await page.setViewportSize({ width: 1280, height: 520 });
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const ids: string[] = [];
+  for (let n = 1; n <= 12; n += 1) ids.push(await sessions.finished(`Write page ${n}`));
+  // The newest one is the first.
+  await page.goto(`/inbox?item=task:${ids[5]}`);
+  await expect(card(page, "Write page 6")).toBeFocused();
+
+  await page.keyboard.press("q");
+  const list = theList(page);
+  const tree = list.getByRole("tree", { name: "Inbox" });
+  const row = (n: number) =>
+    list.getByRole("treeitem", { name: new RegExp(`^Write page ${n}\\.`) });
+  /** The keys are at this row. */
+  const isAt = async (n: number) => {
+    const id = (await row(n).getAttribute("id")) as string;
+    await expect(tree).toHaveAttribute("aria-activedescendant", id);
+  };
+  await expect(tree).toBeFocused();
+  await expect(row(6)).toHaveAttribute("aria-selected", "true");
+  await isAt(6);
+  // It is in the middle, with rows on both sides.
+  const middle = async (part: Locator) => {
+    const { y, height } = (await part.boundingBox())!;
+    return y + height / 2;
+  };
+  const rows = list.getByRole("tabpanel");
+  await expect
+    .poll(async () => Math.abs((await middle(row(6))) - (await middle(rows))))
+    .toBeLessThan(20);
+
+  await page.keyboard.press("j");
+  await isAt(5);
+  await page.keyboard.press("ArrowDown");
+  await isAt(4);
+  await page.keyboard.press("k");
+  await isAt(5);
+  await page.keyboard.press("End");
+  await isAt(1);
+  await expect(row(1)).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Home");
+  await isAt(12);
+  // The name of the lane stays over the rows.
+  const lane = list.getByText("To review 12");
+  await expect(row(12)).toBeInViewport({ ratio: 1 });
+  expect(await middle(lane)).toBeLessThan(await middle(row(12)));
+  await page.keyboard.press("End");
+  await expect(lane).toBeInViewport({ ratio: 1 });
+  // These keys belong to the card behind it.
+  await page.keyboard.press("e");
+  await page.keyboard.press("ArrowUp");
+  await isAt(2);
+  await page.keyboard.press("Enter");
+  await expect(list).toHaveCount(0);
+  await expect(card(page, "Write page 2")).toBeFocused();
+  await expect(page.getByRole("button", { name: "11 of 12, open the list" })).toBeVisible();
+
+  // Q closes it too, and the focus goes back.
+  await page.keyboard.press("q");
+  await isAt(2);
+  // It is one stop for Tab.
+  await page.keyboard.press("Shift+Tab");
+  await expect(list.getByRole("tab", { name: "Inbox 12" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(tree).toBeFocused();
+  await page.keyboard.press("q");
+  await expect(list).toHaveCount(0);
+  await expect(card(page, "Write page 2")).toBeFocused();
+  await page.keyboard.press("?");
+  await expect(
+    page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Open or close the list"),
+  ).toBeVisible();
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("the list stays open when the first thing comes and the last one leaves", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  await putInLater(swarm, userId, await sessions.finished("Compare the mail services"));
+  const report = await sessions.start("Write the report");
+  const list = theList(page);
+  const row = list.getByRole("treeitem", { name: "Write the report" });
+  await page.goto("/inbox");
+  await page.getByRole("button", { name: "1 later" }).click();
+  await sessions.end(report);
+  await list.getByRole("tab", { name: "Inbox 1" }).click(LIVE);
+  await expect(row).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(card(page, "Write the report")).toBeFocused();
+
+  await page.keyboard.press("q");
+  await putInLater(swarm, userId, report);
+  await expect(list.getByRole("tab", { name: "Later 2" })).toBeVisible(LIVE);
+  await expect(row).toBeVisible();
+  await expect(list.getByRole("tree")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await sessions.close();
+});
+
+test("a shelf that does not load says so, and an empty one has no tab", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the letter");
+  await putInLater(swarm, seed!.user.id, await sessions.finished("Plan the sale"));
+  await page.route(/\/api\/inbox\?shelf=later/, (route) => route.abort());
+  await page.goto("/inbox");
+  await expect(card(page, "Write the letter")).toBeFocused();
+  const list = theList(page);
+  await page.keyboard.press("q");
+  await list.getByRole("tab", { name: "Later 1" }).click();
+  await expect(list.getByText("This list did not load.")).toBeVisible(NEXT_POLL);
+  await page.unroute(/\/api\/inbox\?shelf=later/);
+  await list.getByRole("button", { name: "Try again" }).click();
+  await expect(list.getByRole("treeitem", { name: "Plan the sale" })).toBeVisible();
+
+  // Other tests have work that never ends.
+  await page.route(/\/api\/inbox\?shelf=queue/, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const json = await response.json();
+    json.counts = { ...json.counts, working: 0, later: 0, closed: 0 };
+    await route.fulfill({ response, json });
+  });
+  await page.reload();
+  await expect(card(page, "Write the letter")).toBeFocused();
+  await page.keyboard.press("q");
+  await expect(list.getByRole("tab")).toHaveText(["Inbox 1", "Closed 0"]);
+  await list.getByRole("tab", { name: "Closed 0" }).click();
+  await expect(list.getByText("Merged and closed work comes here.")).toBeVisible();
   await sessions.close();
 });
 
@@ -927,8 +1333,8 @@ test("sessions on one merge request are one item, which closes when it is merged
     await mr.merge();
     await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible(NEXT_POLL);
     await page.getByRole("button", { name: "2 closed" }).click();
-    const shelf = page.getByRole("dialog", { name: "Closed" });
-    await expect(shelf.getByText(`Merged just now: ${mr.name}`)).toBeVisible();
+    const shelf = theList(page);
+    await expect(shelf.getByRole("treeitem", { name: second })).toContainText(`Merged, ${mr.name}`);
     // The two ends look different.
     await expect(shelf.getByRole("img", { name: "Merged" })).toBeVisible();
     await expect(shelf.getByRole("img", { name: "Closed" })).toBeVisible();
@@ -1028,12 +1434,12 @@ test("a question says who asks, what it is about and when it ends", async ({
 
     // Each row has its reason, its state and its time, without a pointer on it.
     await page.getByRole("button", { name: "1 of 2, open the list" }).click();
-    const list = page.getByRole("dialog", { name: "What waits for you" });
-    const asked = list.getByRole("button", { name: `${title}. GitLab, open. ends in 5h.` });
+    const list = theList(page);
+    const asked = list.getByRole("treeitem", { name: `${title}. GitLab, open. ends in 5h.` });
     await expect(asked).toContainText(`Pay by invoice: Two checks failed. Merge it? ${mr.name}`);
     await expect(asked.getByRole("img", { name: "Open" })).toBeVisible();
     await expect(asked.getByText("ends in 5h")).toBeVisible();
-    const finished = list.getByRole("button", {
+    const finished = list.getByRole("treeitem", {
       name: new RegExp(`^${result}\\. GitLab, open\\. Finished `),
     });
     await expect(finished).toContainText(`${mr.name}: The result of ${result}`);
@@ -1139,8 +1545,10 @@ test("the plus shows only when the queue is cut, and an older server still works
   await page.keyboard.press("j");
   const name = card(page, "Which name is best?");
   await page.getByRole("button", { name: "2 of 2, open the list" }).click();
-  const list = page.getByRole("dialog", { name: "What waits for you" });
-  await expect(list.getByRole("button", { name: /^Which name is best/ })).toContainText("The name");
+  const list = theList(page);
+  await expect(list.getByRole("treeitem", { name: /^Which name is best/ })).toContainText(
+    "The name",
+  );
   await page.keyboard.press("Escape");
 
   isOld = true;
@@ -1148,7 +1556,8 @@ test("the plus shows only when the queue is cut, and an older server still works
   await expect(name.getByText("Swarm", { exact: true })).toBeVisible();
   await expect(name.getByRole("radio", { name: "Acme" })).toBeVisible();
   await page.getByRole("button", { name: "2 of 2+, open the list" }).click();
-  const row = list.getByRole("button", { name: /^Merge the first one\. Swarm\. Asked/ });
+  await expect(list.getByRole("tab", { name: "Inbox 2+" })).toBeVisible();
+  const row = list.getByRole("treeitem", { name: /^Merge the first one\. Swarm\. Asked/ });
   await expect(row).toContainText("Why: Merge the first one");
   await row.click();
   await expect(first).toBeFocused();
@@ -1192,8 +1601,8 @@ test("what a person says brings a Done item back, without a reload", async ({
 
     // It has a filter of its own, and its place in the queue and in the details.
     await page.getByRole("button", { name: "1 of 1" }).click();
-    const queue = page.getByRole("dialog", { name: "What waits for you" });
-    await expect(queue.getByRole("region", { name: "From people" })).toBeVisible();
+    const queue = theList(page);
+    await expect(queue.getByRole("group", { name: "From people 1" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(queue).toHaveCount(0);
     await page.keyboard.press("f");
@@ -2041,8 +2450,8 @@ test("a new task starts from the inbox, and an item that comes does not lose its
   await expect(card(page, "Write the summary")).toBeVisible();
 
   await page.getByRole("button", { name: "1 of 1" }).click();
-  const queue = page.getByRole("dialog", { name: "What waits for you" });
-  await queue.getByRole("button", { name: /^Working/ }).click();
+  const queue = theList(page);
+  await queue.getByRole("tab", { name: /^Working/ }).click();
   await expect(queue.getByText(task)).toBeVisible();
   await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
   await sessions.close();
@@ -2077,7 +2486,7 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   await page.getByRole("button", { name: "1 of 3" }).click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: /Merge the tablet fix/ })
+    .getByRole("treeitem", { name: /Merge the tablet fix/ })
     .click();
   await expect(card(page, "Merge the tablet fix")).toBeVisible();
   await page.getByRole("button", { name: /^Next: Write the phone report/ }).click();
@@ -2105,6 +2514,52 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   expect((await undo.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   await undo.click();
   await expect(result).toBeVisible();
+  await sessions.close();
+});
+
+test("on a phone, Back closes the list, and stays in the inbox", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the letter");
+  await sessions.finished("Write the report");
+  // Too long for one line.
+  const long = "Compare the mail services of the shop and of the warehouse";
+  await putInLater(swarm, seed!.user.id, await sessions.finished(long));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/approval-requests");
+  await page.goto("/inbox");
+  const letter = card(page, "Write the letter");
+  const list = theList(page);
+  const counter = page.getByRole("button", { name: "2 of 2, open the list" });
+
+  await page.getByRole("button", { name: /^Next: / }).click();
+  await counter.click();
+  await expect(list.getByRole("treeitem", { name: "Write the letter" })).toBeVisible();
+  await expect(list.getByRole("tree")).toBeFocused();
+  await list.getByRole("tab", { name: "Later 1" }).click();
+  await expect(list.getByRole("treeitem", { name: long }).getByText(/^Back on /)).toBeInViewport({
+    ratio: 0.9,
+  });
+  await expect(list.getByRole("button", { name: `Bring back: ${long}` })).toBeVisible();
+  await expectBigControls(page, list);
+  await page.goBack();
+  await expect(list).toHaveCount(0);
+  await expect(letter).toBeVisible();
+
+  // A pick closes it too, and leaves no step behind.
+  await counter.click();
+  await list.getByRole("treeitem", { name: "Write the report" }).click();
+  await expect(list).toHaveCount(0);
+  await expect(card(page, "Write the report")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/approval-requests/);
+  await clean.assertClean();
   await sessions.close();
 });
 
@@ -2474,8 +2929,8 @@ test("a change goes to the session, its item goes to Working, and the next one o
     sidePanel(page).getByRole("region", { name: "Session" }).getByText(next),
   ).toBeVisible();
   await page.getByRole("button", { name: "1 of 1" }).click();
-  const queue = page.getByRole("dialog", { name: "What waits for you" });
-  await queue.getByRole("button", { name: /^Working/ }).click();
+  const queue = theList(page);
+  await queue.getByRole("tab", { name: /^Working/ }).click();
   await expect(queue.getByText(title)).toBeVisible();
   await clean.assertClean();
   await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });

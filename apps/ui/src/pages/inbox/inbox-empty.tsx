@@ -7,12 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCan } from "@/lib/use-can";
 import { InboxHeader } from "./inbox-header";
+import { InboxList, type ListProps, SHELVES } from "./inbox-list";
 import { NewTask } from "./inbox-new-task";
-import { ShelfButtons, type ShelvesProps } from "./inbox-shelves";
 import { useTakesFocus } from "./use-inbox-focus";
 
 /** Nothing waits, in the exact middle of the page: start something, or look what works. */
-export function Zero({ onStarted, ...shelves }: ShelvesProps & { onStarted: () => void }) {
+export function Zero({ onStarted, ...list }: ListProps & { onStarted: () => void }) {
   const mayStart = useCan("task.create.own");
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -27,7 +27,18 @@ export function Zero({ onStarted, ...shelves }: ShelvesProps & { onStarted: () =
         </div>
         {mayStart ? <NewTask onStarted={onStarted} /> : null}
       </div>
-      <ShelfButtons {...shelves} />
+      <div className="relative flex justify-center gap-1 pb-4">
+        {(["working", "later", "closed"] as const).map((shelf) =>
+          list.counts[shelf] > 0 || list.start?.tab === shelf ? (
+            <InboxList key={shelf} {...list} tab={shelf} open={list.start?.tab === shelf} isOver>
+              <Button size="sm" variant="ghost" className="max-md:h-11">
+                <span className="tabular-nums">{list.counts[shelf]}</span>{" "}
+                {SHELVES[shelf].label.toLowerCase()}
+              </Button>
+            </InboxList>
+          ) : null,
+        )}
+      </div>
     </div>
   );
 }

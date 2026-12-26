@@ -1,4 +1,5 @@
-import type { InboxItem, InboxThing } from "../api/types";
+import type { InboxItem, InboxShelf, InboxThing } from "../api/types";
+import { wakePhrase } from "../components/sessions-v2/sidebar/snooze-times";
 import { plainText } from "./inbox-text";
 
 /** "shop#482", or "shop!482" for a merge request on GitLab. Nothing for a thing without a number. */
@@ -15,12 +16,35 @@ export const providerOf = ({ ref }: Pick<InboxThing, "ref">) => ref.slice(0, ref
 /** The thing of an item: its main one, else what its question is about. */
 export const thingOf = ({ main, about }: InboxItem) => main ?? about ?? null;
 
-export const TIME_LABEL = {
+/** Where the thing is. Only what waits has a lane. */
+export function shelfOf({ lane, snoozeUntil, closedReason }: InboxItem): InboxShelf {
+  if (lane) return "queue";
+  if (snoozeUntil) return "later";
+  return closedReason ? "closed" : "working";
+}
+
+/** What it asks for. In Later the server sends no lane. */
+export function needOf(item: InboxItem): NonNullable<InboxItem["lane"]> {
+  if (item.lane) return item.lane;
+  if (item.approval || !hasTime(item)) return "blocking";
+  return item.failedTaskId || runOf(item) ? "problem" : "review";
+}
+
+/** The failed run of a workflow. */
+export const runOf = ({ marks }: InboxItem) =>
+  marks.find(({ itemType }) => itemType === "workflow_run")?.itemId;
+
+const TIME_LABEL = {
   blocking: "Asked",
   problem: "Failed",
   review: "Finished",
   outside: "Happened",
 };
+const ENDS = { merged: "Merged", closed: "Closed" };
+
+/** What happened at the time of an item. */
+export const timeLabel = ({ lane, closedReason }: InboxItem) =>
+  lane ? TIME_LABEL[lane] : closedReason ? ENDS[closedReason] : "Last activity";
 
 /** An agent without credentials has no start: its time is only its last report. */
 export const hasTime = ({ id }: InboxItem) => !id.startsWith("agent:");
@@ -50,7 +74,7 @@ export function markOf(item: InboxItem): string {
   if (!hasTime(item)) return "credentials";
   const source = sourceOf(item);
   const isPlace = thingOf(item) || CHATS.has(source);
-  return item.lane === "blocking" && !isPlace ? "question" : source;
+  return needOf(item) === "blocking" && !isPlace ? "question" : source;
 }
 
 /** A name for little room. It starts with what differs: "shop#212 PR stalled". */
@@ -64,12 +88,18 @@ export function shortName({ title, about }: InboxItem): string {
   return `${ref} ${rest}`.trim();
 }
 
-/** What a row says after the title: the name of the thing, and the reason or the question. */
-export function reasonOf(
-  { lane, main, about, why, question }: InboxItem,
-  readable: (text: string | null) => string,
-): string {
+/**
+ * What a row says after the title: the name of the thing, and the reason or the question. For what
+ * does not wait: the step that runs, when it comes back, or how it ended.
+ */
+export function reasonOf(item: InboxItem, readable: (text: string | null) => string): string {
+  const { lane, main, about, why, question, agent } = item;
   const text = plainText(readable(why || question || null));
+  const shelf = shelfOf(item);
+  if (shelf === "working") return [agent?.name, text].filter(Boolean).join(": ") || "Starts soon";
+  if (shelf === "later") return `Back ${wakePhrase(item.snoozeUntil ?? "", new Date())}`;
+  if (shelf === "closed")
+    return [timeLabel(item), main && shortRef(main)].filter(Boolean).join(", ");
   const named = lane === "review" && main ? (shortRef(main) ?? main.title) : null;
   const name = lane === "blocking" ? about?.title : named;
   if (!name || text.startsWith(name)) return text;
