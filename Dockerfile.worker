@@ -869,8 +869,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.4.0-alpha.1
-ARG DSH_SHA512=78a604540673ad3c0651ad9dc560fa1b07378d624f8f4ceb9eec985488df914160f826fa7714acac70c31a11634ee3b3aba64afd8fd807e95d9a45349abfad8f
+ARG DSH_VERSION=0.4.0-alpha.3
+ARG DSH_SHA512=8ad6ed59c210b619ad4624f3424fd3659bec2dfdefde17489064ccc01b61a294ba900a765fd2aeef7e5bcf59eb6421afc559f14f46e73ec6f60b1f252d144566
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -934,8 +934,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.31.1), so none run as root.
-ARG QWEN_CODE_VERSION=0.31.1
+# scripts are not needed for ACP (verified on 0.32.0), so none run as root.
+ARG QWEN_CODE_VERSION=0.32.0
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -949,9 +949,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1798257650-gc3bb75
-ARG AMP_SHA512_AMD64=e845bca9410b7507067b5fa8845a929fbd768ccf05860baa9d6ad455696a4f47686482424de499e33e531b1ac47e06327c6ad2b248a92ff13dc7f60eadfc4539
-ARG AMP_SHA512_ARM64=31d5b8fab26b5ed1d66577e7dc722fe6fb0ccd69869206ac90f12844f38b73e57536af6386591830f2ca0f89c720516870241fa845dc4bf5b7943605bb40c581
+ARG AMP_VERSION=0.0.1798286451-gb7ff14
+ARG AMP_SHA512_AMD64=6e0515632e8ee937e460b9f1fc0ad582be2ca120d505111f317ee2411e39d9aeb1a480d7d596e3e5ff8eceec8cf183597723216b0dd6086a6b6864b9efd12650
+ARG AMP_SHA512_ARM64=926f022677bcdbca6666b10e7558cdfcaff971704f2a8c15f346ac651c5f64276350b623630cbd8f5a6325237ae3ec2d65ae768cb45fd051ef7e1b59eddedeba
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
