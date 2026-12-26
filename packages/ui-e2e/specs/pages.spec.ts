@@ -377,7 +377,7 @@ test.describe("phone header", () => {
           timeout: 1_000,
         });
       }).toPass({ timeout: 10_000 });
-      await expect(details.getByText(`slug: ${slug}`)).toBeVisible();
+      await expect(details.getByText(slug, { exact: true })).toBeVisible();
       // Let the popover open animation settle for the attached screenshot.
       await page.waitForTimeout(300);
       const screenshot = testInfo.outputPath("phone-header-details.png");
