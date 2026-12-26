@@ -72,7 +72,7 @@ export function SubagentDetailField({
   return (
     <div className="grid min-w-0 gap-1 sm:grid-cols-[72px_minmax(0,1fr)] sm:gap-4">
       <dt className="text-[11px] text-muted-foreground">{label}</dt>
-      <dd className="m-0 whitespace-pre-wrap break-words text-[11.5px] leading-[1.6] text-foreground/85">
+      <dd className="m-0 whitespace-pre-wrap break-words text-[11.5px] leading-[1.6] text-foreground">
         {children}
       </dd>
     </div>

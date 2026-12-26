@@ -26,7 +26,7 @@ export function JsonViewer({ data, title, defaultExpanded = false, className }: 
           {title}
         </button>
         {expanded && (
-          <pre className="overflow-auto border-t border-border/50 bg-muted/30 p-3 text-xs font-mono leading-relaxed text-foreground/80 max-h-96">
+          <pre className="overflow-auto border-t border-border/50 bg-muted/30 p-3 text-xs font-mono leading-relaxed text-foreground max-h-96">
             {formatted}
           </pre>
         )}
@@ -37,7 +37,7 @@ export function JsonViewer({ data, title, defaultExpanded = false, className }: 
   return (
     <pre
       className={cn(
-        "overflow-auto rounded-md bg-muted/30 p-3 text-xs font-mono leading-relaxed text-foreground/80 max-h-96",
+        "overflow-auto rounded-md bg-muted/30 p-3 text-xs font-mono leading-relaxed text-foreground max-h-96",
         className,
       )}
     >

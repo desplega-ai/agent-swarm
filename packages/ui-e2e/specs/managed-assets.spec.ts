@@ -70,7 +70,7 @@ test("a managed schedule names its extension and saves only the operator field t
     const assetList = page.getByTestId("extension-assets");
     await expect(assetList.getByTestId("extension-asset")).toHaveCount(4);
     const listed = assetList.getByTestId("extension-asset").filter({ hasText: schedule.name });
-    await expect(listed).toContainText("managed");
+    await expect(listed).toContainText("Managed");
     await listed.getByRole("link", { name: schedule.name }).click();
     await expect(page).toHaveURL(new RegExp(`/schedules/${schedule.id}$`));
 
@@ -81,15 +81,15 @@ test("a managed schedule names its extension and saves only the operator field t
     await expect(page.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Edit", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Edit Schedule" });
+    const dialog = page.getByRole("dialog", { name: "Edit schedule" });
     await expect(dialog.getByLabel("Name *")).not.toBeEditable();
     const target = dialog.getByTestId("managed-schedule-target");
     await expect(target.getByLabel("Script", { exact: true })).toHaveValue("task-digest-collect");
     await expect(target.getByLabel("Script", { exact: true })).not.toBeEditable();
-    await expect(target.getByLabel("Script Args (JSON)")).not.toBeEditable();
-    await dialog.getByLabel("Cron Expression *").fill("15 7 * * *");
+    await expect(target.getByLabel("Script args (JSON)")).not.toBeEditable();
+    await dialog.getByLabel("Cron expression *").fill("15 7 * * *");
     const saved = waitForWrite(page, `/api/schedules/${schedule.id}`, "PUT");
-    await dialog.getByRole("button", { name: "Update" }).click();
+    await dialog.getByRole("button", { name: "Update schedule" }).click();
     const response = await saved;
     expect(response.status()).toBe(200);
     expect(response.request().postDataJSON()).toEqual({
@@ -132,10 +132,10 @@ test("a refused edit shows the managed notice, and Detach makes the schedule the
     await page.goto(`/schedules/${schedule.id}`);
     await expect(page.getByTestId("managed-notice")).toHaveCount(0);
     await page.getByRole("button", { name: "Edit", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Edit Schedule" });
+    const dialog = page.getByRole("dialog", { name: "Edit schedule" });
     await dialog.getByLabel("Description").fill("My own digest");
     const refused = waitForWrite(page, path, "PUT");
-    await dialog.getByRole("button", { name: "Update" }).click();
+    await dialog.getByRole("button", { name: "Update schedule" }).click();
     expect((await refused).status()).toBe(409);
     await page.unrouteAll({ behavior: "wait" });
 
@@ -155,7 +155,7 @@ test("a refused edit shows the managed notice, and Detach makes the schedule the
 
     // The same draft now saves.
     const saved = waitForWrite(page, path, "PUT");
-    await dialog.getByRole("button", { name: "Update" }).click();
+    await dialog.getByRole("button", { name: "Update schedule" }).click();
     const response = await saved;
     expect(response.status()).toBe(200);
     expect(response.request().postDataJSON()).toEqual({ description: "My own digest" });

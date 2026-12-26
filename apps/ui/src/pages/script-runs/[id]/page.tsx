@@ -18,20 +18,16 @@ import { WaterfallView } from "@/components/script-runs/waterfall-view";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
 import { AgentLink } from "@/components/shared/agent-link";
 import { DetailHeader } from "@/components/shared/detail-header";
-import {
-  ScriptRunKindBadge,
-  scriptRunOriginLabel,
-} from "@/components/shared/script-run-kind-badge";
 import { ShowMore } from "@/components/shared/show-more";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { scriptRunOriginLabel } from "@/lib/script-run-origin";
 import { cn, formatElapsed, formatSmartTime } from "@/lib/utils";
 
 function RunIdValue({ id }: { id: string }) {
@@ -40,14 +36,14 @@ function RunIdValue({ id }: { id: string }) {
     <button
       type="button"
       onClick={() => copy(id)}
-      className="group inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
+      className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
       aria-label={copied ? "Copied" : "Copy run ID"}
     >
       <span className="break-all">{id}</span>
       {copied ? (
         <Check className="h-3 w-3 shrink-0 text-status-success-strong" />
       ) : (
-        <Copy className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+        <Copy className="h-3 w-3 shrink-0 " />
       )}
     </button>
   );
@@ -63,6 +59,10 @@ function stepCounts(journal: ScriptRunJournalEntry[]) {
     else if (e.stepType === "agent-task") tasks++;
   }
   return { scripts, llm, tasks };
+}
+
+function countLabel(count: number, noun: string): string | null {
+  return count > 0 ? `${count} ${noun}${count === 1 ? "" : "s"}` : null;
 }
 
 function formatSelectionParam(selection: Selection): string {
@@ -146,7 +146,7 @@ export default function ScriptRunDetailPage() {
   }
 
   if (!run) {
-    return <p className="text-sm text-muted-foreground">Script run not found.</p>;
+    return <p className="text-sm text-muted-foreground">Script run not found</p>;
   }
 
   const runDuration = run.finishedAt ? formatElapsed(run.startedAt, run.finishedAt) : null;
@@ -165,6 +165,7 @@ export default function ScriptRunDetailPage() {
     </Link>
   ) : null;
   // A durable object call: link to that object on the script's Objects tab.
+  const kindLabel = scriptRunOriginLabel(run);
   const objectLink =
     run.objectScriptId && run.objectId ? (
       <Link
@@ -183,10 +184,11 @@ export default function ScriptRunDetailPage() {
       {stepNodeId ?? run.workflowRunId}
     </Link>
   ) : null;
-  const stepsLabel =
-    journal.length > 0
-      ? `${journal.length} steps · ${counts.scripts} script${counts.scripts === 1 ? "" : "s"} · ${counts.llm} llm · ${counts.tasks} task${counts.tasks === 1 ? "" : "s"}`
-      : "0 steps";
+  const stepKinds = [
+    countLabel(counts.scripts, "script"),
+    countLabel(counts.llm, "LLM call"),
+    countLabel(counts.tasks, "agent task"),
+  ].filter(Boolean);
 
   return (
     // Compact DetailHeader. Desktop: one header
@@ -200,29 +202,13 @@ export default function ScriptRunDetailPage() {
         status={
           <>
             <StatusBadge status={run.status} size="md" />
-            {isPhone ? (
-              <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-                {runDuration ?? "running…"}
+            {isPhone && runDuration ? (
+              <span className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground">
+                {runDuration}
               </span>
             ) : null}
           </>
         }
-        badges={[
-          <ScriptRunKindBadge
-            key="kind"
-            kind={run.kind}
-            object={!!run.objectId}
-            step={!!run.workflowRunId}
-          />,
-          <Badge key="started" variant="outline" size="tag" className="font-mono">
-            {formatSmartTime(run.startedAt)}
-          </Badge>,
-          runDuration ? (
-            <Badge key="dur" variant="outline" size="tag" className="font-mono">
-              {runDuration}
-            </Badge>
-          ) : null,
-        ]}
         actions={
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
@@ -258,38 +244,53 @@ export default function ScriptRunDetailPage() {
           ...(scriptLink ? [{ label: "Script", value: scriptLink }] : []),
           ...(objectLink ? [{ label: "Object", value: objectLink }] : []),
           ...(stepLink ? [{ label: "Workflow step", value: stepLink }] : []),
+          // The object and step links above already say what started the run.
+          ...(objectLink || stepLink
+            ? []
+            : [
+                {
+                  label: "Kind",
+                  value: <span className="text-xs">{kindLabel}</span>,
+                  summary: kindLabel,
+                },
+              ]),
           {
             label: "Started",
-            value: <span className="font-mono text-xs">{formatSmartTime(run.startedAt)}</span>,
+            value: <span className="text-xs">{formatSmartTime(run.startedAt)}</span>,
             summary: formatSmartTime(run.startedAt),
           },
-          {
-            label: "Duration",
-            value: (
-              <span className="font-mono text-xs tabular-nums">{runDuration ?? "running…"}</span>
-            ),
-          },
+          ...(runDuration
+            ? [
+                {
+                  label: "Duration",
+                  value: <span className="font-mono text-xs tabular-nums">{runDuration}</span>,
+                },
+              ]
+            : []),
           ...(live
             ? [
                 {
                   label: "Heartbeat",
                   value: (
-                    <span className="font-mono text-xs">
+                    <span className="text-xs">
                       {run.lastHeartbeatAt ? formatSmartTime(run.lastHeartbeatAt) : "—"}
                     </span>
                   ),
                 },
               ]
             : []),
-          {
-            label: "Steps",
-            value: <span className="text-xs">{stepsLabel}</span>,
-            summary: `${journal.length} steps`,
-          },
+          ...(journal.length > 0
+            ? [
+                {
+                  label: "Steps",
+                  value: <span className="text-xs">{stepKinds.join(", ") || journal.length}</span>,
+                  summary: countLabel(journal.length, "step") ?? undefined,
+                },
+              ]
+            : []),
           {
             label: "Run ID",
             value: <RunIdValue id={run.id} />,
-            summary: scriptRunOriginLabel(run),
           },
         ]}
       />
@@ -311,11 +312,7 @@ export default function ScriptRunDetailPage() {
       >
         <TabsList variant="line" sticky>
           <TabsTrigger value="detail">{isPhone ? "Source" : "Detail"}</TabsTrigger>
-          {isPhone ? (
-            <TabsTrigger value="timeline">
-              Timeline{journal.length ? ` ${journal.length}` : ""}
-            </TabsTrigger>
-          ) : null}
+          {isPhone ? <TabsTrigger value="timeline">Timeline</TabsTrigger> : null}
           <TabsTrigger value="waterfall">Waterfall</TabsTrigger>
         </TabsList>
 
@@ -368,24 +365,23 @@ export default function ScriptRunDetailPage() {
 
         <TabsContent value="waterfall" className="flex min-h-0 flex-col">
           <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card md:h-[72vh] lg:h-auto lg:flex-1">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2">
-              <h2 className="text-sm font-semibold">Waterfall</h2>
-              {hasTiming && (
-                <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                  {formatDurationMs(totalMs)} total
+            {hasTiming && (
+              <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2">
+                <span className="text-xs text-muted-foreground">
+                  Total <span className="font-mono tabular-nums">{formatDurationMs(totalMs)}</span>
                 </span>
-              )}
-              {selection && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setSelection(null)}
-                  className="ml-auto h-7 text-xs"
-                >
-                  Clear
-                </Button>
-              )}
-            </div>
+                {selection && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSelection(null)}
+                    className="ml-auto h-7 text-xs"
+                  >
+                    Clear selection
+                  </Button>
+                )}
+              </div>
+            )}
             <WaterfallView
               steps={steps}
               totalMs={totalMs}

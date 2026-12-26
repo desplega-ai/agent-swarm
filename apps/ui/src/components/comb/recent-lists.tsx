@@ -155,7 +155,7 @@ export function RecentChangesList({ drive, current, limit = FULL_LIST, onNavigat
         <ListRow
           key={change.path}
           target={{ ...drive, path: change.path }}
-          detail={`${folderLabel(change.path)} · ${authorLabel(change.author)}`}
+          detail={`${folderLabel(change.path)}, ${authorLabel(change.author)}`}
           aside={formatRelative(change.at)}
           current={change.path === current}
           onNavigate={onNavigate}

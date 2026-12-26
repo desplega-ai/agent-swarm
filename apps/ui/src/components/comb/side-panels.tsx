@@ -459,7 +459,7 @@ export function CommentPanel({
             className={notSaved ? "[&_svg]:text-status-error-strong" : undefined}
           >
             {total > 0 ? (
-              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 font-medium text-[10px] text-foreground tabular-nums ring-2 ring-background">
+              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 font-mono text-meta text-foreground tabular-nums ring-2 ring-background">
                 {total}
               </span>
             ) : null}

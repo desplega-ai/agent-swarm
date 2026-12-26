@@ -136,7 +136,7 @@ export function cadenceWords(
     return zone === browserZone ? words : `${words} ${zone}`;
   }
   if (schedule.intervalMs) return `Every ${formatInterval(schedule.intervalMs)}`;
-  return "No cadence";
+  return "No times set";
 }
 
 /**

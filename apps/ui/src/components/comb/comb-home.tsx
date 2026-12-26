@@ -1,4 +1,3 @@
-import { FilePen, History, type LucideIcon, Star, Workflow } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useFolderThreads } from "@/api/hooks/use-agent-fs";
@@ -29,12 +28,10 @@ const TASK_COMMENTS = 3;
 const NO_THREADS: CommentListEntry[] = [];
 
 function HomeCard({
-  icon: Icon,
   title,
   className,
   children,
 }: {
-  icon: LucideIcon;
   title: string;
   className?: string;
   children: ReactNode;
@@ -44,8 +41,7 @@ function HomeCard({
       aria-label={title}
       className={cn("flex min-w-0 flex-col rounded-xl border border-border bg-card", className)}
     >
-      <h2 className="flex h-9 shrink-0 items-center gap-2 border-b border-border-subtle px-3 text-sm font-medium">
-        <Icon className="size-4 text-muted-foreground" aria-hidden />
+      <h2 className="flex h-9 shrink-0 items-center border-b border-border-subtle px-3 text-sm font-medium">
         {title}
       </h2>
       <div className="p-1">{children}</div>
@@ -62,13 +58,13 @@ export function CombHome({ drive }: { drive: Drive }) {
   return (
     <div className="grid shrink-0 gap-3 md:grid-cols-3">
       <InProgressCard drive={drive} />
-      <HomeCard icon={Star} title="Favorites">
+      <HomeCard title="Favorites">
         <FavoritesList drive={drive} limit={HOME_ROWS} />
       </HomeCard>
-      <HomeCard icon={History} title="Recently viewed">
+      <HomeCard title="Recently viewed">
         <RecentlyViewedList drive={drive} limit={HOME_ROWS} />
       </HomeCard>
-      <HomeCard icon={FilePen} title="Recently changed">
+      <HomeCard title="Recently changed">
         <RecentChangesList drive={drive} limit={HOME_ROWS} />
       </HomeCard>
     </div>
@@ -101,7 +97,7 @@ function InProgressCard({ drive }: { drive: Drive }) {
   if (running.length === 0) return null;
 
   return (
-    <HomeCard icon={Workflow} title="In progress" className="md:col-span-3">
+    <HomeCard title="In progress" className="md:col-span-3">
       <ul className="flex flex-col divide-y divide-border-subtle">
         {running.map(({ task, comments }) => (
           <TaskGroup key={task.id} drive={drive} task={task} comments={comments} />
@@ -133,7 +129,7 @@ function TaskGroup({
         className="hover-linger flex min-w-0 items-center gap-2 rounded-md px-2 py-1 outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/60"
       >
         <StatusBadge status={task.status} />
-        <span className="text-sm font-medium">{count}</span>
+        <span className="text-sm">{count}</span>
         <span className="font-mono text-xs text-muted-foreground">{short}</span>
         <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">{time}</span>
       </Link>

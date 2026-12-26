@@ -1463,7 +1463,7 @@ function rowIdOf(row: Record<string, unknown>, field: string): string {
  */
 function MutedValue({ text }: { text: string }) {
   return (
-    <span className="text-muted-foreground/60" title={text} data-testid="muted-value">
+    <span className="text-muted-foreground" title={text} data-testid="muted-value">
       <span aria-hidden>—</span>
       <span className="sr-only">{text}</span>
     </span>

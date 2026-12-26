@@ -124,7 +124,7 @@ export function CodeViewer({
             >
               {tokens.map((line, i) => (
                 <div key={i} className={cn("flex pr-3", wrap && "items-start")}>
-                  <span className="w-9 shrink-0 select-none pr-2 text-right text-muted-foreground/40">
+                  <span className="w-9 shrink-0 select-none pr-2 text-right text-muted-foreground">
                     {i + 1}
                   </span>
                   <span

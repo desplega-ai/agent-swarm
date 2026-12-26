@@ -92,14 +92,17 @@ function TableBody({ file, text }: { file: DrivePath; text: string }) {
       ) : columnDefs.length === 0 ? (
         <EmptyState icon={Table2} title="This file is empty" />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col p-3">
+        <div className="flex min-h-0 flex-1 flex-col">
           <DataGrid
+            // The viewer pane already draws the border.
+            className="[&_.ag-root-wrapper]:rounded-none! [&_.ag-root-wrapper]:border-0!"
+            pagerClassName="px-3 pb-2"
             rowData={rowData}
             columnDefs={columnDefs}
             getRowId={({ data }) => String(data.index)}
             paginationPageSize={100}
             enableCellTextSelection
-            emptyMessage="This file has a header and no rows."
+            emptyMessage="This file has a header and no rows"
           />
         </div>
       )}

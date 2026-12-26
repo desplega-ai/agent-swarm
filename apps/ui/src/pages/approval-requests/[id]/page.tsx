@@ -39,23 +39,21 @@ import { useApprovalDraft } from "@/lib/approval-drafts";
 import {
   answerHint,
   answerProgress,
+  approvalRequestSource,
   cannotAnswerReason,
-  claimedNameFor,
   formatApprovalAnswer,
   hasAnswered,
   humanizeSeconds,
   isAnswered,
   isNamedApprover,
   OPERATOR_RESPONDER,
-  quorumLabel,
   respondErrorMessage,
 } from "@/lib/approval-format";
 import { type DetailShortcut, matchDetailShortcut } from "@/lib/approval-shortcuts";
 import { useCan, useGrantsState } from "@/lib/use-can";
 import { formatSmartTime } from "@/lib/utils";
 import { ApprovalVotes } from "../components/approval-votes";
-import { RequestHeader } from "../components/request-header";
-import { ResponderChip } from "../components/responder-chip";
+import { RequestHeader, SOURCE_LABEL } from "../components/request-header";
 
 /** Above this many questions, answered cards fold to one line. */
 const COMPACT_AFTER = 5;
@@ -71,7 +69,7 @@ function keyHintFor(question: ApprovalQuestion) {
   switch (question.type) {
     // Approve/Reject, Yes/No and options carry their own keycaps.
     case "multi-select":
-      return "1–9 · Space";
+      return "1–9, Space";
     case "text":
     case "config":
       return "↵ to type";
@@ -154,7 +152,6 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
       request.approvals?.at(-1))
     : undefined;
   const shownResponses = isPending ? myVote?.responses : request.responses;
-  const quorum = quorumLabel(request.approvalProgress);
   const compact = questions.length > COMPACT_AFTER;
   const submitting = respondMutation.isPending;
   const progress = useMemo(() => answerProgress(questions, responses), [questions, responses]);
@@ -414,17 +411,6 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
       >
         <FadeIn className="flex flex-col gap-3">
           <ApprovalVotes request={request} />
-          {compact && editing ? (
-            <p className="text-xs text-muted-foreground">
-              {questions.length} questions · answered ones fold away
-              {finePointer ? (
-                <>
-                  {" "}
-                  · <KeyHint>J</KeyHint> <KeyHint>K</KeyHint> to move
-                </>
-              ) : null}
-            </p>
-          ) : null}
           {cardsList}
           {!isPending && request.responses ? (
             <details className="group rounded-lg border border-border-subtle px-3 py-2 text-xs text-muted-foreground">
@@ -452,8 +438,7 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
         {isPending && answeredByMe ? (
           <div className="mt-3 flex items-center gap-3 rounded-xl border border-border-subtle bg-muted/40 px-4 py-3">
             <output className="block min-w-0 flex-1 text-xs text-muted-foreground">
-              Your approval is recorded{quorum ? ` (${quorum})` : ""}. The request stays pending
-              until the approvers policy is met.
+              Your approval is recorded. The request stays pending until enough people approve it.
               {error ? <span className="block text-status-error-strong">{error}</span> : null}
             </output>
             <DiscardButton
@@ -479,30 +464,20 @@ function ApprovalRequestView({ request }: { request: ApprovalRequest }) {
     </AnimatePresence>
   );
 
+  // The header shows the same facts below `lg`; the outcome is in its banner at every width.
+  const hasSourceLink = Boolean(request.workflowRunId || request.sourceTaskId);
   const rail = desktop ? (
     <DetailPageRail>
       <QuickStats>
-        {request.resolvedAt ? (
-          <QuickStat label="Resolved" value={formatSmartTime(request.resolvedAt)} />
-        ) : null}
-        {request.resolvedBy ? (
-          <QuickStat
-            label="Resolved by"
-            value={
-              <ResponderChip
-                responder={request.resolvedBy}
-                claimed={claimedNameFor(request, request.resolvedBy)}
-              />
-            }
-          />
-        ) : null}
-        {quorum ? <QuickStat label="Approvals" value={quorum} /> : null}
-        {request.timeoutSeconds ? (
+        <QuickStat label="Created" value={formatSmartTime(request.createdAt)} />
+        {hasSourceLink ? null : (
+          <QuickStat label="Source" value={SOURCE_LABEL[approvalRequestSource(request)]} />
+        )}
+        {request.timeoutSeconds && request.status !== "timeout" ? (
           <QuickStat label="Timeout" value={humanizeSeconds(request.timeoutSeconds)} />
         ) : null}
-        <QuickStat label="Questions" value={questions.length} />
       </QuickStats>
-      {request.workflowRunId || request.sourceTaskId ? (
+      {hasSourceLink ? (
         <Relationships>
           {request.workflowRunId ? (
             <Relationship label="Workflow run" to={`/workflow-runs/${request.workflowRunId}`} />

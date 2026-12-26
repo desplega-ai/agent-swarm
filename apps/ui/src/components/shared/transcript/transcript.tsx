@@ -784,7 +784,7 @@ function ProgressLine({
         <TraceIcon>
           <MessageSquareText className="size-3 text-muted-foreground" />
         </TraceIcon>
-        <TraceTitle className="text-muted-foreground/80">{text}</TraceTitle>
+        <TraceTitle className="text-muted-foreground">{text}</TraceTitle>
         <EntryTime at={entry.at} />
       </TraceLine>
     </div>

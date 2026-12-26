@@ -1,4 +1,10 @@
-// One-line summaries of a node's config, shared by the graph card and the step list.
+// Short texts about a node, shared by the graph card, the node inspector and the step list.
+
+/** A node type in plain words: `agent-task` reads "Agent task", `raw-llm` reads "Raw LLM". */
+export function nodeTypeLabel(type: string): string {
+  const words = type.replace(/-/g, " ").replace(/\bllm\b/g, "LLM");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 /**
  * The `system-one-decision` provider when a node sets none and the
@@ -22,7 +28,7 @@ export function subWorkflowTargetId(config: Record<string, unknown> | undefined)
 }
 
 /**
- * `provider · model` for a `system-one-decision` node. An unset provider is
+ * `provider, model` for a `system-one-decision` node. An unset provider is
  * `defaultProvider` (the swarm's configured default); an unset model is the provider's.
  */
 export function systemOneSummary(
@@ -34,10 +40,10 @@ export function systemOneSummary(
     typeof config?.model === "string"
       ? config.model
       : (SYSTEM_ONE_DEFAULT_MODELS[provider] ?? "default model");
-  return `${provider} · ${model}`;
+  return `${provider}, ${model}`;
 }
 
-/** `provider · model · N fields` for a `system-one-extraction` node. */
+/** `provider, model, N fields` for a `system-one-extraction` node. */
 export function systemOneExtractionSummary(config: Record<string, unknown> | undefined): string {
   const provider =
     typeof config?.provider === "string" ? config.provider : SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER;
@@ -45,5 +51,5 @@ export function systemOneExtractionSummary(config: Record<string, unknown> | und
   const fields = config?.fields;
   const count =
     fields && typeof fields === "object" && !Array.isArray(fields) ? Object.keys(fields).length : 0;
-  return `${provider} · ${model} · ${count} ${count === 1 ? "field" : "fields"}`;
+  return `${provider}, ${model}, ${count} ${count === 1 ? "field" : "fields"}`;
 }

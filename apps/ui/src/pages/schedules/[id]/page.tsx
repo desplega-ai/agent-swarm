@@ -1,18 +1,5 @@
 import type { ColDef, RowClickedEvent } from "ag-grid-community";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowUpRight,
-  Bot,
-  Clock,
-  FileCode2,
-  History,
-  Pencil,
-  Play,
-  Timer,
-  Trash2,
-  Workflow,
-} from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronRight, Pencil, Play, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -40,7 +27,6 @@ import {
 import type {
   AgentTask,
   ScheduledTask,
-  ScriptRunKind,
   ScriptRunListItem,
   ScriptRunStatus,
   WorkflowRunStatus,
@@ -50,13 +36,14 @@ import type {
 import { AutomationParamsFields } from "@/components/automations/automation-params-fields";
 import { ScheduleSavingsHeaderAmount } from "@/components/savings/schedule-savings";
 import { type ModelPick, ModelPickSelect } from "@/components/schedules/model-pick-select";
-import { ScheduleTargetBadge, ScheduleTypeBadge } from "@/components/schedules/schedule-badges";
 import {
   EMPTY_SCHEDULE_TARGET,
   isScheduleTargetInvalid,
   ScheduleTargetFields,
   type ScheduleTargetFormValue,
+  ScheduleTypeField,
 } from "@/components/schedules/schedule-target-fields";
+import { scheduleTargetLabel } from "@/components/schedules/schedule-target-label";
 import { DataGrid } from "@/components/shared/data-grid";
 import { FavoriteButton } from "@/components/shared/favorite-button";
 import { ListPager, resolveListPage } from "@/components/shared/list-pager";
@@ -64,10 +51,6 @@ import { MarkdownView } from "@/components/shared/markdown-view";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { ModelCombobox } from "@/components/shared/model-combobox";
 import { ModelLabel } from "@/components/shared/model-logo";
-import {
-  ScriptRunKindBadge,
-  scriptRunOriginLabel,
-} from "@/components/shared/script-run-kind-badge";
 import { StatusBadge } from "@/components/shared/status-badge";
 import {
   ignoreRowClickFromInteractives,
@@ -97,6 +80,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { InfoRow } from "@/components/ui/info-row";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -248,7 +232,7 @@ function ScheduleWorkflowRuns({
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {params.data?.finishedAt
               ? formatElapsed(params.data.startedAt, params.data.finishedAt)
-              : "-"}
+              : "—"}
           </span>
         ),
       },
@@ -511,7 +495,7 @@ function ScheduleMultiWorkflowRuns({
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {params.data?.finishedAt
               ? formatElapsed(params.data.startedAt, params.data.finishedAt)
-              : "-"}
+              : "—"}
           </span>
         ),
       },
@@ -702,19 +686,6 @@ function ScheduleScriptRuns({ scheduleId }: { scheduleId: string }) {
           ) : null,
       },
       {
-        field: "kind",
-        headerName: "Type",
-        width: 130,
-        cellRenderer: (params: { value?: ScriptRunKind; data?: ScriptRunListItem }) =>
-          params.value ? (
-            <ScriptRunKindBadge
-              kind={params.value}
-              object={!!params.data?.objectId}
-              step={!!params.data?.workflowRunId}
-            />
-          ) : null,
-      },
-      {
         field: "status",
         headerName: "Status",
         width: 140,
@@ -744,33 +715,26 @@ function ScheduleScriptRuns({ scheduleId }: { scheduleId: string }) {
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {params.data?.finishedAt
               ? formatElapsed(params.data.startedAt, params.data.finishedAt)
-              : "-"}
+              : "—"}
           </span>
         ),
       },
       {
         field: "error",
-        headerName: "Exit / Error",
+        headerName: "Error",
         flex: 1,
         minWidth: 200,
-        cellRenderer: (params: { value?: string; data?: ScriptRunListItem }) => {
-          if (params.value) {
-            return (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="block truncate text-xs text-status-error-strong">
-                    {params.value}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-md">{params.value}</TooltipContent>
-              </Tooltip>
-            );
-          }
-          if (params.data?.status === "completed") {
-            return <span className="font-mono text-xs text-muted-foreground">Exit 0</span>;
-          }
-          return <span className="text-xs text-muted-foreground">-</span>;
-        },
+        cellRenderer: (params: { value?: string }) =>
+          params.value ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="block truncate text-xs text-status-error-strong">
+                  {params.value}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-md">{params.value}</TooltipContent>
+            </Tooltip>
+          ) : null,
       },
     ],
     [],
@@ -807,14 +771,11 @@ function ScheduleScriptRuns({ scheduleId }: { scheduleId: string }) {
                 <span key="id" className="font-mono">
                   {run.id.slice(0, 8)}
                 </span>,
-                scriptRunOriginLabel(run),
-                run.finishedAt ? formatElapsed(run.startedAt, run.finishedAt) : "running",
+                run.finishedAt ? formatElapsed(run.startedAt, run.finishedAt) : null,
                 run.error ? (
                   <span key="err" className="text-status-error-strong">
                     {run.error}
                   </span>
-                ) : run.status === "completed" ? (
-                  "Exit 0"
                 ) : null,
               ]}
             />
@@ -909,7 +870,7 @@ function ScheduleTaskRuns({
             title={taskListTitle(task)}
             status={<StatusBadge status={task.status} />}
             meta={[
-              task.agentId ? (agentMap.get(task.agentId) ?? "Unknown agent") : "Pool",
+              task.agentId ? (agentMap.get(task.agentId) ?? "Unknown agent") : null,
               formatRelativeTime(task.createdAt),
             ]}
           />
@@ -937,44 +898,82 @@ function ScheduleTaskRuns({
   );
 }
 
+/** One figure of the strip. The tooltip holds the exact time, or the runs behind an average. */
 function StatCell({
   label,
   value,
-  sublabel,
+  numeric = false,
   valueClassName,
   tooltip,
 }: {
   label: string;
   value: string;
-  sublabel: string;
+  /** A measured figure: mono, so digits line up. Words and dates use the body font. */
+  numeric?: boolean;
   valueClassName?: string;
   tooltip?: string;
 }) {
-  const inner = (
-    <div className="flex min-w-0 flex-col bg-card px-4 py-3">
-      <span className="text-meta font-medium uppercase tracking-wide text-muted-foreground">
+  return (
+    <div className="min-w-0">
+      <dt className="flex items-center gap-1 text-xs text-muted-foreground">
         {label}
-      </span>
-      <span
+        {tooltip && <InfoTip content={tooltip} />}
+      </dt>
+      <dd
         className={cn(
-          "mt-1 truncate font-mono text-base font-semibold tabular-nums text-foreground",
+          "mt-0.5 truncate text-sm font-medium tabular-nums",
+          numeric && "font-mono",
           valueClassName,
         )}
       >
         {value}
-      </span>
-      <span className="mt-0.5 truncate text-meta text-muted-foreground">{sublabel}</span>
+      </dd>
     </div>
   );
+}
 
-  if (!tooltip) return inner;
+/** A linked workflow or script. The whole row opens it. */
+function TargetLink({
+  to,
+  name,
+  description,
+  mono = false,
+  disabled = false,
+}: {
+  to: string;
+  name: string;
+  description?: string | null;
+  mono?: boolean;
+  disabled?: boolean;
+}) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{inner}</TooltipTrigger>
-      <TooltipContent side="bottom" className="max-w-xs whitespace-normal">
-        {tooltip}
-      </TooltipContent>
-    </Tooltip>
+    <Link
+      to={to}
+      className="-mx-2 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-accent"
+    >
+      <span className="min-w-0 space-y-0.5">
+        <span className="flex items-center gap-2">
+          <span className={cn("truncate text-sm font-medium", mono && "font-mono")}>{name}</span>
+          {disabled && (
+            <Badge variant="outline" size="tag">
+              Disabled
+            </Badge>
+          )}
+        </span>
+        {description && (
+          <span className="line-clamp-2 text-xs text-muted-foreground">{description}</span>
+        )}
+      </span>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+    </Link>
+  );
+}
+
+function JsonBlock({ value }: { value: unknown }) {
+  return (
+    <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted/40 p-3 font-mono text-xs leading-relaxed">
+      {JSON.stringify(value, null, 2)}
+    </pre>
   );
 }
 
@@ -1093,8 +1092,12 @@ export default function ScheduleDetailPage() {
     return (
       <div className="space-y-4">
         <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-20 w-full" />
-        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-9 w-40" />
+        <Skeleton className="h-16 w-full" />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Skeleton className="h-64 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
       </div>
     );
   }
@@ -1103,17 +1106,6 @@ export default function ScheduleDetailPage() {
     return <p className="text-muted-foreground">Schedule not found.</p>;
   }
 
-  const headerBadges = (
-    <>
-      <ScheduleTypeBadge scheduleType={schedule.scheduleType} />
-      <ScheduleTargetBadge targetType={schedule.targetType} />
-      {schedule.taskType && (
-        <Badge variant="outline" size="tag">
-          {schedule.taskType}
-        </Badge>
-      )}
-    </>
-  );
   const savingsChip = (
     <ScheduleSavingsHeaderAmount
       scheduleId={schedule.id}
@@ -1128,36 +1120,22 @@ export default function ScheduleDetailPage() {
   );
 
   const hasHistoricalTasks = (taskRunsSummary?.total ?? taskRunsSummary?.tasks.length ?? 0) > 0;
-  const runUnitLabel =
-    targetType === "workflow"
-      ? "Workflow runs"
-      : targetType === "script"
-        ? "Script runs"
-        : boundWorkflows.length > 0
-          ? hasHistoricalTasks
-            ? "Workflow runs & tasks"
-            : boundWorkflows.length === 1
-              ? "Workflow runs"
-              : `Workflow runs (${boundWorkflows.length} workflows)`
-          : "Agent tasks";
 
+  // Without a next run and a past run, "Last run: Never" is the only figure: Details shows it.
+  const hasStats =
+    (schedule.enabled && !!schedule.nextRunAt) ||
+    !!schedule.lastRunAt ||
+    !!stats.successRate ||
+    stats.avgDurationMs !== null ||
+    !!stats.avgCostUsd;
+
+  // Colour only when the rate needs a look.
   const successRateClassName =
-    stats.successRate == null
-      ? "text-muted-foreground"
-      : stats.successRate.percent >= 90
-        ? "text-status-success-strong"
-        : stats.successRate.percent >= 50
-          ? "text-status-warning-strong"
-          : "text-status-error-strong";
-
-  const avgCostSublabel =
-    stats.avgCostUsd == null
-      ? "No cost data"
-      : stats.avgCostUsd.basis === "target-30d"
-        ? `${savingsData?.window.days ?? 30}d target avg`
-        : stats.avgCostUsd.basis === "tasks-30d"
-          ? `${savingsData?.window.days ?? 30}d task avg`
-          : "Recent tasks";
+    stats.successRate == null || stats.successRate.percent >= 90
+      ? undefined
+      : stats.successRate.percent >= 50
+        ? "text-status-warning-strong"
+        : "text-status-error-strong";
 
   const avgCostTooltip =
     stats.avgCostUsd?.basis === "target-30d"
@@ -1244,7 +1222,6 @@ export default function ScheduleDetailPage() {
                 <Switch checked={schedule.enabled} onCheckedChange={toggleEnabled} />
                 {schedule.enabled ? "Enabled" : "Disabled"}
               </label>
-              {headerBadges}
               {savingsChip}
             </>
           }
@@ -1281,7 +1258,6 @@ export default function ScheduleDetailPage() {
                 {schedule.enabled ? "Enabled" : "Disabled"}
               </span>
             </div>
-            {headerBadges}
             {savingsChip}
             <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto sm:shrink-0">
               <FavoriteButton
@@ -1297,7 +1273,7 @@ export default function ScheduleDetailPage() {
                 onClick={() => runNow.mutate(schedule.id)}
                 disabled={!schedule.enabled || runNow.isPending}
               >
-                <Play className="h-3 w-3 mr-1" /> Run Now
+                <Play className="h-3 w-3 mr-1" /> Run now
               </Button>
               <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
                 <Pencil className="h-3 w-3 mr-1" /> Edit
@@ -1344,79 +1320,61 @@ export default function ScheduleDetailPage() {
         className="space-y-4"
       >
         <TabsList>
-          <TabsTrigger value="schedule">
-            <Clock className="h-3.5 w-3.5" />
-            Schedule
-          </TabsTrigger>
+          <TabsTrigger value="schedule">Schedule</TabsTrigger>
           <TabsTrigger value="runs">
-            <History className="h-3.5 w-3.5" />
             Runs
             {stats.runCount !== undefined && (
-              <Badge variant="secondary" size="tag" className="ml-1 font-mono tabular-nums">
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 {formatCount(stats.runCount)}
-              </Badge>
+              </span>
             )}
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="schedule" className="space-y-4">
-          {/* Compact 6-stat KPI strip */}
-          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border-subtle shadow-sm sm:grid-cols-3 lg:grid-cols-6">
-            <StatCell
-              label="Run Count"
-              value={stats.runCount !== undefined ? formatCount(stats.runCount) : "-"}
-              sublabel={runUnitLabel}
-            />
-            <StatCell
-              label="Success Rate"
-              value={stats.successRate ? `${stats.successRate.percent}%` : "-"}
-              sublabel={formatSuccessRateSublabel(stats)}
-              valueClassName={successRateClassName}
-            />
-            <StatCell
-              label="Avg Run Duration"
-              value={stats.avgDurationMs !== null ? formatAvgRunDuration(stats.avgDurationMs) : "-"}
-              sublabel={formatAvgDurationSublabel(stats)}
-              valueClassName={stats.avgDurationMs === null ? "text-muted-foreground" : undefined}
-            />
-            <StatCell
-              label="Avg Cost / Run"
-              value={
-                stats.avgCostUsd !== null
-                  ? formatCost(stats.avgCostUsd.amount, {
-                      precision: stats.avgCostUsd.amount >= 0.01 ? 2 : "compact",
-                    })
-                  : "-"
-              }
-              sublabel={avgCostSublabel}
-              valueClassName={stats.avgCostUsd === null ? "text-muted-foreground" : undefined}
-              tooltip={avgCostTooltip}
-            />
-            <StatCell
-              label="Next Run"
-              value={
-                schedule.nextRunAt
-                  ? formatSmartTime(schedule.nextRunAt)
-                  : schedule.enabled
-                    ? "-"
-                    : "Paused"
-              }
-              sublabel={
-                schedule.nextRunAt
-                  ? formatUTCTime(schedule.nextRunAt)
-                  : schedule.scheduleType === "one_time" && schedule.lastRunAt
-                    ? "One-time finished"
-                    : "Schedule disabled"
-              }
-              valueClassName={!schedule.nextRunAt ? "text-muted-foreground" : undefined}
-            />
-            <StatCell
-              label="Last Run"
-              value={schedule.lastRunAt ? formatSmartTime(schedule.lastRunAt) : "Never"}
-              sublabel={schedule.lastRunAt ? formatUTCTime(schedule.lastRunAt) : "Not run yet"}
-              valueClassName={!schedule.lastRunAt ? "text-muted-foreground" : undefined}
-            />
-          </div>
+          {hasStats && (
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 rounded-xl border bg-card px-4 py-3 shadow-sm sm:flex sm:flex-wrap sm:gap-x-12">
+              {schedule.enabled && schedule.nextRunAt && (
+                <StatCell
+                  label="Next run"
+                  value={formatSmartTime(schedule.nextRunAt)}
+                  tooltip={formatUTCTime(schedule.nextRunAt)}
+                />
+              )}
+              <StatCell
+                label="Last run"
+                value={schedule.lastRunAt ? formatSmartTime(schedule.lastRunAt) : "Never"}
+                tooltip={schedule.lastRunAt ? formatUTCTime(schedule.lastRunAt) : undefined}
+              />
+              {stats.successRate && (
+                <StatCell
+                  label="Success rate"
+                  value={`${stats.successRate.percent}%`}
+                  numeric
+                  valueClassName={successRateClassName}
+                  tooltip={formatSuccessRateSublabel(stats)}
+                />
+              )}
+              {stats.avgDurationMs !== null && (
+                <StatCell
+                  label="Average duration"
+                  value={formatAvgRunDuration(stats.avgDurationMs)}
+                  numeric
+                  tooltip={formatAvgDurationSublabel(stats)}
+                />
+              )}
+              {stats.avgCostUsd && (
+                <StatCell
+                  label="Average cost per run"
+                  value={formatCost(stats.avgCostUsd.amount, {
+                    precision: stats.avgCostUsd.amount >= 0.01 ? 2 : "compact",
+                  })}
+                  numeric
+                  tooltip={avgCostTooltip}
+                />
+              )}
+            </dl>
+          )}
 
           {consecutiveErrors > 0 && schedule.lastErrorMessage && (
             <div className="flex items-start gap-3 rounded-xl border border-status-error/30 bg-status-error/5 px-4 py-3 text-sm">
@@ -1433,129 +1391,70 @@ export default function ScheduleDetailPage() {
             </div>
           )}
 
-          {/* Main 2-column details: Target + Schedule Configuration */}
+          {/* What it starts, and when. */}
           <div className="grid gap-4 lg:grid-cols-2">
-            {targetType === "workflow" ? (
-              <Card className="gap-3">
-                <CardHeader className="pb-0">
-                  <CardTitle className="text-sm text-muted-foreground">Linked Workflow</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {schedule.workflowId ? (
-                    <Link
+            <Card className="gap-3">
+              <CardHeader className="pb-0">
+                <CardTitle className="flex items-center gap-1.5 text-sm">
+                  {boundWorkflows.length > 0
+                    ? boundWorkflows.length === 1
+                      ? "Workflow"
+                      : "Workflows"
+                    : scheduleTargetLabel(targetType)}
+                  {boundWorkflows.length > 0 && (
+                    <InfoTip content="A trigger of the workflow points at this schedule. When the schedule fires, the workflow runs and no agent task is created." />
+                  )}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {targetType === "workflow" ? (
+                  schedule.workflowId ? (
+                    <TargetLink
                       to={`/workflows/${schedule.workflowId}`}
-                      className="group flex items-start justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-3 transition-colors hover:border-primary/40 hover:bg-accent"
-                    >
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        <Workflow className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="truncate text-sm font-medium text-foreground group-hover:text-primary">
-                            {linkedWorkflow?.name ?? `${schedule.workflowId.slice(0, 8)}...`}
-                          </p>
-                          {linkedWorkflow?.description && (
-                            <p className="line-clamp-2 text-xs text-muted-foreground">
-                              {linkedWorkflow.description}
-                            </p>
-                          )}
-                          {linkedWorkflow && (
-                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                              <Badge variant="outline" size="tag">
-                                {linkedWorkflow.enabled ? "Enabled" : "Disabled"}
-                              </Badge>
-                              <Badge
-                                variant="outline"
-                                size="tag"
-                                className="font-mono tabular-nums"
-                              >
-                                {linkedWorkflow.nodeCount}{" "}
-                                {linkedWorkflow.nodeCount === 1 ? "node" : "nodes"}
-                              </Badge>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <ArrowUpRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
-                    </Link>
+                      name={linkedWorkflow?.name ?? `${schedule.workflowId.slice(0, 8)}...`}
+                      description={linkedWorkflow?.description}
+                      disabled={linkedWorkflow?.enabled === false}
+                    />
                   ) : (
                     <p className="text-sm text-muted-foreground">No workflow linked.</p>
-                  )}
-
-                  {schedule.targetAgentId && (
-                    <InfoRow label="Target Agent">
-                      <Link
-                        to={`/agents/${schedule.targetAgentId}`}
-                        className="text-sm text-primary hover:underline"
-                      >
-                        {agentMap.get(schedule.targetAgentId) ??
-                          `${schedule.targetAgentId.slice(0, 8)}...`}
-                      </Link>
-                    </InfoRow>
-                  )}
-
-                  {hasParams && (
-                    <InfoRow label="Parameters">
-                      <pre className="mt-1 whitespace-pre-wrap rounded-md border border-border bg-surface p-3 font-mono text-xs leading-relaxed text-foreground">
-                        {JSON.stringify(schedule.params, null, 2)}
-                      </pre>
-                    </InfoRow>
-                  )}
-                </CardContent>
-              </Card>
-            ) : targetType === "script" ? (
-              <Card className="gap-3">
-                <CardHeader className="pb-0">
-                  <CardTitle className="text-sm text-muted-foreground">Linked Script</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {linkedScript ? (
-                    <Link
+                  )
+                ) : targetType === "script" ? (
+                  linkedScript ? (
+                    <TargetLink
                       to={`/scripts/${linkedScript.id}`}
-                      className="group flex items-start justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-3 transition-colors hover:border-primary/40 hover:bg-accent"
-                    >
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        <FileCode2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="truncate font-mono text-sm font-medium text-foreground group-hover:text-primary">
-                            {schedule.scriptName ?? linkedScript.name}
-                          </p>
-                          {linkedScript.description && (
-                            <p className="line-clamp-2 text-xs text-muted-foreground">
-                              {linkedScript.description}
-                            </p>
-                          )}
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <Badge variant="outline" size="tag">
-                              {linkedScript.scope}
-                            </Badge>
-                            <Badge variant="outline" size="tag" className="font-mono tabular-nums">
-                              v{linkedScript.version}
-                            </Badge>
-                          </div>
-                        </div>
-                      </div>
-                      <ArrowUpRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
-                    </Link>
+                      name={schedule.scriptName ?? linkedScript.name}
+                      description={linkedScript.description}
+                      mono
+                    />
                   ) : schedule.scriptName ? (
-                    <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3.5 py-3">
-                      <FileCode2 className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="font-mono text-sm text-foreground">
-                        {schedule.scriptName}
-                      </span>
-                    </div>
+                    <p className="font-mono text-sm">{schedule.scriptName}</p>
                   ) : (
                     <p className="text-sm text-muted-foreground">No script linked.</p>
-                  )}
+                  )
+                ) : boundWorkflows.length > 0 ? (
+                  <div className="space-y-1">
+                    {boundWorkflows.map((wf) => (
+                      <TargetLink
+                        key={wf.id}
+                        to={`/workflows/${wf.id}`}
+                        name={wf.name}
+                        disabled={!wf.enabled}
+                      />
+                    ))}
+                  </div>
+                ) : null}
 
-                  {schedule.scriptArgs && Object.keys(schedule.scriptArgs).length > 0 && (
-                    <InfoRow label="Script Arguments">
-                      <pre className="mt-1 whitespace-pre-wrap rounded-md border border-border bg-surface p-3 font-mono text-xs leading-relaxed text-foreground">
-                        {JSON.stringify(schedule.scriptArgs, null, 2)}
-                      </pre>
+                {targetType === "script" &&
+                  schedule.scriptArgs &&
+                  Object.keys(schedule.scriptArgs).length > 0 && (
+                    <InfoRow label="Script args">
+                      <JsonBlock value={schedule.scriptArgs} />
                     </InfoRow>
                   )}
 
-                  {schedule.targetAgentId && (
-                    <InfoRow label="Target Agent">
+                <div className="grid grid-cols-2 gap-4 empty:hidden">
+                  {schedule.targetAgentId ? (
+                    <InfoRow label="Agent">
                       <Link
                         to={`/agents/${schedule.targetAgentId}`}
                         className="text-sm text-primary hover:underline"
@@ -1564,195 +1463,96 @@ export default function ScheduleDetailPage() {
                           `${schedule.targetAgentId.slice(0, 8)}...`}
                       </Link>
                     </InfoRow>
-                  )}
+                  ) : targetType === "agent-task" ? (
+                    <InfoRow label="Agent">Any available agent</InfoRow>
+                  ) : null}
 
-                  {hasParams && (
-                    <InfoRow label="Parameters">
-                      <pre className="mt-1 whitespace-pre-wrap rounded-md border border-border bg-surface p-3 font-mono text-xs leading-relaxed text-foreground">
-                        {JSON.stringify(schedule.params, null, 2)}
-                      </pre>
-                    </InfoRow>
-                  )}
-                </CardContent>
-              </Card>
-            ) : (
-              <Card className="gap-3">
-                <CardHeader className="pb-0">
-                  <CardTitle className="text-sm text-muted-foreground">
-                    {boundWorkflows.length > 0 ? "Bound Workflows & Task Fallback" : "Task Target"}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {boundWorkflows.length > 0 && (
-                    <div className="space-y-2">
-                      <p className="text-xs text-muted-foreground">
-                        Workflows subscribed to this schedule run when it fires instead of creating
-                        a standalone task.
-                      </p>
-                      <div className="space-y-2">
-                        {boundWorkflows.map((wf) => (
-                          <Link
-                            key={wf.id}
-                            to={`/workflows/${wf.id}`}
-                            className="group flex items-start justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5 transition-colors hover:border-primary/40 hover:bg-accent"
-                          >
-                            <div className="flex min-w-0 items-start gap-2.5">
-                              <Workflow className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                              <div className="min-w-0 space-y-0.5">
-                                <p className="truncate text-sm font-medium text-foreground group-hover:text-primary">
-                                  {wf.name}
-                                </p>
-                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                  <Badge variant="outline" size="tag">
-                                    {wf.enabled ? "Enabled" : "Disabled"}
-                                  </Badge>
-                                  <Badge
-                                    variant="outline"
-                                    size="tag"
-                                    className="font-mono tabular-nums"
-                                  >
-                                    {wf.nodeCount} {wf.nodeCount === 1 ? "node" : "nodes"}
-                                  </Badge>
-                                </div>
-                              </div>
-                            </div>
-                            <ArrowUpRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {schedule.targetAgentId ? (
-                    <Link
-                      to={`/agents/${schedule.targetAgentId}`}
-                      className="group flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-3 transition-colors hover:border-primary/40 hover:bg-accent"
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <Bot className="h-4 w-4 shrink-0 text-primary" />
-                        <div className="min-w-0">
-                          <p className="text-meta uppercase tracking-wide text-muted-foreground">
-                            Target Agent
-                          </p>
-                          <p className="truncate text-sm font-medium text-foreground group-hover:text-primary">
-                            {agentMap.get(schedule.targetAgentId) ??
-                              `${schedule.targetAgentId.slice(0, 8)}...`}
-                          </p>
-                        </div>
-                      </div>
-                      <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
-                    </Link>
-                  ) : (
-                    <InfoRow label="Target Agent">Task Pool (any available agent)</InfoRow>
-                  )}
+                  {schedule.taskType && <InfoRow label="Task type">{schedule.taskType}</InfoRow>}
 
-                  <div className="grid grid-cols-2 gap-4">
+                  {targetType === "agent-task" && (
                     <InfoRow label="Priority">
                       <span className="font-mono text-sm tabular-nums">{schedule.priority}</span>
                     </InfoRow>
+                  )}
 
-                    {hasModelConfig && (
-                      <InfoRow label="Model">
-                        {schedule.modelGroup ? (
-                          <span className="text-sm">group: {schedule.modelGroup}</span>
-                        ) : schedule.profile ? (
-                          <span className="text-sm">profile: {schedule.profile}</span>
-                        ) : schedule.model ? (
-                          <span title={schedule.model}>
-                            <ModelLabel model={schedule.model} />
-                          </span>
-                        ) : (
-                          <span className="text-sm">
-                            tier: {modelTierLabel(schedule.modelTier)}
-                          </span>
-                        )}
-                      </InfoRow>
-                    )}
-                  </div>
-
-                  {hasParams && (
-                    <InfoRow label="Parameters">
-                      <pre className="mt-1 whitespace-pre-wrap rounded-md border border-border bg-surface p-3 font-mono text-xs leading-relaxed text-foreground">
-                        {JSON.stringify(schedule.params, null, 2)}
-                      </pre>
+                  {targetType === "agent-task" && hasModelConfig && (
+                    <InfoRow label="Model">
+                      {schedule.modelGroup ? (
+                        <span className="text-sm">Group: {schedule.modelGroup}</span>
+                      ) : schedule.profile ? (
+                        <span className="text-sm">Profile: {schedule.profile}</span>
+                      ) : schedule.model ? (
+                        <span title={schedule.model}>
+                          <ModelLabel model={schedule.model} />
+                        </span>
+                      ) : (
+                        <span className="text-sm">Tier: {modelTierLabel(schedule.modelTier)}</span>
+                      )}
                     </InfoRow>
                   )}
-                </CardContent>
-              </Card>
-            )}
+                </div>
+
+                {hasParams && (
+                  <InfoRow label="Parameters">
+                    <JsonBlock value={schedule.params} />
+                  </InfoRow>
+                )}
+              </CardContent>
+            </Card>
 
             <Card className="gap-3">
               <CardHeader className="pb-0">
-                <CardTitle className="text-sm text-muted-foreground">
-                  Schedule Configuration
-                </CardTitle>
+                <CardTitle className="text-sm">Details</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-3.5">
+              <CardContent className="space-y-4">
                 <InfoRow
                   label={
                     schedule.scheduleType === "one_time"
                       ? schedule.lastRunAt
-                        ? "Executed At"
-                        : "Runs At"
-                      : schedule.cronExpression
-                        ? "Cron Expression"
-                        : "Interval"
+                        ? "Ran once at"
+                        : "Runs once at"
+                      : "Schedule"
                   }
                 >
-                  <div className="mt-0.5 flex items-start gap-2">
-                    {schedule.scheduleType === "one_time" ? (
-                      <>
-                        <Timer className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                        <span className="font-mono text-sm">
-                          {schedule.lastRunAt
-                            ? formatUTCTime(schedule.lastRunAt)
-                            : schedule.nextRunAt
-                              ? formatUTCTime(schedule.nextRunAt)
-                              : "-"}
-                        </span>
-                      </>
-                    ) : schedule.cronExpression ? (
-                      <>
-                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                        <div className="space-y-0.5">
-                          <code className="font-mono text-sm">{schedule.cronExpression}</code>
-                          <p className="text-xs text-muted-foreground">
-                            {describeCron(schedule.cronExpression)} (
-                            {cronTimezone(schedule.timezone)})
-                          </p>
-                        </div>
-                      </>
-                    ) : schedule.intervalMs ? (
-                      <>
-                        <Timer className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                        <span className="text-sm">Every {formatInterval(schedule.intervalMs)}</span>
-                      </>
-                    ) : (
-                      <span className="text-sm text-muted-foreground">Not set</span>
-                    )}
-                  </div>
+                  {schedule.scheduleType === "one_time" ? (
+                    <span className="text-sm tabular-nums">
+                      {schedule.lastRunAt
+                        ? formatUTCTime(schedule.lastRunAt)
+                        : schedule.nextRunAt
+                          ? formatUTCTime(schedule.nextRunAt)
+                          : "Not set"}
+                    </span>
+                  ) : schedule.cronExpression ? (
+                    <>
+                      <p>
+                        {describeCron(schedule.cronExpression)} ({cronTimezone(schedule.timezone)})
+                      </p>
+                      <code className="font-mono text-xs text-muted-foreground">
+                        {schedule.cronExpression}
+                      </code>
+                    </>
+                  ) : schedule.intervalMs ? (
+                    <p>Every {formatInterval(schedule.intervalMs)}</p>
+                  ) : (
+                    <p className="text-muted-foreground">Not set</p>
+                  )}
                 </InfoRow>
 
+                {!hasStats && <InfoRow label="Last run">Never</InfoRow>}
+
                 <InfoRow label="Key">
-                  <span className="block truncate font-mono text-data text-muted-foreground">
+                  <span className="block break-all font-mono text-data text-muted-foreground">
                     {schedule.key}
                   </span>
                 </InfoRow>
 
                 {schedule.tags.length > 0 && (
-                  <InfoRow label="Tags">
-                    <div className="mt-1 flex flex-wrap gap-1.5">
-                      {schedule.tags.map((tag) => (
-                        <Badge key={tag} variant="outline" size="tag">
-                          {tag}
-                        </Badge>
-                      ))}
-                    </div>
-                  </InfoRow>
+                  <InfoRow label="Tags">{schedule.tags.join(", ")}</InfoRow>
                 )}
 
-                <div className="grid grid-cols-2 gap-4 border-t border-border-subtle pt-3">
+                <div className="grid grid-cols-2 gap-4">
                   <InfoRow label="Created">{formatSmartTime(schedule.createdAt)}</InfoRow>
-                  <InfoRow label="Last Updated">{formatSmartTime(schedule.lastUpdatedAt)}</InfoRow>
+                  <InfoRow label="Updated">{formatSmartTime(schedule.lastUpdatedAt)}</InfoRow>
                 </div>
               </CardContent>
             </Card>
@@ -1761,11 +1561,11 @@ export default function ScheduleDetailPage() {
           {targetType === "agent-task" && (
             <Card className="gap-3">
               <CardHeader className="pb-0">
-                <CardTitle className="text-sm text-muted-foreground">Task Template</CardTitle>
+                <CardTitle className="text-sm">Task template</CardTitle>
               </CardHeader>
               <CardContent>
                 {schedule.taskTemplate ? (
-                  <div className="prose-doc max-h-[60vh] overflow-auto rounded-md border border-border bg-surface px-4 py-3">
+                  <div className="prose-doc max-h-[60vh] overflow-auto">
                     <MarkdownView text={schedule.taskTemplate} normalizeSoftBreaks={false} />
                   </div>
                 ) : (
@@ -1795,9 +1595,7 @@ export default function ScheduleDetailPage() {
                 )}
                 {hasHistoricalTasks && (
                   <div className="space-y-2">
-                    <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      Historical Agent Tasks
-                    </h3>
+                    <h3 className="text-sm font-semibold">Earlier agent tasks</h3>
                     <ScheduleTaskRuns scheduleId={id} agentMap={agentMap} />
                   </div>
                 )}
@@ -1827,10 +1625,9 @@ export default function ScheduleDetailPage() {
       <AlertDialog open={deleteOpen && !managed} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Schedule</AlertDialogTitle>
+            <AlertDialogTitle>Delete schedule?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete <strong>{schedule.name}</strong>? This action cannot
-              be undone.
+              This deletes <strong>{schedule.name}</strong>. You cannot undo it.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1844,7 +1641,7 @@ export default function ScheduleDetailPage() {
                 });
               }}
             >
-              Delete
+              Delete schedule
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1989,6 +1786,7 @@ export function EditScheduleDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
         className="max-w-lg max-h-[90vh] overflow-y-auto"
+        {...(isManaged(schedule.managedBy) ? {} : { "aria-describedby": undefined })}
         // The first field of a managed schedule is its read-only name: focus the dialog instead.
         onOpenAutoFocus={(event) => {
           if (!locked("name")) return;
@@ -1998,12 +1796,13 @@ export function EditScheduleDialog({
       >
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>Edit Schedule</DialogTitle>
-            <DialogDescription>
-              {isManaged(schedule.managedBy)
-                ? `Extension ${schedule.managedBy.extensionName} manages this schedule. Its name, description, target and task type come from the extension.`
-                : "Update schedule configuration."}
-            </DialogDescription>
+            <DialogTitle>Edit schedule</DialogTitle>
+            {isManaged(schedule.managedBy) && (
+              <DialogDescription>
+                Extension {schedule.managedBy.extensionName} manages this schedule. Its name,
+                description, target and task type come from the extension.
+              </DialogDescription>
+            )}
           </DialogHeader>
           {/* inert too: Radix Select, Combobox and Switch ignore a disabled fieldset. */}
           <fieldset disabled={saving} inert={saving} className="min-w-0 space-y-4 py-4">
@@ -2019,16 +1818,16 @@ export function EditScheduleDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="schedule-key">Key</Label>
+              <div className="flex items-center gap-1">
+                <Label htmlFor="schedule-key">Key</Label>
+                <InfoTip content="The runs of this schedule show in this Sessions group. You cannot change it here." />
+              </div>
               <Input
                 id="schedule-key"
                 value={schedule.key}
                 readOnly
                 className="font-mono text-muted-foreground"
               />
-              <p className="text-xs text-muted-foreground">
-                Its runs show in this Sessions group. This dialog cannot change it.
-              </p>
             </div>
             <AutomationParamsFields
               requiredParams={schedule.requiredParams}
@@ -2041,30 +1840,10 @@ export function EditScheduleDialog({
             ) : (
               <ScheduleTargetFields value={target} onChange={setTarget} />
             )}
-            <div className="space-y-2">
-              <Label>Schedule Type</Label>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={scheduleType === "cron" ? "default" : "outline"}
-                  onClick={() => setScheduleType("cron")}
-                >
-                  Cron
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={scheduleType === "interval" ? "default" : "outline"}
-                  onClick={() => setScheduleType("interval")}
-                >
-                  Interval
-                </Button>
-              </div>
-            </div>
+            <ScheduleTypeField value={scheduleType} onChange={setScheduleType} />
             {scheduleType === "cron" ? (
               <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-cron`}>Cron Expression *</Label>
+                <Label htmlFor={`${fieldId}-cron`}>Cron expression *</Label>
                 <Input
                   id={`${fieldId}-cron`}
                   value={cronExpression}
@@ -2087,16 +1866,16 @@ export function EditScheduleDialog({
             )}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Target Agent</Label>
+                <Label>Agent</Label>
                 <Select
                   value={targetAgentId}
                   onValueChange={(v) => setTargetAgentId(v === "_none" ? "" : v)}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="Task Pool" />
+                    <SelectValue placeholder="Any available agent" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="_none">Task Pool</SelectItem>
+                    <SelectItem value="_none">Any available agent</SelectItem>
                     {agents?.map((a) => (
                       <SelectItem key={a.id} value={a.id}>
                         {a.name}
@@ -2133,7 +1912,7 @@ export function EditScheduleDialog({
               </div>
             )}
             <div className="space-y-2">
-              <Label>Model Tier</Label>
+              <Label>Model tier</Label>
               <Select
                 value={modelTier}
                 onValueChange={(v) => {
@@ -2156,7 +1935,7 @@ export function EditScheduleDialog({
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-task-type`}>Task Type</Label>
+                <Label htmlFor={`${fieldId}-task-type`}>Task type</Label>
                 <Input
                   id={`${fieldId}-task-type`}
                   value={taskType}
@@ -2224,12 +2003,11 @@ export function EditScheduleDialog({
             </Button>
             <Button
               type="submit"
-              className="bg-primary hover:bg-primary/90"
               disabled={
                 saving || !name.trim() || (!locked("targetType") && isScheduleTargetInvalid(target))
               }
             >
-              Update
+              Update schedule
             </Button>
           </DialogFooter>
         </form>
@@ -2244,17 +2022,20 @@ function ReadOnlyScheduleTarget({ schedule }: { schedule: ScheduledTask }) {
   const { data: workflow } = useWorkflow(schedule.workflowId ?? "");
   const targetType = schedule.targetType ?? "agent-task";
   const workflowName = workflow?.name ?? schedule.workflowId ?? "";
-  const typeLabel =
-    targetType === "workflow" ? "Workflow" : targetType === "script" ? "Script" : "Agent Task";
   return (
     <div className="space-y-4" data-testid="managed-schedule-target">
       <div className="space-y-2">
-        <Label htmlFor={`${id}-type`}>Execution Type</Label>
-        <Input id={`${id}-type`} value={typeLabel} readOnly className="text-muted-foreground" />
+        <Label htmlFor={`${id}-type`}>Target</Label>
+        <Input
+          id={`${id}-type`}
+          value={scheduleTargetLabel(targetType)}
+          readOnly
+          className="text-muted-foreground"
+        />
       </div>
       {targetType === "agent-task" && (
         <div className="space-y-2">
-          <Label htmlFor={`${id}-template`}>Task Template</Label>
+          <Label htmlFor={`${id}-template`}>Task template</Label>
           <Textarea
             id={`${id}-template`}
             value={schedule.taskTemplate ?? ""}
@@ -2287,7 +2068,7 @@ function ReadOnlyScheduleTarget({ schedule }: { schedule: ScheduledTask }) {
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor={`${id}-args`}>Script Args (JSON)</Label>
+            <Label htmlFor={`${id}-args`}>Script args (JSON)</Label>
             <Textarea
               id={`${id}-args`}
               value={schedule.scriptArgs ? JSON.stringify(schedule.scriptArgs, null, 2) : ""}

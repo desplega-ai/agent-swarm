@@ -44,6 +44,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { getConfig } from "@/lib/config";
 import { formatSmartTime } from "@/lib/utils";
@@ -78,15 +79,25 @@ function EndpointCard({ scriptId, endpoint }: { scriptId: string; endpoint: Scri
       <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
         <div className="flex min-w-0 items-center gap-2">
           <CardTitle className="truncate text-sm">{endpoint.label || "Endpoint"}</CardTitle>
-          <Badge variant="outline" size="tag">
-            {endpoint.authMode}
-          </Badge>
+          {endpoint.authMode === "none" ? (
+            <Badge
+              variant="outline"
+              size="tag"
+              className="border-status-warning/30 text-status-warning-strong"
+            >
+              Public
+            </Badge>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">
-            {endpoint.enabled ? "Enabled" : "Disabled"}
-          </span>
+          <Label
+            htmlFor={`endpoint-enabled-${endpoint.id}`}
+            className="text-xs text-muted-foreground"
+          >
+            Enabled
+          </Label>
           <Switch
+            id={`endpoint-enabled-${endpoint.id}`}
             checked={endpoint.enabled}
             onCheckedChange={(checked) =>
               update.mutate(
@@ -110,7 +121,7 @@ function EndpointCard({ scriptId, endpoint }: { scriptId: string; endpoint: Scri
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={() => del.mutate(endpoint.id)}>
+                <AlertDialogAction variant="destructive" onClick={() => del.mutate(endpoint.id)}>
                   Delete
                 </AlertDialogAction>
               </AlertDialogFooter>
@@ -143,14 +154,14 @@ function EndpointCard({ scriptId, endpoint }: { scriptId: string; endpoint: Scri
                   }
                 }}
               >
-                <RotateCw className="mr-1.5 h-3.5 w-3.5" /> Rotate
+                <RotateCw className="mr-1.5 h-3.5 w-3.5" /> Rotate token
               </Button>
             </div>
           ))}
 
         <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground uppercase tracking-wide">curl</Label>
-          <div className="relative rounded-md border bg-muted/50 p-3">
+          <p className="text-xs font-medium text-muted-foreground">Example call</p>
+          <div className="relative rounded-md bg-muted/40 p-3">
             <div className="absolute right-2 top-2">
               <CopyIconButton value={buildCurl(url, endpoint.authMode, token)} />
             </div>
@@ -162,7 +173,7 @@ function EndpointCard({ scriptId, endpoint }: { scriptId: string; endpoint: Scri
 
         <div className="flex items-center gap-4 text-xs text-muted-foreground">
           <span>
-            {endpoint.callCount} call{endpoint.callCount === 1 ? "" : "s"}
+            Calls: <span className="font-mono tabular-nums">{endpoint.callCount}</span>
           </span>
           <span>
             Last used: {endpoint.lastUsedAt ? formatSmartTime(endpoint.lastUsedAt) : "never"}
@@ -210,11 +221,10 @@ export function ScriptApiTab({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
         <p className="max-w-2xl text-sm text-muted-foreground">
-          Expose this script as a public{" "}
-          <code className="font-mono">POST /api/x/script/&lt;id&gt;</code> endpoint. Calls run the
-          script synchronously and return a JSON envelope{" "}
+          An endpoint lets other systems run this script over HTTP. Each call waits for the script
+          to finish and returns{" "}
           <code className="font-mono">{"{ ok, result, error, durationMs }"}</code>.
         </p>
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -238,8 +248,8 @@ export function ScriptApiTab({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="bearer">Bearer token (auto-generated)</SelectItem>
-                    <SelectItem value="none">None (public)</SelectItem>
+                    <SelectItem value="bearer">Bearer token</SelectItem>
+                    <SelectItem value="none">None: anyone with the URL can run it</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -258,7 +268,7 @@ export function ScriptApiTab({
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Calls use this agent's credentials (egress secrets + API connections).
+                  Calls use this agent's secrets and API connections.
                 </p>
               </div>
               <div className="space-y-1.5">
@@ -267,7 +277,7 @@ export function ScriptApiTab({
                   id="api-label"
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
-                  placeholder="e.g. public demo"
+                  placeholder="Public demo"
                 />
               </div>
             </div>
@@ -276,7 +286,7 @@ export function ScriptApiTab({
                 Cancel
               </Button>
               <Button onClick={handleCreate} disabled={create.isPending || !agentId}>
-                Create
+                Create endpoint
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -284,13 +294,9 @@ export function ScriptApiTab({
       </div>
 
       {isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Skeleton className="h-56 w-full rounded-xl" />
       ) : !apis || apis.length === 0 ? (
-        <EmptyState
-          icon={Globe}
-          title="No API endpoints"
-          description="Create an endpoint to call this script over HTTP."
-        />
+        <EmptyState icon={Globe} title="No API endpoints yet" />
       ) : (
         <div className="space-y-3">
           {apis.map((endpoint) => (

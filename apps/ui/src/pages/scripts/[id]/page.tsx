@@ -20,6 +20,7 @@ import { DataGrid } from "@/components/shared/data-grid";
 import { DetailHeader } from "@/components/shared/detail-header";
 import { ManagedByBadge } from "@/components/shared/managed-by-badge";
 import { ManagedNotice } from "@/components/shared/managed-notice";
+import { MetaItems } from "@/components/shared/meta-items";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -74,7 +75,8 @@ export default function ScriptDetailPage() {
         field: "version",
         headerName: "Version",
         width: 100,
-        valueFormatter: (params) => (params.value != null ? `v${params.value}` : ""),
+        type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
       },
       {
         field: "changedAt",
@@ -123,6 +125,19 @@ export default function ScriptDetailPage() {
     return <p className="text-sm text-muted-foreground">Script not found.</p>;
   }
 
+  const facts = (
+    <MetaItems
+      key="facts"
+      className="text-sm text-muted-foreground"
+      items={[
+        script.scope === "global" ? "Global" : "Agent",
+        <span key="version" className="tabular-nums">
+          Version {script.version}
+        </span>,
+      ]}
+    />
+  );
+
   return (
     // Compact DetailHeader + sticky tabs. On a
     // phone the page scrolls as one column: header, sticky tabs, full-height
@@ -135,19 +150,14 @@ export default function ScriptDetailPage() {
           isPhone
             ? undefined
             : [
-                <Badge key="scope" variant="outline" size="tag">
-                  {script.scope}
-                </Badge>,
-                <Badge key="version" variant="outline" size="tag" className="font-mono">
-                  v{script.version}
-                </Badge>,
+                facts,
                 isManaged(script.managedBy) ? (
                   <ManagedByBadge key="owner" managedBy={script.managedBy} />
                 ) : null,
                 durable ? <DurableBadge key="durable" /> : null,
                 script.isScratch ? (
                   <Badge key="scratch" variant="outline" size="tag">
-                    SCRATCH
+                    Scratch
                   </Badge>
                 ) : null,
               ]
@@ -155,12 +165,7 @@ export default function ScriptDetailPage() {
         status={
           isPhone ? (
             <span className="flex min-w-0 items-center gap-2">
-              <Badge variant="outline" size="tag">
-                {script.scope}
-              </Badge>
-              <Badge variant="outline" size="tag" className="font-mono">
-                v{script.version}
-              </Badge>
+              {facts}
               <ManagedByBadge managedBy={script.managedBy} />
               {durable ? <DurableBadge /> : null}
               <SavingsHeaderAmount
@@ -196,11 +201,9 @@ export default function ScriptDetailPage() {
           <TabsList sticky>
             <TabsTrigger value="source">Source</TabsTrigger>
             {durable ? <TabsTrigger value="objects">Objects</TabsTrigger> : null}
-            <TabsTrigger value="runs">Runs{runs.length ? ` ${runs.length}` : ""}</TabsTrigger>
+            <TabsTrigger value="runs">Runs</TabsTrigger>
             <TabsTrigger value="savings">Savings</TabsTrigger>
-            <TabsTrigger value="versions">
-              Versions{versions?.length ? ` ${versions.length}` : ""}
-            </TabsTrigger>
+            <TabsTrigger value="versions">Versions</TabsTrigger>
             {durable ? null : <TabsTrigger value="api">API</TabsTrigger>}
           </TabsList>
           {activeTab === "runs" && !isPhone ? (
@@ -240,7 +243,7 @@ export default function ScriptDetailPage() {
             <MobileList
               label="Versions"
               loading={versionsLoading}
-              emptyMessage="No versions recorded"
+              emptyMessage="No versions yet"
               className="flex-none"
             >
               {(versions ?? []).map((v) => (
@@ -248,7 +251,7 @@ export default function ScriptDetailPage() {
                   key={v.id}
                   onClick={() => setSelectedVersionId(v.id)}
                   selected={selectedVersion?.id === v.id}
-                  title={<span className="font-mono">v{v.version}</span>}
+                  title={`Version ${v.version}`}
                   titleLines={1}
                   meta={[
                     v.changedAt ? formatSmartTime(v.changedAt) : null,
@@ -267,13 +270,13 @@ export default function ScriptDetailPage() {
                 columnDefs={versionColumns}
                 onRowClicked={onVersionRowClicked}
                 loading={versionsLoading}
-                emptyMessage="No versions recorded"
+                emptyMessage="No versions yet"
                 pagination={false}
               />
             </div>
           )}
           <ScriptSourceEditor
-            label={selectedVersion ? `v${selectedVersion.version}` : undefined}
+            label={selectedVersion ? `Version ${selectedVersion.version}` : undefined}
             source={selectedVersion?.source ?? ""}
             typeDefs={typeDefs}
             className="min-h-[320px] flex-1 lg:min-h-0 lg:flex-[3]"

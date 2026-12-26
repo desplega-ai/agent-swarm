@@ -1,5 +1,5 @@
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Code2, Timer } from "lucide-react";
-import { forwardRef, useState } from "react";
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
+import { forwardRef, type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApprovalRequests } from "@/api/hooks/use-approval-requests";
 import { useWorkflow, useWorkflowRunSlim } from "@/api/hooks/use-workflows";
@@ -7,10 +7,13 @@ import type { WorkflowNode, WorkflowRunStep } from "@/api/types";
 import { Spinner } from "@/components/kibo-ui/spinner";
 import { AgentLink } from "@/components/shared/agent-link";
 import { JsonTree } from "@/components/shared/json-tree";
+import { MetaItems } from "@/components/shared/meta-items";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { effectiveChildStatus } from "@/components/workflows/graph-utils";
+import { nodeTypeLabel } from "@/components/workflows/node-summary";
 import { foreachParentIds, parseSyntheticStepId } from "@/lib/synthetic-step-id";
 import { cn, formatElapsed, formatSmartTime } from "@/lib/utils";
 
@@ -89,27 +92,14 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
     // matching the graph's classification and the group's ok/failed chip.
     const displayStatus = itemKey ? effectiveChildStatus(step) : step.status;
 
-    // Foreach children carry their zero-based iteration in step.input — badge them with the
-    // body's executor type plus the iteration: `<nodeType> · #<iteration>`.
-    const iteration =
-      itemKey && typeof step.input === "object" && step.input !== null
-        ? (step.input as Record<string, unknown>).index
-        : undefined;
-    const typeBadge =
-      itemKey != null
-        ? `${step.nodeType} · ${typeof iteration === "number" ? `#${iteration}` : "item"}`
-        : step.nodeType;
-
     return (
       <div
         ref={ref}
         onClick={onClick}
         className={cn(
-          "rounded-md border bg-background transition-colors cursor-pointer",
-          // Same selection language as the graph nodes: a primary ring + soft glow
-          // (scaled down for list density) instead of a barely-visible left border.
-          isSelected &&
-            "ring-2 ring-primary ring-offset-1 ring-offset-background shadow-md shadow-primary/30",
+          "rounded-md border bg-card transition-colors cursor-pointer",
+          // Same selection mark as the graph nodes, scaled down for list density.
+          isSelected && "ring-2 ring-primary ring-offset-1 ring-offset-background",
         )}
       >
         {/* Header row - always visible */}
@@ -127,63 +117,32 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
 
                 {itemKey && (
                   <span className="text-xs text-muted-foreground font-mono truncate">
-                    &middot; {itemKey}
+                    {itemKey}
                   </span>
                 )}
               </>
             )}
           </button>
 
-          <Badge
-            variant="outline"
-            size="tag"
-            className={cn(
-              "shrink-0",
-              (itemKey != null || step.nodeType === "foreach") &&
-                "border-action-foreach/40 text-action-foreach",
-              itemKey == null &&
-                step.nodeType === "sub-workflow" &&
-                "border-action-sub-workflow/40 text-action-sub-workflow",
-              itemKey == null &&
-                step.nodeType === "system-one-decision" &&
-                "border-action-system-one-decision/40 text-action-system-one-decision",
-              itemKey == null &&
-                step.nodeType === "system-one-extraction" &&
-                "border-action-system-one-extraction/40 text-action-system-one-extraction",
+          {/* Every item of a group runs the same node type, so its rows leave it out. */}
+          {!inGroup && (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {nodeTypeLabel(step.nodeType)}
+            </span>
+          )}
+
+          <div className="ml-auto flex items-center gap-2 shrink-0">
+            {earlierAttempts.length > 0 && (
+              <Badge variant="outline" size="tag">
+                attempt {earlierAttempts.length + 1}
+              </Badge>
             )}
-          >
-            {typeBadge}
-          </Badge>
-
-          {step.nextPort && step.nextPort !== "default" && (
-            <Badge
-              variant="outline"
-              size="tag"
-              className="shrink-0 border-status-info/30 text-status-info-strong"
-            >
-              port: {step.nextPort}
-            </Badge>
-          )}
-
-          <StatusBadge status={displayStatus} className="shrink-0" />
-
-          {earlierAttempts.length > 0 && (
-            <Badge
-              variant="outline"
-              size="tag"
-              className="shrink-0 border-status-active/30 text-status-active-strong"
-            >
-              attempt {earlierAttempts.length + 1}
-            </Badge>
-          )}
-
-          <div className="ml-auto flex items-center gap-1.5 shrink-0">
             {duration && (
-              <span className="text-xs text-muted-foreground font-mono flex items-center gap-1">
-                <Timer className="h-3 w-3" />
+              <span className="text-xs text-muted-foreground font-mono tabular-nums">
                 {duration}
               </span>
             )}
+            <StatusBadge status={displayStatus} />
             <button
               type="button"
               onClick={(e) => {
@@ -192,6 +151,8 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
               }}
               className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
               title={isExpanded ? "Collapse" : "Expand"}
+              aria-label={isExpanded ? "Collapse" : "Expand"}
+              aria-expanded={isExpanded}
             >
               {isExpanded ? (
                 <ChevronDown className="h-3.5 w-3.5" />
@@ -211,7 +172,9 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
               {step.finishedAt && (
                 <MetaField label="Finished" value={formatSmartTime(step.finishedAt)} />
               )}
-              {duration && <MetaField label="Duration" value={duration} mono />}
+              {step.nextPort && step.nextPort !== "default" && (
+                <MetaField label="Branch taken" value={step.nextPort} mono />
+              )}
             </div>
 
             {/* Agent info (from node config) */}
@@ -227,24 +190,18 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
 
             {/* Retry info */}
             {step.retryCount != null && step.retryCount > 0 && (
-              <div className="flex items-center gap-2 text-xs">
-                <Badge variant="outline" size="tag" className="text-status-active-strong">
-                  Retry {step.retryCount}
-                  {step.maxRetries != null ? `/${step.maxRetries}` : ""}
-                </Badge>
-                {step.nextRetryAt && (
-                  <span className="text-muted-foreground">
-                    next: {formatSmartTime(step.nextRetryAt)}
-                  </span>
-                )}
-              </div>
+              <p className="text-xs text-muted-foreground">
+                Retry {step.retryCount}
+                {step.maxRetries != null ? ` of ${step.maxRetries}` : ""}
+                {step.nextRetryAt ? `, next ${formatSmartTime(step.nextRetryAt)}` : ""}
+              </p>
             )}
 
             {/* Diagnostics warnings */}
             {unresolvedTokens && unresolvedTokens.length > 0 && (
               <div className="flex items-start gap-2 text-xs text-status-active-strong">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                <span>Unresolved tokens: {unresolvedTokens.map((t) => `{{${t}}}`).join(", ")}</span>
+                <span>No value found for {unresolvedTokens.map((t) => `{{${t}}}`).join(", ")}</span>
               </div>
             )}
 
@@ -261,7 +218,7 @@ export const StepCard = forwardRef<HTMLDivElement, StepCardProps>(
             {/* Input */}
             {step.input != null && (
               <div className="space-y-1">
-                <span className="text-xs text-muted-foreground uppercase tracking-wide">Input</span>
+                <SectionLabel>Input</SectionLabel>
                 <JsonTree data={step.input} defaultExpandDepth={1} maxHeight="200px" />
               </div>
             )}
@@ -296,10 +253,6 @@ function StepOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode
     return <HitlOutput step={step} node={node} />;
   }
 
-  if (step.nodeType === "script" || step.nodeType === "raw-llm") {
-    return <ScriptOutput step={step} />;
-  }
-
   if (step.nodeType === "system-one-decision") {
     return <SystemOneOutput step={step} node={node} />;
   }
@@ -312,7 +265,7 @@ function StepOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode
     return <SubWorkflowOutput step={step} />;
   }
 
-  // Generic fallback for other step types
+  // Scripts, raw LLM calls and every other step type
   return <GenericOutput step={step} />;
 }
 
@@ -337,20 +290,12 @@ function AgentTaskOutput({ step }: { step: WorkflowRunStep }) {
 
   return (
     <div className="space-y-2">
-      <span className="text-xs text-muted-foreground uppercase tracking-wide">Output</span>
+      <SectionLabel>Output</SectionLabel>
 
-      {/* Task ID link */}
       {taskId && (
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wide">Task</span>
-          <Link
-            to={`/tasks/${taskId}`}
-            className="text-primary hover:underline font-mono text-xs"
-            onClick={(e) => e.stopPropagation()}
-          >
-            &rarr; {taskId.slice(0, 8)}
-          </Link>
-        </div>
+        <IdLink to={`/tasks/${taskId}`} id={taskId}>
+          Task
+        </IdLink>
       )}
 
       {/* Task output — collapsible with byte size */}
@@ -377,11 +322,8 @@ function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode
     if (step.status === "waiting") {
       return (
         <div className="flex items-center gap-2 text-xs text-status-active-strong py-1">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-status-active" />
-          </span>
-          <span>Awaiting approval</span>
+          <TaskStatusIcon status="waiting" className="size-3.5" />
+          <span>Waiting for approval</span>
         </div>
       );
     }
@@ -401,80 +343,35 @@ function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode
       : null;
   const responses = output.responses;
 
-  const statusBadgeClass =
-    output.status === "approved"
-      ? "border-status-success/30 text-status-success-strong"
-      : output.status === "rejected"
-        ? "border-status-error/30 text-status-error-strong"
-        : output.status === "cancelled"
-          ? "border-border text-muted-foreground"
-          : "border-status-active/30 text-status-active-strong";
-  const statusLabel =
-    output.status === "approved"
-      ? "Approved"
-      : output.status === "rejected"
-        ? "Rejected"
-        : output.status === "cancelled"
-          ? "Cancelled"
-          : "Timed out";
-
   return (
     <div className="space-y-2">
-      {/* Status + branch + request link */}
       <div className="flex items-center gap-2 flex-wrap">
-        <Badge variant="outline" size="tag" className={`${statusBadgeClass}`}>
-          {statusLabel}
-        </Badge>
-        {step.nextPort && step.nextPort !== "default" && (
-          <span className="text-[10px] text-muted-foreground">
-            branch: <span className="font-mono">{step.nextPort}</span>
-          </span>
-        )}
+        <StatusBadge status={output.status} />
         {requestId && (
-          <Link
-            to={`/approval-requests/${requestId}`}
-            className="text-primary hover:underline font-mono text-xs"
-            onClick={(e) => e.stopPropagation()}
-          >
-            &rarr; {requestId.slice(0, 8)}
-          </Link>
+          <IdLink to={`/approval-requests/${requestId}`} id={requestId}>
+            Approval request
+          </IdLink>
         )}
       </div>
 
       {/* Questions + Answers merged */}
       {questions && questions.length > 0 && responses && (
         <div className="space-y-1.5">
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
-            Questions &amp; Answers
-          </span>
+          <SectionLabel>Questions and answers</SectionLabel>
           <div className="space-y-1.5">
             {questions.map((q, i) => {
               const answer = q.id ? responses[q.id] : undefined;
               return (
-                <div
-                  key={q.id ?? i}
-                  className="rounded-md border border-border/50 px-3 py-2 space-y-1"
-                >
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline" size="tag" className="shrink-0">
-                      {q.type ?? "unknown"}
-                    </Badge>
-                    <span className="text-xs text-muted-foreground">
-                      {q.label ?? q.id ?? `Question ${i + 1}`}
-                    </span>
-                  </div>
+                <div key={q.id ?? i} className="rounded-md bg-muted/40 px-3 py-2 space-y-1">
+                  <p className="text-xs text-muted-foreground">
+                    {q.label ?? q.id ?? `Question ${i + 1}`}
+                  </p>
                   {answer !== undefined && (
-                    <div className="text-xs font-medium pl-0.5">
+                    <div className="text-xs font-medium">
                       {typeof answer === "boolean" ? (
-                        <span
-                          className={
-                            answer ? "text-status-success-strong" : "text-status-error-strong"
-                          }
-                        >
-                          {answer ? "Yes" : "No"}
-                        </span>
+                        <span>{answer ? "Yes" : "No"}</span>
                       ) : typeof answer === "string" ? (
-                        <span className="text-foreground">&ldquo;{answer}&rdquo;</span>
+                        <span className="text-foreground">{answer}</span>
                       ) : (
                         <span className="font-mono text-foreground">{JSON.stringify(answer)}</span>
                       )}
@@ -498,43 +395,16 @@ function HitlOutput({ step, node }: { step: WorkflowRunStep; node?: WorkflowNode
   );
 }
 
-function ScriptOutput({ step }: { step: WorkflowRunStep }) {
-  if (step.output == null) return null;
-
-  // String output — render as pre
-  if (typeof step.output === "string") {
-    return (
-      <div className="space-y-2">
-        <span className="text-xs text-muted-foreground uppercase tracking-wide">Output</span>
-        <pre className="whitespace-pre-wrap text-xs font-mono leading-relaxed rounded-md bg-muted p-3 text-muted-foreground max-h-[300px] overflow-y-auto">
-          {step.output}
-        </pre>
-        <RawJsonToggle data={step.output} />
-      </div>
-    );
-  }
-
-  // Object output
-  return (
-    <div className="space-y-2">
-      <span className="text-xs text-muted-foreground uppercase tracking-wide">Output</span>
-      <CollapsibleOutput label="output" data={step.output} />
-      <RawJsonToggle data={step.output} />
-    </div>
-  );
-}
-
 function GenericOutput({ step }: { step: WorkflowRunStep }) {
   if (step.output == null) return null;
 
   if (typeof step.output === "string") {
     return (
       <div className="space-y-2">
-        <span className="text-xs text-muted-foreground uppercase tracking-wide">Output</span>
+        <SectionLabel>Output</SectionLabel>
         <pre className="whitespace-pre-wrap text-xs font-mono leading-relaxed rounded-md bg-muted p-3 text-muted-foreground max-h-[300px] overflow-y-auto">
           {step.output}
         </pre>
-        <RawJsonToggle data={step.output} />
       </div>
     );
   }
@@ -542,7 +412,7 @@ function GenericOutput({ step }: { step: WorkflowRunStep }) {
   // Object output — collapsible
   return (
     <div className="space-y-2">
-      <span className="text-xs text-muted-foreground uppercase tracking-wide">Output</span>
+      <SectionLabel>Output</SectionLabel>
       <CollapsibleOutput label="output" data={step.output} />
       <RawJsonToggle data={step.output} />
     </div>
@@ -574,10 +444,10 @@ type SystemOneDecision = {
   };
 };
 
+/** `not_required` has no entry: an answer nobody had to review is the normal case. */
 const REVIEW_STATUS: Record<string, { label: string; className: string }> = {
-  not_required: { label: "No review needed", className: "border-border text-muted-foreground" },
   pending: {
-    label: "Awaiting review",
+    label: "Waiting for review",
     className: "border-status-active/30 text-status-active-strong",
   },
   approved: {
@@ -618,11 +488,11 @@ function ConfidenceBar({
 }) {
   const pct = Math.round(Math.min(Math.max(value, 0), 1) * 100);
   return (
-    <div className="flex items-center gap-1.5" title={`confidence ${value}`}>
+    <div className="flex items-center gap-1.5" title={`Confidence: ${value}`}>
       <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">
         <div className={cn("h-full", fill)} style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-[10px] font-mono text-muted-foreground">{pct}%</span>
+      <span className="text-meta font-mono tabular-nums text-muted-foreground">{pct}%</span>
     </div>
   );
 }
@@ -649,24 +519,21 @@ function SystemOneOutput({ step, node }: { step: WorkflowRunStep; node?: Workflo
 
   return (
     <div className="space-y-2">
-      <span className="text-xs text-muted-foreground uppercase tracking-wide">Decision</span>
+      <SectionLabel>Decision</SectionLabel>
       <div className="flex items-center gap-2 flex-wrap">
         {reviewStatus && (
           <Badge variant="outline" size="tag" className={reviewStatus.className}>
             {reviewStatus.label}
           </Badge>
         )}
-        <Badge variant="outline" size="tag" className="font-mono">
-          {model}
-        </Badge>
+        <span className="font-mono text-xs text-muted-foreground">{model}</span>
         {review?.approvalRequestId && (
-          <Link
+          <IdLink
             to={`/approval-requests/${review.approvalRequestId}`}
-            className="text-primary hover:underline font-mono text-xs"
-            onClick={(e) => e.stopPropagation()}
+            id={review.approvalRequestId}
           >
-            &rarr; {review.approvalRequestId.slice(0, 8)}
-          </Link>
+            Approval request
+          </IdLink>
         )}
       </div>
 
@@ -684,33 +551,28 @@ function SystemOneOutput({ step, node }: { step: WorkflowRunStep; node?: Workflo
           return (
             <div
               key={id}
-              className="rounded-md border border-border/50 px-3 py-2 flex items-center gap-2 flex-wrap"
+              className="rounded-md bg-muted/40 px-3 py-2 flex items-center gap-2 flex-wrap"
             >
               <span className="text-xs text-muted-foreground font-mono">{id}</span>
               <span className="text-xs font-medium">{formatAnswer(answer)}</span>
               {confidence != null && <ConfidenceBar value={confidence} />}
-              <Badge
-                variant="outline"
-                size="tag"
-                className={cn(
-                  "ml-auto",
-                  decidedBy === "human" && "border-status-info/30 text-status-info-strong",
-                )}
-              >
-                decided by {decidedBy}
-              </Badge>
+              {decidedBy === "human" && (
+                <Badge variant="outline" size="tag" className="ml-auto">
+                  decided by a person
+                </Badge>
+              )}
               {question?.inBand && decidedBy === "model" && (
                 <Badge
                   variant="outline"
                   size="tag"
-                  className="border-status-active/30 text-status-active-strong"
+                  className="ml-auto border-status-active/30 text-status-active-strong"
                 >
-                  in review band
+                  in review range
                 </Badge>
               )}
               {decidedBy === "human" && question?.modelAnswer !== undefined && (
-                <span className="w-full text-[10px] text-muted-foreground">
-                  model said {String(question.modelAnswer)}
+                <span className="w-full text-xs text-muted-foreground">
+                  The model answered {String(question.modelAnswer)}
                 </span>
               )}
             </div>
@@ -718,11 +580,7 @@ function SystemOneOutput({ step, node }: { step: WorkflowRunStep; node?: Workflo
         })}
       </div>
 
-      {output.usage && (
-        <p className="text-[10px] text-muted-foreground font-mono">
-          {output.usage.input_tokens} in · {output.usage.output_tokens} out tokens
-        </p>
-      )}
+      {output.usage && <TokenUsage usage={output.usage} />}
 
       <RawJsonToggle data={output} />
     </div>
@@ -766,7 +624,7 @@ function formatExtracted(answer: SystemOneExtractionAnswer): string {
       answer.type === "estimate" &&
       (typeof answer.value === "number" || typeof answer.value === "string")
     ) {
-      return `${answer.value} · median ${showPoints(answer.median)} (${range})`;
+      return `${answer.value}, median ${showPoints(answer.median)} (${range})`;
     }
     return `${showPoints(answer.median)} (${range})`;
   }
@@ -794,11 +652,9 @@ export function SystemOneExtractionOutput({ step }: { step: WorkflowRunStep }) {
 
   return (
     <div className="space-y-2">
-      <span className="text-xs text-muted-foreground uppercase tracking-wide">Extraction</span>
+      <SectionLabel>Extraction</SectionLabel>
       <div className="flex items-center gap-2 flex-wrap">
-        <Badge variant="outline" size="tag" className="font-mono">
-          {output.model}
-        </Badge>
+        <span className="font-mono text-xs text-muted-foreground">{output.model}</span>
         {output.truncated && (
           <Badge
             variant="outline"
@@ -816,14 +672,11 @@ export function SystemOneExtractionOutput({ step }: { step: WorkflowRunStep }) {
           return (
             <div
               key={id}
-              className="rounded-md border border-border/50 px-3 py-2 flex items-center gap-2 flex-wrap"
+              className="rounded-md bg-muted/40 px-3 py-2 flex items-center gap-2 flex-wrap"
             >
               <span className="text-xs text-muted-foreground font-mono">{id}</span>
-              <Badge variant="outline" size="tag" className="font-mono">
-                {answer.type}
-              </Badge>
               {missing ? (
-                <span className="text-xs text-muted-foreground italic">not in the input</span>
+                <span className="text-xs text-muted-foreground">Not in the input</span>
               ) : (
                 <span className="text-xs font-medium break-all">
                   {formatExtracted(answer)}
@@ -836,9 +689,11 @@ export function SystemOneExtractionOutput({ step }: { step: WorkflowRunStep }) {
                 </span>
               )}
               {missing && answer.guess != null && (
-                <span className="w-full text-[10px] text-muted-foreground">
-                  best guess {String(answer.guess)}
-                  {answer.p_null != null ? ` · p(null) ${answer.p_null.toFixed(3)}` : ""}
+                <span className="w-full text-xs text-muted-foreground">
+                  Best guess: {String(answer.guess)}
+                  {answer.p_null != null
+                    ? `, ${Math.round(answer.p_null * 100)}% likely to be missing`
+                    : ""}
                 </span>
               )}
             </div>
@@ -846,11 +701,7 @@ export function SystemOneExtractionOutput({ step }: { step: WorkflowRunStep }) {
         })}
       </div>
 
-      {output.usage && (
-        <p className="text-[10px] text-muted-foreground font-mono">
-          {output.usage.input_tokens} in · {output.usage.output_tokens} out tokens
-        </p>
-      )}
+      {output.usage && <TokenUsage usage={output.usage} />}
 
       <RawJsonToggle data={output} />
     </div>
@@ -868,23 +719,16 @@ function PendingReview({ step, node }: { step: WorkflowRunStep; node?: WorkflowN
 
   return (
     <div className="flex items-center gap-2 text-xs text-status-active-strong py-1 flex-wrap">
-      <span className="relative flex h-2 w-2">
-        <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-status-active opacity-75" />
-        <span className="relative inline-flex rounded-full h-2 w-2 bg-status-active" />
-      </span>
-      <span>{request ? request.title : "Awaiting approval"}</span>
+      <TaskStatusIcon status="waiting" className="size-3.5" />
+      <span>{request ? request.title : "Waiting for approval"}</span>
       {request && (
-        <Link
-          to={`/approval-requests/${request.id}`}
-          className="text-primary hover:underline font-mono"
-          onClick={(e) => e.stopPropagation()}
-        >
-          &rarr; {request.id.slice(0, 8)}
-        </Link>
+        <IdLink to={`/approval-requests/${request.id}`} id={request.id}>
+          Approval request
+        </IdLink>
       )}
       {typeof band?.min === "number" && typeof band?.max === "number" && (
         <span className="text-muted-foreground">
-          review band {band.min}–{band.max}
+          Answers from {band.min} to {band.max} need a review
         </span>
       )}
     </div>
@@ -925,7 +769,7 @@ export function SubWorkflowOutput({ step }: { step: WorkflowRunStep }) {
 
   return (
     <div className="space-y-2">
-      <span className="text-xs text-muted-foreground uppercase tracking-wide">Child run</span>
+      <SectionLabel>Child run</SectionLabel>
       <div className="flex items-center gap-2 flex-wrap">
         {childRun && <StatusBadge status={childRun.status} />}
         {childWorkflow && (
@@ -937,13 +781,9 @@ export function SubWorkflowOutput({ step }: { step: WorkflowRunStep }) {
             {childWorkflow.name}
           </Link>
         )}
-        <Link
-          to={`/workflow-runs/${runId}`}
-          className="text-primary hover:underline font-mono text-xs"
-          onClick={(e) => e.stopPropagation()}
-        >
-          &rarr; run {runId.slice(0, 8)}
-        </Link>
+        <IdLink to={`/workflow-runs/${runId}`} id={runId}>
+          Run
+        </IdLink>
       </div>
 
       {output.error && (
@@ -952,20 +792,18 @@ export function SubWorkflowOutput({ step }: { step: WorkflowRunStep }) {
 
       {results.length > 0 && (
         <div className="space-y-1.5">
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
-            Node results ({results.length})
-          </span>
+          <SectionLabel>Node results ({results.length})</SectionLabel>
           {results.map(([nodeId, value]) => {
             const childNode = nodes?.find((n) => n.id === nodeId);
             const childStep = childSteps.get(nodeId);
             return (
-              <div key={nodeId} className="rounded-md border border-border/50 px-3 py-2 space-y-1">
+              <div key={nodeId} className="rounded-md bg-muted/40 px-3 py-2 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-medium">{childNode?.label || nodeId}</span>
                   {childNode && (
-                    <Badge variant="outline" size="tag">
-                      {childNode.type}
-                    </Badge>
+                    <span className="text-xs text-muted-foreground">
+                      {nodeTypeLabel(childNode.type)}
+                    </span>
                   )}
                   {childStep && <StatusBadge status={childStep.status} className="ml-auto" />}
                 </div>
@@ -1008,7 +846,7 @@ export function AttemptHistory({
           e.stopPropagation();
           setOpen(!open);
         }}
-        className="flex items-center gap-1 text-xs text-muted-foreground uppercase tracking-wide hover:text-foreground transition-colors"
+        className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
       >
         {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         Earlier attempts ({attempts.length})
@@ -1020,12 +858,12 @@ export function AttemptHistory({
               key={attempt.id}
               data-focused={attempt.id === focusStepId || undefined}
               className={cn(
-                "rounded-md border border-border/50 px-3 py-2 space-y-2",
-                attempt.id === focusStepId && "border-primary ring-1 ring-primary/40",
+                "rounded-md bg-muted/40 px-3 py-2 space-y-2",
+                attempt.id === focusStepId && "ring-1 ring-primary",
               )}
             >
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-medium">attempt {i + 1}</span>
+                <span className="text-xs font-medium">Attempt {i + 1}</span>
                 <StatusBadge status={effectiveChildStatus(attempt)} />
                 {attempt.finishedAt && (
                   <span className="ml-auto text-xs text-muted-foreground">
@@ -1085,9 +923,7 @@ function HitlConfig({ node }: { node: WorkflowNode }) {
     <div className="space-y-2">
       {title && (
         <div className="space-y-1">
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
-            Approval Title
-          </span>
+          <SectionLabel>Request</SectionLabel>
           <p className="text-xs text-foreground leading-relaxed rounded-md bg-muted px-3 py-2">
             {title}
           </p>
@@ -1095,38 +931,14 @@ function HitlConfig({ node }: { node: WorkflowNode }) {
       )}
       {questions && questions.length > 0 && (
         <div className="space-y-1.5">
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
-            Questions ({questions.length})
-          </span>
+          <SectionLabel>Questions</SectionLabel>
           <div className="space-y-1.5">
             {questions.map((q, i) => (
-              <div
-                key={q.id ?? i}
-                className="rounded-md border border-border/50 px-3 py-2 space-y-1"
-              >
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline" size="tag" className="shrink-0">
-                    {q.type ?? "unknown"}
-                  </Badge>
-                  <span className="text-xs font-medium">
-                    {q.label ?? q.id ?? `Question ${i + 1}`}
-                  </span>
-                </div>
-                {q.description && (
-                  <p className="text-[10px] text-muted-foreground">{q.description}</p>
-                )}
+              <div key={q.id ?? i} className="rounded-md bg-muted/40 px-3 py-2 space-y-1">
+                <p className="text-xs font-medium">{q.label ?? q.id ?? `Question ${i + 1}`}</p>
+                {q.description && <p className="text-xs text-muted-foreground">{q.description}</p>}
                 {q.options && q.options.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {q.options.map((opt) => (
-                      <Badge
-                        key={opt}
-                        variant="outline"
-                        className="text-[8px] px-1 py-0 h-4 font-normal leading-none items-center text-muted-foreground"
-                      >
-                        {opt}
-                      </Badge>
-                    ))}
-                  </div>
+                  <p className="text-xs text-muted-foreground">Options: {q.options.join(", ")}</p>
                 )}
               </div>
             ))}
@@ -1147,21 +959,15 @@ function NotifyConfig({ node }: { node: WorkflowNode }) {
 
   return (
     <div className="space-y-2">
-      <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
-        Notification
-      </span>
-      <div className="rounded-md border border-border/50 p-2 space-y-1.5">
-        {channel && (
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-muted-foreground">Channel:</span>
-            <Badge variant="outline" size="tag">
-              {channel}
-            </Badge>
-            {target && <span className="font-mono text-muted-foreground">{target}</span>}
-          </div>
-        )}
-        {message && <HighlightedTemplate text={message} />}
-      </div>
+      <SectionLabel>Notification</SectionLabel>
+      {channel && (
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-muted-foreground">Channel:</span>
+          <span>{channel}</span>
+          {target && <span className="font-mono text-muted-foreground">{target}</span>}
+        </div>
+      )}
+      {message && <HighlightedTemplate text={message} />}
     </div>
   );
 }
@@ -1173,7 +979,7 @@ function HighlightedTemplate({ text }: { text: string }) {
     <p className="text-xs leading-relaxed rounded-md bg-muted px-3 py-2 font-mono whitespace-pre-wrap">
       {parts.map((part, i) =>
         /^{{[^}]*}}$/.test(part) ? (
-          <span key={i} className="text-status-active-strong">
+          <span key={i} className="text-status-info-strong">
             {part}
           </span>
         ) : (
@@ -1233,9 +1039,9 @@ function RawJsonToggle({ data }: { data: unknown }) {
           e.stopPropagation();
           setShowRaw((prev) => !prev);
         }}
-        className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
+        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
       >
-        <Code2 className="h-3 w-3" />
+        {showRaw ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         <span>{showRaw ? "Hide" : "Show"} raw JSON</span>
       </button>
       {showRaw && (
@@ -1253,10 +1059,39 @@ function RawJsonToggle({ data }: { data: unknown }) {
 
 // --- Small helpers ---
 
+function SectionLabel({ children }: { children: ReactNode }) {
+  return <p className="text-xs font-medium text-muted-foreground">{children}</p>;
+}
+
+/** A link to one record: what it is, then its short id. The card's own click stays out of it. */
+function IdLink({ to, id, children }: { to: string; id: string; children: ReactNode }) {
+  return (
+    <Link
+      to={to}
+      className="text-xs text-primary hover:underline"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {children} <span className="font-mono">{id.slice(0, 8)}</span>
+    </Link>
+  );
+}
+
+function TokenUsage({ usage }: { usage: { input_tokens: number; output_tokens: number } }) {
+  return (
+    <MetaItems
+      className="font-mono text-xs tabular-nums text-muted-foreground"
+      items={[
+        `${usage.input_tokens.toLocaleString()} tokens in`,
+        `${usage.output_tokens.toLocaleString()} tokens out`,
+      ]}
+    />
+  );
+}
+
 function MetaField({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div>
-      <span className="text-[10px] text-muted-foreground uppercase tracking-wide">{label}</span>
+      <span className="text-xs text-muted-foreground">{label}</span>
       <p className={cn("text-xs", mono && "font-mono")}>{value}</p>
     </div>
   );

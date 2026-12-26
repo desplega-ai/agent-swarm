@@ -104,7 +104,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
         <JsonTree data={outputJson} defaultExpandDepth={2} maxHeight="60vh" copyable />
       ) : (
         <ShowMore>
-          <div className="text-sm leading-relaxed text-foreground/90 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full">
+          <div className="text-sm leading-relaxed text-foreground min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full">
             <Streamdown components={checkComponents} rehypePlugins={OUTCOME_REHYPE_PLUGINS}>
               {renderTaskCitations(
                 normalizeNewlines(format(output)),
@@ -136,7 +136,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
         <div
           className={cn(
             "text-sm leading-relaxed min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full",
-            reason.tone === "error" ? "text-status-error-strong" : "text-foreground/90",
+            reason.tone === "error" ? "text-status-error-strong" : "text-foreground",
           )}
         >
           <Streamdown>{normalizeNewlines(format(reason.text))}</Streamdown>

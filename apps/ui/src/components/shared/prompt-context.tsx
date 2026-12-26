@@ -48,9 +48,7 @@ export function PromptContext({
                 {section.messages.map((m, i) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: thread order is fixed
                   <li key={i} className="whitespace-pre-wrap wrap-anywhere">
-                    <span className="font-medium text-foreground/80">
-                      {m.speaker ?? "Someone"}:
-                    </span>{" "}
+                    <span className="font-medium text-foreground">{m.speaker ?? "Someone"}:</span>{" "}
                     {m.text.split(SLACK_CODE).map((part, j) =>
                       j % 2 === 1 ? (
                         <code

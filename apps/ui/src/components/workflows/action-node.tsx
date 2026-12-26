@@ -15,15 +15,14 @@ import {
   Workflow,
   Zap,
 } from "lucide-react";
-import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useConfigs } from "@/api/hooks/use-config-api";
-import { useExecutorTypes, useWorkflows } from "@/api/hooks/use-workflows";
+import { useWorkflows } from "@/api/hooks/use-workflows";
 import { WorkflowNodeShell } from "@/components/shared/workflow-node-shell";
-import { Badge } from "@/components/ui/badge";
 import type { FlowNodeData } from "./graph-utils";
 import { statusBorderColor } from "./node-styles";
 import {
+  nodeTypeLabel,
   SYSTEM_ONE_DEFAULT_PROVIDER,
   subWorkflowTargetId,
   systemOneExtractionSummary,
@@ -133,15 +132,6 @@ const defaultStyle: NodeStyle = {
   icon: Zap,
 };
 
-/** Node type → executor mode, from the API, so the card agrees with the node inspector. */
-function useAsyncTypes(): Set<string> {
-  const { data } = useExecutorTypes();
-  return useMemo(
-    () => new Set((data ?? []).filter((t) => t.mode === "async").map((t) => t.type)),
-    [data],
-  );
-}
-
 /** The name of the workflow a `sub-workflow` node runs, linked to its definition. */
 function SubWorkflowTarget({ workflowId }: { workflowId: string }) {
   const { data: workflows } = useWorkflows();
@@ -154,7 +144,7 @@ function SubWorkflowTarget({ workflowId }: { workflowId: string }) {
       onClick={(e) => e.stopPropagation()}
       title={workflowId}
     >
-      &rarr; {name ?? `${workflowId.slice(0, 8)}…`}
+      Runs {name ?? `${workflowId.slice(0, 8)}…`}
     </Link>
   );
 }
@@ -183,13 +173,12 @@ export function ActionNode({ data }: NodeProps) {
   const d = data as unknown as FlowNodeData;
   const style = nodeStyleMap[d.nodeType] ?? defaultStyle;
   const borderClass = d.stepStatus ? statusBorderColor[d.stepStatus] : style.border;
-  const isAsync = useAsyncTypes().has(d.nodeType);
 
   return (
     <WorkflowNodeShell
       icon={style.icon}
       label={d.label}
-      nodeType={d.nodeType}
+      nodeType={nodeTypeLabel(d.nodeType)}
       borderClass={borderClass}
       iconBgClass={style.bg}
       iconClass={style.text}
@@ -197,16 +186,6 @@ export function ActionNode({ data }: NodeProps) {
       selected={d.selected}
       outputPorts={d.outputPorts}
       subtitle={nodeSubtitle(d)}
-      badge={
-        isAsync ? (
-          <Badge
-            variant="outline"
-            className="text-[8px] px-1 py-0 h-4 font-medium leading-none uppercase"
-          >
-            async
-          </Badge>
-        ) : undefined
-      }
     />
   );
 }

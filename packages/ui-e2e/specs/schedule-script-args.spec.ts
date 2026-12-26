@@ -25,10 +25,10 @@ for (const mode of ["create", "edit"] as const) {
     const dialog = page.getByRole("dialog");
     if (mode === "create") {
       await page.goto("/schedules");
-      await page.getByRole("button", { name: /^(New schedule|Create Schedule)$/ }).click();
+      await page.getByRole("button", { name: "New schedule", exact: true }).click();
       await dialog.getByPlaceholder("Schedule name").fill(name);
-      await dialog.getByRole("button", { name: "Interval", exact: true }).click();
-      await dialog.getByRole("button", { name: "Script", exact: true }).click();
+      await dialog.getByRole("radio", { name: "Interval", exact: true }).click();
+      await dialog.getByRole("radio", { name: "Script", exact: true }).click();
       await dialog.getByText("Select a global script", { exact: true }).click();
       await page.getByRole("option", { name }).click();
     } else {
@@ -44,7 +44,10 @@ for (const mode of ["create", "edit"] as const) {
     }
 
     const args = dialog.getByPlaceholder("{}", { exact: true });
-    const submit = dialog.getByRole("button", { name: mode === "create" ? "Create" : "Update" });
+    const submit = dialog.getByRole("button", {
+      name: mode === "create" ? "Create schedule" : "Update schedule",
+      exact: true,
+    });
     const error = dialog.getByText("Script args must be a JSON object (or left empty).");
 
     for (const validArgs of ['{"values":[1,null]}', "   "]) {

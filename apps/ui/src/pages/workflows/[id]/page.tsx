@@ -2,23 +2,19 @@ import Editor from "@monaco-editor/react";
 import type { ColDef, RowClickedEvent } from "ag-grid-community";
 import {
   ArrowLeft,
-  Bell,
   Check,
   ChevronDown,
   ChevronRight,
-  Mail,
   Maximize2,
-  MessageSquare,
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   Play,
   Star,
   Trash2,
-  Webhook,
   X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { api, ManagedAssetError, TriggerSchemaApiError } from "@/api/client";
@@ -56,6 +52,7 @@ import { DataGrid } from "@/components/shared/data-grid";
 import { FavoriteButton } from "@/components/shared/favorite-button";
 import { JsonTree } from "@/components/shared/json-tree";
 import { ListPager, resolveListPage } from "@/components/shared/list-pager";
+import { MetaItems } from "@/components/shared/meta-items";
 import { StatusBadge } from "@/components/shared/status-badge";
 import {
   showVersionUpdatedToast,
@@ -74,7 +71,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -82,12 +79,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { InfoTip } from "@/components/ui/info-tip";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { subWorkflowTargetId } from "@/components/workflows/node-summary";
+import { nodeTypeLabel, subWorkflowTargetId } from "@/components/workflows/node-summary";
 import { WorkflowGraph } from "@/components/workflows/workflow-graph";
 import { useLocalToggle } from "@/hooks/use-local-toggle";
 import { useIsPhone } from "@/hooks/use-mobile";
@@ -103,7 +101,7 @@ import { isAutomationSetupError } from "@/lib/automation-setup";
 import { getConfig } from "@/lib/config";
 import { modelTierLabel } from "@/lib/model-tiers";
 import { defineGithubThemes, MONACO_GITHUB_THEME } from "@/lib/monaco-themes";
-import { formatElapsed, formatSmartTime } from "@/lib/utils";
+import { cn, formatElapsed, formatSmartTime } from "@/lib/utils";
 import { ManagedByBadge } from "../../../components/shared/managed-by-badge";
 import { ManagedNotice } from "../../../components/shared/managed-notice";
 import { canEditField, isManaged } from "../../../lib/managed-assets";
@@ -283,6 +281,7 @@ export default function WorkflowDetailPage() {
       {
         headerName: "Duration",
         width: 120,
+        cellClass: "font-mono text-xs tabular-nums",
         valueGetter: (params) =>
           params.data?.finishedAt
             ? formatElapsed(params.data.startedAt, params.data.finishedAt)
@@ -310,9 +309,10 @@ export default function WorkflowDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
         <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-9 w-full max-w-md" />
+        <Skeleton className="min-h-[300px] w-full flex-1" />
       </div>
     );
   }
@@ -336,9 +336,18 @@ export default function WorkflowDetailPage() {
   const tabTriggers = (
     <>
       <TabsTrigger value="definition">Definition</TabsTrigger>
-      <TabsTrigger value="setup">Setup ({workflow.requiredParams?.length ?? 0})</TabsTrigger>
-      <TabsTrigger value="triggers">Triggers ({workflow.triggers.length})</TabsTrigger>
-      <TabsTrigger value="runs">Runs ({runsData?.page.total ?? 0})</TabsTrigger>
+      {/* Only a workflow with required parameters has something to set up. */}
+      {(Boolean(workflow.requiredParams?.length) || activeTab === "setup") && (
+        <TabsTrigger value="setup">Setup</TabsTrigger>
+      )}
+      <TabsTrigger value="triggers">
+        Triggers
+        <TabCount count={workflow.triggers.length} />
+      </TabsTrigger>
+      <TabsTrigger value="runs">
+        Runs
+        <TabCount count={runsData?.page.total} />
+      </TabsTrigger>
       <TabsTrigger value="savings">Savings</TabsTrigger>
       <TabsTrigger value="versions">Versions</TabsTrigger>
     </>
@@ -360,7 +369,7 @@ export default function WorkflowDetailPage() {
                 size="icon"
                 className="-ml-2 size-9 shrink-0"
                 onClick={() => navigate("/workflows")}
-                aria-label="Back to Workflows"
+                aria-label="Back to workflows"
               >
                 <ArrowLeft className="h-4 w-4" />
               </Button>
@@ -417,10 +426,6 @@ export default function WorkflowDetailPage() {
                 {workflow.enabled ? "Enabled" : "Disabled"}
               </span>
               <ManagedByBadge managedBy={workflow.managedBy} />
-              <Badge variant="outline" size="tag">
-                {workflow.definition.nodes.length} nodes · {workflow.definition.edges?.length ?? 0}{" "}
-                edges
-              </Badge>
               <WorkflowSavingsHeaderAmount
                 workflowId={workflow.id}
                 onOpen={() => setActiveTab("savings")}
@@ -444,12 +449,12 @@ export default function WorkflowDetailPage() {
                     size="icon-sm"
                     className="-ml-1.5 shrink-0 text-muted-foreground hover:text-foreground"
                     onClick={() => navigate("/workflows")}
-                    aria-label="Back to Workflows"
+                    aria-label="Back to workflows"
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">Back to Workflows</TooltipContent>
+                <TooltipContent side="bottom">Back to workflows</TooltipContent>
               </Tooltip>
               <h1 className="text-xl font-semibold min-w-0 truncate">{workflow.name}</h1>
               <ManagedByBadge managedBy={workflow.managedBy} />
@@ -470,12 +475,6 @@ export default function WorkflowDetailPage() {
                 {workflow.enabled ? "Enabled" : "Disabled"}
               </span>
             </div>
-            <Badge variant="outline" size="tag">
-              {workflow.definition.nodes.length} nodes
-            </Badge>
-            <Badge variant="outline" size="tag">
-              {workflow.definition.edges?.length ?? 0} edges
-            </Badge>
             <WorkflowSavingsHeaderAmount
               workflowId={workflow.id}
               onOpen={() => setActiveTab("savings")}
@@ -536,23 +535,13 @@ export default function WorkflowDetailPage() {
               onSelectNode={setSelectedNodeId}
               onExpand={() => setGraphMaximized(true)}
               footer={
-                <WorkflowMetaSummary
-                  triggers={workflow.triggers}
-                  cooldown={workflow.cooldown}
-                  input={workflow.input}
-                  triggerSchema={workflow.triggerSchema}
-                />
+                <WorkflowMetaSummary triggers={workflow.triggers} cooldown={workflow.cooldown} />
               }
             />
           ) : (
             <>
               {/* Single-line summary; full detail lives in the Triggers tab */}
-              <WorkflowMetaSummary
-                triggers={workflow.triggers}
-                cooldown={workflow.cooldown}
-                input={workflow.input}
-                triggerSchema={workflow.triggerSchema}
-              />
+              <WorkflowMetaSummary triggers={workflow.triggers} cooldown={workflow.cooldown} />
 
               {/* Split view: graph + collapsible inspector */}
               <div className="flex flex-row flex-1 min-h-0">
@@ -621,8 +610,8 @@ export default function WorkflowDetailPage() {
                   >
                     <div className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-lg border bg-card">
                       <div className="shrink-0 px-4 py-3 border-b flex items-center justify-between gap-2">
-                        <h2 className="text-sm font-semibold">
-                          {selectedNode ? "Node Inspector" : "Inspector"}
+                        <h2 className="min-w-0 truncate text-sm font-semibold">
+                          {selectedNode ? (selectedNode.label ?? selectedNode.id) : "Inspector"}
                         </h2>
                         <Button
                           type="button"
@@ -642,7 +631,7 @@ export default function WorkflowDetailPage() {
                       ) : (
                         <div className="flex-1 flex items-center justify-center p-4">
                           <p className="text-sm text-muted-foreground">
-                            Click a node to inspect its definition
+                            Select a node to see its configuration
                           </p>
                         </div>
                       )}
@@ -723,10 +712,9 @@ export default function WorkflowDetailPage() {
       <AlertDialog open={deleteOpen && !managed} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Workflow</AlertDialogTitle>
+            <AlertDialogTitle>Delete workflow?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete <strong>{workflow.name}</strong>? This action cannot
-              be undone.
+              This deletes <strong>{workflow.name}</strong>. You cannot undo it.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -740,7 +728,7 @@ export default function WorkflowDetailPage() {
                 });
               }}
             >
-              Delete
+              Delete workflow
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -829,12 +817,6 @@ function WorkflowSetupPanel({
 
   return (
     <Card className="max-w-2xl">
-      <CardHeader>
-        <CardTitle>Automation setup</CardTitle>
-        <CardDescription>
-          These values are required before this workflow can create a run.
-        </CardDescription>
-      </CardHeader>
       <CardContent className="space-y-4">
         {paramsChangedRemotely && (
           <AlertCallout
@@ -879,9 +861,7 @@ function WorkflowSetupPanel({
             Save parameters
           </Button>
         ) : (
-          <p className="text-sm text-muted-foreground">
-            This workflow does not require setup parameters.
-          </p>
+          <p className="text-sm text-muted-foreground">This workflow needs no setup.</p>
         )}
       </CardContent>
     </Card>
@@ -906,33 +886,19 @@ function NodeInspector({ node, allNodes }: { node: WorkflowNode; allNodes: Workf
   return (
     <ScrollArea className="flex-1 min-h-0">
       <div className="p-4 space-y-4">
-        {/* Header: ID + type + mode */}
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-sm font-medium font-mono">{node.id}</span>
-            <Badge variant="outline" size="tag">
-              {node.type}
-            </Badge>
-            {executorInfo && (
-              <Badge variant="outline" size="tag" className="text-status-info-strong">
-                {executorInfo.mode}
-              </Badge>
-            )}
-          </div>
-          {node.label && <p className="text-xs text-muted-foreground">{node.label}</p>}
-        </div>
+        {/* The name is the panel's title. */}
+        <ConfigFacts
+          facts={{
+            Type: nodeTypeLabel(node.type),
+            ID: <span className="font-mono">{node.id}</span>,
+            Mode: executorInfo?.mode,
+          }}
+        />
 
-        {/* Inputs Mapping */}
         {node.inputs != null && Object.keys(node.inputs).length > 0 && (
-          <InspectorSection label="Inputs Mapping">
-            <div className="rounded-md bg-muted p-3 space-y-1">
-              {Object.entries(node.inputs).map(([key, value]) => (
-                <div key={key} className="flex items-center gap-2 text-xs font-mono">
-                  <span className="text-foreground">{key}</span>
-                  <span className="text-muted-foreground">&rarr;</span>
-                  <span className="text-status-active-strong">{value}</span>
-                </div>
-              ))}
+          <InspectorSection label="Inputs">
+            <div className="rounded-md bg-muted p-3">
+              <ConfigFacts className="font-mono" facts={node.inputs} />
             </div>
           </InspectorSection>
         )}
@@ -960,29 +926,30 @@ function NodeInspector({ node, allNodes }: { node: WorkflowNode; allNodes: Workf
 
         {/* Node-level inputSchema / outputSchema */}
         {node.inputSchema != null && Object.keys(node.inputSchema).length > 0 && (
-          <InspectorSection label="Input Schema">
+          <InspectorSection label="Input schema">
             <JsonTree data={node.inputSchema} defaultExpandDepth={1} maxHeight="200px" />
           </InspectorSection>
         )}
         {node.outputSchema != null && Object.keys(node.outputSchema).length > 0 && (
-          <InspectorSection label="Output Schema">
+          <InspectorSection label="Output schema">
             <JsonTree data={node.outputSchema} defaultExpandDepth={1} maxHeight="200px" />
           </InspectorSection>
         )}
 
-        {/* Raw Configuration (collapsed) */}
+        {/* Raw configuration (collapsed) */}
         <div className="space-y-1.5">
           <button
             type="button"
             onClick={() => setParam("rawConfig", rawConfigOpen ? "" : "true")}
-            className="flex items-center gap-1 text-xs text-muted-foreground uppercase tracking-wide hover:text-foreground transition-colors"
+            aria-expanded={rawConfigOpen}
+            className="flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
           >
             {rawConfigOpen ? (
               <ChevronDown className="h-3 w-3" />
             ) : (
               <ChevronRight className="h-3 w-3" />
             )}
-            Raw Configuration
+            Raw configuration
           </button>
           {rawConfigOpen && (
             <JsonTree data={node.config} defaultExpandDepth={2} maxHeight="250px" />
@@ -991,7 +958,7 @@ function NodeInspector({ node, allNodes }: { node: WorkflowNode; allNodes: Workf
 
         {/* Connections */}
         {node.next != null && (
-          <InspectorSection label="Connections">
+          <InspectorSection label="Next">
             <ConnectionsDisplay next={node.next} resolveLabel={resolveNodeLabel} />
           </InspectorSection>
         )}
@@ -1023,7 +990,7 @@ function HighlightedTemplate({ text }: { text: string }) {
     <div className="bg-muted rounded-md p-3 font-mono text-xs whitespace-pre-wrap">
       {parts.map((part, i) =>
         /^{{[^}]*}}$/.test(part) ? (
-          <span key={i} className="text-status-active-strong">
+          <span key={i} className="text-status-info-strong">
             {part}
           </span>
         ) : (
@@ -1058,72 +1025,20 @@ function AgentTaskConfig({ config }: { config: Record<string, unknown> }) {
       <div className="space-y-3">
         {template && <HighlightedTemplate text={template} />}
 
-        {agentId && (
-          <div className="text-xs">
-            <span className="text-muted-foreground">Agent: </span>
-            <AgentLink agentId={agentId} />
-          </div>
-        )}
-
-        {(tags ||
-          priority != null ||
-          offerMode != null ||
-          model ||
-          modelTier ||
-          profile ||
-          modelGroup) && (
-          <div className="flex flex-wrap gap-1.5">
-            {tags?.map((tag) => (
-              <Badge key={tag} variant="outline" size="tag">
-                {tag}
-              </Badge>
-            ))}
-            {priority != null && (
-              <Badge variant="outline" size="tag">
-                priority: {priority}
-              </Badge>
-            )}
-            {offerMode != null && (
-              <Badge variant="outline" size="tag">
-                offer: {String(offerMode)}
-              </Badge>
-            )}
-            {model && (
-              <Badge variant="outline" size="tag">
-                {model}
-              </Badge>
-            )}
-            {modelTier && (
-              <Badge variant="outline" size="tag">
-                tier: {modelTierLabel(modelTier)}
-              </Badge>
-            )}
-            {profile && (
-              <Badge variant="outline" size="tag">
-                profile: {profile}
-              </Badge>
-            )}
-            {modelGroup && (
-              <Badge variant="outline" size="tag">
-                group: {modelGroup}
-              </Badge>
-            )}
-          </div>
-        )}
-
-        {dir && (
-          <div className="text-xs">
-            <span className="text-muted-foreground">Dir: </span>
-            <span className="font-mono">{dir}</span>
-          </div>
-        )}
-
-        {vcsRepo && (
-          <div className="text-xs">
-            <span className="text-muted-foreground">Repo: </span>
-            <span className="font-mono">{vcsRepo}</span>
-          </div>
-        )}
+        <ConfigFacts
+          facts={{
+            Agent: agentId && <AgentLink agentId={agentId} />,
+            Model: model && <span className="font-mono">{model}</span>,
+            "Model tier": modelTier && modelTierLabel(modelTier),
+            "Model profile": profile,
+            "Model group": modelGroup,
+            Priority: priority != null && <span className="font-mono">{priority}</span>,
+            "Agent can decline": offerMode != null && (offerMode ? "Yes" : "No"),
+            Tags: tags?.join(", "),
+            Directory: dir && <span className="font-mono">{dir}</span>,
+            Repository: vcsRepo && <span className="font-mono">{vcsRepo}</span>,
+          }}
+        />
 
         {outputSchema && (
           <div className="space-y-1.5">
@@ -1137,7 +1052,7 @@ function AgentTaskConfig({ config }: { config: Record<string, unknown> }) {
               ) : (
                 <ChevronRight className="h-3 w-3" />
               )}
-              Output Schema
+              Output schema
             </button>
             {outputSchemaOpen && (
               <JsonTree data={outputSchema} defaultExpandDepth={2} maxHeight="200px" />
@@ -1173,15 +1088,8 @@ function ScriptConfig({ config }: { config: Record<string, unknown> }) {
         {code && (
           <div className="rounded-md border overflow-hidden bg-card">
             <div className="flex items-center justify-between px-3 py-1.5 border-b border-border bg-muted text-muted-foreground">
-              <span className="text-[10px] font-mono uppercase tracking-wide">
-                {runtime ?? language}
-              </span>
-              <div className="flex items-center gap-3">
-                <span className="text-[10px] font-mono text-muted-foreground/70">
-                  {lineCount} {lineCount === 1 ? "line" : "lines"}
-                </span>
-                <CopyIconButton value={code} />
-              </div>
+              <span className="text-xs font-mono">{runtime ?? language}</span>
+              <CopyIconButton value={code} />
             </div>
             <Editor
               language={language}
@@ -1208,29 +1116,15 @@ function ScriptConfig({ config }: { config: Record<string, unknown> }) {
             />
           </div>
         )}
-        <div className="flex flex-wrap gap-1.5">
-          {runtime && (
-            <Badge variant="outline" size="tag" className="font-mono">
-              runtime: {runtime}
-            </Badge>
-          )}
-          {timeout != null && (
-            <Badge variant="outline" size="tag">
-              timeout: {timeout}ms
-            </Badge>
-          )}
-          {cwd && (
-            <Badge variant="outline" size="tag" className="font-mono">
-              cwd: {cwd}
-            </Badge>
-          )}
-        </div>
-        {args && args.length > 0 && (
-          <div className="text-xs">
-            <span className="text-muted-foreground">Args: </span>
-            <span className="font-mono">{args.join(" ")}</span>
-          </div>
-        )}
+        <ConfigFacts
+          facts={{
+            // With code, the runtime names the editor above.
+            Runtime: !code && runtime && <span className="font-mono">{runtime}</span>,
+            Timeout: timeout != null && <span className="font-mono">{timeout}ms</span>,
+            Directory: cwd && <span className="font-mono">{cwd}</span>,
+            Args: args?.length ? <span className="font-mono">{args.join(" ")}</span> : null,
+          }}
+        />
       </div>
     </InspectorSection>
   );
@@ -1261,19 +1155,23 @@ function SubWorkflowConfig({ config }: { config: Record<string, unknown> }) {
     <InspectorSection label="Configuration">
       <div className="space-y-3">
         {workflowId && (
-          <div className="text-xs space-y-0.5">
-            <span className="text-muted-foreground">Runs workflow: </span>
-            <Link to={`/workflows/${workflowId}`} className="text-primary hover:underline">
-              {target?.name ?? (isLoading ? "…" : "Unknown workflow")}
-            </Link>
-            <div className="font-mono text-[10px] text-muted-foreground">{workflowId}</div>
-          </div>
+          <ConfigFacts
+            facts={{
+              "Runs workflow": (
+                <Link
+                  to={`/workflows/${workflowId}`}
+                  className="text-primary hover:underline"
+                  title={workflowId}
+                >
+                  {target?.name ?? (isLoading ? "…" : `Unknown workflow ${workflowId.slice(0, 8)}`)}
+                </Link>
+              ),
+            }}
+          />
         )}
         {inputs && Object.keys(inputs).length > 0 && (
           <div className="space-y-1">
-            <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
-              Child inputs
-            </span>
+            <span className="text-xs text-muted-foreground">Child inputs</span>
             <JsonTree data={inputs} defaultExpandDepth={2} maxHeight="200px" />
           </div>
         )}
@@ -1290,11 +1188,7 @@ function RawLlmConfig({ config }: { config: Record<string, unknown> }) {
     <InspectorSection label="Configuration">
       <div className="space-y-3">
         {prompt && <HighlightedTemplate text={prompt} />}
-        {model && (
-          <Badge variant="outline" size="tag">
-            {model}
-          </Badge>
-        )}
+        <ConfigFacts facts={{ Model: model && <span className="font-mono">{model}</span> }} />
       </div>
     </InspectorSection>
   );
@@ -1317,47 +1211,26 @@ function HitlNodeConfig({ config }: { config: Record<string, unknown> }) {
       <div className="space-y-3">
         {title && (
           <div className="space-y-1">
-            <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
-              Approval Title
-            </span>
+            <span className="text-xs text-muted-foreground">Request</span>
             <div className="bg-muted rounded-md p-3 text-xs">{title}</div>
           </div>
         )}
         {questions && questions.length > 0 && (
           <div className="space-y-1.5">
-            <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
-              Questions ({questions.length})
-            </span>
+            <span className="text-xs text-muted-foreground">Questions</span>
             <div className="space-y-1.5">
               {questions.map((q, i) => (
-                <div
-                  key={q.id ?? i}
-                  className="rounded-md border border-border/50 px-3 py-2 space-y-1"
-                >
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline" size="tag" className="shrink-0">
-                      {q.type ?? "unknown"}
-                    </Badge>
-                    <span className="text-xs font-medium">
-                      {q.label ?? q.id ?? `Question ${i + 1}`}
-                    </span>
-                  </div>
+                <div key={q.id ?? i} className="rounded-md bg-muted px-3 py-2 space-y-1">
+                  <p className="text-xs font-medium">{q.label ?? q.id ?? `Question ${i + 1}`}</p>
                   {q.description && (
-                    <p className="text-[10px] text-muted-foreground">{q.description}</p>
+                    <p className="text-xs text-muted-foreground">{q.description}</p>
                   )}
-                  {q.options && q.options.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {q.options.map((opt) => (
-                        <Badge
-                          key={opt}
-                          variant="outline"
-                          className="text-[8px] px-1 py-0 h-4 font-normal leading-none items-center text-muted-foreground"
-                        >
-                          {opt}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
+                  {/* A question with options shows them; any other type is named. */}
+                  <p className="text-xs text-muted-foreground">
+                    {q.options?.length
+                      ? `Options: ${q.options.join(", ")}`
+                      : `Answer: ${q.type ?? "unknown"}`}
+                  </p>
                 </div>
               ))}
             </div>
@@ -1378,43 +1251,21 @@ function NotifyNodeConfig({ config }: { config: Record<string, unknown> }) {
         ? config.message
         : null;
   const target = typeof config.target === "string" ? config.target : null;
-  const ChannelIcon = channelIcon(channel);
 
   return (
     <InspectorSection label="Configuration">
       <div className="space-y-3">
         {template && <HighlightedTemplate text={template} />}
 
-        {(channel || target) && (
-          <div className="flex items-center gap-2 text-xs flex-wrap">
-            {ChannelIcon && <ChannelIcon className="h-3.5 w-3.5 text-action-notify shrink-0" />}
-            {channel && (
-              <>
-                <span className="text-muted-foreground">Channel:</span>
-                <Badge variant="outline" size="tag" className="font-mono">
-                  {channel}
-                </Badge>
-              </>
-            )}
-            {target && (
-              <span className="font-mono text-muted-foreground truncate" title={target}>
-                {target}
-              </span>
-            )}
-          </div>
-        )}
+        <ConfigFacts
+          facts={{
+            Channel: channel,
+            Target: target && <span className="font-mono">{target}</span>,
+          }}
+        />
       </div>
     </InspectorSection>
   );
-}
-
-function channelIcon(channel: string | null): React.ElementType | null {
-  if (!channel) return null;
-  const c = channel.toLowerCase();
-  if (c === "slack") return MessageSquare;
-  if (c === "email" || c === "mail") return Mail;
-  if (c === "webhook" || c === "http") return Webhook;
-  return Bell;
 }
 
 function PropertyMatchConfig({ config }: { config: Record<string, unknown> }) {
@@ -1430,12 +1281,11 @@ function PropertyMatchConfig({ config }: { config: Record<string, unknown> }) {
   return (
     <InspectorSection label="Configuration">
       <div className="space-y-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">Mode:</span>
-          <Badge variant="outline" size="tag">
-            {mode.toUpperCase()}
-          </Badge>
-        </div>
+        <p className="text-xs text-muted-foreground">
+          {mode === "any"
+            ? "Passes when any condition matches"
+            : "Passes when all conditions match"}
+        </p>
         {conditions && conditions.length > 0 && (
           <div className="space-y-1.5">
             {conditions.map((cond, i) => (
@@ -1444,7 +1294,7 @@ function PropertyMatchConfig({ config }: { config: Record<string, unknown> }) {
                 className="rounded-md bg-muted px-3 py-2 font-mono text-xs flex items-center gap-2 flex-wrap"
               >
                 <span className="text-foreground">{cond.field ?? "?"}</span>
-                <span className="text-status-active-strong">{cond.op ?? "?"}</span>
+                <span className="text-status-info-strong">{cond.op ?? "?"}</span>
                 {cond.value !== undefined && (
                   <span className="text-muted-foreground">{JSON.stringify(cond.value)}</span>
                 )}
@@ -1466,49 +1316,64 @@ function ConnectionsDisplay({
   next: string | string[] | Record<string, string>;
   resolveLabel: (id: string) => string;
 }) {
-  if (typeof next === "string") {
+  if (typeof next === "string" || Array.isArray(next)) {
+    const nodeIds = typeof next === "string" ? [next] : next;
     return (
-      <div className="text-xs flex items-center gap-2 font-mono">
-        <span className="text-muted-foreground">Next:</span>
-        <span className="text-muted-foreground">&rarr;</span>
-        <span>{resolveLabel(next)}</span>
-      </div>
-    );
-  }
-
-  if (Array.isArray(next)) {
-    return (
-      <div className="space-y-1">
-        {next.map((nodeId) => (
-          <div key={nodeId} className="text-xs flex items-center gap-2 font-mono">
-            <span className="text-muted-foreground">Next:</span>
-            <span className="text-muted-foreground">&rarr;</span>
-            <span>{resolveLabel(nodeId)}</span>
-          </div>
+      <ul className="space-y-1 text-xs">
+        {nodeIds.map((nodeId) => (
+          <li key={nodeId}>{resolveLabel(nodeId)}</li>
         ))}
-      </div>
+      </ul>
     );
   }
 
-  // Record<string, string> — port-based routing
-  const entries = Object.entries(next);
+  // Record<string, string>: one next node per branch
   return (
-    <div className="space-y-1">
-      {entries.map(([port, nodeId]) => (
-        <div key={port} className="text-xs flex items-center gap-2 font-mono">
-          <span className="text-muted-foreground">Port &ldquo;{port}&rdquo;:</span>
-          <span className="text-muted-foreground">&rarr;</span>
-          <span>{resolveLabel(nodeId)}</span>
-        </div>
-      ))}
-    </div>
+    <ConfigFacts
+      facts={Object.fromEntries(
+        Object.entries(next).map(([port, nodeId]) => [
+          port === "default" ? "Otherwise" : `If ${port}`,
+          resolveLabel(nodeId),
+        ]),
+      )}
+    />
   );
+}
+
+/** Label and value rows. A row without a value is left out. */
+function ConfigFacts({
+  facts,
+  className,
+}: {
+  facts: Record<string, ReactNode>;
+  className?: string;
+}) {
+  const rows = Object.entries(facts).filter(
+    ([, value]) => value != null && value !== false && value !== "",
+  );
+  if (rows.length === 0) return null;
+  return (
+    <dl className={cn("grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs", className)}>
+      {rows.map(([label, value]) => (
+        <Fragment key={label}>
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="[overflow-wrap:anywhere]">{value}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
+/** The count next to a tab's name. Nothing until the count is known. */
+function TabCount({ count }: { count: number | undefined }) {
+  if (count === undefined) return null;
+  return <span className="font-mono text-xs tabular-nums text-muted-foreground">{count}</span>;
 }
 
 function InspectorSection({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <span className="text-xs text-muted-foreground uppercase tracking-wide">{label}</span>
+      <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
       {children}
     </div>
   );
@@ -1517,71 +1382,30 @@ function InspectorSection({ label, children }: { label: string; children: React.
 // --- Workflow Metadata ---
 
 /**
- * Single-line metadata strip shown at the top of the Definition tab. Just a
- * pulse-check — full details (HMAC secrets, trigger schema, etc.) live in the
- * Triggers tab.
+ * What starts the workflow, on one line at the top of the Definition tab. The
+ * details (URLs, secrets, input variables, trigger schema) are in the Triggers tab.
  */
 function WorkflowMetaSummary({
   triggers,
   cooldown,
-  input,
-  triggerSchema,
 }: {
   triggers: TriggerConfig[];
   cooldown?: CooldownConfig;
-  input?: Record<string, string>;
-  triggerSchema?: Record<string, unknown>;
 }) {
-  const hasAny =
-    triggers.length > 0 ||
-    cooldown != null ||
-    (input != null && Object.keys(input).length > 0) ||
-    triggerSchema != null;
-  if (!hasAny) return null;
-
-  const triggerSummary =
-    triggers.length === 0
-      ? null
-      : triggers
-          .map((t) => {
-            if (t.type === "webhook") return "webhook";
-            if (t.type === "schedule")
-              return t.scheduleId ? `schedule ${t.scheduleId}` : "schedule";
-            return t.type;
-          })
-          .join(", ");
-
-  const inputCount = input != null ? Object.keys(input).length : 0;
-
+  if (triggers.length === 0 && cooldown == null) return null;
+  const kinds = [...new Set(triggers.map((t) => t.type))];
   return (
-    <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      {triggerSummary && (
-        <div className="flex items-center gap-1.5">
-          <span className="uppercase tracking-wide text-[10px]">Triggers:</span>
-          <span className="font-mono text-foreground">{triggerSummary}</span>
-        </div>
-      )}
-      {cooldown != null && (
-        <div className="flex items-center gap-1.5">
-          <span className="uppercase tracking-wide text-[10px]">Cooldown:</span>
-          <span className="font-mono text-foreground">{formatCooldown(cooldown)}</span>
-        </div>
-      )}
-      {inputCount > 0 && (
-        <div className="flex items-center gap-1.5">
-          <span className="uppercase tracking-wide text-[10px]">Input:</span>
-          <span className="font-mono text-foreground">
-            {inputCount} {inputCount === 1 ? "variable" : "variables"}
-          </span>
-        </div>
-      )}
-      {triggerSchema != null && (
-        <div className="flex items-center gap-1.5">
-          <span className="uppercase tracking-wide text-[10px]">Schema:</span>
-          <span className="font-mono text-foreground">defined</span>
-        </div>
-      )}
-    </div>
+    <MetaItems
+      className="shrink-0 text-xs text-muted-foreground"
+      items={[
+        kinds.length > 0 && `Started by: ${kinds.join(", ")}`,
+        cooldown != null && (
+          <>
+            Cooldown: <span className="font-mono">{formatCooldown(cooldown)}</span>
+          </>
+        ),
+      ]}
+    />
   );
 }
 
@@ -1591,7 +1415,7 @@ function WorkflowMetaSummary({
  * If the workflow has a `triggerSchema` with `required` fields, sending the
  * default `{}` payload is guaranteed to fail the validator → 400. We disable
  * the button and surface a tooltip pointing the user at the Triggers tab,
- * where the payload tester (Phase 5) lets them craft a matching object.
+ * where the payload editor lets them write a matching object.
  *
  * If `triggerSchema == null` OR is present but has no `required` array, the
  * empty payload is accepted by the validator and the button keeps its
@@ -1635,8 +1459,7 @@ function TopBarTriggerButton({
         </TooltipTrigger>
         <TooltipContent>
           <p className="max-w-xs">
-            Trigger schema requires {required.join(", ")}. Opens the Triggers tab so you can craft a
-            matching payload.
+            This workflow needs a payload with {required.join(", ")}. Write it in the Triggers tab.
           </p>
         </TooltipContent>
       </Tooltip>
@@ -1676,18 +1499,23 @@ function LinkedSchedulesSection({ workflowId }: { workflowId: string }) {
 
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">Linked Schedules ({schedules.length})</h3>
-      <div className="space-y-2">
+      <h3 className="text-sm font-semibold">Schedules</h3>
+      <div className="divide-y overflow-hidden rounded-lg border bg-card">
         {schedules.map((s) => (
           <Link
             key={s.id}
             to={`/schedules/${s.id}`}
-            className="flex items-center justify-between gap-2 rounded-lg border bg-card p-3 text-sm hover:bg-accent/50 transition-colors"
+            className="flex items-center gap-2 p-3 text-sm hover:bg-accent/50 transition-colors"
           >
-            <span className="font-medium">{s.name}</span>
-            <span className="text-xs text-muted-foreground">
-              {s.nextRunAt ? `next: ${formatSmartTime(s.nextRunAt)}` : s.enabled ? "—" : "disabled"}
+            <span className="min-w-0 flex-1 truncate font-medium">{s.name}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {!s.enabled
+                ? "Disabled"
+                : s.nextRunAt
+                  ? `Next run ${formatSmartTime(s.nextRunAt)}`
+                  : null}
             </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
           </Link>
         ))}
       </div>
@@ -1717,10 +1545,10 @@ function TriggersDetailPanel({
     <ScrollArea className="flex-1 min-h-0">
       <div className="p-4 space-y-4">
         <section className="space-y-2">
-          <h3 className="text-sm font-semibold">Triggers ({triggers.length})</h3>
+          <h3 className="text-sm font-semibold">Triggers</h3>
           {triggers.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No triggers configured. The workflow can only be invoked manually.
+              No triggers. Start this workflow by hand or with a schedule.
             </p>
           ) : (
             <div className="space-y-2">
@@ -1736,19 +1564,17 @@ function TriggersDetailPanel({
         {cooldown != null && (
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">Cooldown</h3>
-            <div className="rounded-lg border bg-card p-3 text-xs">
-              <span className="text-muted-foreground">Minimum interval between runs: </span>
-              <span className="font-mono font-medium">{formatCooldown(cooldown)}</span>
-            </div>
+            <p className="text-sm text-muted-foreground">
+              At least <span className="font-mono text-foreground">{formatCooldown(cooldown)}</span>{" "}
+              between runs
+            </p>
           </section>
         )}
 
         {input != null && Object.keys(input).length > 0 && (
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">Input variables</h3>
-            <div className="rounded-lg border bg-card p-3">
-              <JsonTree data={input} defaultExpandDepth={2} maxHeight="200px" />
-            </div>
+            <JsonTree data={input} defaultExpandDepth={2} maxHeight="200px" />
           </section>
         )}
 
@@ -1957,7 +1783,7 @@ function TriggerSchemaSection({
       return;
     }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setParseError("triggerSchema must be a JSON object (use 'Clear schema' to remove it).");
+      setParseError("The schema must be a JSON object. To remove it, use Clear schema.");
       return;
     }
     setParseError(null);
@@ -2006,7 +1832,7 @@ function TriggerSchemaSection({
       return;
     }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setTestParseError("Payload must be a JSON object.");
+      setTestParseError("The payload must be a JSON object.");
       return;
     }
     triggerWorkflow.mutate(
@@ -2032,7 +1858,10 @@ function TriggerSchemaSection({
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">Trigger schema</h3>
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+          Trigger schema
+          <InfoTip content="The payload of a trigger must match this JSON schema, or no run starts." />
+        </h3>
         {!editing && editable && (
           <div className="flex items-center gap-1.5">
             <Button variant="outline" size="sm" onClick={startEdit}>
@@ -2046,16 +1875,14 @@ function TriggerSchemaSection({
           </div>
         )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Validates the payload sent to this workflow before any node runs. Validator supports{" "}
-        <code className="font-mono">type</code>, <code className="font-mono">required</code>,{" "}
-        <code className="font-mono">properties</code>, <code className="font-mono">enum</code>,{" "}
-        <code className="font-mono">const</code>, <code className="font-mono">items</code>. Other
-        JSON-Schema keywords are silently ignored.
-      </p>
-
       {editing && editable ? (
         <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">
+            Only these keywords are checked: <code className="font-mono">type</code>,{" "}
+            <code className="font-mono">required</code>,{" "}
+            <code className="font-mono">properties</code>, <code className="font-mono">enum</code>,{" "}
+            <code className="font-mono">const</code>, <code className="font-mono">items</code>.
+          </p>
           <JsonMonacoEditor
             value={draft}
             onChange={(v) => {
@@ -2075,7 +1902,7 @@ function TriggerSchemaSection({
           )}
           <div className="flex items-center gap-1.5">
             <Button size="sm" onClick={saveEdit} disabled={updateWorkflow.isPending}>
-              {updateWorkflow.isPending ? "Saving…" : "Save"}
+              {updateWorkflow.isPending ? "Saving…" : "Save schema"}
             </Button>
             <Button variant="outline" size="sm" onClick={cancelEdit}>
               Cancel
@@ -2083,19 +1910,11 @@ function TriggerSchemaSection({
           </div>
         </div>
       ) : triggerSchema != null ? (
-        <div className="rounded-lg border bg-card p-3">
-          <JsonTree data={triggerSchema} defaultExpandDepth={2} maxHeight="400px" />
-        </div>
+        <JsonTree data={triggerSchema} defaultExpandDepth={2} maxHeight="400px" />
       ) : (
-        <div className="rounded-lg border border-dashed bg-card p-3 text-xs text-muted-foreground">
-          No trigger schema set. This workflow accepts any payload.
-          {editable && (
-            <>
-              {" "}
-              Click <span className="font-medium">Edit</span> to add one.
-            </>
-          )}
-        </div>
+        <p className="text-sm text-muted-foreground">
+          No schema. This workflow accepts any payload.
+        </p>
       )}
 
       {/* Payload tester — only meaningful when a schema is set. */}
@@ -2105,9 +1924,7 @@ function TriggerSchemaSection({
           data-testid="trigger-schema-tester"
         >
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Send trigger
-            </h4>
+            <h4 className="text-sm font-medium">Payload</h4>
             <Button
               variant="outline"
               size="sm"
@@ -2123,13 +1940,11 @@ function TriggerSchemaSection({
             </Button>
           </div>
           <div
-            className="rounded-md border border-status-active/40 bg-status-active/10 px-2 py-1.5 text-xs text-status-active-strong"
+            className="rounded-md bg-status-active/10 px-3 py-2 text-xs text-status-active-strong"
             data-testid="trigger-schema-real-run-warning"
           >
-            <strong className="font-semibold">Heads up:</strong> clicking <em>Send trigger</em>{" "}
-            starts a <strong>real workflow run</strong> with this payload — any nodes (Slack
-            messages, GitHub actions, agent tasks, etc.) will fire. Use the live validator below to
-            check the payload before sending; nothing runs until you click the button.
+            Send trigger starts a <strong className="font-semibold">real run</strong> with this
+            payload. Its nodes send Slack messages, call GitHub and create agent tasks.
           </div>
           <JsonMonacoEditor
             value={testPayload}
@@ -2142,11 +1957,8 @@ function TriggerSchemaSection({
           />
           {/* Live (debounced) dry-run validation result */}
           {liveStatus === "syntax-error" && (
-            <p
-              className="text-xs text-destructive font-mono"
-              data-testid="trigger-schema-live-syntax-error"
-            >
-              Invalid JSON syntax — fix before sending.
+            <p className="text-xs text-destructive" data-testid="trigger-schema-live-syntax-error">
+              This is not valid JSON
             </p>
           )}
           {liveStatus === "validating" && (
@@ -2154,7 +1966,7 @@ function TriggerSchemaSection({
               className="text-xs text-muted-foreground"
               data-testid="trigger-schema-live-validating"
             >
-              Validating…
+              Checking the payload…
             </p>
           )}
           {liveStatus === "valid" && (
@@ -2162,16 +1974,16 @@ function TriggerSchemaSection({
               className="text-xs text-status-success-strong flex items-center gap-1"
               data-testid="trigger-schema-live-valid"
             >
-              <Check className="h-3 w-3" /> Payload matches the schema. Safe to send.
+              <Check className="h-3 w-3" /> The payload matches the schema
             </p>
           )}
           {liveStatus === "invalid" && liveDetails.length > 0 && (
             <div
-              className="rounded-md border border-destructive/40 bg-destructive/5 p-2"
+              className="rounded-md bg-destructive/5 p-2"
               data-testid="trigger-schema-live-invalid"
             >
               <p className="text-xs font-semibold text-destructive mb-1">
-                Payload would be rejected:
+                The payload does not match the schema
               </p>
               <ul className="list-disc list-inside text-xs text-destructive font-mono space-y-0.5">
                 {liveDetails.map((d, i) => (
@@ -2205,11 +2017,11 @@ function TriggerSchemaSection({
           )}
           {testValidationDetails && (
             <div
-              className="rounded-md border border-destructive/40 bg-destructive/5 p-2"
+              className="rounded-md bg-destructive/5 p-2"
               data-testid="trigger-schema-test-validation-error"
             >
               <p className="text-xs font-semibold text-destructive mb-1">
-                Trigger schema validation failed
+                The payload does not match the schema
               </p>
               <ul className="list-disc list-inside text-xs text-destructive font-mono space-y-0.5">
                 {testValidationDetails.map((d, i) => (
@@ -2227,17 +2039,14 @@ function TriggerSchemaSection({
             </p>
           )}
           {testSuccessRunId && (
-            <div
-              className="rounded-md border border-status-success/30 bg-status-success/5 p-2 text-xs"
-              data-testid="trigger-schema-test-success"
-            >
+            <div className="text-xs" data-testid="trigger-schema-test-success">
               <span className="text-muted-foreground">Run started: </span>
-              <a
-                className="font-mono text-status-success-strong hover:underline"
-                href={`/workflow-runs/${testSuccessRunId}`}
+              <Link
+                className="font-mono text-primary hover:underline"
+                to={`/workflow-runs/${testSuccessRunId}`}
               >
                 {testSuccessRunId}
-              </a>
+              </Link>
             </div>
           )}
         </div>
@@ -2248,8 +2057,7 @@ function TriggerSchemaSection({
           <AlertDialogHeader>
             <AlertDialogTitle>Clear trigger schema?</AlertDialogTitle>
             <AlertDialogDescription>
-              The workflow will accept any payload until a new schema is set. Existing trigger
-              configurations are unaffected.
+              The workflow then accepts any payload. Your triggers stay as they are.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -2271,12 +2079,7 @@ function TriggerCard({ workflowId, trigger }: { workflowId: string; trigger: Tri
     const verification = getWebhookVerificationDisplay(trigger);
     return (
       <div className="rounded-lg border bg-card p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <Webhook className="h-4 w-4 text-status-success-strong" />
-          <Badge variant="outline" size="tag" className="font-mono">
-            webhook
-          </Badge>
-        </div>
+        <h4 className="text-sm font-medium">Webhook</h4>
         <div className="space-y-3">
           <CopyableField label="POST URL" value={webhookUrl} />
           {trigger.hmacSecret ? (
@@ -2290,13 +2093,13 @@ function TriggerCard({ workflowId, trigger }: { workflowId: string; trigger: Tri
                 />
               )}
               <SecretField label={verification.secretLabel} value={trigger.hmacSecret} />
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
-                {verification.hint}
-              </p>
+              <p className="text-xs text-muted-foreground leading-relaxed">{verification.hint}</p>
             </>
           ) : (
             <p className="text-xs text-muted-foreground">
-              No HMAC secret is configured for this trigger.
+              {trigger.verification
+                ? "No secret is set, so every request is refused."
+                : "No secret is set: anyone with this URL can start a run."}
             </p>
           )}
         </div>
@@ -2306,27 +2109,27 @@ function TriggerCard({ workflowId, trigger }: { workflowId: string; trigger: Tri
 
   if (trigger.type === "schedule") {
     return (
-      <div className="rounded-lg border bg-card p-4 space-y-2">
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" size="tag" className="font-mono">
-            schedule
-          </Badge>
-          {trigger.scheduleId && <span className="font-mono text-xs">{trigger.scheduleId}</span>}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {trigger.scheduleId
-            ? "Runs on the cron schedule defined by the linked schedule entry."
-            : "Schedule trigger without a schedule ID — link a schedule to activate it."}
-        </p>
+      <div className="rounded-lg border bg-card p-4 space-y-1">
+        <h4 className="text-sm font-medium">Schedule</h4>
+        {trigger.scheduleId ? (
+          <Link
+            to={`/schedules/${trigger.scheduleId}`}
+            className="font-mono text-xs text-primary hover:underline"
+          >
+            {trigger.scheduleId}
+          </Link>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            No schedule is linked, so this trigger never starts a run.
+          </p>
+        )}
       </div>
     );
   }
 
   return (
     <div className="rounded-lg border bg-card p-4">
-      <Badge variant="outline" size="tag" className="font-mono">
-        {(trigger as TriggerConfig).type}
-      </Badge>
+      <h4 className="text-sm font-medium">{(trigger as TriggerConfig).type}</h4>
     </div>
   );
 }
@@ -2459,7 +2262,7 @@ function VersionHistory({ workflowId }: { workflowId: string }) {
   if (!versions || versions.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center p-4">
-        <p className="text-sm text-muted-foreground">No version history available</p>
+        <p className="text-sm text-muted-foreground">No earlier versions</p>
       </div>
     );
   }
@@ -2491,9 +2294,7 @@ function VersionEntry({ version }: { version: WorkflowVersion }) {
         ) : (
           <ChevronRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
         )}
-        <Badge variant="outline" size="tag" className="font-mono shrink-0">
-          v{version.version}
-        </Badge>
+        <span className="shrink-0 font-mono text-sm tabular-nums">v{version.version}</span>
         <span className="text-xs text-muted-foreground">{formatSmartTime(version.createdAt)}</span>
         {version.changedByAgentId && (
           <span className="text-xs text-muted-foreground">

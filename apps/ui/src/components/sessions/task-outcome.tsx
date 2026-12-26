@@ -195,7 +195,7 @@ function OutcomeProse({
   const prose = (
     <div
       data-outcome-text=""
-      className="text-sm leading-relaxed text-foreground/85 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full prose-chat"
+      className="text-sm leading-relaxed text-foreground min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full prose-chat"
     >
       <Streamdown mode="static" components={components} rehypePlugins={rehypePlugins}>
         {normalizeNewlines(trimmed)}
@@ -276,7 +276,7 @@ const FRAME_TONE: Record<TaskReason["tone"], { frame: string; label: string; bod
   neutral: {
     frame: "border-border bg-muted/30",
     label: "text-muted-foreground",
-    body: "text-foreground/90",
+    body: "text-foreground",
   },
 };
 

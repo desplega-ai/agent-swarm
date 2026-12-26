@@ -20,7 +20,7 @@ import { approvalRequestSource, sortApprovalRequests } from "@/lib/approval-form
 import { RequestList } from "./components/request-list";
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
-  { value: "all", label: "All Statuses" },
+  { value: "all", label: "All statuses" },
   { value: "pending", label: "Pending" },
   { value: "approved", label: "Approved" },
   { value: "rejected", label: "Rejected" },
@@ -120,7 +120,6 @@ export default function ApprovalRequestsPage() {
       { search: "", status: "all", source: "all", age: "all" },
       {
         defaultValues: { status: "all", source: "all", age: "all" },
-        replace: false,
         reset: ["approvalRequestsPage"],
       },
     );
@@ -140,7 +139,6 @@ export default function ApprovalRequestsPage() {
           onValueChange={(value) =>
             setParam("status", value, {
               defaultValue: "all",
-              replace: false,
               reset: ["approvalRequestsPage"],
             })
           }
@@ -163,7 +161,6 @@ export default function ApprovalRequestsPage() {
           onValueChange={(value) =>
             setParam("source", value, {
               defaultValue: "all",
-              replace: false,
               reset: ["approvalRequestsPage"],
             })
           }
@@ -185,7 +182,6 @@ export default function ApprovalRequestsPage() {
           onValueChange={(value) =>
             setParam("age", value, {
               defaultValue: "all",
-              replace: false,
               reset: ["approvalRequestsPage"],
             })
           }
@@ -206,7 +202,7 @@ export default function ApprovalRequestsPage() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-4">
-      <PageHeader title="Approval Requests" />
+      <PageHeader title="Approvals" />
 
       {/* No filter chrome over a first-run empty state — nothing to filter. */}
       {isEmpty ? null : (
@@ -214,11 +210,10 @@ export default function ApprovalRequestsPage() {
           searchValue={search}
           onSearchChange={(value) =>
             setParam("search", value, {
-              replace: false,
               reset: ["approvalRequestsPage"],
             })
           }
-          searchPlaceholder="Search title, ID, resolver, or source ID…"
+          searchPlaceholder="Search approvals…"
           searchClassName={isMobile ? "min-w-0 flex-1" : undefined}
           hasActiveFilters={hasActiveFilters}
           onClear={clearFilters}

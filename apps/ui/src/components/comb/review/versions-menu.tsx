@@ -2,7 +2,6 @@ import { History } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useAgentFsLog } from "@/api/hooks/use-agent-fs";
 import { useAuthorLabel } from "@/components/comb/use-author-label";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -109,16 +108,12 @@ function VersionItems({
       <span className="flex w-full items-center gap-1.5">
         <span className="font-mono text-xs font-medium">v{entry.version}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {authorLabel(entry.author)} · {formatRelative(entry.createdAt)}
+          {authorLabel(entry.author)}, {formatRelative(entry.createdAt)}
         </span>
         {entry.version === current ? (
-          <Badge variant="outline" size="tag">
-            Current
-          </Badge>
+          <span className="shrink-0 text-xs text-muted-foreground">Current</span>
         ) : entry.operation === "revert" ? (
-          <Badge variant="outline" size="tag">
-            Revert
-          </Badge>
+          <span className="shrink-0 text-xs text-muted-foreground">Revert</span>
         ) : null}
       </span>
       {entry.message ? (

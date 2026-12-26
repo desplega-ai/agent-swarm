@@ -1,12 +1,12 @@
 import { useMemo } from "react";
 import type { WorkflowDefinition } from "@/api/types";
 import { MobileListRow } from "@/components/shared/mobile-list";
-import { Badge } from "@/components/ui/badge";
 import {
   applyDagreLayout,
   getNodeLabel,
   toReactFlowGraph,
 } from "@/components/workflows/graph-utils";
+import { nodeTypeLabel } from "@/components/workflows/node-summary";
 
 /**
  * The definition as a top-to-bottom list, in the order the graph reads. A
@@ -48,16 +48,14 @@ export function PhoneStepsList({
             title={getNodeLabel(node)}
             titleLines={2}
             leading={
-              <span className="relative flex size-6 items-center justify-center rounded-full bg-muted text-[11px] font-medium tabular-nums text-muted-foreground">
+              <span className="relative flex size-6 items-center justify-center rounded-full bg-muted font-mono text-meta tabular-nums text-muted-foreground">
                 {index + 1}
               </span>
             }
-            status={
-              <Badge variant="outline" size="tag" className="font-mono uppercase">
-                {node.type}
-              </Badge>
-            }
-            meta={[branches.length > 0 ? `branches: ${branches.join(" / ")}` : null]}
+            meta={[
+              nodeTypeLabel(node.type),
+              branches.length > 0 ? `Branches: ${branches.join(", ")}` : null,
+            ]}
           />
         );
       })}

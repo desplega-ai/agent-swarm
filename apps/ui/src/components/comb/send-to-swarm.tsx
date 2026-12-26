@@ -91,7 +91,7 @@ function useSendToSwarm(drive: Drive) {
       const linked = taskId ?? repaired[0]?.taskId;
       toast.success(
         taskId
-          ? `Sent ${plural(sent.length, "comment")} · task ${taskId.slice(0, 8)}`
+          ? `Sent ${plural(sent.length, "comment")} in task ${taskId.slice(0, 8)}`
           : "Already sent to the swarm",
         { description, action: linked ? openTask(linked) : undefined },
       );
@@ -388,13 +388,13 @@ export function SendBatchPanel({
     return (
       <li key={thread.id} className="flex min-w-0 items-start gap-2.5 px-3 py-2">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-1.5 font-mono text-meta">
+          <span className="flex min-w-0 items-center gap-3 font-mono text-meta">
             {showPaths ? (
               <span className="min-w-0 truncate" title={path}>
                 {path}
               </span>
             ) : null}
-            <span className="shrink-0">{showPaths ? `· ${line}` : line}</span>
+            <span className="shrink-0">{line}</span>
           </span>
           <span className="line-clamp-1 min-w-0 text-sm wrap-anywhere">
             <SwarmMarkedText text={thread.body} />

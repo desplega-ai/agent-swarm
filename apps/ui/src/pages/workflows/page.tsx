@@ -205,13 +205,6 @@ export default function WorkflowsPage() {
           ]
         : []),
       {
-        colId: "nodes",
-        headerName: "Nodes",
-        context: HIDE_WHEN_COMPACT,
-        width: 100,
-        valueGetter: (params) => params.data?.nodeCount ?? 0,
-      },
-      {
         colId: "saved30d",
         headerName: "Saved (30d)",
         context: HIDE_WHEN_COMPACT,
@@ -316,6 +309,7 @@ export default function WorkflowsPage() {
         headerName: "Duration",
         context: HIDE_WHEN_COMPACT,
         width: 120,
+        cellClass: "font-mono text-xs tabular-nums",
         valueGetter: (params) =>
           params.data ? formatDuration(params.data.startedAt, params.data.finishedAt) : "—",
       },
@@ -355,14 +349,17 @@ export default function WorkflowsPage() {
     );
   }, [setParams]);
 
+  const hasRunFilters = statusFilter !== "all" || workflowFilter !== "all";
+  const runsEmptyMessage = hasRunFilters ? "No runs match the filters" : "No runs yet";
+
   if (isEmpty) {
     return (
       <div className="flex flex-col flex-1 min-h-0 gap-4">
         <PageHeader title="Workflows" />
         <EmptyState
           icon={WorkflowIcon}
-          title="No workflows configured"
-          description="Workflows chain agent tasks, scripts, and triggers into repeatable runs."
+          title="No workflows yet"
+          description="A workflow runs agent tasks and scripts in a set order."
           entity="workflow"
           fullPage
         />
@@ -383,8 +380,9 @@ export default function WorkflowsPage() {
             left, tabs pinned to the right. */}
         <div className="flex flex-wrap items-center gap-3">
           {activeTab === "workflows" ? (
-            <div className="flex-1 min-w-0">
+            <div className="min-w-0 flex-1 max-md:contents">
               <ListFilterBar
+                className="max-md:contents"
                 searchValue={search}
                 onSearchChange={(value) =>
                   setParam("search", value, {
@@ -406,7 +404,7 @@ export default function WorkflowsPage() {
                     })
                   }
                 >
-                  <SelectTrigger className="w-[150px]">
+                  <SelectTrigger className="w-[150px] max-md:w-[calc(50%-6px)]">
                     <SelectValue placeholder="Enabled" />
                   </SelectTrigger>
                   <SelectContent>
@@ -424,7 +422,7 @@ export default function WorkflowsPage() {
                       reset: ["workflowsPage"],
                     })
                   }
-                  triggerClassName="w-[200px]"
+                  triggerClassName="w-[200px] max-md:w-[calc(50%-6px)]"
                   placeholder="Creator agent"
                   searchPlaceholder="Search creator agents…"
                   options={[
@@ -444,7 +442,7 @@ export default function WorkflowsPage() {
                     })
                   }
                 >
-                  <SelectTrigger className="w-[150px]">
+                  <SelectTrigger className="w-[150px] max-md:w-[calc(50%-6px)]">
                     <SelectValue placeholder="Favorites" />
                   </SelectTrigger>
                   <SelectContent>
@@ -455,7 +453,7 @@ export default function WorkflowsPage() {
               </ListFilterBar>
             </div>
           ) : (
-            <div className="flex flex-1 min-w-0 items-center gap-2 flex-wrap">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 max-md:contents">
               <Select
                 value={statusFilter}
                 onValueChange={(value) =>
@@ -465,7 +463,7 @@ export default function WorkflowsPage() {
                   })
                 }
               >
-                <SelectTrigger className="w-[140px]">
+                <SelectTrigger className="w-[140px] max-md:w-[calc(50%-6px)]">
                   <SelectValue placeholder="Status" />
                 </SelectTrigger>
                 <SelectContent>
@@ -486,7 +484,7 @@ export default function WorkflowsPage() {
                   })
                 }
               >
-                <SelectTrigger className="w-[200px]">
+                <SelectTrigger className="w-[200px] max-md:w-[calc(50%-6px)]">
                   <SelectValue placeholder="Workflow" />
                 </SelectTrigger>
                 <SelectContent>
@@ -498,7 +496,7 @@ export default function WorkflowsPage() {
                   ))}
                 </SelectContent>
               </Select>
-              {(statusFilter !== "all" || workflowFilter !== "all") && (
+              {hasRunFilters && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -535,7 +533,7 @@ export default function WorkflowsPage() {
             <MobileList
               label="Workflows"
               loading={wfLoading}
-              emptyMessage="No workflows match the current filters"
+              emptyMessage="No workflows match the filters"
             >
               {filteredWorkflowRows.map((workflow) => (
                 <MobileListRow
@@ -570,7 +568,6 @@ export default function WorkflowsPage() {
                   }
                   meta={[
                     workflow.description,
-                    `${workflow.nodeCount ?? 0} ${workflow.nodeCount === 1 ? "node" : "nodes"}`,
                     isManaged(workflow.managedBy) ? (
                       <ManagedByBadge key="managed" managedBy={workflow.managedBy} asLink={false} />
                     ) : null,
@@ -585,7 +582,7 @@ export default function WorkflowsPage() {
               columns={gridColumns}
               onRowClicked={onWorkflowRowClicked}
               loading={wfLoading}
-              emptyMessage="No workflows match the current filters"
+              emptyMessage="No workflows match the filters"
               paginationQueryKey="workflows"
             />
           )}
@@ -599,7 +596,7 @@ export default function WorkflowsPage() {
             </p>
           )}
           {isMobile ? (
-            <MobileList label="Workflow runs" loading={runsLoading} emptyMessage="No workflow runs">
+            <MobileList label="Workflow runs" loading={runsLoading} emptyMessage={runsEmptyMessage}>
               {filteredRuns.map((run) => (
                 <MobileListRow
                   key={run.id}
@@ -632,7 +629,7 @@ export default function WorkflowsPage() {
               columns={runGridColumns}
               onRowClicked={onRunRowClicked}
               loading={runsLoading}
-              emptyMessage="No workflow runs"
+              emptyMessage={runsEmptyMessage}
               paginationQueryKey="workflowRuns"
             />
           )}
