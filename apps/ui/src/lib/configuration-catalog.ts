@@ -1605,8 +1605,8 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "AZURE_DEVOPS_WORKITEM_STATE_STARTED",
         label: "Azure Boards state on task start",
         description:
-          "State to set on the linked Azure Boards work item when its swarm task starts, e.g.",
-        help: "Active (Agile), Committed (Scrum) or Doing (Basic). Names depend on the project process. Empty leaves the state alone.",
+          "State to set on the linked Azure Boards work item when its swarm task starts.",
+        help: "For example, Active (Agile), Committed (Scrum) or Doing (Basic). Names depend on the project process. Empty leaves the state alone.",
         kind: "string",
         defaultValue: "",
         placeholder: "Doing",
@@ -1616,8 +1616,8 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "AZURE_DEVOPS_WORKITEM_STATE_DONE",
         label: "Azure Boards state on task completion",
         description:
-          "State to set on the linked Azure Boards work item when its swarm task completes, e.g.",
-        help: "Resolved or Closed (Agile), Done (Scrum, Basic). Empty leaves the state alone.",
+          "State to set on the linked Azure Boards work item when its swarm task completes.",
+        help: "For example, Resolved or Closed (Agile), Done (Scrum, Basic). Empty leaves the state alone.",
         kind: "string",
         defaultValue: "",
         placeholder: "Done",
