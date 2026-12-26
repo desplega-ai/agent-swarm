@@ -5,11 +5,14 @@
 
 import { Undo2, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useLayoutEffect, useRef } from "react";
+import { Portal } from "radix-ui";
+import { type ComponentProps, useLayoutEffect, useRef } from "react";
 import type { InboxItem } from "@/api/types";
+import { keepTreeFocus } from "@/components/sessions-v2/sidebar/tree-row";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Button } from "@/components/ui/button";
+import { useIsPhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { type Receipt, WAIT_MS } from "./use-inbox-actions";
 
@@ -71,6 +74,36 @@ export function Receipts({ receipts, ...actions }: LineActions & { receipts: Rec
         )}
       </AnimatePresence>
     </output>
+  );
+}
+
+/**
+ * The same lines over the open list: in the sheet on a phone, else where the page has them. They are
+ * a part of the list, so a press on Undo does not close it, and the keys stay in it.
+ */
+export function ListReceipts({
+  page,
+  ...lines
+}: ComponentProps<typeof Receipts> & {
+  /** The part of the page that has them while the list is closed. */
+  page: Element | null;
+}) {
+  const phone = useIsPhone();
+  const all = (
+    <span
+      className="contents"
+      onMouseDown={keepTreeFocus}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <Receipts {...lines} />
+    </span>
+  );
+  if (phone || !page) return all;
+  const { top, left, width, height } = page.getBoundingClientRect();
+  return (
+    <Portal.Root className="pointer-events-none fixed z-50" style={{ top, left, width, height }}>
+      {all}
+    </Portal.Root>
   );
 }
 

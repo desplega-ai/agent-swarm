@@ -1,8 +1,10 @@
 /** Later: when the item comes back. The same times as in Sessions. */
 
 import { type ComponentProps, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { InboxItem } from "@/api/types";
 import { SnoozeSheet } from "@/components/sessions-v2/mobile/session-sheets";
+import { PointMenu } from "@/components/sessions-v2/sidebar/point-menu";
 import { SnoozeDateDialog, SnoozeMenuItems } from "@/components/sessions-v2/sidebar/snooze-picker";
 import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
 import { KeyHint } from "@/components/shared/questions/keyboard";
@@ -16,22 +18,11 @@ import { useIsPhone } from "@/hooks/use-mobile";
 import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 
-export function LaterButton({
-  title,
-  items,
-  act,
-}: {
-  title: string;
-  items: InboxItem[];
-  act: Act;
-}) {
-  const phone = useIsPhone();
-  const button = useRef<HTMLButtonElement | null>(null);
-  const [menu, setMenu] = useState(false);
+/** The times to pick from, and the act after the person picked one. */
+function useLaterTimes(items: InboxItem[], act: Act, onCancel: () => void, isOpen = false) {
+  const [menu, setMenu] = useState(isOpen);
   const [date, setDate] = useState(false);
   const until = useRef<string | null>(null);
-  const disabled = items.length === 0;
-  useInboxKeys({ l: disabled ? undefined : () => setMenu(true) });
 
   /** The item leaves after the menu closed: only then the next item can take the focus. */
   const closed = (event?: Event) => {
@@ -44,7 +35,7 @@ export function LaterButton({
         status: "snoozed",
         snoozeUntil,
       });
-    else if (!date) button.current?.focus({ preventScroll: true });
+    else if (!date) onCancel();
   };
   const pick = (at: string) => {
     until.current = at;
@@ -55,6 +46,80 @@ export function LaterButton({
     setMenu(false);
     setDate(true);
   };
+  return {
+    menu,
+    setMenu,
+    closed,
+    times: { note: false, onSnooze: pick, onPickDate: pickDate },
+    dateDialog: (
+      <SnoozeDateDialog
+        open={date}
+        onOpenChange={setDate}
+        onSnooze={pick}
+        onRestoreFocus={() => closed()}
+      />
+    ),
+  };
+}
+
+/** Enter takes the first time, as after L on a card. */
+const focusFirst = (menu: HTMLElement | null) =>
+  menu?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
+
+/** Later for things of the list: a menu that is open from the start. */
+export function LaterMenu({
+  items,
+  at,
+  act,
+  onCancel,
+}: {
+  items: InboxItem[];
+  /** Where the menu opens. */
+  at: { x: number; y: number };
+  act: Act;
+  onCancel: () => void;
+}) {
+  const { menu, setMenu, closed, times, dateDialog } = useLaterTimes(items, act, onCancel, true);
+  return (
+    <>
+      {/* The place is on the screen, and the list has a place of its own. */}
+      {createPortal(
+        <PointMenu
+          state={menu ? at : null}
+          onClose={() => setMenu(false)}
+          onRestoreFocus={closed}
+          className="min-w-60"
+        >
+          {() => (
+            <span ref={focusFirst} className="contents">
+              <SnoozeMenuItems {...times} />
+            </span>
+          )}
+        </PointMenu>,
+        document.body,
+      )}
+      {dateDialog}
+    </>
+  );
+}
+
+export function LaterButton({
+  title,
+  items,
+  act,
+}: {
+  title: string;
+  items: InboxItem[];
+  act: Act;
+}) {
+  const phone = useIsPhone();
+  const button = useRef<HTMLButtonElement | null>(null);
+  const { menu, setMenu, closed, times, dateDialog } = useLaterTimes(items, act, () =>
+    button.current?.focus({ preventScroll: true }),
+  );
+  const disabled = items.length === 0;
+  useInboxKeys({ l: disabled ? undefined : () => setMenu(true) });
+
   const trigger: ComponentProps<typeof Button> = {
     ref: button,
     type: "button",
@@ -78,10 +143,8 @@ export function LaterButton({
             open={menu}
             onOpenChange={setMenu}
             what={title}
-            note={false}
-            onSnooze={pick}
-            onPickDate={pickDate}
             onCloseAutoFocus={closed}
+            {...times}
           />
         </>
       ) : (
@@ -90,16 +153,11 @@ export function LaterButton({
             <Button {...trigger} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-60" onCloseAutoFocus={closed}>
-            <SnoozeMenuItems note={false} onSnooze={pick} onPickDate={pickDate} />
+            <SnoozeMenuItems {...times} />
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <SnoozeDateDialog
-        open={date}
-        onOpenChange={setDate}
-        onSnooze={pick}
-        onRestoreFocus={() => closed()}
-      />
+      {dateDialog}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxItem } from "@/api/types";
-import { backText, createOutbox, goneText, nameOf, partsByMarks } from "./inbox-acts";
+import { backText, createOutbox, goneText, nameOf, partsByMarks, takenBy } from "./inbox-acts";
 
 const thing = (id: string, marks = 1) =>
   ({
@@ -85,4 +85,32 @@ test("a line names one thing, and counts several", () => {
   expect(goneText(0, 1, why)).toBe(why);
   expect(goneText(6, 1, why)).toBe("6 sent. Robin answered this first.");
   expect(goneText(4, 3, why)).toBe("4 sent. 3 did not wait any more.");
+});
+
+test("each act of the list takes only what it can do something with", () => {
+  const on = (id: string, over: Partial<InboxItem>) => ({ ...thing(id), ...over }) as InboxItem;
+  const items = [
+    on("question", { lane: "blocking", approval: { id: "q", workflowRunId: null } }),
+    on("agent", { lane: "blocking" }),
+    on("result", { lane: "review" }),
+    on("later", { snoozeUntil: "2026-01-02T09:00:00.000Z" }),
+    on("closed", { closedReason: "merged" }),
+    on("answered", { ended: { how: "answered", by: "You", answer: "Close", at: "" }, marks: [] }),
+    on("working", {}),
+  ];
+  const idsOf = (mayDiscard: boolean) =>
+    Object.fromEntries(
+      Object.entries(takenBy(items, mayDiscard)).map(([act, taken]) => [
+        act,
+        taken.map(({ id }) => id),
+      ]),
+    );
+  const taken = {
+    done: ["result"],
+    later: ["question", "agent", "result"],
+    discard: ["question"],
+    back: ["later", "closed"],
+  };
+  expect(idsOf(true)).toEqual(taken);
+  expect(idsOf(false)).toEqual({ ...taken, discard: [] });
 });

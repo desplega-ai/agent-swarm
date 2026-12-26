@@ -61,6 +61,7 @@ export function keySheetGroups(may: { start: boolean; discard: boolean }): Short
         { keys: ["↵"], label: "Open the thing" },
         { keys: ["→", "←"], label: "Open and fold a stack" },
         { keys: ["Home", "End"], label: "First and last" },
+        { keys: ["E", "L", ...(may.discard ? ["Backspace"] : [])], label: "The same as on a card" },
         { keys: ["Esc"], label: "Clear the search, then close the list" },
       ],
     },
