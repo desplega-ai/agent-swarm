@@ -395,7 +395,8 @@ export function QuestionFlow({
   return (
     <div
       ref={rootRef}
-      data-question-flow=""
+      // The next flow must not find one that is on its way out, still under the pointer.
+      data-question-flow={isPresent ? "" : undefined}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
       onFocus={() => setFocusWithin(true)}

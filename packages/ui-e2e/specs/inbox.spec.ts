@@ -1133,6 +1133,7 @@ test("the keys answer the question that is open, and J and K go to the next item
   await expect(name.getByRole("radio", { name: "Zenith" })).toBeVisible();
   await page.keyboard.press("2");
   await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
+  await expect(name.getByRole("button", { name: "Send: Zenith" })).toBeVisible();
   await page.keyboard.press("k");
   await expect(merge).toBeFocused();
   await expect(page.getByRole("article")).toHaveCount(1);
@@ -1185,14 +1186,15 @@ test("the keys answer the question that is open, and J and K go to the next item
     `/api/approval-requests/${first}`,
   );
   expect(approvalRequest.status).toBe("pending");
-  await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(receipt(page, "Approved Merge the first one")).toBeVisible();
-  await expect(name).toBeFocused();
-  await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
-
-  // The button and the line say the answer, and the line also says the thing.
-  await expect(name.getByRole("button", { name: "Send: Zenith" })).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+Enter");
+  // Two answers before the next frame: for the browser, the pointer is still on the first item,
+  // which is on its way out. The line says the answer and the thing.
+  await page.evaluate(async () => {
+    const init = { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true };
+    const send = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", init));
+    send();
+    await new Promise((done) => setTimeout(done));
+    send();
+  });
   await expect(receipt(page, "Zenith Which name is best?")).toBeVisible();
 });
 
