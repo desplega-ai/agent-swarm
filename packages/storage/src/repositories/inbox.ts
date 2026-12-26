@@ -1,5 +1,15 @@
 import type { SqlExecutor } from "../executor";
-import { dialectFragment, type SqlQuery, sql, sqlJoin, sqlList } from "../sql";
+import {
+  dialectFragment,
+  EMPTY,
+  type HistoryPage,
+  type HistoryPlace,
+  type SqlQuery,
+  sql,
+  sqlBefore,
+  sqlJoin,
+  sqlList,
+} from "../sql";
 import type { ObjectEventRow } from "./object-events";
 import { SESSION_TEXT_CHARS } from "./sessions";
 import { hiddenRootSql, TASK_PREVIEW_LENGTH, TASK_SIBLING_BLOCK } from "./tasks";
@@ -273,32 +283,60 @@ export class InboxRepository {
       ORDER BY failed."finishedAt" DESC, failed.id LIMIT ${limit}`);
   }
 
-  /** Those of the runs that failed and are still the newest result of their workflow. */
-  async listStandingFailures(runIds: readonly string[]): Promise<FailedWorkflowRow[]> {
+  /** Those of the runs that failed. `stands`: 1 for the newest result of its workflow, else 0. */
+  async listFailures(
+    runIds: readonly string[],
+  ): Promise<(FailedWorkflowRow & { stands: number })[]> {
     if (runIds.length === 0) return [];
-    return this.db.query<FailedWorkflowRow>(sql`
-      SELECT ${FAILED_WORKFLOW} FROM workflow_runs failed
-      JOIN workflows w ON w.id = failed."workflowId"
-      WHERE failed.id IN (${sqlList(runIds)}) AND failed.status = 'failed' AND NOT EXISTS (
+    return this.db.query<FailedWorkflowRow & { stands: number }>(sql`
+      SELECT ${FAILED_WORKFLOW}, CASE WHEN EXISTS (
         SELECT 1 FROM workflow_runs n WHERE n."workflowId" = failed."workflowId"
           AND n.status IN ('completed', 'failed')
           AND (n."startedAt" > failed."startedAt"
-            OR (n."startedAt" = failed."startedAt" AND n.id > failed.id)))`);
+            OR (n."startedAt" = failed."startedAt" AND n.id > failed.id))) THEN 0 ELSE 1 END AS stands
+      FROM workflow_runs failed JOIN workflows w ON w.id = failed."workflowId"
+      WHERE failed.id IN (${sqlList(runIds)}) AND failed.status = 'failed'`);
   }
 
-  /** The sessions that link to the object and that `userId` can read, the last active one first. */
+  /**
+   * What the person marked Done, the last one first: failed runs, or with `to_read` things. A thing
+   * has the type of a session, and only its key has a space. `listDoneSessions` has the sessions.
+   */
+  async listDoneMarks(
+    userId: string,
+    itemType: string,
+    { before, limit }: HistoryPage,
+    itemIds?: readonly string[],
+  ): Promise<HistoryPlace[]> {
+    if (itemIds?.length === 0) return [];
+    const at = sql`COALESCE("doneAt", "dismissedAt", "lastUpdatedAt")`;
+    return this.db.query<HistoryPlace>(sql`
+      SELECT "itemId" AS id, ${at} AS at FROM inbox_item_state
+      WHERE "userId" = ${userId} AND "itemType" = ${itemType} AND status IN ('done', 'dismissed')
+        ${itemIds ? sql`AND "itemId" IN (${sqlList(itemIds)})` : EMPTY}
+        ${itemType === "to_read" ? sql`AND "itemId" LIKE '% %'` : EMPTY}
+        AND ${sqlBefore(at, sql`"itemId"`, before)}
+      ORDER BY at DESC, id DESC LIMIT ${limit}`);
+  }
+
+  /**
+   * The sessions that link to one of the objects and that `userId` can read, the last active one
+   * first.
+   */
   async listObjectSessions(
-    { kind, ref }: InboxObject,
+    objects: readonly InboxObject[],
     relations: readonly string[],
     userId: string,
     limit: number,
   ): Promise<string[]> {
+    if (objects.length === 0) return [];
     const rows = await this.db.query<{ rootId: string }>(sql`
+      WITH ${asked(objects)}
       SELECT s."rootId" FROM session_summaries s
       JOIN agent_tasks r ON r.id = s."rootId"
       WHERE s."rootId" IN (
-          SELECT m."rootId" FROM links l JOIN session_members m ON m."taskId" = l."fromRef"
-          WHERE l."toKind" = ${kind} AND l."toRef" = ${ref}
+          SELECT m."rootId" FROM asked CROSS JOIN links l JOIN session_members m ON m."taskId" = l."fromRef"
+          WHERE l."toKind" = asked.kind AND l."toRef" = asked.ref
             AND l.relation IN (${sqlList(relations)}))
         AND NOT (${hiddenRootSql(userId)})
       ORDER BY s."lastActivityAt" DESC, s."rootId" LIMIT ${limit}`);
@@ -393,10 +431,14 @@ export class InboxRepository {
       ORDER BY "occurredAt" DESC, "createdAt" DESC, id DESC LIMIT ${limit}`);
   }
 
-  async listPersonNames(userIds: readonly string[]): Promise<{ id: string; name: string }[]> {
-    if (userIds.length === 0) return [];
-    return this.db.query<{ id: string; name: string }>(
-      sql`SELECT id, name FROM users WHERE id IN (${sqlList(userIds)})`,
+  /** The people with one of `keys` as their id, their email or their name. */
+  async listPersonNames(
+    keys: readonly string[],
+  ): Promise<{ id: string; name: string; email: string | null }[]> {
+    if (keys.length === 0) return [];
+    const some = sqlList(keys);
+    return this.db.query(
+      sql`SELECT id, name, email FROM users WHERE id IN (${some}) OR email IN (${some}) OR name IN (${some})`,
     );
   }
 

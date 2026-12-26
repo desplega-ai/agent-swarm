@@ -11707,6 +11707,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inbox/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what left the inbox of one person
+         * @description What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description `nextCursor` of the page before */
+                    cursor?: string;
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page, the last one that left first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Each with `ended`, the last one that left first. A failed workflow has the id of its run. */
+                            items: components["schemas"]["InboxItem"][];
+                            /** @description Null at the end. A page can have fewer items than `limit`, also none. */
+                            nextCursor: string | null;
+                            /** @description True when unread work on something that closed can be missing */
+                            truncated: boolean;
+                        };
+                    };
+                };
+                /** @description Validation error, or the request acts for no person */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agents have no inbox */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inbox/items/{kind}/{id}": {
         parameters: {
             query?: never;
@@ -11720,7 +11797,10 @@ export interface paths {
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description `true` also finds an item of `GET /api/inbox/history`, with `ended` */
+                    ended?: "true" | "false";
+                };
                 header?: never;
                 path: {
                     kind: "task" | "approval" | "agent" | "workflow";
@@ -37188,7 +37268,7 @@ export interface components {
             /** @description The failed task of a session, when the person may start it again */
             failedTaskId: string | null;
             sessionCount: number;
-            /** @description The inbox-state rows that belong to this item */
+            /** @description The inbox-state rows that belong to this item. Empty in the history when it can not come back. */
             marks: {
                 /** @enum {string} */
                 itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
@@ -37197,6 +37277,20 @@ export interface components {
             snoozeUntil: string | null;
             /** @enum {string|null} */
             closedReason: "merged" | "closed" | null;
+            /** @description How it left the inbox. Only in the history, and with `ended=true`. */
+            ended?: {
+                /**
+                 * @description `withdrawn`: the workflow or the agent that asked ended it. `quiet`: it left by itself after some quiet time.
+                 * @enum {string}
+                 */
+                how: "done" | "answered" | "discarded" | "withdrawn" | "expired" | "merged" | "closed" | "quiet";
+                /** @description When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity. */
+                at: string;
+                /** @description "You", a name, or null when nobody is known */
+                by: string | null;
+                /** @description The label of the picked answer, or the text, when it was one question */
+                answer: string | null;
+            };
         };
         /** @description What the sessions of this item are about. Sessions with the same main thing are one item. */
         InboxThing: {

@@ -306,7 +306,7 @@ export const inboxTimeline: Scenario = {
           "|checks-failed|bad|",
           `${agent}|asked||`,
           `${agent}|finished|good|`,
-          "Ana|answered||Rejected",
+          "You|answered||Rejected",
           `${agent}|finished|good|`,
           "You|merged|good|",
         ]),
