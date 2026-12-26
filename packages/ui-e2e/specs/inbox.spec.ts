@@ -2887,6 +2887,7 @@ test("a result comes back from Done and stays, and a question that ended does no
   await expect(question.getByRole("link", { name: "Open the request" })).toBeVisible();
   await page.reload();
   await expect(ending(page, "Answered: Acme")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Previous: / })).toBeVisible();
   await page.keyboard.press("k");
   await expect(old).toBeFocused();
 
@@ -4317,6 +4318,14 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   expect((await undo.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   await undo.click();
   await expect(result).toBeVisible();
+
+  // From 768 px on, an open session has its x at the right, and one on each tab.
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await result.getByRole("link", { name: "Open session" }).click();
+  const panel = page.getByRole("dialog", { name: "Side panel" });
+  await expect(panel.getByRole("button", { name: /^Close/ })).toHaveCount(3);
+  await panel.getByRole("button", { name: "Close the panel" }).click();
   await sessions.close();
 });
 
@@ -4446,6 +4455,8 @@ test.describe("with a finger", () => {
     const good = answers.getByRole("button", { name: "Done" });
     await expect(card(page, "Write the long report")).toBeVisible();
     await expect(answers).toHaveCount(1);
+    // No empty strip at the right, where another screen has its scrollbar.
+    expect((await answers.boundingBox())!.width).toBe(390);
     const place = await good.boundingBox();
     // The item is taller than the screen, and its answers are in view.
     expect(place!.y + place!.height).toBeLessThanOrEqual(664);
@@ -4471,7 +4482,7 @@ test.describe("with a finger", () => {
     await answers.getByRole("link", { name: "Reply" }).tap();
     const panel = page.getByRole("dialog", { name: "Side panel" });
     const edges = [
-      panel.getByRole("button", { name: "Close the panel" }),
+      panel.getByRole("button", { name: "Back to the inbox" }),
       panel.getByRole("textbox", { name: "Follow up" }),
     ];
     for (const edge of edges) await expect(edge).toBeVisible();
@@ -5137,7 +5148,7 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await expect(page).not.toHaveURL(/tab=/);
   await expect(sheet).toHaveCount(0);
 
-  // Back closes the session and stays in the inbox. The x goes the same way: nothing is left of it.
+  // Back closes the session and stays in the inbox. The arrow goes the same way: nothing is left of it.
   await openSession.click();
   await expect(sheet.getByRole("tab", { name: title })).toBeVisible();
   await expect(page).toHaveURL(/tab=/);
@@ -5146,7 +5157,9 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await expect(item).toBeVisible();
   await page.goForward();
   await expect(sheet.getByRole("tab", { name: title })).toBeVisible();
-  await sheet.getByRole("button", { name: "Close the panel" }).click();
+  // One arrow is enough for one thing.
+  await expect(sheet.getByRole("button", { name: /^Close/ })).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Back to the inbox" }).click();
   await expect(sheet).toHaveCount(0);
   await expect(page).not.toHaveURL(/tab=/);
   await expect(answers.getByRole("link", { name: "Open session" })).toBeFocused();
@@ -5158,7 +5171,7 @@ test("on a phone, the session opens over the item and gives the place back", asy
     sheet.frameLocator("iframe").getByRole("heading", { name: "e2e public page" }),
   ).toBeVisible();
   await expectBigControls(page, sheet);
-  await sheet.getByRole("button", { name: "Close the panel" }).click();
+  await sheet.getByRole("button", { name: "Back to the inbox" }).click();
   await expect(sheet).toHaveCount(0);
   await expect(item.getByRole("link", { name: "Page e2e public page" })).toBeFocused();
 
@@ -5167,10 +5180,13 @@ test("on a phone, the session opens over the item and gives the place back", asy
   const session = sheet.getByRole("tabpanel", { name: "Session" });
   await session.getByRole("link", { name: "e2e public page" }).click();
   await expect(sheet.getByRole("tab", { selected: true })).toHaveText("e2e public page");
+  // With more than two tabs, each one closes on its own.
+  await expect(sheet.getByRole("button", { name: /^Close/ })).toHaveCount(3);
+  await expectBigControls(page, sheet);
   await expect(
     sheet.frameLocator("iframe").getByRole("heading", { name: "e2e public page" }),
   ).toBeVisible();
-  await sheet.getByRole("button", { name: "Close the panel" }).click();
+  await sheet.getByRole("button", { name: "Back to the inbox" }).click();
   await expect(sheet).toHaveCount(0);
 
   await answers.getByRole("link", { name: "Reply" }).click();

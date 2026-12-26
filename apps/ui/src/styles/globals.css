@@ -537,10 +537,13 @@ button[data-slot="sidebar-rail"] {
   animation: none;
 }
 
-/* Scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+/* Scrollbar. Without this rule, a touch screen keeps its own: that one lies over
+ * the content, so no empty gutter stands next to it. */
+@media not (pointer: coarse) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
 }
 
 /* Transparent track: a painted track drew a background-colored strip over
