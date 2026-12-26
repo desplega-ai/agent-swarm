@@ -94,6 +94,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const [filter, setFilter] = useState<Filter>(ALL);
   const [newTask, setNewTask] = useState(false);
   const mayStart = useCan("task.create.own");
+  const mayDiscard = useCan("approval.cancel.any");
   /** How far an item moves when it comes and goes. */
   const shift = useReducedMotion() ? 0 : 10;
   /** Answers typed so far: the form unmounts while another item is open. */
@@ -229,6 +230,11 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     z: takeBack,
     n: mayStart ? startTask : undefined,
     d: toggleDetails,
+    // A Done button hears E itself.
+    e: selected?.approval
+      ? () =>
+          say(`A question has no Done. Answer it, or use Later${mayDiscard ? " or Discard" : ""}.`)
+      : undefined,
   });
 
   if (isLoading) return isError ? <LoadFailed onRetry={() => void refetch()} /> : <FirstLoad />;

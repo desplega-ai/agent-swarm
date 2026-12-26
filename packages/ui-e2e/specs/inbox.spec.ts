@@ -260,6 +260,7 @@ async function holdStory(page: Page) {
 
 const topOf = async (item: Locator) => (await item.boundingBox())?.y ?? 0;
 
+/** The line that says what happened, and then to which thing. */
 const receipt = (page: Page, text: string) => page.locator("output", { hasText: text });
 
 const sidePanel = (page: Page) => page.getByRole("complementary", { name: "Side panel" });
@@ -404,14 +405,16 @@ test("a person answers what waits, one at a time, until nothing needs them", asy
     // The oldest one, with its reason and the answer form.
     await expect(card(page, first).getByText(`Why: ${first}`)).toBeVisible();
     await expect(page.getByRole("button", { name: "1 of 3" })).toBeVisible();
+    await expect(card(page, first).getByText("answered")).toHaveCount(0);
+    await expect(card(page, first).getByRole("button", { name: "Pick one" })).toBeVisible();
     await card(page, first).getByRole("radio", { name: "Approve" }).click();
-    await card(page, first).getByRole("button", { name: "Submit" }).click();
+    await card(page, first).getByRole("button", { name: "Send: Approve" }).click();
 
     // It leaves at once, and the next one takes its place and the focus.
     await expect(card(page, second)).toBeVisible();
     await expect(card(page, first)).toHaveCount(0);
     await expect(card(page, second)).toBeFocused();
-    await expect(receipt(page, "Approved")).toBeVisible();
+    await expect(receipt(page, `Approved ${first}`)).toBeVisible();
     await expect(page.getByRole("button", { name: "1 of 2" })).toBeVisible();
 
     // Then the agent, which only its own page can help.
@@ -432,9 +435,9 @@ test("a person answers what waits, one at a time, until nothing needs them", asy
     await expect(card(page, second)).toBeVisible(NEXT_POLL);
 
     await card(page, second).getByRole("radio", { name: "Reject" }).click();
-    await card(page, second).getByRole("button", { name: "Submit" }).click();
+    await card(page, second).getByRole("button", { name: "Send: Reject" }).click();
     await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
-    await expect(receipt(page, "Rejected")).toBeVisible();
+    await expect(receipt(page, `Rejected ${second}`)).toBeVisible();
     const { approvalRequest } = await api.get<{ approvalRequest: { status: string } }>(
       `/api/approval-requests/${firstId}`,
     );
@@ -508,9 +511,9 @@ test("the inbox says it when the swarm does not answer, and when somebody was fi
   await page.route(/\/respond$/, (route) => route.abort());
   const approve = card(page, "Merge the first one").getByRole("radio", { name: "Approve" });
   await approve.click();
-  await card(page, "Merge the first one").getByRole("button", { name: "Submit" }).click();
+  await card(page, "Merge the first one").getByRole("button", { name: "Send: Approve" }).click();
   await expect(card(page, "Merge the second one")).toBeVisible();
-  await receipt(page, "Back in the queue: Merge the first one")
+  await receipt(page, "Back in the queue Merge the first one")
     .getByRole("button", { name: "Show" })
     .click(NEXT_POLL);
   await expect(card(page, "Merge the first one").getByRole("alert")).toHaveText(
@@ -579,10 +582,10 @@ test("a result waits until the person says Done, and Undo takes that back", asyn
   const item = card(page, title);
   await expect(item.getByText(`The result of ${title}`)).toBeVisible();
 
-  await item.getByRole("button", { name: "Looks good" }).click();
+  await item.getByRole("button", { name: "Done" }).click();
   await expect(item).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
-  await receipt(page, "Marked done").getByRole("button", { name: "Undo" }).click();
+  await receipt(page, `Done ${title}`).getByRole("button", { name: "Undo" }).click();
   await expect(item).toBeFocused();
   // Longer than the time of Undo: nothing went out.
   await page.waitForTimeout(5_500);
@@ -701,7 +704,7 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await item.getByRole("button", { name: "Later" }).click();
   await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
   await expect(item).toHaveCount(0);
-  await expect(receipt(page, "Back on")).toBeVisible();
+  await expect(receipt(page, `Later, back tomorrow at 09:00 ${title}`)).toBeVisible();
   await page.getByRole("button", { name: "1 later" }).click(NEXT_POLL);
   const shelf = page.getByRole("dialog", { name: "Later" });
   await expect(shelf.getByText("at 09:00")).toBeVisible();
@@ -709,9 +712,18 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await expect(shelf).toHaveCount(0);
   await expect(item).toBeVisible();
 
+  // R writes a reply. It does not close the problem.
+  await page.keyboard.press("r");
+  const reply = sidePanel(page).getByRole("textbox", { name: "Follow up" });
+  await expect(reply).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(sidePanel(page)).toHaveCount(0);
+  await expect(item.getByRole("link", { name: "Reply" })).toBeVisible();
+  await expect(page.locator("output", { hasText: "Undo" })).toHaveCount(0);
+
   // Retry: the session runs again, so it is under Working and needs nobody.
   await page.keyboard.press("a");
-  await expect(receipt(page, "Started again")).toBeVisible();
+  await expect(receipt(page, `Started again ${title}`)).toBeVisible();
   await page.getByRole("button", { name: /^\d+ working$/ }).click();
   await expect(page.getByRole("dialog", { name: "Working" }).getByText(title)).toBeVisible(
     NEXT_POLL,
@@ -737,18 +749,25 @@ test("the filter shows one kind of thing, and the one before is one click away",
 
   // It opens under the pointer, and shows how many things each choice has.
   await filter.getByRole("button", { name: "All 3" }).hover();
-  for (const name of ["Approvals 1", "Problems 1", "Reviews 1", "Dashboard 2", "Swarm 1"]) {
+  for (const name of [
+    "Waiting on you 1",
+    "Problems 1",
+    "To review 1",
+    "From people 0",
+    "Dashboard 2",
+    "Swarm 1",
+  ]) {
     await expect(filter.getByRole("button", { name })).toBeVisible();
   }
-  await filter.getByRole("button", { name: "Reviews 1" }).click();
+  await filter.getByRole("button", { name: "To review 1" }).click();
   await expect(card(page, "Write the plan")).toBeVisible();
   await expect(page.getByRole("button", { name: "1 of 1" })).toBeVisible();
 
   // Back to all: the open item stays open.
-  await filter.getByRole("button", { name: "Back to All, 3" }).click();
+  await filter.getByRole("button", { name: "Previous filter: All, 3" }).click();
   await expect(page.getByRole("button", { name: "3 of 3" })).toBeVisible();
   await expect(card(page, "Write the plan")).toBeVisible();
-  await expect(filter.getByRole("button", { name: "Back to Reviews, 1" })).toBeVisible();
+  await expect(filter.getByRole("button", { name: "Previous filter: To review, 1" })).toBeVisible();
   await page.mouse.move(700, 500);
   await expect(filter.getByRole("button", { name: "Problems 1" })).toHaveCount(0);
 
@@ -875,7 +894,7 @@ test("what a person says brings a Done item back, without a reload", async ({
     await page.keyboard.press("f");
     await page
       .getByRole("group", { name: "Filter" })
-      .getByRole("button", { name: "People 1" })
+      .getByRole("button", { name: "From people 1" })
       .click();
     await expect(item).toBeVisible();
     await page.keyboard.press("d");
@@ -977,7 +996,7 @@ test("a workflow that failed is a problem until it is Done", async ({ page, api,
   await expectBigControls(page);
   await phoneAnswers(page).getByRole("button", { name: "Done" }).click();
   await expect(item).toHaveCount(0);
-  await expect(receipt(page, "Marked done")).toBeVisible();
+  await expect(receipt(page, `Done ${name} failed`)).toBeVisible();
   await clean.assertClean();
 });
 
@@ -1108,9 +1127,208 @@ test("the keys answer the question that is open, and J and K go to the next item
   );
   expect(approvalRequest.status).toBe("pending");
   await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(receipt(page, "Approved")).toBeVisible();
+  await expect(receipt(page, "Approved Merge the first one")).toBeVisible();
   await expect(name).toBeFocused();
   await expect(name.getByRole("radio", { name: "Zenith" })).toBeChecked();
+
+  // The button and the line say the answer, and the line also says the thing.
+  await expect(name.getByRole("button", { name: "Send: Zenith" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(receipt(page, "Zenith Which name is best?")).toBeVisible();
+});
+
+test("a question ends with Discard, which asks first", async ({ page, api, clean }) => {
+  await setFlag(api, "true");
+  const suffix = Date.now();
+  const [alone, ofRun] = [`Pay the invoice ${suffix}`, `Close the old shop ${suffix}`];
+  // This one has its form on another page.
+  const aloneId = await askApproval(api, alone, {
+    questions: [{ id: "key", type: "config", config: { key: "SHOP_KEY", scope: "global" } }],
+  });
+  const { id: workflowId } = await api.post<{ id: string }>("/api/workflows", {
+    name: `shop-watch-${suffix}`,
+    definition: {
+      nodes: [
+        {
+          id: "ask",
+          type: "human-in-the-loop",
+          config: {
+            title: ofRun,
+            questions: [{ id: "go", type: "approval", label: "Close it?", required: true }],
+            approvers: { policy: "any" },
+          },
+        },
+      ],
+    },
+  });
+  const { runId } = await api.post<{ runId: string }>(`/api/workflows/${workflowId}/trigger`, {});
+  await page.goto("/inbox");
+  await expect(card(page, alone)).toBeFocused();
+  const check = page.getByRole("alertdialog", { name: "Discard this question?" });
+
+  // E does not close a question, and says why.
+  await page.keyboard.press("e");
+  await page.keyboard.press("e");
+  const why = "A question has no Done. Answer it, or use Later or Discard.";
+  await expect(receipt(page, why).getByText(why)).toHaveCount(1);
+
+  // On a tab of the panel, Backspace closes the tab.
+  await page.keyboard.press("d");
+  await sidePanel(page).getByRole("tab", { name: "Details" }).press("Backspace");
+  await expect(sidePanel(page)).toHaveCount(0);
+  await expect(check).toHaveCount(0);
+
+  // The button. Keep changes nothing.
+  await expect(card(page, alone).getByRole("link", { name: "Open the request" })).toBeVisible();
+  const button = card(page, alone).getByRole("button", { name: "Discard" });
+  await button.click();
+  await expect(check).toContainText("The agent gets no answer.");
+  await check.getByRole("button", { name: "Keep" }).click();
+  await expect(check).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  const statusOf = async (id: string) =>
+    (await api.get<{ approvalRequest: { status: string } }>(`/api/approval-requests/${id}`))
+      .approvalRequest.status;
+
+  // The key twice. Undo takes it back, and the second time it goes out.
+  for (const takesBack of [true, false]) {
+    await page.keyboard.press("Backspace");
+    await expect(check.getByRole("button", { name: "Discard" })).toBeFocused();
+    await page.keyboard.press("Backspace");
+    await expect(receipt(page, `Discarded ${alone}`)).toBeVisible();
+    await expect(card(page, ofRun)).toBeFocused();
+    // The one before is gone, not on its way out.
+    await expect(page.getByRole("article")).toHaveCount(1);
+    if (!takesBack) continue;
+    await page.keyboard.press("z");
+    await expect(card(page, ofRun)).toHaveCount(0);
+    await expect(card(page, alone)).toBeFocused();
+    expect(await statusOf(aloneId)).toBe("pending");
+  }
+
+  // The next one belongs to a workflow run, which stops too. Enter says yes.
+  await page.keyboard.press("Backspace");
+  await expect(check).toContainText("Nobody can answer it after this, and its workflow run stops.");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await expect.poll(() => statusOf(aloneId), NEXT_POLL).toBe("cancelled");
+  await expect
+    .poll(async () => {
+      const { run } = await api.get<{ run: { status: string } }>(`/api/workflow-runs/${runId}`);
+      return run.status;
+    }, NEXT_POLL)
+    .toBe("cancelled");
+  await clean.assertClean();
+});
+
+test("without the right to it, a question has no Discard", async ({ asUser, api, seed }) => {
+  await setFlag(api, "true");
+  await askApproval(api, "Pay the invoice");
+  const page = await (await asUser(seed!.user.id)).open();
+  await page.route("**/api/whoami", async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const body = await response.json();
+    const verbs = ["approval.respond", "task.create.own"];
+    body.grants = { ...body.grants, grantsAll: false, verbs };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/inbox");
+  const item = card(page, "Pay the invoice");
+  await expect(item.getByRole("button", { name: "Pick one" })).toBeVisible();
+  await expect(item.getByRole("button", { name: "Discard" })).toHaveCount(0);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("e");
+  await expect(page.getByText("Answer it, or use Later.")).toBeVisible();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+});
+
+test("a long question is a text with chips, and it does not repeat its reason", async ({
+  page,
+  baseURL,
+  api,
+  seed,
+}) => {
+  await setFlag(api, "true");
+  const label = `The cart is slow. Why: two checks failed. PR: https://github.com/acme/shop/pull/212 Detail: ${baseURL}/pages/${seed!.pages.public.id}`;
+  const ask = (title: string, description?: string) =>
+    askApproval(api, title, {
+      questions: [{ id: "go", type: "approval", label, description, required: true }],
+    });
+  const longId = await ask("Merge the long one");
+  await ask("Merge the double one", `**What happened:** ${label}\n\nThe shop waits.`);
+  await page.goto("/inbox");
+  const long = card(page, "Merge the long one");
+  await expect(long.getByRole("link", { name: "shop#212" })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/shop/pull/212",
+  );
+  await expect(long.getByRole("link", { name: "e2e public page" })).toBeVisible();
+  await expect(long).not.toContainText("http");
+  // A screen reader hears the question once, and then the answers.
+  await expect(long.getByRole("radiogroup", { name: "Your answer" })).toBeVisible();
+  await expect(long.getByRole("region")).toHaveCount(1);
+
+  await page.keyboard.press("j");
+  const double = card(page, "Merge the double one");
+  await expect(double.getByRole("radiogroup", { name: "Your answer" })).toBeVisible();
+  await expect(double.getByText("The cart is slow.")).toHaveCount(1);
+
+  // The page of the request shares the card, and keeps its look.
+  await page.goto(`/approval-requests/${longId}`);
+  const question = page.getByRole("region", { name: /^The cart is slow\./ });
+  await expect(question.locator("output")).toHaveText("Needs an answer");
+  await expect(page.getByText("of 1 answered")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Submit" })).toBeVisible();
+});
+
+test("several questions keep Send and their count, and several answers have one line", async ({
+  page,
+  api,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const options = ["Free", "Team", "Company"].map((label) => ({ value: label, label }));
+  await askApproval(api, "Two questions", {
+    questions: [
+      { id: "plan", type: "single-select", label: "Which plan?", options, required: true },
+      { id: "why", type: "text", label: "Why this one?", required: true },
+    ],
+  });
+  await askApproval(api, "Two answers", {
+    questions: [
+      {
+        id: "plans",
+        type: "multi-select",
+        label: "Which plans?",
+        options,
+        minSelections: 2,
+        required: true,
+      },
+    ],
+  });
+  await page.goto("/inbox");
+  const form = card(page, "Two questions");
+  const send = form.getByRole("button", { name: "Send", exact: true });
+  await expect(form.getByText("0 of 2 answered")).toBeVisible();
+  // It does not go out without its answers, and says which one is missing.
+  await send.click();
+  await expect(form.getByText("Pick one option")).toBeVisible();
+  await form.getByRole("radio", { name: "Team" }).click();
+  await expect(form.getByText("1 of 2 answered")).toBeVisible();
+  await form.getByRole("tab", { name: /^Question 2/ }).click();
+  await form.getByRole("textbox").fill("It has more seats");
+  await expect(form.getByText("2 of 2 answered")).toBeVisible();
+  await send.click();
+  await expect(receipt(page, "Answered Two questions")).toBeVisible();
+
+  const picks = card(page, "Two answers");
+  await picks.getByRole("button", { name: "Pick at least 2" }).click();
+  await expect(picks).toBeVisible();
+  for (const name of ["Free", "Team"]) await picks.getByRole("checkbox", { name }).click();
+  await picks.getByRole("button", { name: "Send: Free, Team" }).click();
+  await expect(receipt(page, "Free, Team Two answers")).toBeVisible();
+  await clean.assertClean();
 });
 
 test("a live update does not move or lose what the person does", async ({
@@ -1154,7 +1372,7 @@ test("a live update does not move or lose what the person does", async ({
     expect(await topOf(item)).toBeCloseTo(place, 0);
 
     // Enter with a modifier sends the message, and not the answer under the pointer.
-    await item.getByRole("button", { name: "Submit" }).hover();
+    await item.getByRole("button", { name: "Send" }).hover();
     const sent = page.waitForResponse(
       (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
     );
@@ -1239,7 +1457,7 @@ test("the keyboard brings each control into view while the history is open", asy
     const mr = await mergeRequest(api, swarm, "Fix the cart");
     for (let n = 1; n <= 6; n += 1) await sessions.finished(`${title}, part ${n}`, mr.vcs);
     await page.goto("/inbox");
-    const good = card(page, `${title}, part 6`).getByRole("button", { name: "Looks good" });
+    const good = card(page, `${title}, part 6`).getByRole("button", { name: "Done" });
     const hide = page.getByRole("button", { name: "Hide 5 earlier" });
     const press = async (key: string, until: Locator) => {
       for (let stop = 0; stop < 12; stop += 1) {
@@ -1389,17 +1607,17 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/inbox");
   await expect(
-    card(page, "Merge the phone fix").getByRole("button", { name: "Submit" }),
+    card(page, "Merge the phone fix").getByRole("button", { name: "Pick one" }),
   ).toBeVisible();
   await expectBigControls(page);
 
   // The filter opens with a tap, and a tap elsewhere closes it.
   const filter = page.getByRole("group", { name: "Filter" });
   await filter.getByRole("button", { name: "All 3" }).click();
-  await expect(filter.getByRole("button", { name: "Reviews 1" })).toBeVisible();
+  await expect(filter.getByRole("button", { name: "To review 1" })).toBeVisible();
   await expectBigControls(page);
   await page.mouse.click(330, 700);
-  await expect(filter.getByRole("button", { name: "Reviews 1" })).toHaveCount(0);
+  await expect(filter.getByRole("button", { name: "To review 1" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "1 of 3" }).click();
   await page
@@ -1424,7 +1642,7 @@ test("on a phone, the queue opens from below and each control is 44 px high", as
     .getByRole("dialog")
     .getByRole("button", { name: /^Tomorrow/ })
     .click();
-  const undo = receipt(page, "Back on").getByRole("button", { name: "Undo" });
+  const undo = receipt(page, "back tomorrow").getByRole("button", { name: "Undo" });
   await expect(undo).toBeVisible();
   // The sheet hides the page while it closes, and then the item is on its way out.
   await expect(page.getByRole("article")).toHaveCount(1);
@@ -1457,7 +1675,7 @@ test.describe("with a finger", () => {
     expect(await pinch()).toBe(false);
 
     const answers = phoneAnswers(page);
-    const good = answers.getByRole("button", { name: "Looks good" });
+    const good = answers.getByRole("button", { name: "Done" });
     await expect(card(page, "Write the long report")).toBeVisible();
     await expect(answers).toHaveCount(1);
     const place = await good.boundingBox();
@@ -1472,16 +1690,16 @@ test.describe("with a finger", () => {
     // A screen reader goes on with the item that came.
     await expect(card(page, "Write the short report")).toBeFocused();
     // The line with Undo does not cover the answers.
-    const undo = await receipt(page, "Marked done")
+    const undo = await receipt(page, "Done Write the long report")
       .getByRole("button", { name: "Undo" })
       .boundingBox();
     expect(undo!.y + undo!.height).toBeLessThanOrEqual(place!.y);
-    await receipt(page, "Marked done").getByRole("button", { name: "Undo" }).tap();
+    await receipt(page, "Done Write the long report").getByRole("button", { name: "Undo" }).tap();
     await expect(card(page, "Write the long report")).toBeVisible();
 
     // The keyboard of a phone makes the visible part of the page smaller, and can move it.
     await expect(answers).toHaveCount(1);
-    await answers.getByRole("link", { name: "Ask for a change" }).tap();
+    await answers.getByRole("link", { name: "Reply" }).tap();
     const panel = page.getByRole("dialog", { name: "Side panel" });
     const edges = [
       panel.getByRole("button", { name: "Close the panel" }),
@@ -1688,7 +1906,7 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
 
   // A middle click closes another tab. The text in progress keeps the focus.
   await page.keyboard.press("Escape");
-  await item.getByRole("link", { name: "Ask for a change" }).click();
+  await item.getByRole("link", { name: "Reply" }).click();
   const field = await followUp(panel, "Make it");
   const body = page.locator("body");
   await body.evaluate((element) => {
@@ -2028,7 +2246,7 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await sheet.getByRole("button", { name: "Close the panel" }).click();
   await expect(sheet).toHaveCount(0);
 
-  await phoneAnswers(page).getByRole("link", { name: "Ask for a change" }).click();
+  await phoneAnswers(page).getByRole("link", { name: "Reply" }).click();
   await followUp(sheet, "Make it short");
   const created = page.waitForResponse(
     (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),

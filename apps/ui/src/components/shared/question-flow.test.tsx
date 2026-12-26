@@ -95,6 +95,16 @@ async function mount(props: {
   return { container, submitButton, unmount };
 }
 
+describe("QuestionFlow without a bar from the page", () => {
+  test("draws its own count and button", async () => {
+    const view = await mount({ questions: [approvalQuestion], embedded: true });
+    expect(view.container.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(view.container.textContent).toContain("0of 1 answered");
+    expect(view.submitButton()?.textContent).toContain("Submit");
+    await view.unmount();
+  });
+});
+
 describe("QuestionFlow submit label", () => {
   test("a click on the labelled button submits the flow", async () => {
     const onSubmit = mock(async () => {});

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { TaskCitation } from "../../../../src/utils/task-citations";
-import { inboxMarkdown, inboxPlainText } from "./inbox-text";
+import { inboxMarkdown, inboxPlainText, isShortQuestion, saysTheSame } from "./inbox-text";
 
 const source = (index: number, over: Partial<TaskCitation> = {}): TaskCitation => ({
   index,
@@ -84,6 +84,32 @@ describe.each([
     expect(shown("The list has a [todo…")).toBe("The list has a [todo…");
     expect(shown("a < b…")).toBe("a < b…");
   });
+});
+
+describe("saysTheSame", () => {
+  const reason =
+    "**What happened:** A worker stopped before a change.\n\n**What you need to decide:** Say whether it may go on.\n\nPick one option.";
+  test.each([
+    [
+      "each sentence is there, after a heading",
+      "A worker stopped before a change. Say whether it may go on.",
+      true,
+    ],
+    ["a whole line, without its dot", "Pick one option", true],
+    ["one sentence is new", "A worker stopped before a change. Robin waits.", false],
+    ["only a part of a sentence", "before a change", false],
+    ["another question", "May it go on?", false],
+  ])("%s", (_name, question, expected) => {
+    expect(saysTheSame(reason, question)).toBe(expected);
+  });
+});
+
+test("a question is short without a link, a line break or many words", () => {
+  expect(isShortQuestion("Merge now?\n")).toBe(true);
+  expect(isShortQuestion("Merge https://example.com/1?")).toBe(false);
+  expect(isShortQuestion("Merge [this](/pages/1)?")).toBe(false);
+  expect(isShortQuestion("Merge now?\nThe checks are green.")).toBe(false);
+  expect(isShortQuestion("a".repeat(121))).toBe(false);
 });
 
 test("a plain line has no link marks", () => {

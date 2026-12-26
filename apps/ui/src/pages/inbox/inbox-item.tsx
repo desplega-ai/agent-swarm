@@ -10,16 +10,23 @@ import { useSessionApprovalRequest } from "@/api/hooks/use-approval-requests";
 import { useWhoami } from "@/api/hooks/use-whoami";
 import type { ApprovalQuestion, InboxItem, InboxThing } from "@/api/types";
 import { wakePhrase } from "@/components/sessions-v2/sidebar/snooze-times";
-import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
-import { KeyHint } from "@/components/shared/questions/keyboard";
+import {
+  QuestionFlow,
+  type QuestionFlowBar,
+  type QuestionFlowValues,
+} from "@/components/shared/question-flow";
+import { KeyHint, MOD } from "@/components/shared/questions/keyboard";
 import { RelativeTime } from "@/components/shared/relative-time";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
+import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
+import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
+import { DiscardButton } from "./inbox-discard";
 import { LaterButton } from "./inbox-later";
 import {
   MainLink,
@@ -113,7 +120,7 @@ export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
           <LaterButton
             title={item.title}
             onLater={(snoozeUntil) =>
-              act(item, `Back ${wakePhrase(snoozeUntil, new Date())}`, () =>
+              act(item, `Later, back ${wakePhrase(snoozeUntil, new Date())}`, () =>
                 markItem(userId, item, { status: "snoozed", snoozeUntil }),
               )
             }
@@ -125,7 +132,7 @@ export function Item({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
       </h1>
       {/* The line above names the main thing already. */}
       {item.why && item.why !== item.main?.title ? (
-        <Why text={item.why} citations={item.citations} />
+        <Prose text={item.why} citations={item.citations} />
       ) : null}
     </div>
   );
@@ -156,7 +163,7 @@ export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps &
         </p>
       ) : null}
       {item.approval ? (
-        <ApprovalAnswer item={item} approvalId={item.approval.id} draft={draft} act={act} />
+        <ApprovalAnswer item={item} approval={item.approval} draft={draft} act={act} />
       ) : place ? (
         <PlaceAnswer item={item} userId={userId} place={place} session={session} act={act} />
       ) : session ? (
@@ -169,11 +176,24 @@ export function ItemAnswer({ item, userId, draft, error, act, bar }: ItemProps &
 }
 
 /** Media shows in place. A file or a page of the swarm opens in the side panel. */
-function Why({ text, citations }: { text: string; citations: InboxItem["citations"] }) {
+function Prose({
+  text,
+  citations,
+  strong,
+}: {
+  text: string;
+  citations?: InboxItem["citations"];
+  strong?: boolean;
+}) {
   const markdown = useWhyMarkdown(text, citations);
   if (!markdown.children) return null;
   return (
-    <div className="prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere">
+    <div
+      className={cn(
+        "prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere",
+        strong && "font-semibold",
+      )}
+    >
       <Streamdown {...markdown} />
     </div>
   );
@@ -207,7 +227,7 @@ function SessionLink({
 }
 
 /** The one button of an item whose answer is on another page. */
-function LinkAnswer({ to, children }: { to: string; children: string }) {
+function LinkAnswer({ to, children, aside }: { to: string; children: string; aside?: ReactNode }) {
   const navigate = useNavigate();
   useInboxKeys({ a: () => navigate(to) });
   return (
@@ -219,6 +239,7 @@ function LinkAnswer({ to, children }: { to: string; children: string }) {
           <KeyHint tone="inverted">A</KeyHint>
         </Link>
       </Button>
+      {aside}
     </div>
   );
 }
@@ -241,6 +262,30 @@ function placeOf({ lane, main, marks, source }: InboxItem) {
 const ANSWERS =
   "flex items-center gap-2 px-5 py-3 max-md:px-3 max-md:py-2 max-md:*:h-12 max-md:*:flex-1 max-md:*:text-[15px] md:flex-wrap";
 
+/** E is Done in Sessions too. */
+function DoneButton({
+  item,
+  userId,
+  act,
+  main,
+}: Pick<ItemProps, "item" | "userId" | "act"> & {
+  /** The first button of the card, so A presses it too. */
+  main: boolean;
+}) {
+  const done = () => act(item, "Done", () => markItem(userId, item, { status: "done" }));
+  useInboxKeys({ a: main ? done : undefined, e: done });
+  return (
+    <Button
+      size="sm"
+      variant={main ? "default" : "outline"}
+      aria-keyshortcuts={main ? "A E" : "E"}
+      onClick={done}
+    >
+      Done <KeyHint tone={main ? "inverted" : "default"}>E</KeyHint>
+    </Button>
+  );
+}
+
 function PlaceAnswer({
   item,
   userId,
@@ -252,9 +297,8 @@ function PlaceAnswer({
   session: ReturnType<typeof sessionOf>;
 }) {
   const { to, open } = useOpenThing(thing);
-  const done = () => act(item, "Marked done", () => markItem(userId, item, { status: "done" }));
   const hasAddress = to !== "" || thing.url !== null;
-  useInboxKeys({ a: hasAddress ? open : undefined, r: done, e: done });
+  useInboxKeys({ a: hasAddress ? open : undefined });
   return (
     <div className={ANSWERS}>
       {hasAddress ? (
@@ -264,14 +308,7 @@ function PlaceAnswer({
           </ThingLink>
         </Button>
       ) : null}
-      <Button
-        size="sm"
-        variant={hasAddress ? "outline" : "default"}
-        aria-keyshortcuts="R E"
-        onClick={done}
-      >
-        Done <KeyHint tone={hasAddress ? "default" : "inverted"}>R</KeyHint>
-      </Button>
+      <DoneButton item={item} userId={userId} act={act} main={!hasAddress} />
       {session ? <OpenSession session={session} /> : null}
     </div>
   );
@@ -295,7 +332,7 @@ function OpenSession({ session }: { session: NonNullable<ReturnType<typeof sessi
   );
 }
 
-/** A result: it is good, or it needs a change. A problem: try again, or close it. */
+/** A result is done, or it gets a reply. A problem can start again too. */
 function SessionAnswer({
   item,
   userId,
@@ -304,77 +341,114 @@ function SessionAnswer({
 }: Pick<ItemProps, "item" | "userId" | "act"> & {
   session: NonNullable<ReturnType<typeof sessionOf>>;
 }) {
-  const change = useOpenThing(session, { write: true });
+  const reply = useOpenThing(session, { write: true });
   const mayStart = useCan("task.create.own");
-  const done = () => act(item, "Marked done", () => markItem(userId, item, { status: "done" }));
   const { failedTaskId } = item;
   const retry =
-    failedTaskId && mayStart
+    item.lane === "problem" && failedTaskId && mayStart
       ? () =>
           act(item, "Started again", async () =>
             api.createTask(buildRetryInput(await api.fetchTask(failedTaskId), userId)),
           )
       : undefined;
-  const problem = item.lane === "problem";
-  // E is Done in Sessions too.
-  useInboxKeys({
-    a: problem ? retry : done,
-    r: problem ? done : change.open,
-    e: done,
-  });
+  useInboxKeys({ a: retry, r: reply.open });
   return (
     <div className={ANSWERS}>
-      {problem ? (
-        <>
-          {retry ? (
-            <Button size="sm" aria-keyshortcuts="A" onClick={retry}>
-              Retry <KeyHint tone="inverted">A</KeyHint>
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant={retry ? "outline" : "default"}
-            aria-keyshortcuts="R E"
-            onClick={done}
-          >
-            Done <KeyHint tone={retry ? "default" : "inverted"}>R</KeyHint>
-          </Button>
-        </>
-      ) : (
-        <>
-          <Button size="sm" aria-keyshortcuts="A E" onClick={done}>
-            Looks good <KeyHint tone="inverted">A</KeyHint>
-          </Button>
-          <Button asChild size="sm" variant="outline">
-            <Link to={change.to} onClick={change.onClick} aria-keyshortcuts="R">
-              Ask for a change <KeyHint>R</KeyHint>
-            </Link>
-          </Button>
-        </>
-      )}
+      {retry ? (
+        <Button size="sm" aria-keyshortcuts="A" onClick={retry}>
+          Retry <KeyHint tone="inverted">A</KeyHint>
+        </Button>
+      ) : null}
+      <DoneButton item={item} userId={userId} act={act} main={!retry} />
+      <Button asChild size="sm" variant="outline">
+        <Link to={reply.to} onClick={reply.onClick} aria-keyshortcuts="R">
+          Reply <KeyHint>R</KeyHint>
+        </Link>
+      </Button>
       <OpenSession session={session} />
     </div>
   );
 }
 
+/** What the person answered, in the words of the form. Several questions have no one answer. */
 function answerText(questions: ApprovalQuestion[], values: QuestionFlowValues) {
   const approvals = questions.filter(({ type }) => type === "approval");
-  if (approvals.length === 0) return "Answered";
-  const rejects = ({ id }: ApprovalQuestion) =>
-    (values[id] as { approved?: boolean } | undefined)?.approved === false;
-  return approvals.some(rejects) ? "Rejected" : "Approved";
+  if (approvals.length > 0) {
+    const rejects = ({ id }: ApprovalQuestion) =>
+      (values[id] as { approved?: boolean } | undefined)?.approved === false;
+    return approvals.some(rejects) ? "Rejected" : "Approved";
+  }
+  const [question] = questions;
+  return !question || questions.length > 1 || question.type === "text"
+    ? "Answered"
+    : formatApprovalAnswer(question, values[question.id]).text;
+}
+
+/** "Pick one", and then the answer that goes out: "Send: Close". */
+function sendLabel(questions: ApprovalQuestion[], { values, progress }: QuestionFlowBar) {
+  const [question] = questions;
+  if (!question || questions.length > 1 || question.type === "text") return "Send";
+  if (progress.blockedReason) return selectionRange(question) ?? "Pick one";
+  if (progress.answered === 0) return "Send";
+  if (question.type === "approval") return progress.rejects ? "Send: Reject" : "Send: Approve";
+  return `Send: ${answerText(questions, values)}`;
+}
+
+/** Under a question: Discard at the left, and the button that sends at the right. */
+function AnswerBar({
+  questions,
+  bar,
+  aside,
+}: {
+  questions: ApprovalQuestion[];
+  bar: QuestionFlowBar;
+  aside: ReactNode;
+}) {
+  const { answered, total, blockedReason, rejects } = bar.progress;
+  return (
+    <div className={cn(ANSWERS, "border-t md:flex-nowrap")}>
+      {aside}
+      {total > 1 ? (
+        <span
+          aria-live="polite"
+          className="text-sm text-muted-foreground tabular-nums max-md:h-auto! max-md:flex-none!"
+        >
+          {answered} of {total} answered
+        </span>
+      ) : null}
+      <Button
+        size="sm"
+        // It has color when there is an answer to send.
+        variant={blockedReason ? "secondary" : rejects ? "destructive" : "default"}
+        aria-keyshortcuts="Control+Enter Meta+Enter"
+        className="ml-auto min-w-0 shrink"
+        onClick={bar.submit}
+      >
+        <span className="truncate">{sendLabel(questions, bar)}</span>
+        {blockedReason ? null : (
+          <span className="flex gap-0.5">
+            <KeyHint tone="inverted">{MOD}</KeyHint>
+            <KeyHint tone="inverted">↵</KeyHint>
+          </span>
+        )}
+      </Button>
+    </div>
+  );
 }
 
 function ApprovalAnswer({
   item,
-  approvalId,
+  approval,
   draft,
   act,
-}: Pick<ItemProps, "item" | "draft" | "act"> & { approvalId: string }) {
-  const { data: request, isError } = useSessionApprovalRequest(approvalId);
+}: Pick<ItemProps, "item" | "draft" | "act"> & {
+  approval: NonNullable<InboxItem["approval"]>;
+}) {
+  const { data: request, isError } = useSessionApprovalRequest(approval.id);
   const whoami = useWhoami(true);
-  const answer = useApprovalAnswer(approvalId);
+  const answer = useApprovalAnswer(approval.id);
   const isPresent = useIsPresent();
+  const mayDiscard = useCan("approval.cancel.any");
   const { users, policy } = request?.approvers ?? {};
   const eachMustAnswer = policy === "all" && !!users?.length;
   if (request ? eachMustAnswer && whoami.isPending : !isError) {
@@ -388,17 +462,23 @@ function ApprovalAnswer({
   }
   // The shared key answers as "operator". That never counts when each listed person must answer.
   const uncounted = eachMustAnswer && whoami.data?.kind === "operator";
+  const discard = mayDiscard ? <DiscardButton item={item} approval={approval} act={act} /> : null;
   if (!request || uncounted || !hasInlineForm(request)) {
-    return <LinkAnswer to={`/approval-requests/${approvalId}`}>Open the request</LinkAnswer>;
+    return (
+      <LinkAnswer to={`/approval-requests/${approval.id}`} aside={discard}>
+        Open the request
+      </LinkAnswer>
+    );
   }
-  const [first, ...others] = request.questions;
+  const { questions } = request;
+  const [first, ...others] = questions;
   return (
     // The shared form dims the options you did not pick. Here they are the content.
     <div
       className={cn(
         "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
         // Its text starts where the title starts.
-        "[&_[role=progressbar]+div]:px-4 md:[&_div.px-4]:px-5 md:[&_[role=progressbar]+div]:px-5",
+        "md:[&_div.px-4]:px-5",
         // On a phone, the question tabs and Approve/Reject are 44 px high.
         "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",
       )}
@@ -411,8 +491,17 @@ function ApprovalAnswer({
         questions={first ? [{ ...first, description: undefined }, ...others] : []}
         initialValues={draft.values}
         onChange={draft.onChange}
+        renderQuestion={({ label, description }) =>
+          others.length === 0 && item.why && saysTheSame(item.why, label) ? null : (
+            <>
+              <Prose text={label} strong={isShortQuestion(label)} />
+              {description ? <Prose text={description} /> : null}
+            </>
+          )
+        }
+        renderBar={(bar) => <AnswerBar questions={questions} bar={bar} aside={discard} />}
         onSubmit={(values) => {
-          act(item, answerText(request.questions, values), async () => {
+          act(item, answerText(questions, values), async () => {
             const { status } = await answer(values);
             return status === "pending" ? "Answered. Other people must answer too." : undefined;
           });

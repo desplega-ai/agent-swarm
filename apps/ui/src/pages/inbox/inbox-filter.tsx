@@ -3,14 +3,7 @@
  * there is room, stands the filter you had before, so a switch between two is one click.
  */
 
-import {
-  Eye,
-  Inbox as InboxIcon,
-  type LucideIcon,
-  ShieldQuestion,
-  TriangleAlert,
-  Users,
-} from "lucide-react";
+import { Inbox as InboxIcon } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import {
   type KeyboardEvent,
@@ -25,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { LANES } from "./inbox-header";
 import { SourceMark, sourceLabel } from "./inbox-source";
 import { useInboxKeys } from "./use-inbox-keys";
 
@@ -32,19 +26,13 @@ import { useInboxKeys } from "./use-inbox-keys";
 export type Filter = string;
 export const ALL: Filter = "all";
 
-/** What an item asks for. */
-const KINDS: Record<string, { label: string; icon: LucideIcon }> = {
-  blocking: { label: "Approvals", icon: ShieldQuestion },
-  problem: { label: "Problems", icon: TriangleAlert },
-  review: { label: "Reviews", icon: Eye },
-  outside: { label: "People", icon: Users },
-};
+const laneOf = (filter: Filter) => LANES.find(({ id }) => id === filter);
 
 export const matches = (item: InboxItem, filter: Filter) =>
   filter === ALL || item.lane === filter || item.source === filter;
 
 const labelOf = (filter: Filter) =>
-  filter === ALL ? "All" : (KINDS[filter]?.label ?? sourceLabel(filter));
+  filter === ALL ? "All" : (laneOf(filter)?.label ?? sourceLabel(filter));
 
 interface Option {
   id: Filter;
@@ -59,13 +47,11 @@ function optionsOf(items: InboxItem[], inUse: Filter[]): Option[] {
     count: items.filter((item) => matches(item, id)).length,
   });
   // A source without items stays while it is in use: you just answered its last item.
-  const kept = inUse.filter((id) => id !== ALL && !KINDS[id]);
+  const kept = inUse.filter((id) => id !== ALL && !laneOf(id));
   const sources = new Set([...items.map((item) => item.source), ...kept]);
   return [
     option(ALL, <InboxIcon className="size-4" aria-hidden />),
-    ...Object.entries(KINDS).map(([id, { icon: Icon }]) =>
-      option(id, <Icon className="size-4" aria-hidden />),
-    ),
+    ...LANES.map(({ id, icon: Icon }) => option(id, <Icon className="size-4" aria-hidden />)),
     ...[...sources]
       .map((id) => option(id, <SourceMark source={id} className="size-4" />))
       .sort((a, b) => b.count - a.count),
@@ -105,7 +91,7 @@ export function InboxFilter({
   const before = previous === filter ? undefined : options.find(({ id }) => id === previous);
   // The current one stays under the pointer, and the rest opens below it.
   const rows = options.filter((option) => option !== current);
-  const split = rows.findIndex(({ id }) => id !== ALL && !KINDS[id]);
+  const split = rows.findIndex(({ id }) => id !== ALL && !laneOf(id));
 
   useLayoutEffect(() => {
     const element = pill.current;
@@ -292,7 +278,7 @@ export function InboxFilter({
               initial={calm ? false : { opacity: 0, x: -8 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-              aria-label={`Back to ${labelOf(before.id)}, ${before.count}${plus}`}
+              aria-label={`Previous filter: ${labelOf(before.id)}, ${before.count}${plus}`}
               onClick={() => pick(before.id)}
               className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 @max-3xl/bar:hidden"
             >
@@ -303,7 +289,7 @@ export function InboxFilter({
               </span>
             </motion.button>
           </TooltipTrigger>
-          <TooltipContent>Back to {labelOf(before.id)}</TooltipContent>
+          <TooltipContent>Previous filter: {labelOf(before.id)}</TooltipContent>
         </Tooltip>
       ) : null}
     </fieldset>
