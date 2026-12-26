@@ -273,3 +273,27 @@ test("Slack task tree preference persists independently of V2 and resets to On",
   }
   await clean.assertClean();
 });
+
+test("a setting's help opens on a click and with the keyboard, not on focus", async ({
+  page,
+  clean,
+  seed,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  await page.goto("/settings/configuration?search=WORKTREE_TTL_HOURS");
+  const help = page
+    .locator("#setting-WORKTREE_TTL_HOURS")
+    .getByRole("button", { name: "What is this?" });
+  const tip = page.getByRole("tooltip");
+  await help.focus();
+  await expect(help).toBeFocused();
+  await expect(tip).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(tip).toContainText("Accepts 1 hour to 90 days.");
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  // A hover opens it, and the click that follows keeps it open.
+  await help.click();
+  await expect(tip).toContainText("Accepts 1 hour to 90 days.");
+  await clean.assertClean();
+});
