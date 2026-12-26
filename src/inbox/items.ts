@@ -33,7 +33,7 @@ import {
   isListedApprover,
 } from "../http/approval-requests";
 import { userApprovalResponder } from "../http/person-responder";
-import { OBJECT_KINDS, objectRefsInText } from "../links/refs";
+import { OBJECT_KINDS, objectRefsInText, RELATION_NAMES } from "../links/refs";
 import { decide, isRbacEnabled } from "../rbac";
 import type { DashboardSectionId } from "../rbac/sections";
 import type { RbacPrincipal } from "../rbac/types";
@@ -133,7 +133,7 @@ export const InboxItemSchema = z
       "What the sessions of this item are about. Sessions with the same main thing are one item.",
     ),
     about: InboxThingSchema.nullable().describe(
-      "The one pull request or issue that the text of a question names. Only for a question without a session.",
+      "The one pull request or issue that the text of a question names. Only for a question without a session. It has a title only when this person can read a session about it.",
     ),
     approval: z.object({ id: z.string(), workflowRunId: z.string().nullable() }).nullable(),
     failedTaskId: z
@@ -754,7 +754,11 @@ async function approvalAsks(viewer: InboxViewer, shows: Shows): Promise<Asks> {
   const [askers, abouts] = await Promise.all([
     askingWorkflows(oldest, shows("workflows")),
     // A question of a session is about the main thing of the session.
-    thingsInText(oldest.filter(({ id }) => groups.has(id))),
+    thingsInText(
+      viewer.userId,
+      oldest.filter(({ id }) => groups.has(id)),
+      shows("sessions"),
+    ),
   ]);
   const asks = [...groups].map(([key, requests]) => {
     const request = requests[0]!;
@@ -813,9 +817,15 @@ async function askingWorkflows(
   );
 }
 
-/** The one pull request or issue that the text of each question names, by the id of the request. */
+/**
+ * The one pull request or issue that the text of each question names, by the id of the request. Its
+ * title is only for a person who can read a session about it. Its state is for everybody, as in
+ * `POST /api/vcs/link-states`.
+ */
 async function thingsInText(
+  userId: string,
   requests: ApprovalRequest[],
+  showsSessions: boolean,
 ): Promise<ReadonlyMap<string, InboxItem["about"]>> {
   const named = requests.flatMap((request) => {
     const texts = questionsOf(request).flatMap(({ label, description }) => [label, description]);
@@ -824,8 +834,18 @@ async function thingsInText(
     );
     return ref && others.length === 0 ? { ...ref, url: ref.url ?? null, id: request.id } : [];
   });
-  const things = await describeThings(named);
-  return new Map(named.map((ref) => [ref.id, thingOf(things.get(objectKey(ref))!, ref.url)]));
+  const { inbox } = getStorage().repos;
+  const [things, sessions] = await Promise.all([
+    describeThings(named),
+    showsSessions ? inbox.countObjectSessions(named, RELATION_NAMES, userId, 1) : [],
+  ]);
+  const known = new Set(sessions.filter((row) => row.sessions > 0).map(objectKey));
+  return new Map(
+    named.map((ref) => {
+      const thing = thingOf(things.get(objectKey(ref))!, ref.url);
+      return [ref.id, known.has(objectKey(ref)) ? thing : { ...thing, title: null }];
+    }),
+  );
 }
 
 function choiceOf(request: ApprovalRequest): InboxItem["choice"] {

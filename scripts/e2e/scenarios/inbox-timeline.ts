@@ -451,10 +451,10 @@ export const inboxTimeline: Scenario = {
       const go = { id: "go", type: "approval" };
       const link = pr(1).vcsUrl;
       const label = `May [this](${link}/files) go? It is ${link}. `;
-      const alone = await read(
-        userA,
-        `approval:${await ask("One PR", { questions: [{ ...go, label: label.repeat(20) }] })}`,
-      );
+      const toBoth = { users: [userA, carl], policy: "any" };
+      const longQuestion = [{ ...go, label: label.repeat(20) }];
+      const onePr = `approval:${await ask("One PR", { questions: longQuestion, approvers: toBoth })}`;
+      const alone = await read(userA, onePr);
       expect(
         Bun.deepEquals(alone.item.about, {
           kind: "pull-request",
@@ -470,6 +470,20 @@ export const inboxTimeline: Scenario = {
           Bun.deepEquals(alone.item.next, []),
         `a question about one PR: ${alone.text}`,
       );
+      // Carl can read no session about it: he gets its state, and not its title.
+      const { item: forCarl, text } = await read(carl, onePr);
+      const seen = asRecord(forCarl.about);
+      expect(
+        seen.title === null &&
+          seen.state === "merged" &&
+          !text.includes("Fix the checkout for all"),
+        `a question about a PR that Carl does not know: ${text}`,
+      );
+      // The inbox of Carl is read again below, with one thing in it.
+      const ended = await ctx.api("POST", `/api/approval-requests/${onePr.split(":")[1]}/cancel`, {
+        body: {},
+      });
+      expectStatus(ended, [200], "cancel the question about one PR");
       const description = `Compare it with ${pr(2).vcsUrl}`;
       const both = await read(
         userA,

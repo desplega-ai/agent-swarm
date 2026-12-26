@@ -5217,7 +5217,7 @@
                 "$ref": "#/components/schemas/InboxThing"
               },
               {
-                "description": "The one pull request or issue that the text of a question names. Only for a question without a session."
+                "description": "The one pull request or issue that the text of a question names. Only for a question without a session. It has a title only when this person can read a session about it."
               }
             ]
           },
