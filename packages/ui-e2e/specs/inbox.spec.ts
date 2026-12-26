@@ -125,7 +125,11 @@ async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
     await expect
       .poll(async () => (await callAs(swarm, agent, "GET", "/api/poll")).trigger?.taskId)
       .toBe(id);
-    for (const body of vcs) await callAs(swarm, agent, "PATCH", `/api/tasks/${id}/vcs`, body);
+    for (const body of vcs) {
+      await callAs(swarm, agent, "PATCH", `/api/tasks/${id}/vcs`, body);
+      // The newest link wins, and two links of one millisecond have no order.
+      await new Promise((done) => setTimeout(done, 2));
+    }
     await callAs(swarm, agent, "POST", `/api/tasks/${id}/finish`, end);
     return id;
   };
