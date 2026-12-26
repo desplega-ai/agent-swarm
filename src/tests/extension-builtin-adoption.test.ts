@@ -26,6 +26,7 @@ import { installBuiltinExtensions, seedBuiltInContent } from "../be/extensions/b
 import { getExtensionByName, listExtensions } from "../be/extensions/db";
 import { buildSeeders, getSeedState, recordSeedState, runSeeders } from "../be/seed";
 import { agentFsProvisionSeeder } from "../be/seed/agent-fs-provision";
+import { appsSeeder } from "../be/seed/apps-seeder";
 import { findWorkflowByName } from "../be/seed/workflows-seeder";
 import { getStorage } from "../be/storage";
 import { disableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
@@ -433,8 +434,11 @@ for (const engine of [sqlite(), postgres()])
       await installBuiltinExtensions([await entry("swarm-dreaming")]);
       expect(await states("swarm-dreaming", true)).toEqual([
         "schedule dreaming-daily replaced",
+        "schedule goal-driver-10min managed",
         "schedule weekly-dreaming managed",
         "workflow dreaming replaced",
+        "workflow goal-ask managed",
+        "workflow goal-driver managed",
         "workflow weekly-dreaming managed",
       ]);
       expect(await schedule("dreaming-daily")).toBeNull();
@@ -469,7 +473,15 @@ for (const engine of [sqlite(), postgres()])
       const tracking = await read(TRACKING);
       const name = "weekly-dora-metrics";
       process.env.BUILTIN_EXTENSIONS_INSTALL = "false";
+      // The app seeder reads what the seeders before it wrote in the same boot.
+      let seededBeforeApps = false;
+      const apps = spyOn(appsSeeder, "items").mockImplementation(async () => {
+        seededBeforeApps = (await beDb.getSkillByName("comms", "swarm")) !== null;
+        return [];
+      });
       await seedBuiltInContent();
+      apps.mockRestore();
+      expect(seededBeforeApps).toBe(true);
       expect((await schedule(name)).taskTemplate).toBe("Older prompt");
       expect(await restrictedAssetOwner("schedule", await schedule(name))).toBeNull();
       expect(await read(TRACKING)).toEqual(tracking);

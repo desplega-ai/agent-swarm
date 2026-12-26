@@ -97,13 +97,21 @@ async function builtinAssetRows(): Promise<Map<string, ExtensionAssetRow>> {
   return rows;
 }
 
-/** `seeders` without the items in `tracked`. One with nothing left stays only for its `retire`. */
+/**
+ * `seeders` without the items in `tracked`. One with nothing left stays only for its `retire`. A
+ * kind with nothing tracked runs as it is: the app seeder reads the scripts that this boot seeds.
+ */
 async function withoutTracked(
   seeders: readonly Seeder[],
   tracked: ReadonlyMap<string, ExtensionAssetRow>,
 ): Promise<Seeder[]> {
+  const kinds = new Set<string>([...tracked.values()].map((row) => row.kind));
   const result: Seeder[] = [];
   for (const seeder of seeders) {
+    if (!kinds.has(seeder.kind)) {
+      result.push(seeder);
+      continue;
+    }
     const items = (await seeder.items()).filter(({ key }) => !tracked.has(`${seeder.kind}:${key}`));
     if (items.length > 0 || seeder.retire) result.push({ ...seeder, items: () => items });
   }

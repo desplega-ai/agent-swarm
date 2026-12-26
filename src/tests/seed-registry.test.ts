@@ -45,7 +45,7 @@ async function seedUpdateCheckTarget(): Promise<void> {
 }
 
 /** The workflows that seeded schedules target. */
-const TARGET_WORKFLOWS = ["dreaming", "weekly-dreaming"];
+const TARGET_WORKFLOWS = ["dreaming", "goal-driver", "weekly-dreaming"];
 
 async function seedTargetWorkflows(): Promise<void> {
   for (const name of TARGET_WORKFLOWS) await createWorkflow({ name, definition: { nodes: [] } });
@@ -97,7 +97,7 @@ describe("seeder registry", () => {
     }
   });
 
-  test("seeds all 22 automation templates on a fresh database and re-runs as a no-op", async () => {
+  test("seeds all 27 automation templates on a fresh database and re-runs as a no-op", async () => {
     expect(await listWorkflows()).toHaveLength(0);
     expect(await getScheduledTasks()).toHaveLength(0);
 
@@ -114,8 +114,8 @@ describe("seeder registry", () => {
     const scheduleResult = await runSeeder(schedulesSeeder, { quiet: true });
 
     expect(scriptResult.failed).toEqual([]);
-    expect(workflowResult).toMatchObject({ created: 12, failed: [] });
-    expect(scheduleResult).toMatchObject({ created: 12, failed: [] });
+    expect(workflowResult).toMatchObject({ created: 14, failed: [] });
+    expect(scheduleResult).toMatchObject({ created: 13, failed: [] });
     expect(await getScheduledTaskByName("daily-swarm-update-check")).toMatchObject({
       targetType: "script",
       scriptName: "swarm-update-check",
@@ -148,17 +148,17 @@ describe("seeder registry", () => {
     expect(await runSeeder(workflowsSeeder, { quiet: true })).toMatchObject({
       created: 0,
       updated: 0,
-      skippedUnchanged: 12,
+      skippedUnchanged: 14,
       failed: [],
     });
     expect(await runSeeder(schedulesSeeder, { quiet: true })).toMatchObject({
       created: 0,
       updated: 0,
-      skippedUnchanged: 12,
+      skippedUnchanged: 13,
       failed: [],
     });
-    expect(await listWorkflows()).toHaveLength(12);
-    expect(await getScheduledTasks()).toHaveLength(12);
+    expect(await listWorkflows()).toHaveLength(14);
+    expect(await getScheduledTasks()).toHaveLength(13);
   }, 60_000);
 
   test.each([
@@ -230,13 +230,14 @@ describe("seeder registry", () => {
 
     const seeder = buildSeeders().find((candidate) => candidate.kind === "schedule")!;
     expect(await runSeeder(seeder, { quiet: true })).toMatchObject({
-      created: 12 - deferred,
+      created: 13 - deferred,
       failed: [],
     });
     expect(await getScheduledTaskByName("daily-status-report")).not.toBeNull();
     if (scriptsOff) expect(await getScheduledTaskByName("daily-swarm-update-check")).toBeNull();
     if (workflowsOff) {
       expect(await getScheduledTaskByName("dreaming-daily")).toBeNull();
+      expect(await getScheduledTaskByName("goal-driver-10min")).toBeNull();
       expect(await getScheduledTaskByName("weekly-dreaming")).toBeNull();
     }
 
@@ -248,6 +249,6 @@ describe("seeder registry", () => {
       created: deferred,
       failed: [],
     });
-    expect(await getScheduledTasks()).toHaveLength(12);
+    expect(await getScheduledTasks()).toHaveLength(13);
   });
 });

@@ -143,7 +143,7 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
   {
     name: "swarm-dreaming",
     description:
-      "Self-improvement loops: the nightly dreaming workflow and the weekly-dreaming report, their schedules and scripts, and the nightly pre-gather audit scripts.",
+      "Self-improvement and goal loops: the nightly dreaming workflow, the weekly-dreaming report and the Goals lane, their schedules and scripts, and the nightly pre-gather audit scripts.",
     required: false,
     scripts: [
       "context-budget-gate",
@@ -160,6 +160,9 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
       "dreaming-trim",
       "dreaming-verify",
       "failure-taxonomy",
+      "goal-actions",
+      "goal-oracle",
+      "goal-tick",
       "procmem-mine",
       "script-latency-headroom",
       "script-storm-scan",
@@ -179,8 +182,8 @@ export const BUILTIN_EXTENSION_GROUPS: readonly BuiltinGroupDefinition[] = [
       "workflow-silent-gate-scan",
     ],
     skills: [],
-    workflows: ["dreaming", "weekly-dreaming"],
-    schedules: ["dreaming-daily", "weekly-dreaming"],
+    workflows: ["dreaming", "goal-ask", "goal-driver", "weekly-dreaming"],
+    schedules: ["dreaming-daily", "goal-driver-10min", "weekly-dreaming"],
   },
   {
     name: "swarm-reports",
@@ -372,6 +375,8 @@ const DEFAULT_AUTOMATION_META: BuiltinAutomationMeta = Object.freeze({
 
 const WORKFLOW_AUTOMATION_OVERRIDES: Readonly<Record<string, BuiltinAutomationMeta>> = {
   dreaming: { autoEnableCandidate: true, templateRecommendsEnabled: true },
+  "goal-ask": { autoEnableCandidate: false, templateRecommendsEnabled: false },
+  "goal-driver": { autoEnableCandidate: false, templateRecommendsEnabled: false },
   "weekly-dreaming": { autoEnableCandidate: false, templateRecommendsEnabled: false },
 };
 
@@ -381,6 +386,7 @@ const SCHEDULE_AUTOMATION_OVERRIDES: Readonly<Record<string, BuiltinAutomationMe
   "daily-status-report": { autoEnableCandidate: true, templateRecommendsEnabled: true },
   "daily-swarm-update-check": { autoEnableCandidate: true, templateRecommendsEnabled: true },
   "dreaming-daily": { autoEnableCandidate: true, templateRecommendsEnabled: true },
+  "goal-driver-10min": { autoEnableCandidate: false, templateRecommendsEnabled: false },
   "weekly-dreaming": { autoEnableCandidate: false, templateRecommendsEnabled: false },
 };
 

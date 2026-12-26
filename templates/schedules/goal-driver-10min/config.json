@@ -1,0 +1,14 @@
+{
+  "kind": "schedule",
+  "name": "goal-driver-10min",
+  "displayName": "Goals",
+  "slug": "goal-driver-10min",
+  "title": "Goal Driver Trigger",
+  "description": "Start the goal-driver workflow every 10 minutes. Seeded off.",
+  "version": "1.0.0",
+  "category": "schedules",
+  "placeholders": [],
+  "requires": [],
+  "runAllSeedersCandidate": true,
+  "tags": ["goals", "self-driving", "automation"]
+}

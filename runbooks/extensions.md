@@ -256,7 +256,7 @@ installer below replaces them behind a switch.
 
 ### Boot installer of the built-in extensions
 
-Experimental, off by default. `BUILTIN_EXTENSIONS_INSTALL=true` makes the API install the six built-in extensions at boot (`src/be/extensions/builtin-install.ts`) in place of the script, skill, workflow and schedule seeders. The agent-fs seeder still runs. With the switch off, a swarm that has no built-in extension boots as before.
+Experimental, off by default. `BUILTIN_EXTENSIONS_INSTALL=true` makes the API install the six built-in extensions at boot (`src/be/extensions/builtin-install.ts`) in place of the script, skill, workflow and schedule seeders. The agent-fs and app seeders still run. With the switch off, a swarm that has no built-in extension boots as before.
 
 What a boot with the switch on does, for each of the six extensions:
 

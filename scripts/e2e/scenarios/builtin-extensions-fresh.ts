@@ -43,6 +43,7 @@ const ASSETS: Record<string, SqlQuery> = {
   skill_files: sql`SELECT f.*, s.name FROM skill_files f JOIN skills s ON s.id = f."skillId" ORDER BY s.name, f.path`,
   workflows: sql`SELECT * FROM workflows ORDER BY name`,
   workflow_versions: sql`SELECT v.*, w.name FROM workflow_versions v JOIN workflows w ON w.id = v."workflowId" ORDER BY w.name, v.version`,
+  apps: sql`SELECT id, name FROM apps ORDER BY name`,
   scheduled_tasks: sql`SELECT t.*, w.name AS "workflowName" FROM scheduled_tasks t LEFT JOIN workflows w ON w.id = t."workflowId" ORDER BY t.name`,
 };
 /** Everything the installer writes, for the check that a second boot writes nothing. */
