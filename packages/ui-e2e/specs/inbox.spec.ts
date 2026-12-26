@@ -2435,9 +2435,25 @@ test("on a phone, the session opens over the item and gives the place back", asy
   const sheet = page.getByRole("dialog", { name: "Side panel" });
   const answers = phoneAnswers(page);
 
+  // Back can come before the page shows the step of the open session.
+  const openSession = answers.getByRole("link", { name: "Open session" });
+  await expect(openSession).toBeVisible();
+  await page.evaluate(() => {
+    const push = history.pushState.bind(history);
+    history.pushState = (...step: Parameters<History["pushState"]>) => {
+      history.pushState = push;
+      push(...step);
+      history.back();
+    };
+  });
+  await openSession.click();
+  await expect(page).not.toHaveURL(/tab=/);
+  await expect(sheet).toHaveCount(0);
+
   // Back closes the session and stays in the inbox. The x goes the same way: nothing is left of it.
-  await answers.getByRole("link", { name: "Open session" }).click();
+  await openSession.click();
   await expect(sheet.getByRole("tab", { name: title })).toBeVisible();
+  await expect(page).toHaveURL(/tab=/);
   await page.goBack();
   await expect(sheet).toHaveCount(0);
   await expect(item).toBeVisible();

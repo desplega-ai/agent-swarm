@@ -42,7 +42,7 @@ export function useInboxAddress(
   const link = useInboxLink();
   const isStep = (state as StepState)?.inboxPanel === true;
   /** Our own step is on its way: the address is not there yet. */
-  const stepping = useRef(false);
+  const stepping = useRef<"open" | "close" | null>(null);
 
   const write = useStableHandler(() => {
     // Another page loads already.
@@ -55,10 +55,10 @@ export function useInboxAddress(
     }
     if (next.toString() === params.toString()) return;
     if (isStep && !view.tab) {
-      stepping.current = true;
+      stepping.current = "close";
       void navigate(-1);
     } else if (covers && view.tab && !params.has("tab")) {
-      stepping.current = true;
+      stepping.current = "open";
       setParams(next, { state: { inboxPanel: true } satisfies StepState });
     } else setParams(next, { replace: true, state });
   });
@@ -66,8 +66,8 @@ export function useInboxAddress(
   const seen = useRef({ key, isStep });
   const arrive = useStableHandler((leftStep: boolean) => {
     // A replaced address is our own.
-    const isOwn = stepping.current || type === "REPLACE";
-    stepping.current = false;
+    const isOwn = stepping.current !== null || type === "REPLACE";
+    stepping.current = null;
     // The view can be further than our own step.
     if (isOwn) write();
     // Back from the open panel only closes it. The address can name a question that is over.
@@ -79,6 +79,18 @@ export function useInboxAddress(
     seen.current = { key, isStep };
     arrive(before.isStep);
   }, [key, isStep, arrive]);
+
+  // Back can come before the page shows our step. The router then says nothing: the address is the
+  // same as before.
+  const onBack = useStableHandler(() => {
+    if (stepping.current !== "open" || !view) return;
+    stepping.current = null;
+    onLink({ ...link, item: view.item });
+  });
+  useEffect(() => {
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, [onBack]);
 
   const [ready, item, tab, filter] = [view !== null, view?.item, view?.tab, view?.filter];
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new view writes the address.
