@@ -92,7 +92,7 @@ export function ListPager({
           <div className="flex items-center gap-1.5">
             <span className="hidden text-xs @md:inline">Rows</span>
             <Select value={String(pageSize)} onValueChange={(v) => onPageSizeChange(Number(v))}>
-              <SelectTrigger className="h-8 w-[72px]" aria-label="Rows per page">
+              <SelectTrigger className="h-8 w-20" aria-label="Rows per page">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
