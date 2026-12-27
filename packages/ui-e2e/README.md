@@ -23,7 +23,7 @@ The full recipe, the env table, and the CI notes live in [LOCAL_TESTING.md](../.
 | `boot/seed-cli.ts` | Bun | `seed()` as a CLI for remote runs. |
 | `boot/policy.ts` | both | Target resolution (`readTarget`) and the production host refusal. No Bun or Node APIs. |
 | `boot/manifest.ts` | both | The `SeedManifest` type. |
-| `global-setup.ts` | Node | Static server for `apps/ui/dist` on a free port (`E2E_UI_URL`), remote seeding. |
+| `global-setup.ts` | Node | Static server for `apps/ui/dist` on a free port (`E2E_UI_URL`), remote seeding. It serves the Monaco editor from the installed `monaco-editor` package instead of cdn.jsdelivr.net. |
 | `fixtures/index.ts` | Node | `swarm`, `seed`, `api`, `clean`, plus the `baseURL` and `storageState` overrides. |
 | `fixtures/feedback.ts` | Node | A stub of the feedback endpoint, and the feedback popup that opens by itself. |
 | `specs/` | Node | `home`, the route smoke (`routes.ts` + `smoke.spec.ts`), `tasks`, `configuration`, `pages`, and `sessions-v2` (desktop tests on `chromium`, the phone test on `mobile-iphone`). |
