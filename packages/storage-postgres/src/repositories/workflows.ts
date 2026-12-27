@@ -12,6 +12,7 @@ import {
   type WorkflowRow,
   type WorkflowRunStepRow,
 } from "@desplega/storage";
+import { jsonArrayElements } from "./tasks";
 
 /**
  * `"_rowid"` is the SQLite rowid (insertion order). SQLite's json_each walks
@@ -163,6 +164,10 @@ export class PostgresWorkflowsRepository extends BaseWorkflowsRepository {
          AND "_rowid" > (SELECT "_rowid" FROM workflow_run_steps WHERE id = ${afterStepId})
        LIMIT 1`);
     return row != null;
+  }
+
+  protected approverEntries(list: "users" | "roles"): SqlQuery {
+    return sql`${jsonArrayElements(sql`(approvers -> CAST(${list} AS text))`)} AS entry(value)`;
   }
 
   listApprovalSummaries(f: ApprovalListFilter): Promise<ApprovalRequestSummaryRow[]> {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+  type ApprovalListFilter,
   jsonText,
   type NewApprovalRequest,
   type NewWaitState,
@@ -9,6 +10,7 @@ import {
   type WorkflowsRepository,
 } from "../../src";
 import type { ContractEngine } from "./env";
+import { seedTask } from "./tasks";
 
 const T0 = "2026-11-21T10:00:00.000Z";
 const T1 = "2026-11-21T11:00:00.000Z";
@@ -1122,6 +1124,92 @@ export function workflowsContract(engine: ContractEngine): void {
       ]);
       expect(summaries[0]).not.toHaveProperty("questions");
       expect(summaries[0]).toMatchObject({ status: "pending", created_by: null, createdAt: T2 });
+    });
+
+    test("a person's approval lists hold only what they may see, before the limit", async () => {
+      await storage.executor.run(
+        sql`INSERT INTO users (id, name) VALUES ('ana', 'Ana'), ('ben', 'Ben')`,
+      );
+      const ofAna = { requestedByUserId: "ana" };
+      await seedTask(storage, { id: "private", ...ofAna });
+      await seedTask(storage, { id: "kid", parentTaskId: "private" });
+      await seedTask(storage, { id: "grandkid", parentTaskId: "kid", requestedByUserId: "ben" });
+      await seedTask(storage, { id: "orphan", parentTaskId: "deleted", ...ofAna });
+      // The agent task of a run has no `scheduleId`, also when a schedule started the run.
+      await workflow("w1");
+      await run("r1");
+      await seedTask(storage, { id: "run-task", workflowRunId: "r1", ...ofAna });
+      await seedTask(storage, { id: "schedule", scheduleId: "s1", ...ofAna });
+      await seedTask(storage, { id: "ownerless" });
+      for (const [task, userId, revokedAt] of [
+        ["shared", "ben", null],
+        ["revoked", "ben", T1],
+        ["everyone", null, null],
+      ] as const) {
+        await seedTask(storage, { id: task, ...ofAna });
+        await storage.executor.run(sql`
+          INSERT INTO session_shares (id, "rootTaskId", "userId", access, "createdAt", "revokedAt")
+          VALUES (${task}, ${task}, ${userId}, 'read', ${T0}, ${revokedAt})`);
+      }
+
+      const ask = (id: string, sourceTaskId: string | null, o: Partial<NewApprovalRequest> = {}) =>
+        repo.insertApproval(approval(id, { sourceTaskId, ...o }));
+      const named = (approvers: object) => ({
+        approvers: JSON.stringify({ policy: "any", ...approvers }),
+      });
+      const vote = (responder: string, answer: string) => ({
+        responder,
+        approved: true,
+        responses: { q: answer },
+        respondedAt: T0,
+      });
+      for (const id of ["ownerless", "schedule", "everyone", "deleted"]) await ask(id, id);
+      await ask("no-task", null, named({ users: ["robin"] }));
+      const open = ["ownerless", "schedule", "everyone", "deleted", "no-task"];
+      await ask("shared", "shared");
+      await ask("by-id", "private", named({ users: ["robin", "ben"] }));
+      await ask("by-email", "private", named({ users: ["Ben@Example.com"] }));
+      await ask("by-role", "private", named({ roles: ["qa", "ops"] }));
+      await ask("asked-for", "private", { createdBy: "ben" });
+      await ask("resolved", "private");
+      const end = { status: "approved", responses: null, approvals: null, resolutionReason: null };
+      await repo.resolveApproval("resolved", { ...end, resolvedBy: "ben", now: T0 }, false);
+      await ask("voted", "private");
+      // jsonb refuses both characters of this answer.
+      const votes = [vote("ben", "\u0000 \ud83d"), vote("robin", "yes")];
+      await repo.recordApprovalVotes("voted", JSON.stringify(votes), T0);
+      const forBen = [
+        ...["shared", "by-id", "by-email", "by-role", "asked-for", "resolved", "voted"],
+        ...open,
+      ];
+
+      const later = { now: T2 };
+      for (const id of ["private", "grandkid", "orphan", "run-task", "revoked"]) {
+        await ask(id, id, later);
+      }
+      await ask("by-others", "private", {
+        ...named({ users: ["robin"], roles: ["dev"] }),
+        ...later,
+      });
+      await ask("quoted", "private", later);
+      const quote = [vote("robin", JSON.stringify(vote("ben", "yes")))];
+      await repo.recordApprovalVotes("quoted", JSON.stringify(quote), T2);
+
+      const ben = { userId: "ben", email: "ben@example.com", roles: ["ops"] };
+      const guest = { userId: null, email: null, roles: [] };
+      const list = async (f: Partial<ApprovalListFilter>) => {
+        const rows = await repo.listApprovals({ limit: 99, ...f });
+        const slim = await repo.listApprovalSummaries({ limit: 99, ...f });
+        expect(slim.map(({ id }) => id)).toEqual(rows.map(({ id }) => id));
+        return rows.map(({ id }) => id).sort();
+      };
+      expect(await list({ visibleTo: ben })).toEqual(forBen.sort());
+      expect(await list({ visibleTo: guest })).toEqual(open.sort());
+      expect(await list({ visibleTo: { userId: "ana", email: null, roles: [] } })).toEqual(
+        await list({}),
+      );
+      expect(await list({ visibleTo: ben, limit: 2 })).toHaveLength(2);
+      expect(await list({ visibleTo: ben, ids: ["private", "shared"] })).toEqual(["shared"]);
     });
 
     test("settled approvals: the last one that ended first, page by page", async () => {

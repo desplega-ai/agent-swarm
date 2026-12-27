@@ -3427,10 +3427,15 @@ class ApiClient {
     return res.json();
   }
 
+  /** The error carries the HTTP `status` (403: the caller may not see this request). */
   async fetchApprovalRequest(id: string): Promise<{ approvalRequest: ApprovalRequest }> {
     const url = `${this.getBaseUrl()}/api/approval-requests/${id}`;
     const res = await fetch(url, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch approval request: ${res.status}`);
+    if (!res.ok) {
+      throw Object.assign(new Error(`Failed to fetch approval request: ${res.status}`), {
+        status: res.status,
+      });
+    }
     return res.json();
   }
 
