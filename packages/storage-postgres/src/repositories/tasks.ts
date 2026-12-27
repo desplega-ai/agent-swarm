@@ -76,7 +76,7 @@ const TOTAL_COST_SQL = `(SELECT SUM("totalCostUsd") FROM session_costs WHERE ses
 const LINEAGE_COLUMNS = `${LIST_COLUMNS.slim}, agent_tasks."workflowRunId", ${TOTAL_COST_SQL}`;
 
 /** The text elements of a jsonb array; no rows for NULL or a non-array value. */
-function jsonArrayElements(value: SqlQuery): SqlQuery {
+export function jsonArrayElements(value: SqlQuery): SqlQuery {
   return sql`jsonb_array_elements_text(CASE WHEN jsonb_typeof(${value}) = 'array' THEN ${value} END)`;
 }
 

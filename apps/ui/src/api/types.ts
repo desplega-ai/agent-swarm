@@ -3484,6 +3484,8 @@ export interface ApprovalRequest {
   approvalProgress?: ApprovalProgress | null;
   /** Live state per config question id (single-request reads only). */
   configState?: Record<string, ApprovalConfigState>;
+  /** Pending only: the viewer may answer. Absent when a single-request read did not check it. */
+  viewerCanRespond?: boolean;
   /** From the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
   resolvedBy: string | null;
   resolvedAt: string | null;
@@ -3517,8 +3519,6 @@ export type ApprovalRequestSummary = Omit<
   | "notificationChannels"
 > & {
   questionCount: number;
-  /** Pending rows only: the viewer may answer (server rule of the respond route). */
-  viewerCanRespond?: boolean;
 };
 
 export interface ApprovalRequestSummariesResponse {

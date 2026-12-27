@@ -331,7 +331,7 @@ export async function bodySessionDenial(
   return null;
 }
 
-function headerAgentId(req: IncomingMessage): string | undefined {
+export function headerAgentId(req: IncomingMessage): string | undefined {
   const header = req.headers["x-agent-id"];
   return Array.isArray(header) ? header[0] : header;
 }

@@ -1066,7 +1066,7 @@ export interface paths {
         };
         /**
          * List approval requests with optional filters
-         * @description Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
+         * @description A person gets the requests that they may see: without a source task, from a session that they may read, or about them (they or their role are listed as approvers, they answered, or it was asked for them). Agents and the shared key with no picked person get all. Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
          */
         get: {
             parameters: {
@@ -1238,7 +1238,7 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                                 questionCount: number;
-                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). */
+                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). False for a request that the caller sees only with the all-users session scope. */
                                 viewerCanRespond?: boolean;
                             }[];
                         };
@@ -1651,6 +1651,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Caller may not see this request */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Not found */
                 404: {
                     headers: {
@@ -1847,7 +1856,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller is an agent, or is not one of the request's approvers */
+                /** @description Caller is an agent, may not see this request, or is not one of the request's approvers */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2045,7 +2054,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Caller may not cancel this request */
+                /** @description Caller may not see or cancel this request */
                 403: {
                     headers: {
                         [name: string]: unknown;

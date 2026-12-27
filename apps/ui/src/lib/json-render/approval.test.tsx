@@ -53,7 +53,7 @@ mock.module("@/api/hooks/use-approval-requests", () => ({
   ...real("@/api/hooks/use-approval-requests"),
   useLiveApprovalRequest: (id: string) =>
     useQuery({
-      queryKey: ["approval-request", id],
+      queryKey: ["approval-request", id, null],
       queryFn: async () => {
         if (!serverRequest) throw new Error("Failed to fetch approval request: 404");
         return { approvalRequest: structuredClone(serverRequest) };

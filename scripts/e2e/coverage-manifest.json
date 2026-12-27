@@ -1051,6 +1051,10 @@
       "description": "Links record which task made, changed, works on, attached, cites or mentions a PR, issue, file, page, app, app row, metric, script, workflow, dashboard page or web address, with one ref however the object was named; an import of rows links the app; a caller that does not own the task links nothing, secrets in a URL are scrubbed, and a link that fails never fails the task or the tool call",
       "scenarios": ["inbox-links", "inbox-links-broken"]
     },
+    "approval-access": {
+      "description": "A person sees the approval requests without a source task, of sessions they may read, and those that name them or their role, were asked for them or answered by them; the page answers 403 and both lists leave the others out, answer and cancel follow the same rule, and the all-users scope lifts reads only; agents and the shared key with nobody picked see all; a chat button works for the people of its channel",
+      "scenarios": ["approval-access"]
+    },
     "inbox-read": {
       "description": "GET /api/inbox gives a person the approvals they can answer, oldest first, then agents without credentials; an approval that names nobody goes to the people of its session, or to everybody when it has no owner; a vote removes it for the voter and an answer for everybody; a request without a person gets 400 and an agent 403",
       "scenarios": ["inbox-read"]

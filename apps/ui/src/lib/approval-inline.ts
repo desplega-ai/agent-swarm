@@ -40,13 +40,14 @@ function mayAnswer(
   viewer: NonNullable<InlineViewer>,
   viewerCanRespond?: boolean,
 ) {
+  if (viewerCanRespond === false) return false;
   const users = approvers.users ?? [];
   const roles = approvers.roles ?? [];
   if (users.length === 0 && roles.length === 0) return true;
   if (viewer.kind === "operator") return false;
   const listed = users.some((entry) => userMatches(viewer.user, entry));
   if (roles.length === 0) return listed;
-  if (approvers.policy === "all" && users.length > 0) return listed && viewerCanRespond !== false;
+  if (approvers.policy === "all" && users.length > 0) return listed;
   // Without `viewerCanRespond` (an API before 2.16.5) only a listed user
   // answers inline. A role match is the full page's call.
   return viewerCanRespond ?? listed;
@@ -74,8 +75,8 @@ export function hasInlineForm(request: Pick<ApprovalRequest, "questions">): bool
 export function canAnswerInline(
   request: Pick<
     ApprovalRequest,
-    "status" | "questions" | "approvers" | "approvals" | "expiresAt"
-  > & { viewerCanRespond?: boolean },
+    "status" | "questions" | "approvers" | "approvals" | "expiresAt" | "viewerCanRespond"
+  >,
   viewer: InlineViewer,
   canRespond: boolean,
   now: number = Date.now(),

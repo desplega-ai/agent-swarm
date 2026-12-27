@@ -249,6 +249,19 @@ array built upstream, for example one question per item:
   `{{decision.responses.<questionId>}}`. An optional question the human skipped is absent from
   `responses`, so give the consumer a default (for example the proposed action).
 
+Who may see a request (`GET /api/approval-requests`, `GET /api/approval-requests/{id}`). A person
+sees it when one of these is true:
+
+- It has no source task. A request of a human-in-the-loop node has none, so everybody sees it.
+- They may read the session of its source task (their own, shared with them, or with no owner).
+- It is about them: `approvers` names them or one of their roles, they answered it, or an agent asked
+  for them (`createdBy`).
+
+The list leaves out the other requests, and the read by id answers 403. Respond and cancel follow the
+same rule. The all-users session scope lifts it for reads only. Agents, and the shared key with no
+picked person, see every request. A chat card goes where its author sends it, and its buttons work
+for the people there.
+
 Who may answer (`POST /api/approval-requests/{id}/respond`, permission `approval.respond`):
 
 - Only a person. A user token (`aswt_`) or a page session signed for a user answers as that user's
@@ -258,7 +271,8 @@ Who may answer (`POST /api/approval-requests/{id}/respond`, permission `approval
   `resolvedBy`.
 - `approvers.users` entries match a user's ID or email. `approvers.roles` entries match assigned RBAC role names.
   The user must hold `approval.respond`. Built-in `requester` and `viewer` lack that permission.
-  With neither list set, any person with permission may answer. The operator may answer any request.
+  With neither list set, any person with permission who may see the request may answer. The operator
+  may answer any request, but with a picked person only the requests that this person sees.
 - Run `agent-swarm rbac match-titles` to find stored approval entries that name unknown roles or roles
   without `approval.respond`. The report covers workflow nodes and pending approval requests.
 - `policy`: a rejection resolves the request at once. `any` resolves on the first approval,
