@@ -121,6 +121,8 @@ Local storage cannot make public signed URLs. On a bundled install, `agent-fs si
 
 If agent-fs is provisioned after the first filesystem request, provisioning now exports `AGENT_FS_API_URL` and clears the cached provider selection. `POST /api/config/reload` does the same after reloading global config. The next filesystem request can therefore switch from `local-fs` to `agent-fs` without restarting the API process.
 
+When the API deployment environment sets `AGENT_FS_API_URL`, that value wins over a stored global row. To move to another agent-fs server, change the environment value and restart the API.
+
 A tenant-authenticated control plane can invite a customer into the shared organization without reading the API-owned bootstrap key:
 
 ```bash
