@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
   answerAs,
@@ -38,6 +38,22 @@ import {
 // The new inbox: the flag, answering what waits, Undo and stacks.
 
 inboxHooks();
+
+/** The texts of this browser that did not go out, or whose answer did not come. */
+const draftsIn = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage)
+      .filter(([key]) => key.includes("composer:draft"))
+      .join("\n"),
+  );
+
+/** The calls for a message from this page get lost. A route can miss the last one of a page. */
+const loseMessages = (page: Page) =>
+  page.evaluate(() => {
+    const { fetch } = window;
+    window.fetch = (...call) =>
+      String(call[0]).endsWith("/api/tasks") ? new Promise(() => {}) : fetch(...call);
+  });
 
 test("without its flag, the inbox does not show and sends no request", async ({ page, api }) => {
   const calls = countInboxCalls(page);
@@ -517,7 +533,8 @@ test("a reload does not lose what still waits", async ({ page, api, seed, swarm 
   };
   await expect.poll(statusOf).toBe("approved");
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible(NEXT_POLL);
-  await expect.poll(() => messagesOf(api, plan)).toHaveLength(1);
+  // This page sends the message again, and then nothing is left of it here. It is one task.
+  await expect.poll(() => draftsIn(page), NEXT_POLL).not.toContain("Make it shorter");
   const messages = await messagesOf(api, plan);
   expect(messages).toEqual([expect.objectContaining({ task: "Make it shorter" })]);
   await api.post(`/api/tasks/${messages[0]!.id}/cancel`, { reason: "end of the test" });
@@ -652,18 +669,29 @@ test("a message on its way shows nowhere as not sent, and the next one follows i
   await sessions.close();
 });
 
-test("a message that fails comes back with its text", async ({ page, api, seed, swarm }) => {
+test("a message that fails comes back with its text, and a lost answer makes no second task", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
   await setFlag(api, "true");
+  await sendSeededLeadAway(swarm, seed!.agents.lead);
   const sessions = await sessionRunner(api, swarm, seed!.user.id);
   await sessions.finished("Write the letter");
   const id = await sessions.finished("Write the plan");
   const [letter, plan] = [card(page, "Write the letter"), card(page, "Write the plan")];
   await page.goto("/inbox");
   await expect(plan).toBeFocused();
-  // From the message on, nothing answers.
+  // The message arrives, its answer is lost, and then nothing answers.
   let isDown = false;
-  await page.route(`${swarm.apiUrl}/api/**`, (route) => {
-    isDown ||= route.request().method() === "POST" && /\/api\/tasks$/.test(route.request().url());
+  await page.route(`${swarm.apiUrl}/api/**`, async (route) => {
+    if (
+      !isDown &&
+      route.request().method() === "POST" &&
+      /\/api\/tasks$/.test(route.request().url())
+    )
+      isDown = Boolean(await route.fetch());
     return isDown ? route.abort() : route.fallback();
   });
   await page.keyboard.press("r");
@@ -676,12 +704,128 @@ test("a message that fails comes back with its text", async ({ page, api, seed, 
   await expect(plan.getByRole("alert")).toHaveText("Not sent. Try again.");
   await expect(messageBox(plan)).toHaveText("Make it shorter");
 
+  // Undo does not make it another message.
+  const send = plan.getByRole("button", { name: "Send" });
+  await send.click();
+  await expect(letter).toBeFocused();
+  await page.keyboard.press("z");
+  await expect(plan).toHaveCount(1);
+
+  // It has its answer already. A second one is never there.
+  const [message] = await messagesOf(api, id);
+  await sessions.answer(message!.id, "It has one page now.");
   await page.unroute(`${swarm.apiUrl}/api/**`);
-  await plan.getByRole("button", { name: "Send" }).click();
+  await expect(plan.getByText("It has one page now.")).toBeVisible(NEXT_POLL);
+  await send.click();
+  await expect(receipt(page, "The agent has this message already. Write the plan")).toBeVisible(
+    NEXT_POLL,
+  );
+  await expect.poll(() => draftsIn(page)).not.toContain("Make it shorter");
+  expect(await messagesOf(api, id)).toHaveLength(1);
+  await sessions.close();
+});
+
+test("the next visit sends a message that did not arrive", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const nothing = page.getByRole("heading", { name: "Nothing needs you" });
+  await page.goto("/inbox");
+  await expect(card(page, "Write the plan")).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it shorter");
+  await page.keyboard.press("Enter");
+  await expect(nothing).toBeVisible();
+
+  await loseMessages(page);
+  // The first try of the next visit fails too, and it tries once more.
+  await page.route("**/api/tasks", (route) => route.abort(), { times: 1 });
+  await page.reload();
   await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(1);
   const [message] = await messagesOf(api, id);
   expect(message).toMatchObject({ task: "Make it shorter", parentTaskId: id });
+  await expect(nothing).toBeVisible(NEXT_POLL);
+  await expect.poll(() => draftsIn(page)).not.toContain("Make it shorter");
   await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the next visit does not send a message when the session went on without it", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await sendSeededLeadAway(swarm, seed!.agents.lead);
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  const texts = async () => (await messagesOf(api, id)).map(({ task }) => task);
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Merge it");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await loseMessages(page);
+  await page.goto("/agents");
+  const rename = { task: "Rename the file first", parentTaskId: id, source: "ui" };
+  const { id: next } = await api.post<{ id: string }>("/api/tasks", rename);
+
+  // Now the person decides, and what they send follows the newest answer.
+  await page.goto("/inbox");
+  await expect(receipt(page, "Not sent. The session has your text.")).toBeVisible(NEXT_POLL);
+  expect(await texts()).toEqual(["Rename the file first"]);
+  await sessions.answer(next, "It has another name now.");
+  await expect(plan.getByText("It has another name now.")).toBeVisible(NEXT_POLL);
+  await expect(messageBox(plan)).toHaveText("Merge it");
+  await plan.getByRole("button", { name: "Send" }).click();
+  await expect.poll(texts, NEXT_POLL).toEqual(["Rename the file first", "Merge it"]);
+  const message = (await messagesOf(api, id)).find(({ task }) => task === "Merge it");
+  expect(message).toMatchObject({ parentTaskId: next });
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the same words are a new message after the person took a failed one away", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await sendSeededLeadAway(swarm, seed!.agents.lead);
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  // The swarm has the message, and both answers get lost.
+  await page.route("**/api/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.keyboard.press("r");
+  await page.keyboard.type("Go on");
+  await page.keyboard.press("Enter");
+  await expect(receipt(page, "Not sent. The session has your text.")).toBeVisible(NEXT_POLL);
+  const [first] = await messagesOf(api, id);
+  await sessions.answer(first!.id, "Part one is there.");
+  await page.unroute("**/api/tasks");
+  await expect(plan.getByText("Part one is there.")).toBeVisible(NEXT_POLL);
+
+  await messageBox(plan).fill("");
+  await page.keyboard.press("Escape");
+  await expect(messageBox(plan)).toHaveCount(0);
+  await page.keyboard.press("r");
+  await page.keyboard.type("Go on");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(2);
+  const next = (await messagesOf(api, id)).find((one) => one.id !== first!.id);
+  expect(next).toMatchObject({ task: "Go on", parentTaskId: first!.id });
+  await api.post(`/api/tasks/${next!.id}/cancel`, { reason: "end of the test" });
   await sessions.close();
 });
 
@@ -740,18 +884,26 @@ test("the people that a message names get access, also after a try that failed",
   await expect(plan.getByText(notice)).toBeVisible();
   expect(await sharedWith()).toEqual([]);
 
+  // Now the swarm has it, and only a proxy answers. The second try has the same key.
   await page.unroute("**/api/tasks");
+  const viaProxy = async (route: Route) => {
+    await route.fetch();
+    await route.fulfill({ status: 502, body: "Bad gateway" });
+  };
+  await page.route("**/api/tasks", viaProxy, { times: 1 });
   await plan.getByRole("button", { name: "Send" }).click();
   const both = people.map(({ user }) => `${user.id} write`).sort();
   await expect.poll(sharedWith, NEXT_POLL).toEqual(both);
+  await expect.poll(() => draftsIn(page), NEXT_POLL).not.toContain("Show it to");
   // The next message shares nothing: the picks went with this one.
   await expect
     .poll(() =>
       page.evaluate(() => Object.keys(localStorage).filter((key) => /:people$/.test(key))),
     )
     .toEqual([]);
-  const [message] = await messagesOf(api, id);
-  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  const messages = await messagesOf(api, id);
+  expect(messages).toHaveLength(1);
+  await api.post(`/api/tasks/${messages[0]!.id}/cancel`, { reason: "end of the test" });
   await sessions.close();
 });
 
