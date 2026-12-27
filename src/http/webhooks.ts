@@ -6,6 +6,7 @@ import {
   isAgentMailEnabled,
   isInboxAllowed,
   isSenderAllowed,
+  isSenderAuthenticated,
   verifyAgentMailWebhook,
 } from "../agentmail";
 import { archiveInboundMessage } from "../agentmail/inbound-archive";
@@ -977,15 +978,20 @@ export async function handleWebhooks(
       return true;
     }
 
-    if (
-      payload.message &&
-      !isSenderAllowed(payload.message.from_, process.env.AGENTMAIL_SENDER_DOMAIN_FILTER)
-    ) {
+    const senderFilter = process.env.AGENTMAIL_SENDER_DOMAIN_FILTER;
+    if (payload.message && !isSenderAllowed(payload.message.from_, senderFilter)) {
       const from = Array.isArray(payload.message.from_)
         ? payload.message.from_.join(", ")
         : payload.message.from_;
       console.log(
         `[AgentMail] Ignoring event from sender "${from}" (not in AGENTMAIL_SENDER_DOMAIN_FILTER)`,
+      );
+      return true;
+    }
+    // The filter matches the From address, so that address must be authenticated to count.
+    if (payload.message && senderFilter && !isSenderAuthenticated(payload)) {
+      console.log(
+        `[AgentMail] Ignoring event ${payload.event_id}: sender not authenticated, and AGENTMAIL_SENDER_DOMAIN_FILTER is set`,
       );
       return true;
     }

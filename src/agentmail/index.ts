@@ -1,6 +1,11 @@
 // AgentMail Integration
 export { initAgentMail, isAgentMailEnabled, resetAgentMail, verifyAgentMailWebhook } from "./app";
-export { handleMessageReceived, isInboxAllowed, isSenderAllowed } from "./handlers";
+export {
+  handleMessageReceived,
+  isInboxAllowed,
+  isSenderAllowed,
+  isSenderAuthenticated,
+} from "./handlers";
 export type {
   AgentMailAttachment,
   AgentMailEventType,
