@@ -784,7 +784,7 @@ export interface SessionsRepository {
    * One page of the session list: the summary rows paged first, then each page
    * root's `agent_tasks` row (`r.*`, or with `slim` the task list's slim columns
    * and `task` cut to its preview bytes) with the summary columns as `__chainCount`,
-   * `__lastActivityAt`, `__latestStatus`, `__readState`, `__snoozeUntil`,
+   * `__lastActivityAt`, `__lastHumanAt`, `__latestStatus`, `__readState`, `__snoozeUntil`,
    * `__needsYou`, `__openTasks`, `__pendingApproval` and `__threadRoots`. Order:
    * with `snoozeFirst`, snooze time ascending (no snooze first); then last
    * activity, root creation and root id, each descending.
@@ -1451,7 +1451,8 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
     // Page first on the summaries, then read agent_tasks for the page roots only.
     const root = page.slim ? this.slimRootColumns() : sql`r.*`;
     return this.db.query<T>(sql`SELECT ${root}, a."chainCount" AS "__chainCount",
-        a."lastActivityAt" AS "__lastActivityAt", a."latestStatus" AS "__latestStatus",
+        a."lastActivityAt" AS "__lastActivityAt", a."lastHumanAt" AS "__lastHumanAt",
+        a."latestStatus" AS "__latestStatus",
         a."readState" AS "__readState", a."snoozeUntil" AS "__snoozeUntil",
         a."needsYou" AS "__needsYou", a."openTasks" AS "__openTasks",
         a."pendingApproval" AS "__pendingApproval", ${this.sessionThreadRootsSql(rules)} AS "__threadRoots"

@@ -25,31 +25,41 @@ const MR = {
 
 /**
  * `GET /api/inbox` puts the sessions about one thing into one item. A merged or closed PR takes it
- * to the Closed shelf, and failed checks make it a problem. Sessions of others change nothing.
+ * to the Closed shelf until a person writes in it, and failed checks make it a problem. Sessions of
+ * others change nothing.
  */
 export const inboxThreads: Scenario = {
   name: "inbox-threads",
   order: 713,
   async run(shared) {
     const userA = crypto.randomUUID();
-    const [quiet, doneByHand] = [crypto.randomUUID(), crypto.randomUUID()];
+    const quiet = crypto.randomUUID();
+    const doneByHand = crypto.randomUUID();
+    const long = crypto.randomUUID();
+    const early = crypto.randomUUID();
     const { fixture } = editDbFixture(
       await loadDbFixture("base-db"),
       "inbox-threads",
       (db) => {
         db.run("INSERT INTO users (id, name, status) VALUES (?, 'Ana', 'active')", [userA]);
-        // Nobody touched them for 8 days: Sessions shows them as Done.
-        for (const id of [quiet, doneByHand]) {
+        // Nobody touched them for 8 days: Sessions shows them as Done. But `long` worked for 16 days,
+        // until now.
+        for (const [id, prNumber, asked, ended] of [
+          [quiet, 30, 8, 8],
+          [doneByHand, 30, 8, 8],
+          [long, 31, 16, 0],
+          [early, 32, 8, 8],
+        ] as const) {
           db.run(
             `INSERT INTO agent_tasks
                (id, task, status, source, requestedByUserId, output, createdAt, lastUpdatedAt, finishedAt)
              VALUES (?, 'Old work', 'completed', 'ui', ?, 'Done', ?, ?, ?)`,
-            [id, userA, daysAgo(8), daysAgo(8), daysAgo(8)],
+            [id, userA, daysAgo(asked), daysAgo(ended), daysAgo(ended)],
           );
           db.run(
             `INSERT INTO links (id, fromKind, fromRef, relation, toKind, toRef, writer, createdAt)
-             VALUES (?, 'task', ?, 'works-on', 'pull-request', 'github|acme/shop#30', 'rule:task-vcs', ?)`,
-            [crypto.randomUUID(), id, daysAgo(8)],
+             VALUES (?, 'task', ?, 'works-on', 'pull-request', ?, 'rule:task-vcs', ?)`,
+            [crypto.randomUUID(), id, `github|${REPO}#${prNumber}`, daysAgo(asked)],
           );
         }
       },
@@ -73,16 +83,20 @@ export const inboxThreads: Scenario = {
         );
       }
       // A lead: the result of a worker first gives the lead a task, so its session would still run.
-      const workerId = await registerWorker(ctx, "inbox-threads", { isLead: true });
+      const workerId = await registerWorker(ctx, "inbox-threads", { isLead: true, maxTasks: 2 });
 
       /** What a session does while its task runs. */
       type Work = { vcs?: Record<string, unknown>[]; page?: string; attach?: string };
-      const session = async (title: string, owner: string, work: Work, failureReason?: string) => {
+      const start = async (title: string, owner: string, extra: Record<string, unknown> = {}) => {
         const id = await createAssignedTask(ctx, workerId, title, {
           source: "ui",
           requestedByUserId: owner,
+          ...extra,
         });
         await claimTask(ctx, workerId, id);
+        return id;
+      };
+      const finish = async (id: string, title: string, work: Work = {}, failureReason?: string) => {
         for (const vcs of work.vcs ?? []) {
           const response = await ctx.api("PATCH", `/api/tasks/${id}/vcs`, { body: vcs });
           expectStatus(response, [200], `set the PR of ${title}`);
@@ -119,6 +133,8 @@ export const inboxThreads: Scenario = {
         );
         return id;
       };
+      const session = async (title: string, owner: string, work: Work, failureReason?: string) =>
+        finish(await start(title, owner), title, work, failureReason);
 
       const read = async (user: string, shelf = "queue", limit = 200) => {
         const response = await ctx.api("GET", `/api/inbox?limit=${limit}&shelf=${shelf}`, {
@@ -361,9 +377,10 @@ export const inboxThreads: Scenario = {
       await github(20, "closed", { merged: true });
       const problem = { lane: "problem", why: "No access", failedTaskId: failed };
       expectItem(await itemOf(userA, failed), problem, [failed], "a failure on a merged PR");
-      await github(3, "closed", { merged: true, closed_at: daysAgo(15) });
+      expectItem(await itemOf(userA, long), { lane: "review" }, [long], "a long session");
+      await github(31, "closed", { merged: true, closed_at: daysAgo(15) });
       for (const shelf of ["queue", "closed"]) {
-        expect((await itemOf(userA, third, shelf)) === undefined, `an old merge is in ${shelf}`);
+        expect((await itemOf(userA, long, shelf)) === undefined, `an old merge is in ${shelf}`);
       }
 
       // ── Sessions that turned to Done by themselves show on Closed. Those done by hand do not. ──
@@ -384,11 +401,51 @@ export const inboxThreads: Scenario = {
       expectItem(await itemOf(userA, quiet), { lane: "review" }, [quiet], "back after 8 days");
 
       // ── Done on Closed does not take the PR back: a later result on it goes to Closed. ──
+      const late = await start("Write the notes", userA);
+      const slow = await start("Check the links", userA);
       await github(2, "closed", { merged: true });
       await mark(await itemOf(userA, both, "closed"), { status: "done" });
-      const late = await session("Write the notes", userA, { vcs: [pr(2)] });
+      await finish(late, "Write the notes", { vcs: [pr(2)] });
       expect((await itemOf(userA, late)) === undefined, "a result on a merged PR is in the queue");
       expectItem(await itemOf(userA, late, "closed"), { closedReason: "merged" }, [late], "late");
+
+      // ── The answer to a message after the merge is in the queue, also from the older session. ──
+      const reply = { parentTaskId: late, routingReason: "continuity" };
+      await finish(await start("Make them shorter", userA, reply), "Make them shorter");
+      await finish(slow, "Check the links", { vcs: [pr(2)] });
+      const answer = {
+        id: `task:${late}`,
+        lane: "review",
+        why: "Result of Make them shorter",
+        closedReason: null,
+      };
+      expectItem(await itemOf(userA, late), answer, [late, slow], "an answer after the merge");
+      const fresh = await session("Announce it", userA, { vcs: [pr(2)] });
+      const all = [late, slow, fresh];
+      const started = await itemOf(userA, late);
+      expectItem(started, { id: `task:${fresh}` }, all, "a session that starts after the merge");
+      await mark(started, { status: "done" });
+      for (const shelf of ["queue", "closed"]) {
+        expect((await itemOf(userA, late, shelf)) === undefined, `Done left it in ${shelf}`);
+      }
+
+      // ── Later and Done on it also take a session that turned to Done by itself. ──
+      await github(32, "closed", { merged: true });
+      const asker = await session("Explain it", userA, { vcs: [pr(32)] });
+      const explained = await itemOf(userA, asker);
+      await mark(explained, later);
+      expectItem(
+        await itemOf(userA, asker, "later"),
+        { title: "Explain it" },
+        [early, asker],
+        "Later next to a quiet session",
+      );
+      await mark(explained, { status: "done" });
+      for (const shelf of ["queue", "later", "closed"]) {
+        for (const id of [early, asker]) {
+          expect((await itemOf(userA, id, shelf)) === undefined, `Done left ${id} in ${shelf}`);
+        }
+      }
     } finally {
       await sut.stop();
     }
