@@ -5,7 +5,8 @@ test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 test("a tap that closes a menu presses nothing else", async ({ page }) => {
   await page.goto("/tasks");
   const task = page.getByText("e2e failed task", { exact: true });
-  await expect(task).toBeVisible();
+  // Tasks of other tests on this worker can push it out of the window: a tap there hits nothing.
+  await task.scrollIntoViewIfNeeded();
   const { x, y, width, height } = (await task.boundingBox())!;
   const tapOnTask = () => page.touchscreen.tap(x + width / 2, y + height / 2);
 
