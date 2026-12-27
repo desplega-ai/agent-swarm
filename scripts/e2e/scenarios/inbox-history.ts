@@ -293,7 +293,7 @@ export const inboxHistory: Scenario = {
           (await queued("quiet, merged", "closed")) !== undefined,
         `a merge ends it at its own time: ${JSON.stringify(merged)}`,
       );
-      for (const n of [31, 32, 33, 34]) await merge(n, 20);
+      for (const n of [31, 32, 33]) await merge(n, 20);
       const longAgo = await expectEnd("quiet, merged long ago", "merged", null);
       expect(String(longAgo.ended.at) < daysAgo(29), "an old merge stays at the last activity");
       // Sessions never counts these as Done, because they have an unread result.
@@ -302,9 +302,12 @@ export const inboxHistory: Scenario = {
         const at = String(ended.at);
         expect(at > daysAgo(21) && at < daysAgo(19), `${label}: ${at}`);
       }
-      await session("Explain an old change", { pr: 34 });
-      const late = await expectEnd("Explain an old change", "merged", null);
-      expect(String(late.ended.at) > daysAgo(1), "work after a merge ends with the work");
+      const ranOver = await work("Explain the change", { pr: 34 });
+      await merge(34);
+      const mergedAt = new Date().toISOString();
+      await finish(ranOver);
+      const late = await expectEnd("Explain the change", "merged", null);
+      expect(String(late.ended.at) >= mergedAt, "work after a merge ends with the work");
 
       await session("Try another font", { pr: 6 });
       await github("pull_request", { action: "closed", pull_request: pull(6) });

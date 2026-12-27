@@ -520,6 +520,7 @@ function threadOf(
 ): Thread | null {
   const open = group.filter(({ state }) => state === "open");
   const later = group.filter(({ state }) => state === "later");
+  const closed = main && closedAt(main);
   // Done by hand: it left the inbox before its thing closed.
   const isQuiet = ({ id, state, row }: Need) =>
     state === "done" && row && isFinished(row) && !isPutAway(marks.get(id));
@@ -532,7 +533,8 @@ function threadOf(
     shelf,
     lane,
     lead,
-    needs: group.filter((need) => need.state !== "done" || (shelf === "closed" && isQuiet(need))),
+    // Later and Done must also mark the quiet ones, or those take the item to Closed.
+    needs: group.filter((need) => need.state !== "done" || (closed && isQuiet(need))),
     main,
     at: at ?? lead.row?.__lastActivityAt ?? lead.ask?.at ?? "",
   });
@@ -546,11 +548,15 @@ function threadOf(
 
   const finished = open.find(({ row }) => row && isFinished(row));
   const news = main && said ? saidThread(group, main, said, marks) : null;
-  const closed = main && closedAt(main);
   if (closed) {
     const back = marks.get(objectKey(main));
     const takenBack = back?.status === "open" && back.lastUpdatedAt > closed;
-    if (finished && takenBack) return thread("queue", "review", finished);
+    // A person wrote in it after the close, so its result is an answer. It can be an older session.
+    const answer = open.find(
+      ({ row }) => row && isFinished(row) && (row.__lastHumanAt ?? "") > closed,
+    );
+    const shown = answer ?? (takenBack ? finished : undefined);
+    if (shown) return thread("queue", "review", shown);
     if (news) return news;
     const left = finished ?? group.find(isQuiet);
     if (left && closed > daysAgo(CLOSED_DAYS)) return thread("closed", null, left, closed);

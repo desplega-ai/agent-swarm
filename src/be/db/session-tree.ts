@@ -48,6 +48,8 @@ export type SessionReadState = "unread" | "read" | "later" | "done";
 export type SessionPageRow = AgentTaskRow & {
   __chainCount: number;
   __lastActivityAt: string;
+  /** The last message of a person, or the start of a question that waits. */
+  __lastHumanAt: string | null;
   __latestStatus: AgentTaskStatus;
   __readState: SessionReadState | null;
   __snoozeUntil: string | null;
