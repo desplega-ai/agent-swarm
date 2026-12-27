@@ -232,10 +232,11 @@ export const inboxSessions: Scenario = {
         (await itemOf(userA, done, "working")) !== undefined,
         "a follow-up does not bring the session back",
       );
-      await finish(followUp, { status: "completed", output: "The second report" });
+      const report = "The second report. ".repeat(80).trim();
+      await finish(followUp, { status: "completed", output: report });
       const again = await itemOf(userA, done);
       expect(
-        again?.lane === "review" && again.why === "The second report",
+        again?.lane === "review" && again.why === report,
         `the result of the follow-up: ${JSON.stringify(again)}`,
       );
 
@@ -252,7 +253,7 @@ export const inboxSessions: Scenario = {
         return { why: item?.why, labels: found.map(({ label }) => label).join() };
       };
       const cited = await task("cited", userA);
-      const long = `Runs [citation:1]. ${"x".repeat(360)} [citation:2] and [citation:4]`;
+      const long = `Runs [citation:1]. ${"x".repeat(1960)} [citation:2] and [citation:4]`;
       await finishCiting(cited, {
         status: "completed",
         output: long,
@@ -265,7 +266,7 @@ export const inboxSessions: Scenario = {
       });
       const start = await cites(cited);
       expect(
-        start.labels === "plan,log" && start.why === `${long.slice(0, 400)}…`,
+        start.labels === "plan,log" && start.why === `${long.slice(0, 2000)}…`,
         `the sources of a result: ${JSON.stringify(start)}`,
       );
       const silent = await task("cited, then silent", userA, undefined, {

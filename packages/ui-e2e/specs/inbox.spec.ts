@@ -16,6 +16,7 @@ import {
   LIVE,
   linesOf,
   NEXT_POLL,
+  panelComposer,
   pullRequestWatch,
   putInLater,
   receipt,
@@ -242,6 +243,48 @@ test("the keyboard reaches a control under the fold of a tall item, and it stays
   await page.keyboard.press("Tab");
   await page.waitForTimeout(600);
   await expect(item.locator(":focus")).toBeInViewport({ ratio: 1 });
+});
+
+test("the card has a long result to its end, and its buttons stay in view", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const title = `Write the long report ${Date.now()}`;
+  const lines = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the report.`);
+  await sessions.answered(title, lines.join("\n\n"));
+  await page.goto("/inbox");
+  const item = card(page, title);
+  await expect(item).toBeFocused();
+  const [first, last] = [item.getByText(lines[0]!), item.getByText(lines.at(-1)!)];
+  const done = item.getByRole("button", { name: "Done" });
+  const reply = item.getByRole("link", { name: "Reply" });
+  await expect(last).not.toBeInViewport();
+  await expect(done).toBeInViewport({ ratio: 1 });
+
+  // The side panel changes the size of the card. The text stays where the person reads it.
+  const panelIsIn = async () => {
+    await expect(await panelComposer(sidePanel(page))).toBeFocused();
+    // Longer than its way in, and than the move back to the top of the item.
+    await page.waitForTimeout(600);
+  };
+  await reply.click();
+  await panelIsIn();
+  await page.keyboard.press("Escape");
+  await expect(sidePanel(page)).toHaveCount(0);
+  await expect(reply).toBeFocused();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("End");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(done).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("r");
+  await panelIsIn();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await sessions.close();
 });
 
 test("a result waits until the person says Done, and Undo takes that back", async ({

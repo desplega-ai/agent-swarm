@@ -936,8 +936,10 @@ export interface SessionsRepository {
   touchSessionToken(id: string, now: string): Promise<void>;
 }
 
-/** The most characters of a reason, a step or an output in `SessionNewestTaskRow`. */
+/** The most characters of a reason or a step in `SessionNewestTaskRow`. */
 export const SESSION_TEXT_CHARS = 400;
+/** The most characters of its output: the inbox shows almost every result whole. */
+export const SESSION_ANSWER_CHARS = 2_000;
 
 /** The table and name column of each resource kind a session group can name. */
 const RESOURCE_NAMES: Record<SessionResourceKind, { table: string; column: string }> = {
@@ -1486,13 +1488,13 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
   abstract listSessionPageMembers(rootIds: readonly string[]): Promise<SessionPageMemberRow[]>;
 
   listSessionNewestTasks(rootIds: readonly string[]): Promise<SessionNewestTaskRow[]> {
-    const text = (column: SqlQuery) =>
-      sql`NULLIF(trim(substr(${column}, 1, ${SESSION_TEXT_CHARS})), '')`;
+    const text = (column: SqlQuery, chars = SESSION_TEXT_CHARS) =>
+      sql`NULLIF(trim(substr(${column}, 1, ${chars})), '')`;
     const newestFirst = sql`t."lastUpdatedAt" DESC, t."createdAt" DESC, t.id DESC`;
     const members = sql`session_members m ${this.sessionPageJoin()} agent_tasks t ON t.id = m."taskId"`;
     return this.db.query<SessionNewestTaskRow>(sql`
       SELECT newest.root_id, newest.id, newest."agentId", newest."failureReason", newest.progress,
-        ${text(sql`answered.output`)} AS output, answered.id AS "outputTaskId"
+        ${text(sql`answered.output`, SESSION_ANSWER_CHARS)} AS output, answered.id AS "outputTaskId"
       FROM (
         SELECT m."rootId" AS root_id, t.id, t."agentId",
           ${text(sql`t."failureReason"`)} AS "failureReason", ${text(sql`t.progress`)} AS progress,
@@ -1502,7 +1504,7 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
       ) newest
       LEFT JOIN agent_tasks answered ON answered.id = (
         SELECT t.id FROM ${members}
-        WHERE m."rootId" = newest.root_id AND ${text(sql`t.output`)} IS NOT NULL
+        WHERE m."rootId" = newest.root_id AND ${text(sql`t.output`, SESSION_ANSWER_CHARS)} IS NOT NULL
           AND NOT (t.source = 'system' AND COALESCE(t."taskType", '') = 'follow-up')
         ORDER BY ${newestFirst} LIMIT 1)
       WHERE newest.ordinal = 1`);
