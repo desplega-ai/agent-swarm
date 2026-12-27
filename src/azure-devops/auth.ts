@@ -98,7 +98,9 @@ export function isTrustedOrgUrl(url: string | null | undefined): boolean {
 }
 
 /** Bot name for plain-text `@name` mentions. */
-export const AZURE_DEVOPS_BOT_NAME = process.env.AZURE_DEVOPS_BOT_NAME ?? "agent-swarm-bot";
+export function getAzureDevOpsBotName(): string {
+  return process.env.AZURE_DEVOPS_BOT_NAME || "agent-swarm-bot";
+}
 
 /** Reset state for testing and config reloads. */
 export function resetAzureDevOps(): void {

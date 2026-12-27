@@ -7,7 +7,7 @@ export {
   resolveAzureDevOpsBotUniqueName,
 } from "./api";
 export {
-  AZURE_DEVOPS_BOT_NAME,
+  getAzureDevOpsBotName,
   getAzureDevOpsOrgUrl,
   getAzureDevOpsToken,
   initAzureDevOps,

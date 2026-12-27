@@ -40,7 +40,7 @@ import { isTerminalTaskStatus } from "../types";
 import { workflowEventBus } from "../workflows/event-bus";
 import { resolveAzureDevOpsBotIdentity } from "./api";
 import {
-  AZURE_DEVOPS_BOT_NAME,
+  getAzureDevOpsBotName,
   getAzureDevOpsOrgUrl,
   isTrustedOrgUrl,
   normalizeOrgUrl,
@@ -146,7 +146,7 @@ function pickerMentionPattern(botId: string): RegExp {
 
 /** Plain-text patterns: `@AZURE_DEVOPS_BOT_NAME` and `@<local part of the bot sign-in name>`. */
 function plainMentionPatterns(bot: Bot): RegExp[] {
-  const names = [AZURE_DEVOPS_BOT_NAME];
+  const names = [getAzureDevOpsBotName()];
   const local = bot.uniqueName?.split("@")[0];
   if (local) names.push(local);
   return names.map((name) => new RegExp(`@${escapeRegExp(name)}(?![\\w-])`, "gi"));
