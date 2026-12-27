@@ -83,7 +83,8 @@ test("agents grid draws its rows before the models snapshot loads", async ({
 test("a quick filter that matches nothing shows the empty state", async ({ page, seed, clean }) => {
   test.skip(!seed, "remote run without seed");
   await page.goto("/skills?search=e2e-no-such-skill-zz");
-  await expect(page.getByText("No skills found")).toBeVisible();
+  // Inside the grid only: a moment later the grid's live region outside it holds the same text.
+  await expect(page.getByRole("grid").getByText("No skills found")).toBeVisible();
   await expect(page.locator(LOADING_OVERLAY)).toBeHidden();
 
   await clean.assertClean();

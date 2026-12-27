@@ -23,7 +23,7 @@ The full recipe, the env table, and the CI notes live in [LOCAL_TESTING.md](../.
 | `boot/seed-cli.ts` | Bun | `seed()` as a CLI for remote runs. |
 | `boot/policy.ts` | both | Target resolution (`readTarget`) and the production host refusal. No Bun or Node APIs. |
 | `boot/manifest.ts` | both | The `SeedManifest` type. |
-| `global-setup.ts` | Node | Static server for `apps/ui/dist` on a free port (`E2E_UI_URL`), remote seeding. |
+| `global-setup.ts` | Node | Static server for `apps/ui/dist` on a free port (`E2E_UI_URL`), remote seeding. It serves the Monaco editor from the installed `monaco-editor` package instead of cdn.jsdelivr.net. |
 | `fixtures/index.ts` | Node | `swarm`, `seed`, `api`, `clean`, plus the `baseURL` and `storageState` overrides. |
 | `fixtures/feedback.ts` | Node | A stub of the feedback endpoint, and the feedback popup that opens by itself. |
 | `specs/` | Node | `home`, the route smoke (`routes.ts` + `smoke.spec.ts`), `tasks`, `configuration`, `pages`, and `sessions-v2` (desktop tests on `chromium`, the phone test on `mobile-iphone`). |
@@ -59,7 +59,6 @@ Two tsconfigs cover the two runtimes: `tsconfig.json` (Node, `specs`, `fixtures`
 | `seed` | test | The manifest, or `null` in a remote run without `E2E_REMOTE_SEED=1`. Guard with `test.skip(!seed, ...)`. |
 | `api` | test | `get`, `post`, `put`, `delete` against the worker API with the bearer. |
 | `asUser` | test | `asUser(userId)` mints a token for the user. It gives `api` with that token, and `open()`: a tab in its own context whose connection holds the token. The teardown revokes the token. |
-| `context` | test | The default browser context, with the Monaco editor served from the installed `monaco-editor` package instead of cdn.jsdelivr.net. `asUser().open()` gets it too. A spec that calls `browser.newContext()` itself does not. |
 | `clean` | test, auto | Collects console errors and `/api` responses with status 400 or higher. `assertClean()` fails with both lists. |
 | `storageState` | test | Pre-writes `agent-swarm-connections` (the active connection), `swarm:v1:<apiUrl>:current-user` (the identity), a freshly dismissed `swarm:feedback-popup:v1:<apiUrl>:<userId>`, a dismissed GitHub star nudge (`swarm:v1:<apiUrl>:github-star-nudge:<userId>:done`, a persistent toast over the phone composer), and `agent-swarm-sessions-v2-guide=off` (the sessions v2 first-run guide) so no dialog blocks the dashboard. |
 

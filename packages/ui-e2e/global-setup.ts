@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, stat, unlink } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { assertAllowedTarget, readTarget } from "./boot/policy";
@@ -18,6 +19,15 @@ const contentTypes: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
 };
+
+const requireFromHere = createRequire(import.meta.url);
+
+// The dashboard loads Monaco from jsDelivr at run time, and the CDN can refuse a CI runner. The
+// static server points the bundle at itself and serves the installed package, whatever version the
+// URL asks for. Not a Playwright route: with one, a keepalive write is lost when the page reloads.
+// Both prefixes have the same length, so the coverage offsets of the bundle stay valid.
+const monacoCdn = "https://cdn.jsdelivr.net/npm/monaco-editor@";
+const monacoLocal = "/https:/cdn.jsdelivr.net/npm/monaco-editor@";
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   const cleanups: (() => Promise<void>)[] = [];
@@ -78,6 +88,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       const isInsideDist =
         requestedPath === distDir || requestedPath.startsWith(`${distDir}${sep}`);
       let filePath = isInsideDist ? requestedPath : indexPath;
+      if (pathname.startsWith(monacoLocal)) {
+        filePath = requireFromHere.resolve(pathname.replace(/^.*?@[^/]+/, "monaco-editor"));
+      }
 
       try {
         if (!(await stat(filePath)).isFile()) filePath = indexPath;
@@ -86,6 +99,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       }
 
       const body = await readFile(filePath);
+      const cdnAt = body.indexOf(monacoCdn);
+      if (cdnAt !== -1) body.write(monacoLocal, cdnAt);
       response.writeHead(200, {
         "Content-Type": contentTypes[extname(filePath)] ?? "application/octet-stream",
       });
