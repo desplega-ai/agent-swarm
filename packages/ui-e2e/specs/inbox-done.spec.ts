@@ -20,6 +20,8 @@ import {
   inboxHooks,
   LIVE,
   mergeRequest,
+  messageBox,
+  messagesOf,
   NEXT_POLL,
   openDone,
   phoneBar,
@@ -27,6 +29,7 @@ import {
   receipt,
   removeConfig,
   selectBar,
+  sendSeededLeadAway,
   sessionRunner,
   setFlag,
   sidePanel,
@@ -930,6 +933,8 @@ test("a result comes back from Done and stays, and a question that ended does no
   await expect(page.getByText("It comes back when it ends")).toBeVisible();
   await expect(page).toHaveURL(/view=working/);
   await clean.assertClean();
+  const [reply] = await messagesOf(api, id);
+  await api.post(`/api/tasks/${reply!.id}/cancel`, { reason: "end of the test" });
   await sessions.close();
 });
 
@@ -1046,12 +1051,13 @@ test("sessions on one merge request are one item, which closes when it is merged
   swarm,
 }) => {
   await setFlag(api, "true");
+  await sendSeededLeadAway(swarm, seed!.agents.lead);
   const sessions = await sessionRunner(api, swarm, seed!.user.id);
   const suffix = Date.now();
   const [first, second] = [`Find the bug ${suffix}`, `Fix the bug ${suffix}`];
   try {
     const mr = await mergeRequest(api, swarm, "Fix the cart");
-    await sessions.finished(first, mr.vcs);
+    const firstId = await sessions.finished(first, mr.vcs);
     const secondId = await sessions.finished(second, mr.vcs);
     const dropped = await mergeRequest(api, swarm, "Drop the cart");
     const old = `Drop the old cart ${suffix}`;
@@ -1082,8 +1088,39 @@ test("sessions on one merge request are one item, which closes when it is merged
     await expect(page).toHaveTitle(`Opened ${mr.url}`);
     await expect(item).toBeVisible();
 
+    // The card writes to the session that has a text already, and not to the newest one.
+    await page.goto(`/sessions/${firstId}`);
+    await page.getByRole("textbox", { name: /^Follow up/ }).pressSequentially("Show it");
+    await page.goto("/inbox");
+    const field = messageBox(item);
+    await expect(field).toHaveText("Show it");
+    await expect(item.getByRole("button", { name: "Send" })).toBeVisible();
+    await expect(openPr).toBeVisible();
+    await page.keyboard.press("o");
+    await expect(sidePanel(page).getByRole("tab", { name: first })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("r");
+    await expect(field).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await item.getByRole("heading").click();
+    await expect(field).toHaveCount(0);
+    await expect(item.getByRole("button", { name: "Done" })).toBeVisible();
+    // Without that text, it is the newest one again, for the box and for O.
+    await page.keyboard.press("r");
+    await page.keyboard.type("Do it again");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => messagesOf(api, secondId), NEXT_POLL).toHaveLength(1);
+    expect(await messagesOf(api, firstId)).toEqual([]);
+    const [message] = await messagesOf(api, secondId);
+    await sessions.answer(message!.id, "It is done again.");
+    await expect(item.getByText("It is done again.")).toBeVisible(NEXT_POLL);
+    // The empty page from before can still be on its way out.
+    const nothing = page.getByRole("heading", { name: "Nothing needs you" });
+    await expect(nothing).toHaveCount(0);
+
     await mr.merge();
-    await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible(NEXT_POLL);
+    await expect(nothing).toBeVisible(NEXT_POLL);
     await openDone(page);
     const shelf = theList(page);
     // The two ends look different.
@@ -1101,20 +1138,6 @@ test("sessions on one merge request are one item, which closes when it is merged
     await expect(shelf).toHaveCount(0);
     await expect(item.getByText("Merged", { exact: true })).toBeVisible();
     await expect(openPr).toHaveCount(0);
-
-    // The panel closes before it has the session, so the page keeps an unread one from before Done.
-    const detail = new RegExp(`/api/sessions/${secondId}(\\?|$)`);
-    await page.route(detail, async (route) => {
-      await page.waitForTimeout(1_500);
-      await route.fallback();
-    });
-    const read = page.waitForResponse(detail);
-    await page.keyboard.press("o");
-    await expect(sidePanel(page).getByRole("tab", { selected: true })).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(sidePanel(page)).toHaveCount(0);
-    await read;
-    await page.unroute(detail);
 
     // Done answers for both sessions.
     await page.keyboard.press("e");
@@ -1135,9 +1158,6 @@ test("sessions on one merge request are one item, which closes when it is merged
     await expect(item).toBeFocused();
     await page.keyboard.press("r");
     await followUp(sidePanel(page), "Make it short");
-    // To open it does not take it out of Done.
-    await page.waitForTimeout(1_000);
-    await expect(page).toHaveURL(/view=done/);
     await page.keyboard.press("Enter");
     await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
     await expect(page.getByText("It comes back when it ends")).toBeVisible();

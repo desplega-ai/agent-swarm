@@ -18,6 +18,7 @@ import {
   LIVE,
   linesOf,
   mergeRequest,
+  messageBox,
   NEXT_POLL,
   panelComposer,
   phoneBar,
@@ -665,8 +666,50 @@ test.describe("with a finger", () => {
     await receipt(page, "Done Write the long report").getByRole("button", { name: "Undo" }).tap();
     await expect(card(page, "Write the long report")).toBeVisible();
 
+    // Reply opens a box in the card, and an empty one closes.
+    const item = card(page, "Write the long report");
+    const field = messageBox(item);
+    const reply = bar.getByRole("button", { name: "Reply" });
+    const send = bar.getByRole("button", { name: "Send" });
+    const close = bar.getByRole("button", { name: "Close" });
+    const title = item.getByRole("heading");
+    await reply.tap();
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    // Send waits for a text, and a tap on it leaves the keyboard open.
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    await send.tap({ force: true });
+    await page.waitForTimeout(300);
+    await expect(field).toBeFocused();
+    await expect(close).toBeVisible();
+    await expect(bar.getByRole("link", { name: "Open session" })).toBeVisible();
+    await expect(good).toHaveCount(0);
+    await title.tap();
+    await expect(field).toHaveCount(0);
+    await expect(good).toBeVisible();
+    // Enter is a new line here, and the bar sends.
+    await reply.tap();
+    await expect(field).toHaveAttribute("contenteditable", "true");
+    await field.pressSequentially("Make it short");
+    await field.press("Enter");
+    await field.pressSequentially("And add a joke");
+    await expect(bar.getByRole("button", { name: /^(Done|Reply)$/ })).toHaveCount(0);
+    await expectBigControls(page);
+    await send.tap();
+    await expect(card(page, "Write the short report")).toBeVisible();
+    await expectFreeReceipt(page);
+    await receipt(page, "Sent Write the long report").getByRole("button", { name: "Undo" }).tap();
+    await expect(field.locator("p")).toHaveText(["Make it short", "And add a joke"]);
+    // Close only takes the keyboard away.
+    await expect(close).toHaveCount(0);
+    await field.tap();
+    await close.tap();
+    await expect(close).toHaveCount(0);
+    await expect(field).not.toBeFocused();
+    await expect(field.locator("p")).toHaveCount(2);
+
     // The keyboard of a phone makes the visible part of the page smaller, and can move it.
-    await bar.getByRole("link", { name: "Reply" }).tap();
+    await bar.getByRole("link", { name: "Open session" }).tap();
     const panel = page.getByRole("dialog", { name: "Side panel" });
     const edges = [
       panel.getByRole("button", { name: "Back to the inbox" }),
@@ -1371,7 +1414,8 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
 
   // A middle click closes another tab. The text in progress keeps the focus.
   await page.keyboard.press("Escape");
-  await item.getByRole("link", { name: "Reply" }).click();
+  await item.getByRole("link", { name: "Open session" }).click();
+  await (await panelComposer(panel)).click();
   const field = await followUp(panel, "Make it");
   const body = page.locator("body");
   await body.evaluate((element) => {
@@ -1465,11 +1509,36 @@ test("a change goes to the session, its item goes to Working, and the next one o
   const title = (await open.getAttribute("aria-label")) as string;
   const next = title === first ? second : first;
 
-  // The keys of the inbox are letters here.
+  // The card and the session have one message, with its quotes.
   await page.keyboard.press("r");
-  const change = "Add a joke, and keep the end";
-  const field = await followUp(sidePanel(page), change);
-  await expect(field).toHaveText(change);
+  await page.keyboard.type("Add a joke");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("o");
+  const field = await panelComposer(sidePanel(page));
+  await expect(field).toHaveText("Add a joke");
+  const result = sidePanel(page).getByText(`The result of ${title}`);
+  await result.evaluate((element) => window.getSelection()!.selectAllChildren(element));
+  await page.keyboard.press("c");
+  await expect(sidePanel(page).getByRole("group", { name: "Cited excerpts" })).toBeVisible();
+  // There is one box at a time: the one of the open session, and then the one of the card.
+  await expect(messageBox(open)).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Outcome selection" })).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(messageBox(open)).toHaveText("Add a joke");
+  await expect(open.getByRole("group", { name: "Cited excerpts" })).toHaveText(
+    `The result of ${title}`,
+  );
+  // The keys of the inbox are letters in both.
+  await page.keyboard.press("r");
+  await page.keyboard.type(", and keep");
+  await expect(messageBox(open)).toHaveText("Add a joke, and keep");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("o");
+  await (await panelComposer(sidePanel(page))).click();
+  await page.keyboard.press("ControlOrMeta+ArrowRight");
+  await followUp(sidePanel(page), " the end");
+  await expect(field).toHaveText("Add a joke, and keep the end");
   await expect(card(page, title)).toBeVisible();
   const created = page.waitForResponse(
     (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
@@ -1538,7 +1607,7 @@ test("the keys stay with the panel or with the inbox, and a change with its item
   await isOpen(title);
 
   // The next item does not take the focus into its composer, and this one does not later.
-  await page.keyboard.press("r");
+  await (await panelComposer(panel)).click();
   await followUp(panel, "Make it short");
   await page.getByRole("button", { name: /^Next: / }).click();
   await isOpen(next);
@@ -1548,14 +1617,17 @@ test("the keys stay with the panel or with the inbox, and a change with its item
   await isOpen(title);
   const field = panel.getByRole("textbox", { name: "Follow up" });
   await expect(field).toHaveText("Make it short");
+  // The card knows it too, and does not take the focus.
+  await expect(
+    card(page, title).getByRole("button", { name: "Send in the session" }),
+  ).toBeVisible();
   await page.keyboard.press("j");
   await isOpen(next);
   await page.keyboard.press("k");
   await isOpen(title);
 
   // It does not go out at first. Retry counts as sent.
-  await page.keyboard.press("r");
-  await expect(field).toBeFocused();
+  await field.click();
   let failed = false;
   await page.route("**/api/tasks", (route) => {
     if (failed || route.request().method() !== "POST") return route.fallback();
@@ -1590,7 +1662,8 @@ test("an item that leaves does not take the text away that the person writes", a
   await withoutChannel(page);
   await page.goto(`/inbox?item=task:${id}`);
   await expect(card(page, title)).toBeFocused();
-  await page.keyboard.press("r");
+  await page.keyboard.press("o");
+  await (await panelComposer(sidePanel(page))).click();
   const field = await followUp(sidePanel(page), "Make it");
   await callAs(swarm, { "X-Swarm-User-Id": seed!.user.id }, "PATCH", "/api/inbox-state/bulk", {
     userId: seed!.user.id,
@@ -1765,7 +1838,8 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await sheet.getByRole("button", { name: "Back to the inbox" }).click();
   await expect(sheet).toHaveCount(0);
 
-  await answers.getByRole("link", { name: "Reply" }).click();
+  await answers.getByRole("link", { name: "Open session" }).click();
+  await (await panelComposer(sheet)).click();
   await followUp(sheet, "Make it short");
   const created = page.waitForResponse(
     (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),

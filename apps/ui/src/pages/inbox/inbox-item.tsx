@@ -35,11 +35,13 @@ import {
 } from "@/lib/inbox-names";
 import { type Card, isStack } from "@/lib/inbox-stacks";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
+import { writesTo } from "@/lib/session-draft";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { DiscardButton } from "./inbox-discard";
 import { LaterButton } from "./inbox-later";
+import { MessageAnswer, type MessageProps } from "./inbox-message";
 import { MuteButton } from "./inbox-mute";
 import { InBar } from "./inbox-phone-bar";
 import {
@@ -54,10 +56,10 @@ import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
 import { useWhyMarkdown } from "./use-inbox-text";
 
-/** The newest session of an item, when this person may read it. A stack has many, so it has none. */
+/** The session with something not sent, else the newest one to read. A stack has none. */
 export function sessionOf(item: Card) {
-  const seed = item.seeds.find((entry) => entry.startsWith("task:"));
-  return seed ? { kind: "task", ref: seed.slice("task:".length) } : undefined;
+  const ref = writesTo(item);
+  return ref ? { kind: "task", ref } : undefined;
 }
 
 /** What the page keeps for an item while another one is open. */
@@ -66,13 +68,10 @@ export interface AnswerDraft {
   onChange: (values: QuestionFlowValues) => void;
 }
 
-export interface ItemProps {
-  item: InboxItem;
-  userId: string;
+export interface ItemProps extends MessageProps {
   draft: AnswerDraft;
   /** Why the last answer did not work. */
   error?: string;
-  act: Act;
   /** From Later or Done to the queue. */
   onBringBack: () => Promise<void>;
   /** Mutes the workflow that asks. Not there when no workflow asks, or for a muted one. */
@@ -181,8 +180,9 @@ export function Item({
  * The answer is the band at the bottom of the card. On a phone, its buttons stand in the bar, and a
  * form stays here, with its question.
  */
-export function ItemAnswer({ item, userId, draft, error, act, onBringBack }: ItemProps) {
+export function ItemAnswer({ draft, error, onBringBack, ...props }: ItemProps) {
   const phone = useIsPhone();
+  const { item, act } = props;
   const shelf = shelfOf(item);
   const isDone = shelf === "done";
   // A question that ended does not come back, and a workflow only while it still fails.
@@ -206,7 +206,7 @@ export function ItemAnswer({ item, userId, draft, error, act, onBringBack }: Ite
       ) : item.agent && !hasTime(item) ? (
         <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
       ) : (
-        <ThingAnswer item={item} userId={userId} act={act} />
+        <SessionAnswer {...props} />
       )}
     </AnswerBand>
   );
@@ -455,9 +455,24 @@ function OldAnswer({
   );
 }
 
+/** The person can write to the session of a result or of a failure. */
+function SessionAnswer(props: MessageProps) {
+  const { lane } = props.item;
+  const session = sessionOf(props.item);
+  const mayWrite = useCan("task.create.own") && (lane === "review" || lane === "problem");
+  if (!session || !mayWrite) return <ThingAnswer {...props} session={session} />;
+  return (
+    <MessageAnswer {...props} root={session.ref}>
+      {(buttons) => <ThingAnswer {...props} session={session} {...buttons} />}
+    </MessageAnswer>
+  );
+}
+
+/** With `send`, the person writes a message: it comes first, and there is no Done. */
+type ThingProps = MessageProps & { session?: Session; send?: ReactNode; reply?: ReactNode };
+
 /** An item is done, or its session gets a reply. What to look at comes first, else Retry. */
-function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | "act">) {
-  const session = sessionOf(item);
+function ThingAnswer({ item, userId, act, session, send, reply }: ThingProps) {
   const place = placeOf(item);
   const { to, open } = useOpenThing(place?.thing);
   const hasPlace = place && (to || place.thing.url);
@@ -471,22 +486,28 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
           )
       : undefined;
   const first = hasPlace ? open : retry;
-  useInboxKeys({ a: first });
+  useInboxKeys({ a: send ? undefined : first });
   return (
     <InBar className={ANSWERS}>
-      {hasPlace ? (
+      {send}
+      {hasPlace && send ? (
+        <Button asChild size="sm" variant="outline" className="max-md:hidden">
+          <ThingLink thing={place.thing}>{place.label}</ThingLink>
+        </Button>
+      ) : hasPlace ? (
         <Button asChild size="sm">
           <ThingLink thing={place.thing} aria-keyshortcuts="A">
             {place.label} <KeyHint tone="inverted">A</KeyHint>
           </ThingLink>
         </Button>
-      ) : retry ? (
+      ) : retry && !send ? (
         <Button size="sm" aria-keyshortcuts="A" onClick={retry}>
           Retry <KeyHint tone="inverted">A</KeyHint>
         </Button>
       ) : null}
-      <DoneButton items={[item]} act={act} main={!first} />
-      {session && item.lane !== "outside" ? <Reply session={session} /> : null}
+      {send ? null : <DoneButton items={[item]} act={act} main={!first} />}
+      {send ? null : reply}
+      {session && !reply && item.lane !== "outside" ? <Reply session={session} /> : null}
       {session ? <OpenSession session={session} /> : null}
     </InBar>
   );

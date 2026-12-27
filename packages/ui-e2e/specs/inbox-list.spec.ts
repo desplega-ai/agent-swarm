@@ -15,6 +15,7 @@ import {
   LIVE,
   linesOf,
   mergeRequest,
+  messageBox,
   mutedFor,
   NEXT_POLL,
   pullRequestWatch,
@@ -521,14 +522,13 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await expect(list).toHaveCount(0);
   await expect(item).toBeVisible();
 
-  // R writes a reply. It does not close the problem.
+  // R writes a message. It does not close the problem.
   await page.keyboard.press("r");
-  const reply = sidePanel(page).getByRole("textbox", { name: "Follow up" });
-  await expect(reply).toBeFocused();
+  await expect(messageBox(item)).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(sidePanel(page)).toHaveCount(0);
-  await expect(item.getByRole("link", { name: "Reply" })).toBeVisible();
-  await expect(page.locator("output", { hasText: "Undo" })).toHaveCount(0);
+  await expect(messageBox(item)).toHaveCount(0);
+  await expect(item.getByRole("button", { name: "Reply" })).toBeVisible();
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
 
   // Retry: the session runs again, so it is under Working and needs nobody.
   await page.keyboard.press("a");

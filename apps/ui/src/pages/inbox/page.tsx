@@ -120,6 +120,12 @@ interface Pick {
   from?: string;
 }
 const FIRST: Pick = { seeds: [], index: 0 };
+/** What came in the place of the item while the person writes in it. */
+function newsOf(other: Card | null) {
+  if (!other) return "This does not wait for you any more. You can still send.";
+  if (other.approval) return "The session asks you a question now. You can still send.";
+  return "The session has something new. You can still send.";
+}
 /** After a reload, only the address knows the filter before this one. */
 const NO_FILTER_YET = { filter: ALL, index: 0 };
 
@@ -193,6 +199,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const mayDiscard = useCan("approval.cancel.any");
   const shift = useReducedMotion() ? 0 : 10;
   const phone = useIsPhone();
+  /** The item whose message the person writes. */
+  const [writing, setWriting] = useState("");
   /** Answers typed so far: the form unmounts while another item is open. */
   const drafts = useRef(new Map<string, QuestionFlowValues>());
 
@@ -231,14 +239,19 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   // The same for one that is muted. A link finds it too.
   const quiet = (isOld || !last) && found < 0 && mutedLines.find(isPicked);
   if (quiet) show(quiet);
+  const isWriting = last !== undefined && writing === last.id && isHere(last);
   // It left, and it stays: while the person reads or writes in its panel, and an old thing until its
   // story says where it went. The last one stays behind the open list, also after an act there.
   const stays =
     last &&
     ((list && queue.length === 0) ||
+      isWriting ||
       (((isOld && gone !== last.id) || (!isStack(last) && panel.isUsedFor(last))) &&
         linesOf(last).every(isHere)));
-  const left = found < 0 && stays ? last : null;
+  // A question of its session has the same seeds. In its place, the next letters would be keys.
+  const now = listing[found] ?? queue.find(isPicked);
+  const other = isWriting && now && (now.id !== last.id || now.lane !== last.lane) ? now : null;
+  const left = (found < 0 || other) && stays ? last : null;
   // The last thing of a stack left: the card that is now in its place opens.
   if (
     isStackId(filter) &&
@@ -255,7 +268,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const leftAt = left?.ended?.at;
   if (leftAt) found = listing.filter(({ ended }) => ended && ended.at >= leftAt).length;
   else if (left) found = Math.min(picked.index, listing.length);
-  const items = left ? [...listing.slice(0, found), left, ...listing.slice(found)] : listing;
+  const others = listing.filter((item) => item !== other);
+  const items = left ? [...others.slice(0, found), left, ...others.slice(found)] : listing;
   // Only a link names it: the server says where it is. A list from an earlier visit cannot say that
   // it is not there.
   const [linked = ""] = last ? [] : picked.seeds;
@@ -454,6 +468,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     const there = queryClient.getQueryData<InboxResponse>(inboxKey(userId, shelf))?.items;
     if (!selected || there?.some(({ id }) => id === selected.id)) return;
     say("Sent. It is in Working now", "done");
+    setWriting("");
     // The person writes the next message already.
     if (isOld || composerDrafts.get(composerDraftStorageKey(`session:${rootId}`)).trim()) return;
     setPicked((now) => (now.item?.id === selected.id ? { ...FIRST, index } : now));
@@ -560,7 +575,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     mute: data.muted !== undefined,
   });
   const theFilter: ComponentProps<typeof InboxFilter> = {
-    items: left ? [...queue, left] : queue,
+    items: left && !other ? [...queue, left] : queue,
     stack: oneByOne,
     truncated,
     filter,
@@ -729,6 +744,10 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
                         }}
                         error={back?.error}
                         act={actNow}
+                        say={say}
+                        onWrite={(writes) => setWriting(writes ? selected.id : "")}
+                        news={isWriting && left ? newsOf(other) : undefined}
+                        openTab={panel.open ? panel.of(selected.seeds).active : null}
                         onBringBack={() =>
                           bringBack(selected).catch(() =>
                             say("Not brought back. Try again.", "error"),
@@ -780,14 +799,21 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
 }
 
 /** One thing. Its story comes after it. */
-function OpenItem({ listAt, ...props }: ItemProps & { listAt: number | null }) {
+function OpenItem({ listAt, ...props }: Omit<ItemProps, "onWaits"> & { listAt: number | null }) {
   const { item, userId } = props;
+  /** A message is not sent. */
+  const [waits, setWaits] = useState(false);
   const { data: story } = useInboxStory(userId, item, listAt);
   // The line shows a thing with events already.
   const told = new Set(story?.events.map(({ thing }) => `${thing.kind}:${thing.ref}`));
   const things = (story?.things ?? []).filter(({ kind, ref }) => !told.has(`${kind}:${ref}`));
   return (
-    <OpenCard card={item} story={story} things={things} answer={<ItemAnswer {...props} />}>
+    <OpenCard
+      card={item}
+      story={story && waits ? { ...story, next: ["Moves to Working"] } : story}
+      things={things}
+      answer={<ItemAnswer {...props} onWaits={setWaits} />}
+    >
       <Item item={item} act={props.act} onBringBack={props.onBringBack} onMute={props.onMute} />
     </OpenCard>
   );
