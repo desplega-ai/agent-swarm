@@ -130,6 +130,14 @@ export function isSenderAllowed(
   return email !== undefined && matchesAddressFilter(email, filter);
 }
 
+/** AgentMail marks a sender it could not authenticate by event type, by label, or by both. */
+export function isSenderAuthenticated(payload: AgentMailWebhookPayload): boolean {
+  return (
+    payload.event_type !== "message.received.unauthenticated" &&
+    !payload.message?.labels?.includes("unauthenticated")
+  );
+}
+
 // Simple deduplication cache (60 second TTL)
 const processedEvents = new Map<string, number>();
 const EVENT_TTL = 60_000;
@@ -194,9 +202,7 @@ export async function handleMessageReceived(
   const senderEntry = (Array.isArray(message.from_) ? message.from_[0] : message.from_) ?? "";
   const senderEmail = extractEmailFromField(senderEntry);
   const senderName = extractNameFromField(senderEntry);
-  const senderAuthenticated =
-    payload.event_type !== "message.received.unauthenticated" &&
-    !message.labels?.includes("unauthenticated");
+  const senderAuthenticated = isSenderAuthenticated(payload);
   let requestedByUserId: string | undefined;
   if (senderEmail && senderAuthenticated) {
     const { user } = await findOrCreateUserByEmail(
