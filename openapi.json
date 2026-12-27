@@ -5020,7 +5020,7 @@
               "string",
               "null"
             ],
-            "description": "One or two lines: a question, a reason, the start of a result, or a step"
+            "description": "A question, a reason, a step, or a result: its first 2,000 characters"
           },
           "citations": {
             "type": "array",

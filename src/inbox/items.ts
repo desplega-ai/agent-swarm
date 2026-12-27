@@ -1,5 +1,6 @@
 import {
   type FailedWorkflowRow,
+  SESSION_ANSWER_CHARS,
   SESSION_TEXT_CHARS,
   type SessionNewestTaskRow,
 } from "@desplega/storage";
@@ -95,7 +96,7 @@ export const InboxItemSchema = z
     why: z
       .string()
       .nullable()
-      .describe("One or two lines: a question, a reason, the start of a result, or a step"),
+      .describe("A question, a reason, a step, or a result: its first 2,000 characters"),
     citations: z
       .array(TaskCitationSchema)
       .optional()
@@ -730,13 +731,13 @@ const mcpAsker = (agentId: string | null, names: ReadonlyMap<string, string>) =>
 /** The `why` of the session is its result, and not a step or a reason. */
 const showsOutput = (row: SessionPageRow) => !isWorking(row) && row.__latestStatus !== "failed";
 
-/** The line under the title: the step of a running session, a reason, or the start of the result. */
+/** The text under the title: the step of a running session, a reason, or the result. */
 function sessionWhy(row: SessionPageRow, task: SessionNewestTaskRow | undefined) {
   if (row.__openTasks > 0) return task?.progress?.split("\n")[0];
   if (row.__pendingApproval > 0) return "Waits for the answer of another person";
   if (row.__latestStatus === "failed") return task?.failureReason?.split("\n")[0];
   const { output } = task ?? {};
-  return output && output.length >= SESSION_TEXT_CHARS ? `${output}…` : output;
+  return output && output.length >= SESSION_ANSWER_CHARS ? `${output}…` : output;
 }
 
 /** Adds the wake time to the asks that this person put in Later. */

@@ -18,10 +18,12 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { useIsPhone } from "@/hooks/use-mobile";
+import { isTypingTarget } from "@/lib/approval-shortcuts";
 
 /** The height of the fade. A tall item starts right under it. A phone has less room to give. */
 const EDGE = { phone: 16, wide: 44 };
 const MOVE_MS = 340;
+const SCROLL_KEYS = [" ", "PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"];
 
 const StageFocus = createContext<(part: HTMLElement | null) => void>(() => {});
 
@@ -138,6 +140,8 @@ export function CenterStage({
         view.scrollTop = scrolled + start.current - from;
       if (at.focus) {
         // Do not move the page under someone who answers. Only keep the whole control in view.
+        // What sticks stands at the edge, and a scroll does not lift it.
+        if (at.focus.closest("[data-sticks]")) return;
         const box = at.focus.getBoundingClientRect();
         const under = box.bottom - (view.getBoundingClientRect().bottom - edge);
         if (under > 0) view.scrollTop += under;
@@ -175,6 +179,14 @@ export function CenterStage({
       stop();
       held.current = null;
     };
+    const onKey = (event: KeyboardEvent) => {
+      const { key, target } = event;
+      if (!SCROLL_KEYS.includes(key) || isTypingTarget(target)) return;
+      // Space presses a button.
+      if (key === " " && target instanceof Element && target.closest("button")) return;
+      // The shortcuts hear the key after this. An arrow that they take does not scroll.
+      setTimeout(() => event.defaultPrevented || release());
+    };
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry) return;
@@ -186,10 +198,12 @@ export function CenterStage({
     observer.observe(item);
     view.addEventListener("wheel", release, { passive: true });
     view.addEventListener("touchmove", release, { passive: true });
+    view.addEventListener("keydown", onKey);
     return () => {
       observer.disconnect();
       view.removeEventListener("wheel", release);
       view.removeEventListener("touchmove", release);
+      view.removeEventListener("keydown", onKey);
     };
   }, [target, stop]);
 

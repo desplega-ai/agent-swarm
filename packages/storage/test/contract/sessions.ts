@@ -1401,9 +1401,10 @@ export function sessionsContract(engine: ContractEngine): void {
           outputTaskId: null,
         },
       ]);
-      await task("n6", "n3", T2, { reason: "y".repeat(900) });
+      await task("n6", "n3", T2, { reason: "y".repeat(900), output: "z".repeat(2500) });
       const [cut] = await repo.listSessionNewestTasks(["n3"]);
       expect([cut?.id, cut?.failureReason]).toEqual(["n6", "y".repeat(400)]);
+      expect(cut?.output).toBe("z".repeat(2000));
     });
 
     test("page members, thread labels and visible prefix roots: ties and viewer scopes", async () => {

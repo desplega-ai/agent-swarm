@@ -37218,7 +37218,7 @@ export interface components {
             source: string;
             /** @description The question. For a session without a title: the start of its first prompt. */
             title: string;
-            /** @description One or two lines: a question, a reason, the start of a result, or a step */
+            /** @description A question, a reason, a step, or a result: its first 2,000 characters */
             why: string | null;
             /** @description What the `[citation:N]` markers in `why` cite. Only there when it cites something. */
             citations?: {

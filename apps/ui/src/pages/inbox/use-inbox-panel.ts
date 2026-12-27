@@ -56,7 +56,8 @@ export function useInboxPanel(link: InboxLink | null) {
     const from = opener.current;
     opener.current = null;
     if (from instanceof HTMLElement && from.isConnected && from !== document.body)
-      focusQuietly(from);
+      // For these, the browser would scroll a tall card to its end.
+      focusQuietly(from, { preventScroll: from.matches("[data-inbox-card], [data-sticks] *") });
     else focusItem();
   };
   const show = (seeds: string[], tab: string, focus: PanelFocus | null) => {

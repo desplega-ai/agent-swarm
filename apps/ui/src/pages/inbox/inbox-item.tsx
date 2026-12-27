@@ -19,6 +19,7 @@ import { RelativeTime } from "@/components/shared/relative-time";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
+import { useIsPhone } from "@/hooks/use-mobile";
 import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
 import {
@@ -181,13 +182,15 @@ export function Item({
  * form stays here, with its question.
  */
 export function ItemAnswer({ item, userId, draft, error, act, onBringBack }: ItemProps) {
+  const phone = useIsPhone();
   const shelf = shelfOf(item);
   const isDone = shelf === "done";
   // A question that ended does not come back, and a workflow only while it still fails.
   const comesBack = isDone && item.marks.length > 0;
   if (isDone && !comesBack && !item.approval) return null;
   return (
-    <AnswerBand>
+    // Only buttons: a form can be taller than the stage, and a phone has a bar for them.
+    <AnswerBand sticks={!phone && !item.approval}>
       {error && !isDone ? (
         <p
           role="alert"
@@ -215,7 +218,7 @@ export function AnswerBand({
   children,
 }: {
   ref?: Ref<HTMLElement>;
-  /** Under a long stack, it stays at the lower edge of the stage. */
+  /** Under a long stack or result, it stays at the lower edge of the stage. */
   sticks?: boolean;
   children: ReactNode;
 }) {
@@ -229,7 +232,7 @@ export function AnswerBand({
         // On a phone, nothing is left of it when it has only buttons. The things around the item come
         // under it: then the bottom of the card is theirs.
         "-mx-5 -mb-5 overflow-hidden border-border border-t bg-background/50 text-card-foreground empty:hidden group-last/item:rounded-b-[11px] max-md:-mx-4 max-md:-mb-4",
-        // The lines go under it: it has the same color, and nothing shines through.
+        // What scrolls goes under it: it has the same color, and nothing shines through.
         sticks && "sticky bottom-0 bg-card bg-linear-to-t from-background/50 to-background/50",
       )}
     >
@@ -254,6 +257,8 @@ function Prose({
     <div
       className={cn(
         "prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere",
+        // The buttons of a long result cover the lower edge.
+        "[&_:is(a,button)]:scroll-mb-5",
         strong && "font-semibold",
       )}
     >
