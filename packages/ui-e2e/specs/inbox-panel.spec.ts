@@ -1010,10 +1010,12 @@ test.describe("with a finger", () => {
     await toTheEnd();
     expect(await scrolled()).toBe(end);
     await swipe(page, lowest, 140);
-    await expect(page.getByRole("dialog", { name: /^Later: / })).toBeVisible();
+    const sheet = page.getByRole("dialog", { name: /^Later: / });
+    // It is up: for 15 ms after the finger, before a person sees it, Escape still closes the list.
+    await expect(sheet).toBeInViewport({ ratio: 1 });
     expect(await scrolled()).toBe(end);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: /^Later: / })).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
 
     await hold(page, lowest, isHeld);
     await expect(lowest).toBeInViewport({ ratio: 1 });
