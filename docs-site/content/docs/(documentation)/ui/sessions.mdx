@@ -337,6 +337,22 @@ The header of a session has two rows:
 
 **People** lists each person with their access and their last message, then the workers with their task counts. The owner also gets **Share…** there.
 
+### Mention people
+
+Type `@` in the composer to list agents and people. When you pick a person, their name becomes a chip.
+
+If you own the session, sending the message shares it with that person as **Can edit**. The composer names who gets access before you send. If your role cannot share sessions, or you are not the owner, the composer says that the person gets no access.
+
+A pasted link to a person makes a chip, but it never shares the session. The person gets no notification: the session appears in their list.
+
+Hover, focus, or tap a chip to see the person's avatar, title, and email.
+
+<Callout type="info" title="Requirements">
+  Sharing with a mention needs an API at version 2.25.0 or later.
+</Callout>
+
+### Rename
+
 To rename a session, click the pencil next to the title, double-click the title, or use Cmd+K **Rename session**. The owner and people with **Can edit** can rename.
 
 ### Turn timeline

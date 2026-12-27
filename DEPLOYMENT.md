@@ -365,13 +365,13 @@ The Docker worker image uses a multi-stage build with two publishable targets:
 2. **`worker-slim` target** (`:slim` tag): Ubuntu 24.04 with all four harness CLIs and the core agent tooling — for CI and E2E
 3. **`worker-full` target** (default, `:latest` tag): adds the full development environment below (build toolchain, Playwright Chromium + `agent-browser`, postgres/redis servers, glab)
 
-**Pre-installed tools** (full image; `:slim` drops build tools, `glab`, `vim`, `fuse3`, Playwright, and the postgres/redis servers):
+**Pre-installed tools** (full image; `:slim` drops build tools, `glab`, `bjq`, `vim`, `fuse3`, Playwright, and the postgres/redis servers):
 
 - **Languages**: Python 3, Node.js 22, Bun
 - **Build tools**: gcc, g++, make, cmake
 - **CLI tools**: GitHub CLI (`gh`), GitLab CLI (`glab`), sqlite3
 - **Agent tools**: `wts` (git worktree manager)
-- **Utilities**: git, git-lfs, vim, nano, jq, curl, wget, ssh, fuse3
+- **Utilities**: git, git-lfs, vim, nano, jq, bjq (experimental, for large JSON files), curl, wget, ssh, fuse3
 - **Runtime user**: Agent processes run as the non-root `worker` user without
   passwordless sudo. Bake additional system packages into the worker image or
   install them from a root-run startup script before the entrypoint drops
