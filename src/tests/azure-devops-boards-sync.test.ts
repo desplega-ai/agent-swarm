@@ -46,7 +46,6 @@ const ENV_KEYS = [
   "AZURE_DEVOPS_TOKEN",
   "AZURE_DEVOPS_ORG_URL",
   "AZURE_DEVOPS_BOT_ID",
-  "AZURE_DEVOPS_BOT_NAME",
   "AZURE_DEVOPS_DISABLE",
   "AZURE_DEVOPS_ALLOWED_ACTORS",
 ] as const;
@@ -293,13 +292,6 @@ describe("workitem.commented", () => {
     event.resource.fields["System.History"] = "<div>@swarm-bot can you check this?</div>";
     const { json } = await post(event);
     expect(json.created).toBe(true);
-  });
-
-  test("a plain-text mention follows AZURE_DEVOPS_BOT_NAME when it changes after import", async () => {
-    process.env.AZURE_DEVOPS_BOT_NAME = "custom-swarm-bot";
-    const event = fixture(commentedFixture);
-    event.resource.fields["System.History"] = "<div>@custom-swarm-bot can you check this?</div>";
-    expect((await post(event)).json.created).toBe(true);
   });
 
   test("a comment without a mention is ignored", async () => {

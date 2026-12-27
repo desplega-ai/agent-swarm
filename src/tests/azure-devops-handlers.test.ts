@@ -19,7 +19,6 @@ import {
 } from "../be/db";
 import { findUserByExternalId, linkIdentity } from "../be/users";
 import { parseContextKey } from "../tasks/context-key";
-import { swarmNamesAt } from "../vcs/bot-names";
 import commentedSample from "./fixtures/azure-devops/pull-request-commented.json";
 import createdSample from "./fixtures/azure-devops/pull-request-created.json";
 
@@ -32,7 +31,6 @@ const ENV_KEYS = [
   "AZURE_DEVOPS_TOKEN",
   "AZURE_DEVOPS_ORG_URL",
   "AZURE_DEVOPS_BOT_ID",
-  "AZURE_DEVOPS_BOT_NAME",
   "AZURE_DEVOPS_DISABLE",
   "AZURE_DEVOPS_ALLOWED_ACTORS",
 ] as const;
@@ -181,17 +179,6 @@ describe("handlePullRequestCreated", () => {
     ]) {
       expect(detectMention(text, null)).toBe(true);
     }
-  });
-
-  test("follows AZURE_DEVOPS_BOT_NAME when it changes after import", () => {
-    process.env.AZURE_DEVOPS_BOT_NAME = "custom-swarm-bot";
-    expect(detectMention("@custom-swarm-bot please review", null)).toBe(true);
-    expect(detectMention("@agent-swarm-bot please review", null)).toBe(false);
-    expect(swarmNamesAt("azure-devops")).toEqual(["custom-swarm-bot"]);
-
-    process.env.AZURE_DEVOPS_BOT_NAME = "";
-    expect(detectMention("@agent-swarm-bot please review", null)).toBe(true);
-    expect(swarmNamesAt("azure-devops")).toEqual(["agent-swarm-bot"]);
   });
 
   test("skips a PR opened by the bot itself", async () => {

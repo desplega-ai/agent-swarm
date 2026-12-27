@@ -310,6 +310,11 @@ export const platformWebhooks: Scenario = {
       await set("GITLAB_BOT_NAME", "swarm.bot");
       await set("BITBUCKET_WEBHOOK_SECRET", secret("bitbucket"), true);
       await set("AZURE_DEVOPS_WEBHOOK_SECRET", secret("azure"), true);
+      const azureBot = `azure-bot-${ctx.nonce}`;
+      const azureActor = `azure-actor-${ctx.nonce}@example.test`;
+      await set("AZURE_DEVOPS_BOT_NAME", azureBot);
+      await set("AZURE_DEVOPS_BOT_ID", "00000000-0000-4000-8000-000000000b07");
+      await set("AZURE_DEVOPS_ALLOWED_ACTORS", azureActor);
       await set("GITHUB_DISABLE", "false");
       await set("GITHUB_WEBHOOK_SECRET", secret("github"), true);
       await set("AGENTMAIL_DISABLE", "false");
@@ -615,6 +620,43 @@ export const platformWebhooks: Scenario = {
         await azure("not json", basic(secret("azure"))),
         [400],
         "azure devops with a non-json body",
+      );
+      // The bot name stored in swarm_config decides which mention opens a task, not the
+      // default that was in place when the server started.
+      const azurePullRequest = (pullRequestId: number, description: string) =>
+        azure(
+          JSON.stringify({
+            id: `e2e-azure-pr-${pullRequestId}-${ctx.nonce}`,
+            eventType: "git.pullrequest.created",
+            resource: {
+              repository: {
+                id: `e2e-azure-repo-${ctx.nonce}`,
+                name: "app",
+                project: { id: "e2e-azure-project", name: "app" },
+                remoteUrl: "https://dev.azure.com/acme/app/_git/app",
+              },
+              pullRequestId,
+              status: "active",
+              createdBy: { id: "e2e-actor", displayName: "Actor", uniqueName: azureActor },
+              title: "PR",
+              description,
+              sourceRefName: "refs/heads/feature",
+              targetRefName: "refs/heads/main",
+            },
+          }),
+          basic(secret("azure")),
+        );
+      const azureDefault = await azurePullRequest(1, "@agent-swarm-bot please review");
+      expectStatus(azureDefault, [200], "azure pull request that mentions the default name");
+      expect(
+        asRecord(azureDefault.json).created === false,
+        `a mention of the default name creates no task, got ${azureDefault.text}`,
+      );
+      const azureMention = await azurePullRequest(2, `@${azureBot} please review`);
+      expectStatus(azureMention, [200], "azure pull request that mentions the configured name");
+      expect(
+        asRecord(azureMention.json).created === true,
+        `a mention of the configured name creates a task, got ${azureMention.text}`,
       );
 
       // ── Bitbucket ──────────────────────────────────────────────────────────
