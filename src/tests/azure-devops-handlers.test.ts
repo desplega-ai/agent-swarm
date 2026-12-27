@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { resetAzureDevOpsBotIdCache } from "../azure-devops/api";
-import { AZURE_DEVOPS_BOT_NAME, initAzureDevOps, resetAzureDevOps } from "../azure-devops/auth";
+import { getAzureDevOpsBotName, initAzureDevOps, resetAzureDevOps } from "../azure-devops/auth";
 import {
   detectMention,
   handlePullRequestCommented,
@@ -19,6 +19,7 @@ import {
 } from "../be/db";
 import { findUserByExternalId, linkIdentity } from "../be/users";
 import { parseContextKey } from "../tasks/context-key";
+import { swarmNamesAt } from "../vcs/bot-names";
 import commentedSample from "./fixtures/azure-devops/pull-request-commented.json";
 import createdSample from "./fixtures/azure-devops/pull-request-created.json";
 
@@ -31,6 +32,7 @@ const ENV_KEYS = [
   "AZURE_DEVOPS_TOKEN",
   "AZURE_DEVOPS_ORG_URL",
   "AZURE_DEVOPS_BOT_ID",
+  "AZURE_DEVOPS_BOT_NAME",
   "AZURE_DEVOPS_DISABLE",
   "AZURE_DEVOPS_ALLOWED_ACTORS",
 ] as const;
@@ -114,7 +116,10 @@ afterEach(() => {
 
 describe("handlePullRequestCreated", () => {
   test("creates a task when the description mentions the bot by name", async () => {
-    const event = makeCreatedEvent(101, `@${AZURE_DEVOPS_BOT_NAME} please review the retry logic`);
+    const event = makeCreatedEvent(
+      101,
+      `@${getAzureDevOpsBotName()} please review the retry logic`,
+    );
 
     const result = await handlePullRequestCreated(event);
     expect(result.created).toBe(true);
@@ -133,7 +138,7 @@ describe("handlePullRequestCreated", () => {
     expect(task?.task).toContain("Branch: mytopic → main");
     expect(task?.task).toContain("Context: please review the retry logic");
     expect(task?.task).toContain("pullRequestId=101");
-    expect(task?.task).not.toContain(`@${AZURE_DEVOPS_BOT_NAME}`);
+    expect(task?.task).not.toContain(`@${getAzureDevOpsBotName()}`);
     expect(parseContextKey(task!.contextKey!)).toEqual({
       family: "trackers",
       subFamily: "azure-devops",
@@ -165,17 +170,28 @@ describe("handlePullRequestCreated", () => {
       [104, "-two"],
       [105, "-staging"],
     ] as const) {
-      const other = `@${AZURE_DEVOPS_BOT_NAME}${suffix} please review`;
+      const other = `@${getAzureDevOpsBotName()}${suffix} please review`;
       expect(detectMention(other, null)).toBe(false);
       expect((await handlePullRequestCreated(makeCreatedEvent(id, other))).created).toBe(false);
     }
     for (const text of [
-      `@${AZURE_DEVOPS_BOT_NAME}, hi`,
-      `@${AZURE_DEVOPS_BOT_NAME}: hi`,
-      `hi @${AZURE_DEVOPS_BOT_NAME}`,
+      `@${getAzureDevOpsBotName()}, hi`,
+      `@${getAzureDevOpsBotName()}: hi`,
+      `hi @${getAzureDevOpsBotName()}`,
     ]) {
       expect(detectMention(text, null)).toBe(true);
     }
+  });
+
+  test("follows AZURE_DEVOPS_BOT_NAME when it changes after import", () => {
+    process.env.AZURE_DEVOPS_BOT_NAME = "custom-swarm-bot";
+    expect(detectMention("@custom-swarm-bot please review", null)).toBe(true);
+    expect(detectMention("@agent-swarm-bot please review", null)).toBe(false);
+    expect(swarmNamesAt("azure-devops")).toEqual(["custom-swarm-bot"]);
+
+    process.env.AZURE_DEVOPS_BOT_NAME = "";
+    expect(detectMention("@agent-swarm-bot please review", null)).toBe(true);
+    expect(swarmNamesAt("azure-devops")).toEqual(["agent-swarm-bot"]);
   });
 
   test("skips a PR opened by the bot itself", async () => {
@@ -186,7 +202,7 @@ describe("handlePullRequestCreated", () => {
   });
 
   test("deduplicates a redelivered event", async () => {
-    const event = makeCreatedEvent(105, `@${AZURE_DEVOPS_BOT_NAME} review`);
+    const event = makeCreatedEvent(105, `@${getAzureDevOpsBotName()} review`);
     expect((await handlePullRequestCreated(event)).created).toBe(true);
     expect((await handlePullRequestCreated(event)).created).toBe(false);
   });
@@ -198,7 +214,7 @@ describe("handlePullRequestCreated", () => {
 
 describe("handlePullRequestCommented", () => {
   test("creates a task for a new comment that mentions the bot", async () => {
-    const event = makeCommentedEvent(201, `@${AZURE_DEVOPS_BOT_NAME} also fix the linting`);
+    const event = makeCommentedEvent(201, `@${getAzureDevOpsBotName()} also fix the linting`);
 
     const result = await handlePullRequestCommented(event);
     expect(result.created).toBe(true);
@@ -221,19 +237,19 @@ describe("handlePullRequestCommented", () => {
 
   test("ignores the docs sample as-is: it is an edited comment", async () => {
     const event = structuredClone(commentedSample) as unknown as PullRequestCommentedEvent;
-    event.resource.comment.content = `@${AZURE_DEVOPS_BOT_NAME} edited in`;
+    event.resource.comment.content = `@${getAzureDevOpsBotName()} edited in`;
     expect((await handlePullRequestCommented(event)).created).toBe(false);
   });
 
   test("skips comments without a bot mention", async () => {
     const result = await handlePullRequestCommented(makeCommentedEvent(202, "This is my comment."));
     expect(result.created).toBe(false);
-    const other = makeCommentedEvent(203, `@${AZURE_DEVOPS_BOT_NAME}-two also fix the linting`);
+    const other = makeCommentedEvent(203, `@${getAzureDevOpsBotName()}-two also fix the linting`);
     expect((await handlePullRequestCommented(other)).created).toBe(false);
   });
 
   test("skips system comments", async () => {
-    const event = makeCommentedEvent(203, `@${AZURE_DEVOPS_BOT_NAME} voted`, {
+    const event = makeCommentedEvent(203, `@${getAzureDevOpsBotName()} voted`, {
       commentType: "system",
     });
     expect((await handlePullRequestCommented(event)).created).toBe(false);
@@ -257,7 +273,7 @@ describe("handlePullRequestCommented", () => {
     });
 
     const result = await handlePullRequestCommented(
-      makeCommentedEvent(205, `@${AZURE_DEVOPS_BOT_NAME} one more thing`),
+      makeCommentedEvent(205, `@${getAzureDevOpsBotName()} one more thing`),
     );
     expect(result.created).toBe(true);
 
