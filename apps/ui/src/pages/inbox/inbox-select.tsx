@@ -11,6 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useTouchRow } from "@/hooks/use-touch-row";
 import type { ActName, Taken } from "@/lib/inbox-acts";
 import type { CheckState } from "@/lib/json-render/table-selection";
+import { hasMessage } from "@/lib/session-draft";
 import { cn } from "@/lib/utils";
 
 const ACTS: Record<
@@ -35,9 +36,13 @@ function actOf(name: ActName, taken: Taken, all: number) {
 export function swipesOf(taken: Taken) {
   const first = (names: ActName[]) => {
     const name = names.find((one) => taken[one].length > 0);
-    return name && actOf(name, taken, 1);
+    return name && actOf(name, taken, taken.later.length > 1 ? 0 : 1);
   };
-  return { left: first(["done", "discard", "back"]), right: first(["later", "back"]) };
+  const left = first(["done", "discard", "back"]);
+  // Discard asks first, and a stack can keep a line.
+  const isAll = taken.done.length === taken.later.length;
+  const leaves = left !== undefined && left.name !== "discard" && isAll;
+  return { left, right: first(["later", "back"]), leaves };
 }
 
 /** A row that a finger moves. The act shows behind it, and a hold starts the selection. */
@@ -58,12 +63,9 @@ export function SwipeRow({
 }) {
   const { swipe, handlers } = useTouchRow({
     enabled: swipes !== null && !selecting,
-    // Discard asks first.
-    leaves: swipes?.left !== undefined && swipes.left.name !== "discard",
-    onSwipe: (side) => {
-      const act = swipes?.[side];
-      if (act) onAct(act.name);
-    },
+    leaves: swipes?.leaves ?? false,
+    // When it does not take the row, Done says why.
+    onSwipe: (side) => onAct(swipes?.[side]?.name ?? "done"),
     onHold: swipes ? onHold : undefined,
   });
   const act = swipe.side && swipes?.[swipe.side];
@@ -173,7 +175,10 @@ const actsOf = ({ offered, taken, count }: SelectBarProps) =>
     .filter((name) => offered[name === "done" ? "later" : name].length > 0)
     .map((name) => ({
       ...actOf(name, taken, count),
-      disabled: taken[name].length === 0,
+      // A press on Done says why it leaves a question, or a message that is not sent.
+      disabled:
+        taken[name].length === 0 &&
+        !(name === "done" && taken.later.some((item) => item.approval || hasMessage(item))),
       // A search finds things for both.
       hasKey: name !== "back" || taken.later.length === 0,
     }));
@@ -206,6 +211,8 @@ export function SelectBar({
             variant="ghost"
             aria-haspopup={opens}
             disabled={disabled}
+            aria-disabled={props.taken[name].length === 0}
+            className="aria-disabled:opacity-50"
             aria-keyshortcuts={hasKey ? shortcut : undefined}
             onMouseDown={keepTreeFocus}
             onClick={(event) => onAct(name, event.currentTarget)}
@@ -253,6 +260,7 @@ export function SelectActs(props: SelectBarProps) {
           icon={icon}
           label={label}
           disabled={disabled}
+          aria-disabled={props.taken[name].length === 0}
           onClick={() => props.onAct(name)}
         />
       ))}

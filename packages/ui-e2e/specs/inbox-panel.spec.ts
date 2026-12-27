@@ -1134,6 +1134,71 @@ test.describe("with a finger", () => {
     await sessions.close();
   });
 
+  test("a swipe does not take a message that is not sent, and says why", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    for (let n = 1; n <= 3; n += 1)
+      await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+    await sessions.finished("Write the plan");
+    await page.goto("/inbox");
+    const list = theList(page);
+    const bar = phoneBar(page);
+    const row = (name: string) => list.getByRole("treeitem", { name });
+    const why = receipt(page, "Your message is not sent. Send or remove it first.");
+    const write = async (title: string) => {
+      const field = messageBox(card(page, title));
+      await bar.getByRole("button", { name: "Reply" }).tap();
+      await expect(field).toHaveAttribute("contenteditable", "true");
+      await field.pressSequentially("Make it shorter");
+      await bar.getByRole("button", { name: "Close" }).tap();
+    };
+    const openList = async () => {
+      await page.getByRole("button", { name: /open the list$/ }).tap();
+      await expect.poll(() => topOf(list)).toBeLessThan(100);
+    };
+    await write("Write the plan");
+    await openList();
+    const plan = row("Write the plan");
+    await swipe(page, plan, -140);
+    await expect(why).toBeVisible();
+    await expect(plan).toBeVisible();
+
+    // Alone in a selection, Done looks off, and a tap says why.
+    await expect(why).toHaveCount(0, NEXT_POLL);
+    const [top, acts] = [selectBar(page).first(), selectBar(page).last()];
+    await hold(page, plan, () => expect(top).toContainText("1 selected"));
+    const done = acts.getByRole("button", { name: "Done" });
+    await expect(done).toBeDisabled();
+    await done.tap({ force: true });
+    await expect(why).toBeVisible();
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+
+    // A stack says how many lines go, and stays with the others.
+    const stack = row("Answers for your other tools");
+    await stack.tap();
+    await bar.getByRole("button", { name: "One by one" }).tap();
+    await expect(card(page, "Count the shelf 3")).toBeVisible();
+    await write("Count the shelf 3");
+    await page.keyboard.press("j");
+    await write("Count the shelf 2");
+    await page.getByRole("button", { name: "Back to Answers for your other tools 3" }).tap();
+    await openList();
+    await swipe(page, stack, -140, () => expect(stack).toContainText("Done 1"));
+    await expect(receipt(page, "Done Count the shelf 1")).toBeVisible();
+    // The row did not leave first: it would come back after 1.2 s.
+    expect((await boxOf(stack)).height).toBeGreaterThanOrEqual(44);
+    await expect(
+      receipt(page, "2 messages are not sent. Send or remove them first."),
+    ).toBeVisible();
+    await expect(stack).toContainText("Answers for your other tools (2)");
+    await sessions.close();
+  });
+
   test("on a phone, Mute is behind a button, and Back goes from a muted question to its row", async ({
     page,
     api,

@@ -24,6 +24,7 @@ import {
   messagesOf,
   NEXT_POLL,
   openDone,
+  panelComposer,
   phoneBar,
   putInLater,
   receipt,
@@ -258,6 +259,12 @@ test("Done, Later and Discard take many things, each with one line and one Undo"
     await page.keyboard.press("Enter");
     await expect(check).toHaveCount(0);
     await expect(rows).toHaveCount(4);
+    // An agent without keys has no Done, and a press on it does nothing.
+    const agent = rows.filter({ hasText: "credentials" });
+    await agent.hover();
+    await checkboxOf(agent).click();
+    await expect(bar).toContainText("1 selected");
+    await expect(bar.getByRole("button", { name: "Done" })).toHaveJSProperty("disabled", true);
     for (const id of ids)
       await expect
         .poll(async () => {
@@ -1437,6 +1444,17 @@ test("what a person says brings a Done item back, without a reload", async ({
     await expect(page).toHaveTitle(`Opened ${address}`);
     await page.keyboard.press("o");
     await expect(sidePanel(page).getByRole("tab", { name: title })).toBeFocused();
+    // A text in that session is not forgotten in Done.
+    const composer = await panelComposer(sidePanel(page));
+    await composer.fill("Do it");
+    await page.keyboard.press("Escape");
+    await expect(sidePanel(page)).toHaveCount(0);
+    await page.keyboard.press("e");
+    await expect(receipt(page, "Your message is not sent. Send or remove it first.")).toBeVisible();
+    await expect(item).toBeVisible();
+    await page.keyboard.press("o");
+    await expect(composer).toHaveText("Do it");
+    await composer.fill("");
     await page.keyboard.press("Escape");
     await expect(sidePanel(page)).toHaveCount(0);
 

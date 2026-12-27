@@ -10,6 +10,7 @@ import {
   composerPicksKey,
   useComposerDraft,
 } from "./composer-drafts";
+import { needOf } from "./inbox-names";
 
 /** The text, the quotes, and the people picked in the text. */
 const keysOf = (root: string) =>
@@ -36,8 +37,18 @@ export function setDraft(root: string, message: string) {
   composerDrafts.set(keysOf(root)[0]!, message);
 }
 
+const rootsOf = (item: InboxItem) =>
+  item.seeds.flatMap((seed) => /^task:(.+)/.exec(seed)?.[1] ?? []);
+
 /** The session of an item to write to: the one with something not sent, else the newest one. */
 export function writesTo(item: InboxItem) {
-  const roots = item.seeds.flatMap((seed) => /^task:(.+)/.exec(seed)?.[1] ?? []);
+  const roots = rootsOf(item);
   return roots.find(draftOf) ?? roots[0];
 }
+
+/** The card of a result and of a failure has a box for a message. */
+export const takesMessage = ({ lane }: InboxItem) => lane === "review" || lane === "problem";
+
+/** A session of it has a message that is not sent. On a question, that is another matter. */
+export const hasMessage = (item: InboxItem) =>
+  needOf(item) !== "blocking" && rootsOf(item).some(draftOf);
