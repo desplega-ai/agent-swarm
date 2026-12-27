@@ -1,5 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import {
   type BrowserContext,
@@ -84,6 +85,18 @@ async function unrouteContext(context: BrowserContext): Promise<void> {
     }
   }
   await raceTimeout(context.unrouteAll({ behavior: "ignoreErrors" }), UNROUTE_TIMEOUT_MS);
+}
+
+const requireFromHere = createRequire(import.meta.url);
+
+// The dashboard loads Monaco from jsDelivr at run time, and the CDN can refuse a CI runner.
+// Serve the installed package instead, whatever version the URL asks for.
+async function serveInstalledMonaco(context: BrowserContext): Promise<void> {
+  await context.route("https://cdn.jsdelivr.net/npm/monaco-editor@*/min/**", (route) => {
+    const { pathname } = new URL(route.request().url());
+    const file = pathname.replace(/^\/npm\/monaco-editor@[^/]+/, "monaco-editor");
+    return route.fulfill({ path: requireFromHere.resolve(file) });
+  });
 }
 
 const packageRoot = resolve(import.meta.dirname, "..");
@@ -260,6 +273,10 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
+  context: async ({ context }, use) => {
+    await serveInstalledMonaco(context);
+    await use(context);
+  },
   // Only the test's own page is measured. Pages a test opens in a new context or tab are not.
   page: async ({ page }, use) => {
     if (coverageEnabled) await startCoverage(page);
@@ -411,6 +428,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
             },
           });
           contexts.push(context);
+          await serveInstalledMonaco(context);
           return context.newPage();
         },
       };
