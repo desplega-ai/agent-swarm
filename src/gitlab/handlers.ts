@@ -14,7 +14,7 @@ import { isUnmappedIdentityDismissed } from "../be/unmapped-identities";
 import {
   findOrCreateUserByEmail,
   findUserByEmail,
-  findUserByExternalId,
+  findUserByExternalAccount,
   linkIdentity,
 } from "../be/users";
 import { resolveTemplate } from "../prompts/resolver";
@@ -111,14 +111,19 @@ const EMAIL_ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * Resolve a GitLab webhook sender to a `users.id`.
  *
  * Cascade (Q17):
- *   1. Fast path — `findUserByExternalId('gitlab', user.username)`.
+ *   1. Fast path — the `gitlab` link for `user.username`. GitLab lets people
+ *      change a username and lets another account take the old one, so the link
+ *      also stores the account's numeric `user.id` and matches only that account.
  *   2. If missing AND `user.email` is an email address that an existing user
  *      owns (or the sender is in GITLAB_ALLOWED_SENDERS), run
  *      `findOrCreateUserByEmail` + `linkIdentity`. GitLab sends other values
  *      for senders without a public email (`""` on some installations — Q17.E
  *      manual spot-check — or a redaction marker such as `[REDACTED]`). Many
  *      senders share such a value, so it never identifies one person.
+ *      GitLab accepts only a confirmed address as the public email.
  *   3. Otherwise record an unmapped tracker entry (kv) for operator triage.
+ *      This includes a username whose link belongs to another account: an
+ *      operator removes the old link before the new account can be linked.
  *
  * Returns `undefined` when no mapping could be established — callers pass
  * that straight to `requestedByUserId`.
@@ -128,14 +133,26 @@ async function resolveGitLabSender(
   sampleEventType: string,
   sampleContext: string,
 ): Promise<string | undefined> {
-  const existing = await findUserByExternalId("gitlab", user.username);
+  const accountId = Number.isInteger(user.id) ? String(user.id) : undefined;
+  const { user: existing, heldByOtherAccount } = await findUserByExternalAccount(
+    "gitlab",
+    user.username,
+    accountId,
+    GITLAB_WEBHOOK_ACTOR,
+  );
   if (existing) return existing.id;
+  if (heldByOtherAccount) {
+    console.log(
+      `[GitLab] ${user.username} is linked to another GitLab account; remove that link on the People page to link this one`,
+    );
+  }
 
   // Inline-email cascade — only run when email is an address. Empty strings and
   // redaction markers fall through to the unmapped tracker. A linked sender may
   // open tasks with a mention, so a new user is created only for an allowed sender.
   const inlineEmail = typeof user.email === "string" ? user.email.trim() : "";
   if (
+    !heldByOtherAccount &&
     EMAIL_ADDRESS_RE.test(inlineEmail) &&
     (isAllowedGitLabSender(user.username) || (await findUserByEmail(inlineEmail)))
   ) {
@@ -144,7 +161,7 @@ async function resolveGitLabSender(
       { name: user.name },
       GITLAB_WEBHOOK_ACTOR,
     );
-    await linkIdentity(linked.id, "gitlab", user.username, GITLAB_WEBHOOK_ACTOR);
+    await linkIdentity(linked.id, "gitlab", user.username, GITLAB_WEBHOOK_ACTOR, accountId);
     return linked.id;
   }
 
@@ -189,11 +206,20 @@ function logUntrustedSender(eventType: string, username: string, repo: string) {
 }
 
 /**
- * Render a GitLab username for agent-visible text: the resolved canonical
- * name or the explicit UNKNOWN sentinel — never the raw `username`.
+ * Render a GitLab sender for agent-visible text: the resolved canonical name
+ * or the explicit UNKNOWN sentinel — never the raw `username`. A sender that
+ * `resolveGitLabSender` did not resolve is unknown, even when the username has
+ * a link, because that link then belongs to another account.
  */
-async function renderGitLabIdentity(username: string): Promise<string> {
-  return renderIdentity(await resolveIdentity("gitlab", username));
+async function renderGitLabIdentity(
+  username: string,
+  requestedByUserId: string | undefined,
+): Promise<string> {
+  return renderIdentity(
+    requestedByUserId
+      ? await resolveIdentity("gitlab", username)
+      : { status: "unknown", kind: "gitlab", externalId: username },
+  );
 }
 
 // ── Event Handlers ──
@@ -237,7 +263,7 @@ export async function handleMergeRequest(
 
       const context = mr.description ? extractMentionContext(mr.description) : "";
       const contextSection = context ? `Context: ${context}\n\n` : "";
-      const username = await renderGitLabIdentity(user.username);
+      const username = await renderGitLabIdentity(user.username, requestedByUserId);
       const result = await resolveTemplate("gitlab.merge_request.opened", {
         mr_iid: mr.iid,
         mr_title: mr.title,
@@ -353,7 +379,7 @@ export async function handleIssue(
 
       const context = issue.description ? extractMentionContext(issue.description) : "";
       const contextSection = context ? `Context: ${context}\n\n` : "";
-      const username = await renderGitLabIdentity(user.username);
+      const username = await renderGitLabIdentity(user.username, requestedByUserId);
       const result = await resolveTemplate("gitlab.issue.assigned", {
         issue_iid: issue.iid,
         issue_title: issue.title,
@@ -469,7 +495,7 @@ export async function handleNote(event: NoteEvent): Promise<{ created: boolean; 
     ? `\n\n_Note: There's an active task (${existingTask.id}) for this ${entityLabel}._`
     : "";
 
-  const username = await renderGitLabIdentity(user.username);
+  const username = await renderGitLabIdentity(user.username, requestedByUserId);
   const noteResult = await resolveTemplate("gitlab.comment.mentioned", {
     entity_label: entityLabel,
     username,

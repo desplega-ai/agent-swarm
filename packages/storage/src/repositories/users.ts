@@ -217,8 +217,20 @@ export interface UsersRepository {
   listExternalIdsForUsers(
     userIds: readonly string[],
   ): Promise<{ userId: string; kind: string; externalId: string }[]>;
+  /** The provider account id stored on the link (NULL when none is), or null without a link. */
+  getExternalIdAccount(
+    kind: string,
+    externalId: string,
+  ): Promise<{ userId: string; accountId: string | null } | null>;
+  /** Store the account id on a link that has none. Returns whether this call stored it. */
+  setExternalIdAccount(kind: string, externalId: string, accountId: string): Promise<boolean>;
   /** Throws on a `(kind, externalId)` primary-key conflict. */
-  insertExternalId(userId: string, kind: string, externalId: string): Promise<void>;
+  insertExternalId(
+    userId: string,
+    kind: string,
+    externalId: string,
+    accountId?: string | null,
+  ): Promise<void>;
   deleteExternalId(userId: string, kind: string, externalId: string): Promise<void>;
 
   // ---- user_identity_events ----
@@ -556,10 +568,35 @@ export abstract class BaseUsersRepository implements UsersRepository {
       WHERE "userId" IN (${sqlList(userIds)}) ORDER BY "userId", kind, "externalId"`);
   }
 
-  async insertExternalId(userId: string, kind: string, externalId: string): Promise<void> {
+  getExternalIdAccount(
+    kind: string,
+    externalId: string,
+  ): Promise<{ userId: string; accountId: string | null } | null> {
+    return this.db.get<{ userId: string; accountId: string | null }>(sql`
+      SELECT "userId", "accountId" FROM user_external_ids
+      WHERE kind = ${kind} AND "externalId" = ${externalId}`);
+  }
+
+  async setExternalIdAccount(
+    kind: string,
+    externalId: string,
+    accountId: string,
+  ): Promise<boolean> {
+    const result = await this.db.run(sql`
+      UPDATE user_external_ids SET "accountId" = ${accountId}
+      WHERE kind = ${kind} AND "externalId" = ${externalId} AND "accountId" IS NULL`);
+    return result.changes > 0;
+  }
+
+  async insertExternalId(
+    userId: string,
+    kind: string,
+    externalId: string,
+    accountId: string | null = null,
+  ): Promise<void> {
     await this.db.run(sql`
-      INSERT INTO user_external_ids ("userId", kind, "externalId")
-      VALUES (${userId}, ${kind}, ${externalId})`);
+      INSERT INTO user_external_ids ("userId", kind, "externalId", "accountId")
+      VALUES (${userId}, ${kind}, ${externalId}, ${accountId})`);
   }
 
   async deleteExternalId(userId: string, kind: string, externalId: string): Promise<void> {

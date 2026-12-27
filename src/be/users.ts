@@ -150,6 +150,49 @@ export async function findUserByExternalId(kind: string, externalId: string): Pr
 }
 
 /**
+ * `findUserByExternalId` for a provider whose `externalId` is a name that can
+ * pass to another account, such as a GitLab username. `accountId` is the
+ * sender's permanent id at the provider. A link without a stored account id
+ * takes the first one it sees. From then on only that account resolves to the
+ * user, and any other sender gets `heldByOtherAccount: true`.
+ */
+export async function findUserByExternalAccount(
+  kind: string,
+  externalId: string,
+  accountId: string | undefined,
+  actor: IdentityActor,
+): Promise<{ user: User | null; heldByOtherAccount: boolean }> {
+  let link = await usersRepo().getExternalIdAccount(kind, externalId);
+  if (link && link.accountId === null && accountId !== undefined) {
+    const { userId } = link;
+    await getStorage().transaction(async () => {
+      if (!(await usersRepo().setExternalIdAccount(kind, externalId, accountId))) return;
+      await recordIdentityEvent(
+        userId,
+        "profile_changed",
+        actor,
+        { accountId: null },
+        { accountId, kind, externalId },
+      );
+    });
+    // Read again: a concurrent event can have stored another account first.
+    link = await usersRepo().getExternalIdAccount(kind, externalId);
+  }
+  if (link && link.accountId !== null && link.accountId !== accountId) {
+    return { user: null, heldByOtherAccount: true };
+  }
+  return { user: await findUserByExternalId(kind, externalId), heldByOtherAccount: false };
+}
+
+/** The provider account id stored on a link, so that a merge can carry it over. */
+export async function getIdentityAccountId(
+  kind: string,
+  externalId: string,
+): Promise<string | undefined> {
+  return (await usersRepo().getExternalIdAccount(kind, externalId))?.accountId ?? undefined;
+}
+
+/**
  * Find by email — primary `users.email` OR a member of `emailAliases` (JSON
  * array, case-insensitive). Q12 invariant: aliases are first-class.
  *
@@ -452,7 +495,8 @@ export async function fillMissingUserTimezone(id: string, timezone: string): Pro
 /**
  * Map an external identity to a user. PK collision on `(kind, externalId)`
  * throws (Q14 — replaces old UNIQUE-constraint behaviour). Caller decides
- * whether to surface that as a merge prompt.
+ * whether to surface that as a merge prompt. `accountId` is the provider's
+ * permanent account id, for `findUserByExternalAccount`.
  *
  * Atomic: INSERT + event in one transaction.
  */
@@ -461,10 +505,15 @@ export async function linkIdentity(
   kind: string,
   externalId: string,
   actor: IdentityActor,
+  accountId?: string,
 ): Promise<void> {
   await getStorage().transaction(async () => {
-    await usersRepo().insertExternalId(userId, kind, externalId);
-    await recordIdentityEvent(userId, "identity_added", actor, null, { kind, externalId });
+    await usersRepo().insertExternalId(userId, kind, externalId, accountId);
+    await recordIdentityEvent(userId, "identity_added", actor, null, {
+      kind,
+      externalId,
+      ...(accountId === undefined ? {} : { accountId }),
+    });
   });
 }
 

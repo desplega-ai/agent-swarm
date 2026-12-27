@@ -43,16 +43,34 @@ const NOT_CONFIGURED: Record<(typeof WEBHOOKS)[number], string> = {
  * is an address an existing user owns: a linked sender may open tasks with a mention, so no
  * user is created for an unknown address. Values GitLab sends for senders without a public
  * email (a redaction marker) are shared by many senders, so they link nobody.
+ * A link belongs to one GitLab account id: another account under the same username is unknown.
  */
-async function checkGitLabSenders(ctx: ScenarioContext, token: string): Promise<void> {
-  const note = (id: number, username: string, email: string, text = "a comment with no mention") =>
-    ctx.api("POST", "/api/gitlab/webhook", {
+async function checkGitLabSenders(
+  ctx: ScenarioContext,
+  token: string,
+  allowSender: (username: string) => Promise<void>,
+  cancelLater: (taskId: string) => void,
+): Promise<void> {
+  const note = async (
+    id: number,
+    username: string,
+    email: string,
+    text = "a comment with no mention",
+    accountId: number | null = id,
+  ) => {
+    const response = await ctx.api("POST", "/api/gitlab/webhook", {
       apiKey: null,
       headers: { "X-Gitlab-Token": token },
       rawBody: JSON.stringify({
         object_kind: "note",
         event_type: "note",
-        user: { id, name: `Sender ${username}`, username, avatar_url: "", email },
+        user: {
+          ...(accountId === null ? {} : { id: accountId }),
+          name: `Sender ${username}`,
+          username,
+          avatar_url: "",
+          email,
+        },
         project: {
           id: 1,
           name: "app",
@@ -84,6 +102,10 @@ async function checkGitLabSenders(ctx: ScenarioContext, token: string): Promise<
         },
       }),
     });
+    const { taskId } = asRecord(response.json);
+    if (typeof taskId === "string") cancelLater(taskId);
+    return response;
+  };
   const linkedEmail = (username: string) =>
     ctx.db.get<{ email: string | null }>(
       sql`SELECT u.email AS email FROM user_external_ids x JOIN users u ON u.id = x."userId"
@@ -91,7 +113,9 @@ async function checkGitLabSenders(ctx: ScenarioContext, token: string): Promise<
     );
 
   const real = `gl-real-${ctx.nonce}`;
-  await createUser(ctx, "gitlab sender", { email: `${real}@example.test` });
+  const { id: realUserId } = await createUser(ctx, "gitlab sender", {
+    email: `${real}@example.test`,
+  });
   expectStatus(await note(1, real, `${real}@example.test`), [200], "gitlab note, real email");
   expect(
     linkedEmail(real)?.email === `${real}@example.test`,
@@ -131,7 +155,7 @@ async function checkGitLabSenders(ctx: ScenarioContext, token: string): Promise<
       "ask @swarm.bot-two and @swarmXbot to help",
     ],
   ] as const) {
-    const response = await note(id, real, `${real}@example.test`, text);
+    const response = await note(id, real, `${real}@example.test`, text, 1);
     expectStatus(response, [200], `gitlab note: ${text}`);
     const { created, taskId } = asRecord(response.json);
     expect(created === (context !== null), `unexpected task creation for ${text}: ${created}`);
@@ -145,6 +169,79 @@ async function checkGitLabSenders(ctx: ScenarioContext, token: string): Promise<
       );
     }
   }
+
+  // A link belongs to one GitLab account, so the username alone does not identify the sender.
+  const mentionFrom = async (id: number, username: string, accountId?: number, email = "") => {
+    const response = await note(id, username, email, mention, accountId ?? null);
+    expectStatus(response, [200], `gitlab mention ${id} by ${username}`);
+    const { created, taskId } = asRecord(response.json);
+    if (!created) return null;
+    return ctx.db.get<{ requester: string | null; task: string }>(
+      sql`SELECT "requestedByUserId" AS requester, task FROM agent_tasks WHERE id = ${String(taskId)}`,
+    );
+  };
+  const storedAccount = (username: string) =>
+    ctx.db.get<{ accountId: string | null }>(
+      sql`SELECT "accountId" FROM user_external_ids WHERE kind = 'gitlab' AND "externalId" = ${username}`,
+    )?.accountId;
+  const identityPath = (userId: string, username = "") =>
+    `/api/users/${userId}/identities${username && `/gitlab/${username}`}`;
+  const link = async (userId: string, username: string) =>
+    expectStatus(
+      await ctx.api("POST", identityPath(userId), {
+        body: { kind: "gitlab", externalId: username },
+      }),
+      [200],
+      `link ${username}`,
+    );
+
+  expect(
+    (await mentionFrom(20, real, 1))?.requester === realUserId,
+    "the linked account keeps its link when an event has no email",
+  );
+  const spare = `gl-spare-${ctx.nonce}@example.test`;
+  await createUser(ctx, "gitlab spare", { email: spare });
+  expect(
+    (await mentionFrom(21, real, 2)) === null && (await mentionFrom(22, real, 2, spare)) === null,
+    "another account under a linked username is unknown, with or without a user's email",
+  );
+  expect(linkedEmail(real)?.email === `${real}@example.test`, "the link stays with its user");
+  expect(storedAccount(real) === "1", "an email link stores the sender's account id");
+
+  const byHand = `gl-by-hand-${ctx.nonce}`;
+  const { id: byHandUserId } = await createUser(ctx, "gitlab by hand");
+  await link(byHandUserId, byHand);
+  expect(
+    (await mentionFrom(23, byHand))?.requester === byHandUserId && storedAccount(byHand) === null,
+    "a link made by username accepts an event without an account id and stores none",
+  );
+  expect(
+    (await mentionFrom(24, byHand, 3))?.requester === byHandUserId && storedAccount(byHand) === "3",
+    "a link made by username stores the first account id it sees",
+  );
+  expect(
+    (await mentionFrom(25, byHand, 4)) === null && (await mentionFrom(26, byHand)) === null,
+    "after that, another account and an event without an account id are unknown",
+  );
+
+  // An allowed sender still opens a task, but not in the name of the linked user.
+  await allowSender(byHand);
+  const allowed = await mentionFrom(27, byHand, 4);
+  expect(
+    allowed?.requester === null && allowed.task.includes(`gitlab:${byHand} (unknown user)`),
+    "an allowed sender under a username linked to another account is shown as unknown",
+  );
+
+  expectStatus(
+    await ctx.api("DELETE", identityPath(byHandUserId, byHand)),
+    [200],
+    `unlink ${byHand}`,
+  );
+  await link(byHandUserId, byHand);
+  expect(
+    (await mentionFrom(28, byHand, 4))?.requester === byHandUserId,
+    "removing and adding the link again moves the username to the new account",
+  );
 
   const first = `gl-redacted-a-${ctx.nonce}`;
   const second = `gl-redacted-b-${ctx.nonce}`;
@@ -581,7 +678,18 @@ export const platformWebhooks: Scenario = {
         [400],
         "gitlab with a non-json body",
       );
-      await checkGitLabSenders(ctx, secret("gitlab"));
+      await checkGitLabSenders(
+        ctx,
+        secret("gitlab"),
+        async (username) => {
+          await set("GITLAB_ALLOWED_SENDERS", username);
+          await reloadConfig(ctx);
+        },
+        (taskId) =>
+          cleanup.add(`cancel ${taskId}`, async () => {
+            await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
+          }),
+      );
 
       // ── Azure DevOps ───────────────────────────────────────────────────────
       const hook = JSON.stringify({ eventType: "build.complete" });

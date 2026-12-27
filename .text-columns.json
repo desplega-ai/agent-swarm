@@ -3881,6 +3881,9 @@
     "externalId": {
       "exempt": "identifier"
     },
+    "accountId": {
+      "exempt": "identifier"
+    },
     "userId": {
       "exempt": "identifier"
     },

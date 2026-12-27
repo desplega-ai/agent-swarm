@@ -84,6 +84,7 @@ import {
 } from "../be/user-merge-jobs";
 import {
   findUserByEmail,
+  getIdentityAccountId,
   getUserIdentities,
   type IdentityActor,
   type IdentityEvent,
@@ -1726,8 +1727,9 @@ export async function handleUsers(
         await assertMayActOnOperatorGrantedTarget(actor, targetId);
         // Move every identity from source → target.
         for (const ident of sourceBefore.identities) {
+          const accountId = await getIdentityAccountId(ident.kind, ident.externalId);
           await unlinkIdentity(sourceId, ident.kind, ident.externalId, actor);
-          await linkIdentity(targetId, ident.kind, ident.externalId, actor);
+          await linkIdentity(targetId, ident.kind, ident.externalId, actor, accountId);
         }
 
         // Merge email aliases — append source.email + source.emailAliases into

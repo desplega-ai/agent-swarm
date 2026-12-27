@@ -192,6 +192,25 @@ export function usersContract(engine: ContractEngine): void {
       expect((await repo.listExternalIds("u1")).length).toBe(2);
     });
 
+    test("external ids: the account id is stored once and goes with the link", async () => {
+      await repo.insertUser(newUser({ id: "u1" }));
+      await repo.insertExternalId("u1", "gitlab", "ann");
+      await repo.insertExternalId("u1", "gitlab", "ben", "7");
+      expect(await repo.getExternalIdAccount("gitlab", "none")).toBeNull();
+      expect(await repo.getExternalIdAccount("gitlab", "ann")).toEqual({
+        userId: "u1",
+        accountId: null,
+      });
+      expect((await repo.getExternalIdAccount("gitlab", "ben"))?.accountId).toBe("7");
+      expect(await repo.setExternalIdAccount("gitlab", "ann", "5")).toBe(true);
+      expect(await repo.setExternalIdAccount("gitlab", "ann", "6")).toBe(false);
+      expect(await repo.setExternalIdAccount("gitlab", "none", "6")).toBe(false);
+      expect((await repo.getExternalIdAccount("gitlab", "ann"))?.accountId).toBe("5");
+      await repo.deleteExternalId("u1", "gitlab", "ann");
+      await repo.insertExternalId("u1", "gitlab", "ann");
+      expect((await repo.getExternalIdAccount("gitlab", "ann"))?.accountId).toBeNull();
+    });
+
     test("identity events: newest first, ties newest insert first, cursor and limit", async () => {
       await repo.insertUser(newUser({ id: "u1" }));
       const event = (id: string, createdAt: string) =>

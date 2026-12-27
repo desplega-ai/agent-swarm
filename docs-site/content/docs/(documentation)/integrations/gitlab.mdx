@@ -51,6 +51,8 @@ GITLAB_DISABLE=true
 
 A mention creates a task only when the sender is a linked swarm user or a username listed in `GITLAB_ALLOWED_SENDERS` (comma-separated, case-insensitive). A sender whose public email belongs to an existing swarm user is linked to that user on first contact; other senders are dropped, logged, and listed as unmapped identities on the People page. Assigning the bot to an issue needs Reporter access on GitLab, so it is not gated.
 
+A link belongs to one GitLab account, not only to its username. An email link stores the account's numeric ID. A link that you add by username stores the ID from the first event of that sender. If the username later passes to another account, that account is treated as unknown. To move the name, remove the old GitLab identity on the People page, then link the username again.
+
 ## Worker Git Configuration
 
 Workers have `glab` CLI pre-installed for GitLab operations. Configure git credentials for GitLab repos:
