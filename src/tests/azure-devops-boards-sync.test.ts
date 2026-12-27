@@ -199,10 +199,18 @@ describe("workitem.created", () => {
   test("a bot mention in the description creates a task", async () => {
     const event = fixture(createdFixture);
     event.resource.fields["System.Description"] =
-      `<div><a href="#" data-vss-mention="version:2.0,${BOT_ID}">@Swarm Bot</a> please look</div>`;
+      `<div><a href="#" data-vss-mention="version:2.0,${BOT_ID}">@Swarm Bot</a> please look</div>` +
+      "<div>It&#x27;s &apos;quoted&apos; &mdash; &#34;hi&#34; and &#160;spaced</div>" +
+      "<div>&lsquo;one&rsquo;&nbsp;&#xa0;&ndash; &ldquo;two&rdquo;&hellip; &#X1F642;</div>" +
+      "<div>&amp;lt;script&amp;gt; &amp;#39; &#x110000; &#0; &#xD800; &#57343; &unknown;</div>";
     const { json } = await post(event);
     expect(json.created).toBe(true);
-    expect((await getTaskById(json.taskId))?.task).toContain("please look");
+    const task = await getTaskById(json.taskId);
+    expect(task?.task).toContain("please look");
+    expect(task?.task).toContain(
+      "please look\nIt's 'quoted' — \"hi\" and spaced\n‘one’ – “two”… 🙂\n" +
+        "&lt;script&gt; &#39; &#x110000; &#0; &#xD800; &#57343; &unknown;",
+    );
   });
 
   test("duplicate delivery creates no second task", async () => {
