@@ -243,6 +243,21 @@ async function checkGitLabSenders(
     "removing and adding the link again moves the username to the new account",
   );
 
+  // The other account goes first: it would claim a link that lost its id in the merge.
+  const { id: mergedUserId } = await createUser(ctx, "gitlab merge target");
+  expectStatus(
+    await ctx.api("POST", `/api/users/${mergedUserId}/merge`, {
+      body: { sourceUserId: byHandUserId },
+    }),
+    [202],
+    `merge the user linked to ${byHand}`,
+  );
+  expect(
+    (await mentionFrom(29, byHand, 3))?.requester === null &&
+      (await mentionFrom(30, byHand, 4))?.requester === mergedUserId,
+    "a user merge keeps the link with its account: only that account is the merged user",
+  );
+
   const first = `gl-redacted-a-${ctx.nonce}`;
   const second = `gl-redacted-b-${ctx.nonce}`;
   expectStatus(await note(2, first, "[REDACTED]"), [200], "gitlab note, redacted email");
