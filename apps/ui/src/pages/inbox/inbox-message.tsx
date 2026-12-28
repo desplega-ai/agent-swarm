@@ -82,6 +82,7 @@ export function MessageAnswer({
   };
   const send = () => {
     if (inSession) return openSession();
+    if (isReadOnly) return;
     const [sender, task] = [senderNow(), draftOf(root)];
     // The parent comes from this read. The one that is here can be from an earlier visit.
     const queryKey = sessionDetailKey(root, userId);
@@ -105,6 +106,8 @@ export function MessageAnswer({
   const sayNoDone = () => say("Your message is not sent. Send or remove it first.");
   useInboxKeys({ a: waits ? send : undefined, e: waits ? sayNoDone : undefined, r: write });
   const slack = session?.root.slackThreadTs ? " and the Slack thread" : "";
+  // The box still takes letters: without its focus, they would be keys of the page.
+  const line = isReadOnly ? `View only. Shared by ${session?.owner?.name ?? "the owner"}.` : news;
   return (
     <>
       {(isOn || draft) && !inSession ? (
@@ -122,9 +125,9 @@ export function MessageAnswer({
             leave();
           }}
         >
-          {news ? (
+          {line ? (
             <p aria-live="polite" className="px-5 pt-3 text-sm text-muted-foreground max-md:px-4">
-              {news}
+              {line}
             </p>
           ) : null}
           <ComposerDock
@@ -133,8 +136,7 @@ export function MessageAnswer({
             citations={citations}
             onSubmit={send}
             isPending={false}
-            disabled={isReadOnly}
-            placeholder={isReadOnly ? "View only" : `Write to ${lead}${slack}…`}
+            placeholder={isReadOnly ? "" : `Write to ${lead}${slack}…`}
             inputLabel="Your message"
             onAttachmentsChange={() => {
               openSession();

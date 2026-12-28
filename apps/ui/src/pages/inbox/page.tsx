@@ -264,11 +264,11 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     if (!left && (isOld || last))
       (isOld ? setHome : setPicked)({ ...FIRST, index: previous.index });
   }
+  const others = listing.filter((item) => item !== other);
   // Done can have it on a page that is not here yet: its time says its place.
   const leftAt = left?.ended?.at;
-  if (leftAt) found = listing.filter(({ ended }) => ended && ended.at >= leftAt).length;
-  else if (left) found = Math.min(picked.index, listing.length);
-  const others = listing.filter((item) => item !== other);
+  if (leftAt) found = others.filter(({ ended }) => ended && ended.at >= leftAt).length;
+  else if (left) found = Math.min(picked.index, others.length);
   const items = left ? [...others.slice(0, found), left, ...others.slice(found)] : listing;
   // Only a link names it: the server says where it is. A list from an earlier visit cannot say that
   // it is not there.

@@ -98,11 +98,7 @@ export default function ComposerEditor(props: ComposerEditorProps) {
       Paragraph,
       Text,
       UndoRedo,
-      Placeholder.configure({
-        placeholder: () => latest.current.placeholder ?? "",
-        // As in a textarea: it can say why the box takes no text.
-        showOnlyWhenEditable: false,
-      }),
+      Placeholder.configure({ placeholder: () => latest.current.placeholder ?? "" }),
       Mention.configure({
         deleteTriggerWithBackspace: true,
         HTMLAttributes: {

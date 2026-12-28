@@ -221,7 +221,7 @@ export function useInboxActions(
       step.items = sent;
       if (sent.length === 0) steps.current = steps.current.filter((one) => one !== step);
       if (note) show({ text: note, title: nameOf(sent) });
-      if (failed.length > 0) await giveBack(step.card, failed, sent.length);
+      if (failed.length > 0) await giveBack(step, failed, sent.length);
       const ids = idsOf(sent);
       const mutes = sent
         .filter(isMuted)
@@ -246,7 +246,7 @@ export function useInboxActions(
       void refreshInbox(queryClient);
     };
     /** What failed comes back with its reason. If it does not wait any more, a line says why. */
-    const giveBack = async (card: Card | null, failed: Failure[], sent: number) => {
+    const giveBack = async ({ card, answer }: Step, failed: Failure[], sent: number) => {
       if (!open.current) {
         toast.error(`${nameOf(failed.map(({ item }) => item))}: ${failed[0]!.reason}`);
         return;
@@ -277,7 +277,11 @@ export function useInboxActions(
       // A mute is on no list: only this line says that it failed.
       if (items.some(isMuted))
         show({ text: "Not muted. Try again.", title: nameOf(items), tone: "error" });
-      else if (items.some((item) => !item.approval && draftOf(writesTo(item) ?? "")))
+      // A message. Done and Later are one write, with their own reason.
+      else if (
+        typeof answer === "function" &&
+        items.some((item) => !item.approval && draftOf(writesTo(item) ?? ""))
+      )
         show({ text: NOT_SENT, title: nameOf(items), tone: "error", back: [] });
       else show({ text: goneText(sent, gone.length, why), title: nameOf(items) });
     };
