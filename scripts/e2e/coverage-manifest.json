@@ -159,12 +159,7 @@
       "name": "workflow-run-statuses",
       "query": "SELECT DISTINCT status AS value FROM workflow_runs",
       "universe": ["running", "waiting", "completed", "failed", "skipped", "cancelled"],
-      "excluded": [
-        {
-          "value": "running",
-          "reason": "transient: every run the suite starts reaches a terminal or waiting state before the table is read"
-        }
-      ]
+      "excluded": []
     },
     {
       "name": "workflow-step-statuses",
