@@ -4,6 +4,7 @@ import {
   answerAs,
   answersOf,
   askApproval,
+  boxOf,
   callAs,
   card,
   countInboxCalls,
@@ -300,6 +301,24 @@ test("the card has a long result to its end, and its buttons stay in view", asyn
   await expect(session).toBeFocused();
   await expect(first).toBeInViewport({ ratio: 1 });
 
+  // So does the box for a message. A long one scrolls inside, and it moves nothing on the card.
+  const place = await boxOf(first);
+  const field = messageBox(item);
+  await page.keyboard.press("r");
+  for (let line = 0; line < 15; line += 1) {
+    await page.keyboard.type("Make it shorter");
+    await page.keyboard.press("Shift+Enter");
+  }
+  await expect(field.locator("p")).toHaveCount(16);
+  await expect(field).toBeInViewport({ ratio: 1 });
+  const stage = await boxOf(page.locator("[data-inbox-stage]"));
+  expect((await boxOf(field)).height).toBeLessThan(stage.height / 3);
+  expect(await boxOf(first)).toEqual(place);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  expect(await boxOf(first)).toEqual(place);
   await page.keyboard.press("End");
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(done).toBeInViewport({ ratio: 1 });
@@ -560,8 +579,10 @@ test("a message goes out from the card with Undo, and the next item opens", asyn
   await page.goto("/inbox");
   await expect(plan).toBeFocused();
   await expect(page.getByText("Moves to Done")).toBeVisible();
+  const place = await boxOf(plan.getByRole("heading"));
   await page.keyboard.press("r");
-  // The buttons change at once, and not again with the first letter.
+  // The buttons change at once, and not again with the first letter. The card does not move, also
+  // when a line such as "Not live" takes some of the height.
   await expect(row).toHaveText([/^Send/, /^Open session/]);
   await expect(send).toHaveAttribute("aria-disabled", "true");
   // The box keeps the focus while its editor loads. If not, these letters are keys of the page.
@@ -571,6 +592,13 @@ test("a message goes out from the card with Undo, and the next item opens", asyn
   await expect(row).toHaveText([/^Send/, /^Open session/]);
   await expect(send).not.toHaveAttribute("aria-disabled");
   await expect(page.getByText("Moves to Working")).toBeVisible();
+  expect(await boxOf(plan.getByRole("heading"))).toEqual(place);
+  const size = page.viewportSize()!;
+  for (const less of [29, 0]) {
+    await page.setViewportSize({ ...size, height: size.height - less });
+    await page.waitForTimeout(100);
+    expect(await boxOf(plan.getByRole("heading"))).toEqual(place);
+  }
 
   // The text stays in view. Done would leave it behind.
   await page.keyboard.press("Escape");

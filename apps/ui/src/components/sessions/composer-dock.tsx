@@ -462,6 +462,8 @@ export function ComposerDock({
   const inputClass = cn(
     "max-h-[220px] px-4 text-base md:text-[15px] leading-snug",
     folded ? "min-h-11 py-2.5" : "min-h-14 pt-3.5 pb-1.5",
+    // With its quotes, at most about half of the part of the page that it stands in.
+    bare && "max-h-[min(220px,30cqh)]",
   );
 
   // The text box while the editor chunk loads, or when it cannot.
@@ -530,7 +532,10 @@ export function ComposerDock({
         {hasCitations && citations ? (
           <fieldset
             aria-label="Cited excerpts"
-            className="max-h-40 min-w-0 space-y-1.5 overflow-auto px-3 pt-2.5"
+            className={cn(
+              "max-h-40 min-w-0 space-y-1.5 overflow-auto px-3 pt-2.5",
+              bare && "max-h-[min(10rem,15cqh)]",
+            )}
           >
             {citations.quotes.map((quote, index) => (
               <div
