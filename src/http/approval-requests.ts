@@ -1114,7 +1114,6 @@ export async function handleApprovalRequests(
       questions,
       approvers: parsed.body.approvers,
       workflowRunId: parsed.body.workflowRunId,
-      workflowRunStepId: parsed.body.workflowRunStepId,
       sourceTaskId: parsed.body.sourceTaskId,
       timeoutSeconds: parsed.body.timeoutSeconds,
       notificationChannels: parsed.body.notifications,
