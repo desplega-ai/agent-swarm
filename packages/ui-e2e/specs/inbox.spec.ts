@@ -8,6 +8,7 @@ import {
   callAs,
   card,
   citeButton,
+  clearBox,
   countInboxCalls,
   countWrites,
   emptyInbox,
@@ -1047,7 +1048,7 @@ test("the same words are a new message after the person took a failed one away",
   await page.unroute("**/api/tasks");
   await expect(plan.getByText("Part one is there.")).toBeVisible(NEXT_POLL);
 
-  await messageBox(plan).fill("");
+  await clearBox(messageBox(plan));
   await page.keyboard.press("Escape");
   await expect(messageBox(plan)).toHaveCount(0);
   await page.keyboard.press("r");
@@ -1384,7 +1385,7 @@ test("a message has no files, and a session to read takes none", async ({
   await page.keyboard.press("Enter");
   await expect(messageBox(letter)).toHaveText("Well done");
   // A quote can come before the page knows it too. The person can take it away.
-  await messageBox(letter).fill("");
+  await clearBox(messageBox(letter));
   await page.keyboard.press("Escape");
   await expect(messageBox(letter)).toHaveCount(0);
   await page.reload();
