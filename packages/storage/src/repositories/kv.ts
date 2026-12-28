@@ -83,6 +83,8 @@ export interface KvRepository {
   findEntry(namespace: string, key: string): Promise<KvRow | null>;
   /** Returns the change count. */
   deleteEntry(namespace: string, key: string): Promise<number>;
+  /** Delete only if this key is still expired at the reader's cutoff. */
+  deleteExpiredEntry(namespace: string, key: string, nowMs: number): Promise<number>;
   /** Deletes the namespace's entries expired at `nowMs`. */
   deleteExpired(namespace: string, nowMs: number): Promise<number>;
   /**
@@ -267,6 +269,14 @@ export abstract class BaseKvRepository implements KvRepository {
     const result = await this.db.run(
       sql`DELETE FROM kv_entries WHERE namespace = ${namespace} AND key = ${key}`,
     );
+    return result.changes;
+  }
+
+  async deleteExpiredEntry(namespace: string, key: string, nowMs: number): Promise<number> {
+    const result = await this.db.run(sql`
+      DELETE FROM kv_entries
+      WHERE namespace = ${namespace} AND key = ${key}
+        AND expires_at IS NOT NULL AND expires_at <= ${nowMs}`);
     return result.changes;
   }
 

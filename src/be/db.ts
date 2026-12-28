@@ -10460,8 +10460,10 @@ export async function getKv(namespace: string, key: string): Promise<KvEntry | n
   const kv = getStorage().repos.kv;
   const row = (await kv.findEntry(namespace, key)) as KvRow | null;
   if (!row) return null;
-  if (row.expires_at !== null && row.expires_at <= Date.now()) {
-    await kv.deleteEntry(namespace, key);
+  const now = Date.now();
+  if (row.expires_at !== null && row.expires_at <= now) {
+    // A writer may have refreshed the key since findEntry read it.
+    await kv.deleteExpiredEntry(namespace, key, now);
     return null;
   }
   return decodeKvRow(row);
