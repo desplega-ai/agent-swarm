@@ -58,14 +58,14 @@ async function runBlock(script: string, env: Record<string, string>): Promise<st
   return result.stdout;
 }
 
-/** Runs the simple-skill sync loop with HOME=<root>/home. */
+/** Runs the simple-skill sync loop with WORKER_HOME=<root>/home. */
 async function syncSkills(skills: { name: string; content: string }[]): Promise<string> {
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
   const response = JSON.stringify({
     skills: skills.map((s) => ({ ...s, isComplex: false })),
   });
-  await runBlock(skillSync, { HOME: home, SKILLS_RESPONSE: response });
+  await runBlock(skillSync, { WORKER_HOME: home, SKILLS_RESPONSE: response });
   return home;
 }
 

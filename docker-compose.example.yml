@@ -63,6 +63,8 @@
 
 # Each agent keeps its identity on its own personal volume. Explicit IDs remain
 # supported for existing installs; removing an override reuses the persisted ID.
+# This runs as root on the image PATH, which starts with worker-owned directories,
+# so it names each command by its full path.
 x-agent-entrypoint: &agent-entrypoint
   - /bin/sh
   - -ec
@@ -71,9 +73,9 @@ x-agent-entrypoint: &agent-entrypoint
     if [ -n "$${AGENT_ID:-}" ]; then
       printf '%s\n' "$$AGENT_ID" > "$$ID_FILE"
     elif [ -s "$$ID_FILE" ]; then
-      AGENT_ID=$$(cat "$$ID_FILE")
+      AGENT_ID=$$(/bin/cat "$$ID_FILE")
     else
-      AGENT_ID=$$(cat /proc/sys/kernel/random/uuid)
+      AGENT_ID=$$(/bin/cat /proc/sys/kernel/random/uuid)
       printf '%s\n' "$$AGENT_ID" > "$$ID_FILE"
     fi
     export AGENT_ID
