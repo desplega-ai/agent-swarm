@@ -8,6 +8,7 @@ import {
   callAs,
   card,
   checkboxOf,
+  citeButton,
   countWrites,
   emptyInbox,
   ending,
@@ -1102,6 +1103,11 @@ test("sessions on one merge request are one item, which closes when it is merged
     const field = messageBox(item);
     await expect(field).toHaveText("Show it");
     await expect(item.getByRole("button", { name: "Send" })).toBeVisible();
+    // The answer on the card is from the newest one: a quote of it does not go into that text.
+    await item.getByText("The result of").dblclick({ position: { x: 10, y: 12 } });
+    expect(await page.evaluate(() => `${getSelection()}`)).toContain("The");
+    await page.waitForTimeout(200);
+    await expect(citeButton(page)).toHaveCount(0);
     await expect(openPr).toBeVisible();
     await page.keyboard.press("o");
     await expect(sidePanel(page).getByRole("tab", { name: first })).toBeFocused();

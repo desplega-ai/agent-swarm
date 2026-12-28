@@ -82,6 +82,7 @@ export function keySheetGroups(
         { keys: ["A"], label: "The main button. On a question, Approve" },
         { keys: ["R"], label: "Reply. On a question, Reject" },
         { keys: ["↵"], label: "Send the reply. With Shift, a new line" },
+        ...(may.start ? [{ keys: ["C"], label: "Cite the selected text in the reply" }] : []),
         { keys: ["E"], label: "Done" },
         { keys: ["L"], label: "Later" },
         ...(may.discard ? [{ keys: ["Backspace"], label: "Discard a question" }] : []),
