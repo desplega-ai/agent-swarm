@@ -17,7 +17,9 @@ import {
   nameOf,
   partsByMarks,
 } from "@/lib/inbox-acts";
+import { NOT_SENT } from "@/lib/inbox-messages";
 import { type Card, isMuted, linesOf, stackIdOf } from "@/lib/inbox-stacks";
+import { draftOf, writesTo } from "@/lib/session-draft";
 
 /** How long an act waits for Undo, and how long a line stays that only tells something. */
 export const WAIT_MS = 5_000;
@@ -187,7 +189,7 @@ export function useInboxActions(
     };
     /** Changes the one line about all that failed and is back. Without a thing, it goes. */
     const setBack = (change: (before: InboxItem[]) => InboxItem[], sent = 0) => {
-      const line = lines.current.find(({ back }) => back);
+      const line = lines.current.find(({ back }) => back?.length);
       const before = line?.back ?? [];
       const back = change(before);
       if (back.length === before.length) return;
@@ -219,7 +221,7 @@ export function useInboxActions(
       step.items = sent;
       if (sent.length === 0) steps.current = steps.current.filter((one) => one !== step);
       if (note) show({ text: note, title: nameOf(sent) });
-      if (failed.length > 0) await giveBack(step.card, failed, sent.length);
+      if (failed.length > 0) await giveBack(step, failed, sent.length);
       const ids = idsOf(sent);
       const mutes = sent
         .filter(isMuted)
@@ -244,7 +246,7 @@ export function useInboxActions(
       void refreshInbox(queryClient);
     };
     /** What failed comes back with its reason. If it does not wait any more, a line says why. */
-    const giveBack = async (card: Card | null, failed: Failure[], sent: number) => {
+    const giveBack = async ({ card, answer }: Step, failed: Failure[], sent: number) => {
       if (!open.current) {
         toast.error(`${nameOf(failed.map(({ item }) => item))}: ${failed[0]!.reason}`);
         return;
@@ -275,6 +277,12 @@ export function useInboxActions(
       // A mute is on no list: only this line says that it failed.
       if (items.some(isMuted))
         show({ text: "Not muted. Try again.", title: nameOf(items), tone: "error" });
+      // A message. Done and Later are one write, with their own reason.
+      else if (
+        typeof answer === "function" &&
+        items.some((item) => !item.approval && draftOf(writesTo(item) ?? ""))
+      )
+        show({ text: NOT_SENT, title: nameOf(items), tone: "error", back: [] });
       else show({ text: goneText(sent, gone.length, why), title: nameOf(items) });
     };
     /** Takes back what the server has already. */

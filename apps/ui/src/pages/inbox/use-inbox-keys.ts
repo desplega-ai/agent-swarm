@@ -81,6 +81,7 @@ export function keySheetGroups(
         { keys: ["Space", "X"], label: "Check a line of a stack" },
         { keys: ["A"], label: "The main button. On a question, Approve" },
         { keys: ["R"], label: "Reply. On a question, Reject" },
+        { keys: ["↵"], label: "Send the reply. With Shift, a new line" },
         { keys: ["E"], label: "Done" },
         { keys: ["L"], label: "Later" },
         ...(may.discard ? [{ keys: ["Backspace"], label: "Discard a question" }] : []),

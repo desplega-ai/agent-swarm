@@ -248,6 +248,8 @@ export interface ComposerDockProps {
    * whose action row holds "Start in").
    */
   touch?: boolean;
+  /** Only the text and its quotes: the buttons stand around the box (a card of the inbox). */
+  bare?: boolean;
   className?: string;
 }
 
@@ -341,6 +343,7 @@ export function ComposerDock({
   decoration,
   bar = false,
   touch = false,
+  bare = false,
   className,
 }: ComposerDockProps) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
@@ -350,7 +353,8 @@ export function ComposerDock({
   // A bar folds to one line while the user is elsewhere and the box is empty.
   const hasCitations = !!citations?.quotes.length;
   const folded =
-    bar && !engaged && !value.length && !attachments.length && !hasCitations && !isPending;
+    bare ||
+    (bar && !engaged && !value.length && !attachments.length && !hasCitations && !isPending);
   const dragCounterRef = useRef(0);
   const [isDragActive, setIsDragActive] = useState(false);
   const [dropErrorMessage, setDropErrorMessage] = useState<string | null>(null);
@@ -413,7 +417,7 @@ export function ComposerDock({
 
   // A long paste (a log, a stack trace) is attached as a file instead of flooding the box.
   const onPasteLongText = (text: string) => {
-    if (!canAttach || !isLongPaste(text)) return false;
+    if (!canAttach || bare || !isLongPaste(text)) return false;
     const file = new File([text], pastedFileName(attachments), { type: "text/plain" });
     const { maxFiles } = attachmentLimits;
     // A box that takes no .txt, or no more files, keeps the paste as text.
@@ -581,12 +585,13 @@ export function ComposerDock({
               placeholder={placeholder}
               ariaLabel={inputLabel}
               disabled={disabled || isPending}
-              autoFocus={autoFocus}
+              autoFocus={autoFocus && !bare}
+              focusNow={autoFocus && bare}
               className={inputClass}
             />
           </Suspense>
         </ErrorBoundary>
-        {onAttachmentsChange ? (
+        {onAttachmentsChange && !bare ? (
           <input
             ref={fileInputRef}
             type="file"

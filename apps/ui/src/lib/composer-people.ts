@@ -1,8 +1,14 @@
 import { useCallback, useMemo } from "react";
 import { useVersionGate } from "@/api/hooks/use-feature-gate";
+import type { SessionDetailResponse } from "@/api/types";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { readStoredStrings } from "./composer-citations";
-import { composerDraftStorageKey, composerDrafts, useComposerDraft } from "./composer-drafts";
+import {
+  composerDraftStorageKey,
+  composerDrafts,
+  composerPicksKey,
+  useComposerDraft,
+} from "./composer-drafts";
 import { mentionedPeople } from "./composer-mentions";
 import {
   type MentionSession,
@@ -22,14 +28,24 @@ export interface ComposerPeople {
   clear: () => void;
 }
 
-const picksKey = (draftKey: string) => `${draftKey}:people`;
-
 /** Adds picks to a draft: one from the list, or those of a failed send whose text comes back. */
 export function addComposerPicks(draftKey: string, userIds: readonly string[] = []) {
   if (userIds.length === 0) return;
-  const key = composerDraftStorageKey(picksKey(draftKey));
+  const key = composerDraftStorageKey(composerPicksKey(draftKey));
   const picked = readStoredStrings(composerDrafts.get(key));
   composerDrafts.set(key, JSON.stringify([...new Set([...picked, ...userIds])]));
+}
+
+/** What a mention needs to know of a session. Undefined while it loads, and on older servers. */
+export function useMentionSession(detail: SessionDetailResponse | undefined) {
+  const { owner, shares } = detail ?? {};
+  const scheduled = !!detail?.root.scheduleId;
+  return useMemo((): MentionSession | undefined => {
+    if (!shares) return undefined;
+    // Everyone can read a scheduled session, with no share saying so.
+    const everyone = scheduled && shares.everyone === "none" ? "read" : shares.everyone;
+    return { ownerId: owner?.id ?? null, shares: { ...shares, everyone } };
+  }, [owner?.id, shares, scheduled]);
 }
 
 /**
@@ -44,7 +60,7 @@ export function useComposerPeople(
   const supported = useVersionGate()(SESSION_MENTION_SHARE_MIN_VERSION);
   const mayShare = useCan("session.share");
   const { userId } = useCurrentUser();
-  const { text: stored, clear } = useComposerDraft(draftKey && picksKey(draftKey));
+  const { text: stored, clear } = useComposerDraft(draftKey && composerPicksKey(draftKey));
   const pick = useCallback(
     (id: string) => {
       if (draftKey) addComposerPicks(draftKey, [id]);

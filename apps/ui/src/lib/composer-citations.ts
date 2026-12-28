@@ -35,7 +35,7 @@ export function useComposerCitations(sessionId: string | undefined) {
   return useMemo(() => ({ quotes, add, remove, clear }), [quotes, add, remove, clear]);
 }
 
-export function messageWithCitations(draft: string, citations?: ComposerCitations): string {
+export function messageWithCitations(draft: string, citations?: { quotes: string[] }): string {
   const quotes = citations?.quotes.map((quote) =>
     quote
       .split(/\r\n?|\n/)

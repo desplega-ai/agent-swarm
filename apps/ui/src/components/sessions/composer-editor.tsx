@@ -19,7 +19,7 @@ import { PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { EditorContent, useEditor } from "@tiptap/react";
 import type { SuggestionOptions, SuggestionProps } from "@tiptap/suggestion";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   MentionMenu,
   type MentionMenuState,
@@ -50,6 +50,8 @@ export interface ComposerEditorProps {
   ariaLabel?: string;
   disabled?: boolean;
   autoFocus?: boolean;
+  /** Not a moment later, as `autoFocus`: on a card, a letter in between is a key of the page. */
+  focusNow?: boolean;
   className?: string;
 }
 
@@ -192,6 +194,13 @@ export default function ComposerEditor(props: ComposerEditorProps) {
     },
     onFocus: () => setFocused(true),
   });
+
+  // Tiptap destroys an editor that waits too long for its place, and then makes a second one.
+  useLayoutEffect(() => {
+    if (!props.focusNow || !editor || editor.isDestroyed || editor.view.hasFocus()) return;
+    editor.commands.setTextSelection(editor.state.doc.content.size);
+    editor.view.focus();
+  }, [editor, props.focusNow]);
 
   // A new value from outside (a sent message cleared, a draft from another tab).
   useEffect(() => {

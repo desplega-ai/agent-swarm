@@ -29,8 +29,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAutoScroll } from "@/hooks/use-auto-scroll";
 import { CHAT_COLUMN } from "@/lib/chat-width";
 import { useComposerCitations } from "@/lib/composer-citations";
+import { useMentionSession } from "@/lib/composer-people";
 import { type SessionViewer, typingLabel } from "@/lib/session-presence";
-import { isReadOnlyAccess, type MentionSession } from "@/lib/session-sharing";
+import { isReadOnlyAccess } from "@/lib/session-sharing";
 import {
   anyAgentComposerTarget,
   canSteerAnyAgentTask,
@@ -160,14 +161,7 @@ export const SessionConversation = memo(function SessionConversation({
     setTyping(false);
   }, [canType, setTyping]);
 
-  const { owner, shares } = detail ?? {};
-  const scheduled = !!detail?.root.scheduleId;
-  const mentionSession = useMemo((): MentionSession | undefined => {
-    if (!shares) return undefined;
-    // Everyone can read a scheduled session, with no share saying so.
-    const everyone = scheduled && shares.everyone === "none" ? "read" : shares.everyone;
-    return { ownerId: owner?.id ?? null, shares: { ...shares, everyone } };
-  }, [owner?.id, shares, scheduled]);
+  const mentionSession = useMentionSession(detail);
 
   // The whole task, not just its id: the composer needs `status`,
   // `isLeadTask`, `provider`, and `supportedSteerModes` to decide between
