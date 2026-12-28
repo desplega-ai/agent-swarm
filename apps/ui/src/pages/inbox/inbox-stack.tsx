@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { CONTROL_TARGET } from "@/lib/approval-shortcuts";
+import { takenBy } from "@/lib/inbox-acts";
 import { endsSoon } from "@/lib/inbox-names";
 import { lineText, type Stack } from "@/lib/inbox-stacks";
 import { useCan } from "@/lib/use-can";
@@ -46,6 +47,8 @@ interface StackProps {
   /** The person did not open it: it took the place of the card before. */
   isEarly: boolean;
   act: Act;
+  /** Says why Done does not take some of these. */
+  onNoDone: (items: InboxItem[]) => void;
   /** Mutes the workflow that asks. */
   onMute?: () => void;
   /** Shows the things one by one, from this one on. */
@@ -53,7 +56,7 @@ interface StackProps {
 }
 
 /** Many things with one answer. No answer is picked, so a second press by mistake does nothing. */
-export function OpenStack({ isEarly, act, onMute, ...props }: StackProps) {
+export function OpenStack({ isEarly, act, onNoDone, onMute, ...props }: StackProps) {
   const { stack, checks, onOpen } = props;
   const checked = stack.lines.filter(({ id }) => checks.get(id));
   useInboxKeys({
@@ -89,7 +92,7 @@ export function OpenStack({ isEarly, act, onMute, ...props }: StackProps) {
           {stack.choice ? (
             <Answers choice={stack.choice} checked={checked} act={act} />
           ) : (
-            <DoneAnswer checked={checked} isEarly={isEarly} act={act} onOpen={() => onOpen()} />
+            <DoneAnswer {...{ checked, isEarly, act, onNoDone }} onOpen={() => onOpen()} />
           )}
         </AnswerBand>
       }
@@ -110,7 +113,7 @@ function StackLines({
   from,
   returns,
   onOpen,
-}: Omit<StackProps, "isEarly" | "act" | "onMute">) {
+}: Omit<StackProps, "isEarly" | "act" | "onNoDone" | "onMute">) {
   const { lines } = stack;
   const root = useRef<HTMLDivElement | null>(null);
   const all = unfolded || stack.lane === "blocking";
@@ -286,13 +289,13 @@ function DoneAnswer({
   checked,
   isEarly,
   act,
+  onNoDone,
   onOpen,
-}: {
+}: Pick<StackProps, "isEarly" | "act" | "onNoDone"> & {
   checked: InboxItem[];
-  isEarly: boolean;
-  act: Act;
   onOpen: () => void;
 }) {
+  const { length } = takenBy(checked, false).done;
   /** When Done works. 0 is now. */
   const [readyAt, setReadyAt] = useState(() => (isEarly ? Date.now() + DEAF_MS : 0));
   useEffect(() => {
@@ -300,9 +303,12 @@ function DoneAnswer({
     const timer = setTimeout(() => setReadyAt(0), readyAt - Date.now());
     return () => clearTimeout(timer);
   }, [readyAt]);
-  const done: Act = (...args) => {
-    if (readyAt) setReadyAt(Math.max(readyAt, Date.now() + FAST_MS));
-    else act(...args);
+  const done: Act = (_, ...answer) => {
+    if (readyAt) return setReadyAt(Math.max(readyAt, Date.now() + FAST_MS));
+    // Another window can have a new message since this card was drawn.
+    const { done: items } = takenBy(checked, false);
+    if (items.length > 0) act(items, ...answer);
+    onNoDone(checked);
   };
   return (
     <InBar className={ANSWERS}>
@@ -310,8 +316,8 @@ function DoneAnswer({
         items={checked}
         act={done}
         main
-        waits={readyAt > 0}
-        label={`Done with ${checked.length}`}
+        waits={readyAt > 0 || length === 0}
+        label={`Done with ${length}`}
       />
       <Button size="sm" variant="ghost" aria-keyshortcuts="Enter" onClick={onOpen}>
         One by one <KeyHint>↵</KeyHint>

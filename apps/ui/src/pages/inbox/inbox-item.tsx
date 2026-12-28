@@ -34,7 +34,7 @@ import {
 } from "@/lib/inbox-names";
 import { type Card, isStack } from "@/lib/inbox-stacks";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
-import { writesTo } from "@/lib/session-draft";
+import { hasMessage, takesMessage, writesTo } from "@/lib/session-draft";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
@@ -456,9 +456,8 @@ function OldAnswer({
 
 /** The person can write to the session of a result or of a failure. */
 function SessionAnswer(props: MessageProps) {
-  const { lane } = props.item;
   const session = sessionOf(props.item);
-  const mayWrite = useCan("task.create.own") && (lane === "review" || lane === "problem");
+  const mayWrite = useCan("task.create.own") && takesMessage(props.item);
   if (!session || !mayWrite) return <ThingAnswer {...props} session={session} />;
   return (
     <MessageAnswer {...props} root={session.ref}>
@@ -471,7 +470,7 @@ function SessionAnswer(props: MessageProps) {
 type ThingProps = MessageProps & { session?: Session; send?: ReactNode; reply?: ReactNode };
 
 /** An item is done, or its session gets a reply. What to look at comes first, else Retry. */
-function ThingAnswer({ item, userId, act, session, send, reply }: ThingProps) {
+function ThingAnswer({ item, userId, act, onNoDone, session, send, reply }: ThingProps) {
   const place = placeOf(item);
   const { to, open } = useOpenThing(place?.thing);
   const hasPlace = place && (to || place.thing.url);
@@ -504,7 +503,14 @@ function ThingAnswer({ item, userId, act, session, send, reply }: ThingProps) {
           Retry <KeyHint tone="inverted">A</KeyHint>
         </Button>
       ) : null}
-      {send ? null : <DoneButton items={[item]} act={act} main={!first} />}
+      {send ? null : (
+        <DoneButton
+          items={[item]}
+          // In Later and for a comment, the card has no box that shows the message.
+          act={(items, ...how) => (hasMessage(item) ? onNoDone([item]) : act(items, ...how))}
+          main={!first}
+        />
+      )}
       {send ? null : reply}
       {session && !reply && item.lane !== "outside" ? <Reply session={session} /> : null}
       {session ? <OpenSession session={session} /> : null}

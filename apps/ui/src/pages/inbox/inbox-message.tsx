@@ -27,7 +27,8 @@ export interface MessageProps {
   item: InboxItem;
   userId: string;
   act: Act;
-  say: (text: string) => void;
+  /** Says why Done does not take these. */
+  onNoDone: (items: InboxItem[]) => void;
   /** The person writes a message, or stops. */
   onWrite: (writes: boolean) => void;
   /** Something is not sent, or nothing any more. */
@@ -43,7 +44,7 @@ export function MessageAnswer({
   item,
   userId,
   act,
-  say,
+  onNoDone,
   onWrite,
   onWaits,
   news,
@@ -114,8 +115,8 @@ export function MessageAnswer({
     else if (draftOf(root)) setWrites(false);
     else setOn(false);
   };
-  const sayNoDone = () => say("Your message is not sent. Send or remove it first.");
-  useInboxKeys({ a: waits ? send : undefined, e: waits ? sayNoDone : undefined, r: write });
+  const sayNoDone = waits ? () => onNoDone([item]) : undefined;
+  useInboxKeys({ a: waits ? send : undefined, e: sayNoDone, r: write });
   const slack = session?.root.slackThreadTs ? " and the Slack thread" : "";
   // The box still takes letters: without its focus, they would be keys of the page.
   const line = isReadOnly ? `View only. Shared by ${session?.owner?.name ?? "the owner"}.` : news;
