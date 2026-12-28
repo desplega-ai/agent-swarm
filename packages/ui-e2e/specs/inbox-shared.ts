@@ -533,6 +533,12 @@ export async function panelComposer(panel: Locator) {
 /** The box for a message on a card. */
 export const messageBox = (item: Locator) => item.getByRole("textbox", { name: "Your message" });
 
+/** `fill("")` presses Delete before the editor knows of the selection, and the text can stay. */
+export async function clearBox(box: Locator) {
+  await box.press("ControlOrMeta+a");
+  await box.press("Delete");
+}
+
 /** The quotes in that box. */
 export const quotesOf = (item: Locator) =>
   item.getByRole("group", { name: "Cited excerpts" }).locator("blockquote");
