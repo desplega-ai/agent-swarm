@@ -28,7 +28,8 @@ const BACK = { status: "open", lastReadAt: "1970-01-01T00:00:00.000Z" };
 
 /**
  * A failed run and its failed steps leave the queue when a newer run of the workflow did the same
- * work. Done says so. Work on something else repairs nothing, and what the person did wins.
+ * work, and the node that failed worked in it. Done says so. Work on something else repairs nothing,
+ * and what the person did wins.
  */
 export const inboxRepaired: Scenario = {
   name: "inbox-repaired",
@@ -233,6 +234,12 @@ export const inboxRepaired: Scenario = {
       await work(flaky, false);
       const attempt = `task:${flaky.tasks[0]}`;
       await expectPlaces("while the retry waits", { [attempt]: "queue" });
+      // Two runs with the same input: these retries wait together with the first one.
+      const flakyAgain = await workflow("flaky-again", { node: { retry } });
+      const broke = await start(flakyAgain, { n: 1 });
+      await work(broke, false);
+      const worked = await start(flakyAgain, { n: 1 });
+      await work(worked, false);
       await ends(flaky, true);
       const detached = await readTask(ctx, flaky.tasks[0]!);
       expect(
@@ -241,6 +248,15 @@ export const inboxRepaired: Scenario = {
       );
       await expectPlaces("after the retry", { [attempt]: REPAIRED });
 
+      // The first attempt of the newer run failed too. Its retry worked, and that is what counts.
+      await ends(broke, false);
+      await ends(worked, true);
+      await expectPlaces("after a newer run that worked with a retry", {
+        [`workflow:${broke.runId}`]: REPAIRED,
+        [`task:${broke.tasks[0]}`]: REPAIRED,
+        [`task:${broke.tasks[1]}`]: REPAIRED,
+      });
+
       const again = await ends(await start(await workflow("again"), { n: 1 }), false);
       const retried = await ctx.api("POST", `/api/workflow-runs/${again.runId}/retry`);
       expectStatus(retried, [200], "retry the run");
@@ -248,11 +264,15 @@ export const inboxRepaired: Scenario = {
       await expectPlaces("after a retry of the run", { [`task:${again.tasks[0]}`]: REPAIRED });
 
       // ── The run went on after a failure for good: its end repairs nothing. ──
-      const goesOn = await start(await workflow("goes-on", { onNodeFailure: "continue" }), {
-        n: 1,
-      });
-      await work(goesOn, false);
-      await expectRunStatus(ctx, goesOn.runId, "completed");
+      const goesOnId = await workflow("goes-on", { onNodeFailure: "continue" });
+      /** A run of a workflow that goes on after a failure. `works`: for each of its steps. */
+      const goes = async (id: string, input: Row, works: boolean[]) => {
+        const ran = await start(id, input);
+        for (const does of works) await work(ran, does);
+        await expectRunStatus(ctx, ran.runId, "completed");
+        return ran;
+      };
+      const goesOn = await goes(goesOnId, { n: 1 }, [false]);
       const fan = {
         type: "foreach",
         inputs: { items: "trigger.items" },
@@ -268,14 +288,45 @@ export const inboxRepaired: Scenario = {
         },
       };
       const items = ["one", "two", "three"].map((id) => ({ id }));
-      const fanOut = await start(await workflow("fan-out", { node: fan }), { items });
-      for (const works of [false, true, false]) await work(fanOut, works);
-      await expectRunStatus(ctx, fanOut.runId, "completed");
+      const fanOutId = await workflow("fan-out", { node: fan });
+      const fanOut = await goes(fanOutId, { items }, [false, true, false]);
       const [one, , three] = fanOut.tasks;
       await expectPlaces("a failure for good in a run that went on", {
         [`task:${goesOn.tasks[0]}`]: "queue",
         [`task:${one}`]: "queue",
         [`task:${three}`]: "queue",
+      });
+
+      // ── A newer run in which the same node fails again repairs nothing. A still newer one can. ──
+      const fanAgain = await goes(fanOutId, { items }, [false, true, true]);
+      await expectPlaces("after a newer run in which the same item failed", {
+        [`task:${one}`]: "queue",
+        [`task:${three}`]: REPAIRED,
+        [`task:${fanAgain.tasks[0]}`]: "queue",
+      });
+      const twice = await goes(goesOnId, { n: 1 }, [false]);
+      const bothTimes = [goesOn, twice].map(({ tasks }) => `task:${tasks[0]}`);
+      const expectTwice = (why: string, place: string) =>
+        expectPlaces(why, Object.fromEntries(bothTimes.map((seed) => [seed, place])));
+      await expectTwice("after a newer run in which the same step failed", "queue");
+      await goes(goesOnId, { n: 1 }, [true]);
+      await expectTwice("after a still newer run that worked", REPAIRED);
+
+      // Another node that fails in the newer run does not matter.
+      const opinions = await workflow("opinions", {
+        onNodeFailure: "continue",
+        nodes: ["first", "second"].map((id, i) => ({
+          id,
+          type: "agent-task",
+          config: { agentId: worker, template: `The ${id} opinion ${ctx.nonce}` },
+          ...(i === 0 ? { next: "second" } : {}),
+        })),
+      });
+      const before = await goes(opinions, { n: 1 }, [false, true]);
+      const after = await goes(opinions, { n: 1 }, [true, false]);
+      await expectPlaces("after a newer run in which only another node failed", {
+        [`task:${before.tasks[0]}`]: REPAIRED,
+        [`task:${after.tasks[1]}`]: "queue",
       });
     } finally {
       for (const id of schedules) await ctx.api("DELETE", `/api/schedules/${id}`);

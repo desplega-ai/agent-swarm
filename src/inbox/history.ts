@@ -89,7 +89,6 @@ type SessionEnd = HistoryPlace & { byHand: boolean; repaired?: boolean; row: Ses
 /** The end of a failed run or of a question. `rootId`: the session that asked it. */
 type AskEnd = HistoryPlace & { ask: InboxItem; ended: Ended; rootId?: string };
 type Left = HistoryPlace & { thread: Thread };
-type RunFilter = { runIds?: string[]; words?: string[] };
 
 const NOTHING = { rows: [] };
 const NEWEST: HistoryPage = { before: null, limit: READ_LIMIT };
@@ -127,11 +126,12 @@ export async function inboxHistory(
   const words = searchWords(search);
   if (words.length > 0) return searchHistory(viewer, words, Math.min(limit, SEARCH_LIMIT));
   const shows = await sectionsOf(userId);
+  const reading = readThreads(viewer);
   const [inbox, sessions, things, runs, questions] = await Promise.all([
-    readThreads(viewer),
+    reading,
     shows("sessions") ? doneSessions(userId, {}, page) : NOTHING,
     shows("sessions") ? doneMarks(userId, "to_read", page) : NOTHING,
-    shows("workflows") ? doneRuns(viewer, page) : NOTHING,
+    shows("workflows") ? reading.then((read) => doneRuns(viewer, read, page)) : NOTHING,
     shows("approvals") ? settledQuestions(userId, shows, before) : NOTHING,
   ]);
   const closed = closedSessions(inbox);
@@ -139,10 +139,9 @@ export async function inboxHistory(
     ...sessions.rows.filter(({ id }) => !closed.has(id)),
     ...[...closed.values()].filter((end) => !before || lastFirst(before, end) < 0),
   ];
-  const repaired = await repairedRuns(viewer, inbox, page);
-  const asks: AskEnd[] = [...runs.rows, ...repaired.rows, ...questions.rows];
+  const asks: AskEnd[] = [...runs.rows, ...questions.rows];
 
-  const end = endOf([sessions, things, runs, repaired, questions]);
+  const end = endOf([sessions, things, runs, questions]);
   const places = [...left, ...things.rows, ...asks]
     .filter((place) => !end || lastFirst(place, end) <= 0)
     .toSorted(lastFirst);
@@ -182,10 +181,9 @@ async function searchHistory(
       ? searchSessions(userId, words, closedSessions(inbox))
       : { rows: [], truncated: false },
     shows("sessions") ? searchThings(userId, words) : NOTHING,
-    shows("workflows") ? doneRuns(viewer, SEARCHED_MARKS, { words }) : NOTHING,
+    shows("workflows") ? doneRuns(viewer, inbox, SEARCHED_MARKS, { words }) : NOTHING,
     shows("approvals") ? settledQuestions(userId, shows, null, words) : NOTHING,
   ]);
-  const repaired = await repairedRuns(viewer, inbox, SEARCHED_MARKS, { words });
   const found = new Set([...sessions.rows, ...things.rows].map(({ id }) => id));
   const rootIds = sessions.rows.map(({ id }) => id);
   const about = await sessionsAbout(userId, rootIds, things.rows.map(thingOfMark));
@@ -195,7 +193,7 @@ async function searchHistory(
       ({ thread: { needs, main, text } }) =>
         needs.some(({ id }) => found.has(id)) || (text && main && found.has(objectKey(main))),
     ),
-    ...(await leftAsks(userId, [...runs.rows, ...repaired.rows, ...questions.rows])),
+    ...(await leftAsks(userId, [...runs.rows, ...questions.rows])),
   ].toSorted(lastFirst);
   return {
     items: await threadItems(
@@ -261,10 +259,9 @@ export async function leftItemWith(
     const settled = request?.resolvedAt ? [request] : [];
     left = await leftAsks(userId, await questionEnds(userId, shows, settled));
   } else if (kind === "workflow" && shows("workflows")) {
-    const only = { runIds: [id] };
-    const done = await doneRuns(viewer, NEWEST, only);
-    const repaired = await repairedRuns(viewer, await readThreads(viewer, []), NEWEST, only);
-    left = await leftAsks(userId, [...done.rows, ...repaired.rows]);
+    const inbox = await readThreads(viewer, []);
+    const { rows } = await doneRuns(viewer, inbox, { before: null, limit: 1 }, { runIds: [id] });
+    left = await leftAsks(userId, rows);
   }
   const found = left.find(({ thread }) =>
     thread.needs.some((need) => seedsOf(need).includes(`${kind}:${id}`)),
@@ -424,64 +421,46 @@ async function leftAsks(userId: string, asks: AskEnd[]): Promise<Left[]> {
   });
 }
 
-/** The failures that the person marked Done. */
+/**
+ * The failures that the person marked Done, and those that a newer run repaired. Two can be of one
+ * workflow, so the run names each.
+ */
 async function doneRuns(
   { userId, principal }: InboxViewer,
+  { repaired }: Inbox,
   page: HistoryPage,
-  { runIds, words = [] }: RunFilter = {},
+  { runIds, words = [] }: { runIds?: string[]; words?: string[] } = {},
 ): Promise<Read<AskEnd>> {
   const { rows, end } = await doneMarks(userId, "workflow_run", page, runIds);
   const runs = await getStorage().repos.inbox.listFailures(rows.map(({ id }) => id));
-  const failures = runs.filter(({ name }) => hasWords(words, [failureTitle(name)]));
+  const byHand = runs.map((run) => {
+    const { at } = rows.find(({ id }) => id === run.runId)!;
+    const ended: Ended = { how: "done", at, by: "You", answer: null };
+    // It does not come back when a newer failure has its place.
+    return { ...run, comesBack: run.stands === 1, ended };
+  });
+  const byRun = repaired.runs
+    .filter(({ runId, at }) => {
+      const isOnPage = !page.before || lastFirst(page.before, { id: runId, at }) < 0;
+      return isOnPage && (!runIds || runIds.includes(runId));
+    })
+    .map((run) => {
+      const ended: Ended = { how: "quiet", at: run.at, by: null, answer: null, repaired: true };
+      return { ...run, ended };
+    });
+  const failures = [...byHand, ...byRun].filter(({ name }) =>
+    hasWords(words, [failureTitle(name)]),
+  );
   const asks = await failureAsks(principal, failures);
   return {
-    rows: failures.map(({ runId, stands }, i) => {
-      const { at } = rows.find(({ id }) => id === runId)!;
-      const ended: Ended = { how: "done", at, by: "You", answer: null };
-      // It does not come back when a newer failure has its place.
-      return runEnd(runId, asks[i]!.item, stands === 1, ended);
+    rows: failures.map(({ runId, comesBack, ended }, i): AskEnd => {
+      const { item } = asks[i]!;
+      const id = `workflow:${runId}`;
+      const ask = { ...item, id, seeds: [id], marks: comesBack ? item.marks : [] };
+      return { id: runId, at: ended.at, ask, ended };
     }),
     end,
   };
-}
-
-/** The failures that a newer run repaired, and that the person did not mark. */
-async function repairedRuns(
-  { principal }: InboxViewer,
-  inbox: Inbox,
-  { before, limit }: HistoryPage,
-  { runIds, words = [] }: RunFilter = {},
-): Promise<Read<AskEnd>> {
-  const { rows, end } = cut(
-    inbox.repaired.runs
-      .map((run) => ({ id: run.runId, at: run.at, run }))
-      .filter(
-        (end) =>
-          (runIds?.includes(end.id) ?? true) &&
-          hasWords(words, [failureTitle(end.run.name)]) &&
-          (!before || lastFirst(before, end) < 0),
-      )
-      .toSorted(lastFirst),
-    limit,
-  );
-  const asks = await failureAsks(
-    principal,
-    rows.map(({ run }) => run),
-  );
-  return {
-    rows: rows.map(({ id, at, run }, i) => {
-      const ended: Ended = { how: "quiet", at, by: null, answer: null, repaired: true };
-      return runEnd(id, asks[i]!.item, run.comesBack, ended);
-    }),
-    end,
-  };
-}
-
-/** Two failures can be of one workflow, so the run names each. */
-function runEnd(runId: string, item: InboxItem, comesBack: boolean, ended: Ended): AskEnd {
-  const id = `workflow:${runId}`;
-  const ask = { ...item, id, seeds: [id], marks: comesBack ? item.marks : [] };
-  return { id: runId, at: ended.at, ask, ended };
 }
 
 /**

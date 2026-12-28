@@ -1054,13 +1054,12 @@ function sortRuns(rows: FailedRun[], repairs: ReadonlyMap<string, string>) {
     const place = runs.findIndex(({ runId, mark }) => !repairs.has(runId) || isKept(mark));
     const stands = runs[place];
     if (stands && !isPutAway(stands.mark)) shown.push(stands);
-    const ends = new Set<string>();
-    runs.forEach((run, i) => {
+    for (const [i, run] of runs.entries()) {
       const at = repairs.get(run.runId);
-      if (!at || ends.has(at)) return;
-      ends.add(at);
-      if (!isKept(run.mark)) repaired.push({ ...run, at, comesBack: !stands || i < place });
-    });
+      const isNewest = runs.findIndex(({ runId }) => repairs.get(runId) === at) === i;
+      if (!at || !isNewest || isKept(run.mark)) continue;
+      repaired.push({ ...run, at, comesBack: !stands || i < place });
+    }
   }
   return { shown, repaired };
 }

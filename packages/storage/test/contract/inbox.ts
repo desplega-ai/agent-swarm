@@ -82,6 +82,12 @@ export function inboxContract(engine: ContractEngine): void {
           "startedAt", "finishedAt")
         VALUES (${id}, ${workflowId}, ${status}, ${`${id} broke`}, ${over.schedule ?? null},
           ${jsonText(over.input ? JSON.stringify(over.input) : null)}, ${day(n)}, ${day(over.end ?? n)})`);
+    /** The step of a node in a run. */
+    const node = (id: string, runId: string, nodeId: string, status: string, n = 2, retries = 0) =>
+      storage.executor.run(sql`
+        INSERT INTO workflow_run_steps (id, "runId", "nodeId", "nodeType", status, "startedAt",
+          "retryCount")
+        VALUES (${id}, ${runId}, ${nodeId}, 'agent-task', ${status}, ${day(n)}, ${retries})`);
     /** A task that a run started, or with `parent` that an agent gave to another one. */
     const step = (
       id: string,
@@ -347,17 +353,13 @@ export function inboxContract(engine: ContractEngine): void {
       await workflow("fan");
       await run("done", "fan", "completed", 2, { end: 6, input: { n: 1 } });
       await run("goes-on", "fan", "waiting", 2, { input: { n: 2 } });
-      const node = (id: string, nodeId: string, status: string, n: number) =>
-        storage.executor.run(sql`
-          INSERT INTO workflow_run_steps (id, "runId", "nodeId", "nodeType", status, "startedAt")
-          VALUES (${id}, 'done', ${nodeId}, 'agent-task', ${status}, ${day(n)})`);
       // A retry of the whole run: the old step waits for nothing, and the node has a new one.
-      await node("old", "retried", "pending", 2);
-      await node("new", "retried", "completed", 3);
-      await node("item", "item", "failed", 2);
+      await node("old", "done", "retried", "pending", 2);
+      await node("new", "done", "retried", "completed", 3);
+      await node("item", "done", "item", "failed", 2);
       // Two rounds of a loop. The first one failed, and the run went on.
-      await node("round-1", "loop", "completed", 2);
-      await node("round-2", "loop", "completed", 3);
+      await node("round-1", "done", "loop", "completed", 2);
+      await node("round-2", "done", "loop", "completed", 3);
 
       await step("detached", "done");
       await step("queued", "goes-on");
@@ -383,6 +385,54 @@ export function inboxContract(engine: ContractEngine): void {
           VALUES ('me', 'to_read', ${itemId}, 'open', ${cursor}, ${day(7)}, ${day(7)})`);
       }
       expect(await repairs(["detached", "replaced"])).toEqual({ replaced: 6 });
+    });
+
+    test("a run in which the same node failed for good repairs nothing", async () => {
+      await workflow("review");
+      const input = { input: { n: 1 } };
+      /** A run that goes on after its failures. The nodes tell how their tasks ended. */
+      const goesOn = async (n: number, nodes: Record<string, string>) => {
+        await run(`run-${n}`, "review", "completed", n, input);
+        for (const [name, status] of Object.entries(nodes)) {
+          await node(`${name}-${n}`, `run-${n}`, name, "completed", n);
+          await step(`task-${name}-${n}`, `run-${n}`, { status, stepId: `${name}-${n}` });
+        }
+      };
+      await goesOn(1, { first: "failed", second: "failed" });
+      // Both nodes failed in this one, so a run has to do both to repair it.
+      await run("broke", "review", "failed", 1, input);
+      for (const name of ["first", "second"]) await node(`broke-${name}`, "broke", name, "failed");
+      await goesOn(2, { first: "failed", second: "cancelled" });
+      const failures = ["task-first-1", "task-second-1", "broke"];
+      expect(await repairs(failures)).toEqual({});
+      await goesOn(3, { first: "completed", second: "superseded" });
+      expect(await repairs(failures)).toEqual({ "task-first-1": 3 });
+      // A validator can fail a step whose task worked.
+      await run("run-4", "review", "completed", 4, input);
+      await node("second-4", "run-4", "second", "failed", 4);
+      expect(await repairs(failures)).toEqual({ "task-first-1": 3 });
+      // The first try of this one failed, and a retry of the run took its place.
+      await run("run-5", "review", "completed", 5, input);
+      await node("second-5", "run-5", "second", "pending", 5);
+      await step("task-second-5", "run-5", { stepId: "second-5" });
+      await node("second-6", "run-5", "second", "completed", 6);
+      const all = { "task-first-1": 3, "task-second-1": 5, broke: 5 };
+      expect(await repairs(failures)).toEqual(all);
+
+      // An attempt that a retry replaced, when the retry failed too and the run went on.
+      const other = { input: { n: 2 } };
+      await run("tried", "review", "completed", 2, other);
+      await node("tried-step", "tried", "first", "completed", 2, 1);
+      await step("attempt-1", "tried");
+      await step("attempt-2", "tried", { stepId: "tried-step" });
+      expect(await repairs(["attempt-1", "attempt-2"])).toEqual({});
+      await run("tried-again", "review", "completed", 7, other);
+      await node("tried-again-step", "tried-again", "first", "completed", 7);
+      await step("tried-again-task", "tried-again", {
+        status: "completed",
+        stepId: "tried-again-step",
+      });
+      expect(await repairs(["attempt-1", "attempt-2"])).toEqual({ "attempt-1": 7, "attempt-2": 7 });
     });
 
     test("things and runs that a person marked Done, page by page", async () => {
