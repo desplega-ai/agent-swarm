@@ -1084,7 +1084,7 @@
       "scenarios": ["inbox-history"]
     },
     "inbox-ask": {
-      "description": "A small model reads each finished result of a person's session once, and the swarm stores what the result needs from the person; a question at the end of the result is an ask whatever the model says, but not one in a quote, a heading or a code block; without the flag AS_FF_NEW_INBOX, the setting INBOX_ASK_ENABLED, a key or an answer of the model nothing is stored, and a change of the flag or the setting works without a restart; generic key-value reads and writes of the store are refused, and the log has no text of an ask",
+      "description": "A small model reads each finished result of a person's session once, and GET /api/inbox and its single item route say in `ask` what the result needs from the person; a question at the end of the result is an ask whatever the model says, but not one in a quote, a heading or a code block; without the flag AS_FF_NEW_INBOX, the setting INBOX_ASK_ENABLED, a key or an answer of the model there is no field, and a change of the flag or the setting works without a restart; questions, failures and running work never have it, a newer answer never shows the old ask, and the comment of another person takes it away until the person looks; generic key-value reads and writes of the store are refused, and the log has no text of an ask",
       "scenarios": ["inbox-ask"]
     },
     "links-by-hand": {
