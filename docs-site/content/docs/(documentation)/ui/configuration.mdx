@@ -329,7 +329,7 @@ To go back, set `WORKER_TOKEN_EXCHANGE=false` and start the container again. You
 ### Set a token that you create
 
 1. Run `agent-swarm worker-token create --name <worker-name>` with the shared key. It prints the token once.
-2. Set the token as that worker's `API_KEY`, and set `AGENT_ID` to the bound agent. In Docker Compose, replace `${API_KEY}` in that worker's `API_KEY` line.
+2. Set the token as that worker's `API_KEY`, and set `AGENT_ID` to the bound agent. In Docker Compose, replace the value in that worker's `API_KEY` line.
 3. Start the container again. It uses the token as it is.
 
 Use this setup for workers that run outside the Docker image. They do not read `WORKER_TOKEN_EXCHANGE`.

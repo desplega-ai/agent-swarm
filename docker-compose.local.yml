@@ -116,7 +116,7 @@ services:
     environment:
       # Local dev stack: keep it out of production telemetry.
       - ANONYMIZED_TELEMETRY=false
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       # Dashboard origin (`apps/ui` Vite dev server). NODE_ENV is unset here,
       # so `/p/:id` frame-ancestors lists only this origin, not localhost
       # fallbacks.
@@ -172,7 +172,7 @@ services:
       # Local dev stack: keep it out of production telemetry.
       - ANONYMIZED_TELEMETRY=false
       - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - AGENT_ID=23b94e8e-4fd3-465c-b525-1bcb050bb214
       - AGENT_ROLE=lead
       - MCP_BASE_URL=http://api:3013
@@ -219,7 +219,7 @@ services:
       - MODEL_OVERRIDE=${PI_MODEL:-openrouter/anthropic/claude-sonnet-5.6}
       # Or use Anthropic directly (no MODEL_OVERRIDE needed, defaults to opus):
       # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - AGENT_ID=cfecf31f-d3bb-4a5b-ab29-43bc49082031
       - AGENT_ROLE=worker
       - MCP_BASE_URL=http://api:3013
@@ -270,7 +270,7 @@ services:
       # Baseline model is baked into the image (see Dockerfile.worker + codex-models.ts).
       # Override here if needed:
       # - MODEL_OVERRIDE=gpt-5.4
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - AGENT_ID=a4d5e6f7-8901-23fb-cdef-456789012cde
       - AGENT_ROLE=worker
       - MCP_BASE_URL=http://api:3013

@@ -18,6 +18,27 @@ export function getApiKey(env: EnvLike = process.env): string {
 }
 
 /**
+ * Key values that this repo has published in env examples, docs and CLI defaults.
+ * Keep a value here after its example is gone: existing installs can still run on it.
+ */
+const PUBLISHED_API_KEYS = new Set([
+  "123123",
+  "YOUR_API_KEY",
+  "replace-with-a-secret",
+  "replace-with-your-api-key",
+  "your-api-key",
+  "your-api-key-here",
+  "your-secret-api-key",
+  "your-secret-key",
+  "your-shared-swarm-api-key",
+  "your-swarm-api-key",
+]);
+
+export function isPublishedApiKey(key: string): boolean {
+  return PUBLISHED_API_KEYS.has(key.trim());
+}
+
+/**
  * Mirror a resolved key onto both env var names so any downstream code that
  * still reads the raw env (third-party libraries, spawned subprocesses that
  * inherit env, etc.) sees a consistent value.
