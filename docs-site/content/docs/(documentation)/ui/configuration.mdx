@@ -699,6 +699,12 @@ A model error moves on to the next model, then to the next provider. One title r
 
 `TASK_AUTO_TITLE_MODEL` (string, applies on save) pins one model. Use `provider/model-id` (`anthropic/claude-haiku-5-5`, `openai/gpt-6-luna`, `openai-codex/gpt-6-luna`, `openrouter/deepseek/deepseek-v4.1-flash`, `fireworks/accounts/fireworks/models/deepseek-v4p1-flash`, `amazon-bedrock/global.anthropic.claude-haiku-5-5`) or a `claude -p` alias such as `haiku`. The pin selects its provider: that provider is tried first, even when `INTERNAL_LLM_PROVIDER` names another one, and the order above remains the fallback. `MEMORY_RATER_MODEL` works the same way for session summaries and LLM memory ratings, so `MEMORY_RATER_MODEL=haiku` uses the claude CLI. A value for a provider with no credential is skipped.
 
+## What a result needs from you
+
+`INBOX_ASK_ENABLED` (boolean, default `true`, applies on save) works only while the new Inbox is on (`AS_FF_NEW_INBOX`, off by default). When a task ends well in a session that a person started, the API sends its result once to the model of the [task titles](#task-titles), with the same credentials, pin and limits. The model says if the result needs something from the person, and what, in one line: "Merge shop#419?". A question in the last three sentences always counts.
+
+The model gets the title of the session, and the first 1,500 and the last 1,500 characters of the result. The line is stored for 30 days, where agents can not read it. Without a credential, or after an error, nothing is stored. `false` stops the calls.
+
 ## Comb
 
 `COMB_ENABLED` (default on) controls [Comb](/docs/ui/comb), the agent-fs review space in the dashboard. Comb needs `AGENT_FS_API_URL`, and `false` turns it off. Unset, Comb is on when browsers can reach agent-fs: through `AGENT_FS_PUBLIC_URL` when it is set, else through the API's `/agentfs` proxy (`AGENT_FS_PROXY`). With the proxy off and no public URL, Comb stays off unless you save `true`. With Comb off, `/status` `agent_fs.comb.reason` says why. With Comb on, the sidebar shows a **Comb** item and `/file` opens the swarm drive. Each browser gets its own named agent-fs key through the swarm with no click. The swarm returns the key once and stores none of them. Saving the flag auto-reloads, and the dashboard picks it up on its next status poll (30 seconds at most).
