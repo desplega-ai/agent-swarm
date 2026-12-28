@@ -1,6 +1,5 @@
-import { Check, CircleAlert } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { ApprovalQuestion, ApprovalRequest } from "@/api/types";
 import { FadeIn } from "@/components/shared/fade-in";
 import {
@@ -11,11 +10,20 @@ import {
 import { otherChoice, useOptionPickers } from "@/components/shared/questions/option-pickers";
 import { QuestionCard } from "@/components/shared/questions/question-card";
 import { optionValues, QuestionField } from "@/components/shared/questions/question-field";
+import { QuestionLine, QuestionText } from "@/components/shared/questions/question-line";
 import { SubmitBar } from "@/components/shared/questions/submit-bar";
 import type { StatusTone } from "@/components/shared/status-icon";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type AnswerProgress, answerHint, answerProgress, isAnswered } from "@/lib/approval-format";
+import { Button } from "@/components/ui/button";
+import {
+  type AnswerProgress,
+  answerHint,
+  answerProgress,
+  formatApprovalAnswer,
+  isAnswered,
+  selectionRange,
+} from "@/lib/approval-format";
 import { type DetailShortcut, isTypingTarget, matchDetailShortcut } from "@/lib/approval-shortcuts";
+import { plainText } from "@/lib/plain-text";
 import { cn } from "@/lib/utils";
 
 export type QuestionFlowValues = Record<string, unknown>;
@@ -75,6 +83,7 @@ export function QuestionFlow({
   alwaysListens = false,
   renderQuestion,
   renderBar,
+  lineName = plainText,
 }: {
   questions: ApprovalQuestion[];
   /** Pre-filled answers (for example a website from the email domain). Read on mount. */
@@ -100,13 +109,14 @@ export function QuestionFlow({
    */
   beam?: boolean;
   /**
-   * Inside a host card: one question per tab (no strip for a single question),
-   * flat question bodies, and the submit bar as the card footer.
+   * Inside a host card: one line for each question and one of them open (a single question has no
+   * line), and the submit bar as the card footer.
    */
   embedded?: boolean;
   /**
-   * The answer keys also work while the pointer and the focus are somewhere else on the page. J, K,
-   * Up and Down always stay with the page, and Left, Right, Space and O do so then.
+   * The answer keys also work while the pointer and the focus are somewhere else on the page. J and K
+   * always stay with the page. So do Up and Down outside of a list of questions, and Left, Right,
+   * Space and O then.
    */
   alwaysListens?: boolean;
   /**
@@ -116,6 +126,8 @@ export function QuestionFlow({
   renderQuestion?: (question: ApprovalQuestion) => ReactNode;
   /** Draws the bar in place of the `SubmitBar`. */
   renderBar?: (bar: QuestionFlowBar) => ReactNode;
+  /** The label of a question in its line, where it draws no Markdown. */
+  lineName?: (label: string) => string;
 }) {
   const reduceMotion = useReducedMotion();
   const finePointer = useFinePointer();
@@ -136,7 +148,7 @@ export function QuestionFlow({
   const rootRef = useRef<HTMLDivElement>(null);
 
   const compact = !embedded && (foldAnswered ?? questions.length > 5);
-  const tabbed = embedded && questions.length > 1;
+  const listed = embedded && questions.length > 1;
   const progress = useMemo(() => answerProgress(questions, responses), [questions, responses]);
   const firstOpenIndex = useMemo(
     () => questions.findIndex((question) => !isAnswered(question, responses[question.id])),
@@ -147,17 +159,15 @@ export function QuestionFlow({
   const focusCard = useCallback(
     (index: number) => {
       setActiveIndex(index);
-      const go = () => {
-        const card = cards.current[index];
-        if (!card) return;
-        card.focus({ preventScroll: true });
-        card.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
-      };
-      // A tab panel stays hidden until the tab switch renders, and a hidden card takes no focus.
-      if (tabbed) requestAnimationFrame(go);
-      else go();
+      const card = cards.current[index];
+      card?.focus({ preventScroll: true });
+      const show = (behavior: ScrollBehavior) =>
+        card?.scrollIntoView({ block: "nearest", behavior });
+      // A line gets its height with the next render.
+      if (listed) requestAnimationFrame(() => show("auto"));
+      else show(reduceMotion ? "auto" : "smooth");
     },
-    [reduceMotion, tabbed],
+    [reduceMotion, listed],
   );
 
   const isCollapsed = (question: ApprovalQuestion, index: number): boolean | null => {
@@ -188,7 +198,10 @@ export function QuestionFlow({
     }
   };
 
+  /** The same as `responses`, also before the next render. */
+  const latest = useRef(responses);
   const update = (next: QuestionFlowValues) => {
+    latest.current = next;
     setResponses(next);
     setError(null);
     onChange?.(next);
@@ -197,9 +210,23 @@ export function QuestionFlow({
   const answer = (index: number, value: unknown, advance: boolean) => {
     const next = { ...responses, [questions[index].id]: value };
     update(next);
-    if (!advance) return;
-    const after = questions.findIndex((q, i) => i > index && !isAnswered(q, next[q.id]));
+    if (advance) goOn(index);
+  };
+
+  /** To the next question without an answer. */
+  const goOn = (index: number) => {
+    const after = questions.findIndex((q, i) => i > index && !isAnswered(q, latest.current[q.id]));
     if (after >= 0) focusCard(after);
+  };
+
+  /** A field and a row of segments take their arrows themselves. */
+  const onListKey = (event: KeyboardEvent) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step || event.defaultPrevented || isTypingTarget(event.target)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    const to = targetIndex + step;
+    if (to >= 0 && to < questions.length) focusCard(to);
   };
 
   const onShortcut = (action: DetailShortcut): boolean | undefined => {
@@ -318,12 +345,76 @@ export function QuestionFlow({
       ? "Answered"
       : (hint ?? (question.required ? "Needs an answer" : "Optional"));
     const hintText = showKeys && !renderQuestion ? keyHintFor(question) : null;
+    const field = (
+      <QuestionField
+        question={renderQuestion ? { ...question, label: "Your answer" } : question}
+        value={response}
+        onChange={(value) => answer(index, value, false)}
+        disabled={submitting}
+        cursor={focused ? (cursors[question.id] ?? -1) : -1}
+        pickRef={pickers.refFor(question.id)}
+        // The bar of the host shows the key that sends a text.
+        showKeys={showKeys && !(renderBar && question.type === "text")}
+        onSubmitShortcut={handleSubmit}
+      />
+    );
+    const card = (el: HTMLElement | null) => {
+      cards.current[index] = el;
+    };
+    if (listed) {
+      const range = question.type === "multi-select" && !hint ? selectionRange(question) : null;
+      const isOptional = !question.required && questions.some(({ required }) => required);
+      return (
+        <QuestionLine
+          key={question.id}
+          ref={card}
+          index={index}
+          name={lineName(question.label)}
+          answer={answered ? formatApprovalAnswer(question, response).text : null}
+          statusTone={tone}
+          // The answer stands in the line, and a word at each open question would be noise.
+          statusLabel={tone === "error" ? "Needs a fix" : undefined}
+          open={index === targetIndex}
+          onOpen={() => focusCard(index)}
+        >
+          {renderQuestion ? renderQuestion(question) : <QuestionText question={question} />}
+          {range || isOptional ? (
+            <span className="text-xs text-muted-foreground">
+              {[isOptional && "Optional", range].filter(Boolean).join(", ")}
+            </span>
+          ) : null}
+          <div
+            role="presentation"
+            // One pick is the whole answer. An arrow key also picks, and stays here.
+            onClick={(event) => {
+              const isPick = (event.target as Element).closest("[role=radio]");
+              if (isPick && isAnswered(question, latest.current[question.id])) goOn(index);
+            }}
+          >
+            {field}
+          </div>
+          {hint ? <p className="text-xs text-status-error-strong">{hint}</p> : null}
+          {answered && !question.required ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="-my-1 -ml-2.5 self-start text-muted-foreground max-md:h-11"
+              disabled={submitting}
+              onClick={() => {
+                answer(index, undefined, false);
+                cards.current[index]?.focus({ preventScroll: true });
+              }}
+            >
+              Clear
+            </Button>
+          ) : null}
+        </QuestionLine>
+      );
+    }
     return (
       <QuestionCard
         key={question.id}
-        ref={(el) => {
-          cards.current[index] = el;
-        }}
+        ref={card}
         question={question}
         index={index}
         statusTone={tone}
@@ -341,59 +432,15 @@ export function QuestionFlow({
         onActivate={() => setActiveIndex(index)}
         text={renderQuestion?.(question)}
       >
-        <QuestionField
-          question={renderQuestion ? { ...question, label: "Your answer" } : question}
-          value={response}
-          onChange={(value) => answer(index, value, false)}
-          disabled={submitting}
-          cursor={focused ? (cursors[question.id] ?? -1) : -1}
-          pickRef={pickers.refFor(question.id)}
-          // The bar of the host shows the key that sends a text.
-          showKeys={showKeys && !(renderBar && question.type === "text")}
-          onSubmitShortcut={handleSubmit}
-        />
+        {field}
       </QuestionCard>
     );
   });
 
-  const questionsView = tabbed ? (
-    <Tabs value={String(targetIndex)} onValueChange={(value) => setActiveIndex(Number(value))}>
-      <TabsList variant="line" aria-label="Questions" className="mx-4 mt-3 flex-wrap">
-        {questions.map((question, index) => {
-          const answered = isAnswered(question, responses[question.id]);
-          const flagged =
-            !answered &&
-            (question.id in responses || attempted) &&
-            Boolean(answerHint(question, responses[question.id]));
-          return (
-            <TabsTrigger
-              key={question.id}
-              value={String(index)}
-              aria-label={`Question ${index + 1}${answered ? ", answered" : flagged ? ", needs a fix" : ""}`}
-              className="min-w-11 flex-none font-mono tabular-nums"
-            >
-              {index + 1}
-              {answered ? (
-                <Check aria-hidden className="size-3.5 text-status-success-strong" />
-              ) : flagged ? (
-                <CircleAlert aria-hidden className="size-3.5 text-status-error-strong" />
-              ) : null}
-            </TabsTrigger>
-          );
-        })}
-      </TabsList>
-      {cardsList.map((card, index) => (
-        // Mounted while hidden: a half-typed answer and its card ref survive a tab switch.
-        <TabsContent
-          key={questions[index].id}
-          value={String(index)}
-          forceMount
-          className="data-[state=inactive]:hidden"
-        >
-          {card}
-        </TabsContent>
-      ))}
-    </Tabs>
+  const questionsView = listed ? (
+    <ul aria-label="Questions" onKeyDown={onListKey} className="flex flex-col pb-1.5">
+      {cardsList}
+    </ul>
   ) : (
     cardsList
   );

@@ -196,6 +196,21 @@ export function kvContract(engine: ContractEngine): void {
       expect(await repo.countLiveEntries("wide", NOW, {})).toBe(0);
     });
 
+    test("lazy expiry only deletes the requested key at or before the cutoff", async () => {
+      await put("ns", "k", "1", NOW);
+      await put("ns", "other", "2", NOW);
+      await put("other", "k", "3", NOW);
+      await put("ns", "permanent", "4");
+      await put("ns", "future", "5", NOW + 1);
+
+      expect(await repo.deleteExpiredEntry("ns", "permanent", NOW)).toBe(0);
+      expect(await repo.deleteExpiredEntry("ns", "future", NOW)).toBe(0);
+      expect(await repo.deleteExpiredEntry("ns", "k", NOW)).toBe(1);
+      expect(await repo.findEntry("ns", "k")).toBeNull();
+      expect(await repo.findEntry("ns", "other")).not.toBeNull();
+      expect(await repo.findEntry("other", "k")).not.toBeNull();
+    });
+
     test("expiry sweeps: one namespace, and a namespace family in batches", async () => {
       await repo.upsertEntry(entry("fam", "a", { expires_at: 1 }));
       await repo.upsertEntry(entry("fam:x", "a", { expires_at: 1 }));

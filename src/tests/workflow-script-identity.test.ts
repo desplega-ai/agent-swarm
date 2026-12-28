@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,6 +14,7 @@ import {
 import {
   buildSandboxedCommand,
   DEFAULT_SANDBOX_LIMITS,
+  JAVASCRIPT_RUNTIME_SANDBOX_MAX_PROCS,
   resolveSandboxIdentity,
   sandboxSpawnEnv,
   UNPRIVILEGED_SANDBOX_IDENTITY,
@@ -21,8 +22,10 @@ import {
 import type { ExecutorDependencies } from "../workflows/executors/base";
 import { buildScriptNodeSpawn, ScriptExecutor } from "../workflows/executors/script";
 import {
+  canSwitchUser,
   enterCwdCommand,
   isAgentAuthoredRun,
+  resolveWorkflowScriptIdentity,
   WORKFLOW_SCRIPT_IDENTITY_UNAVAILABLE,
 } from "../workflows/script-identity";
 import { snapshotAndUpdateWorkflow } from "../workflows/version";
@@ -108,6 +111,38 @@ function runNode(runId: string, config: Record<string, unknown>) {
   });
 }
 
+describe("user of a script node", () => {
+  const nobody = UNPRIVILEGED_SANDBOX_IDENTITY;
+
+  test.each([
+    // setting, the API is root with setpriv, it has the capabilities, expected
+    [undefined, true, true, { runAs: nobody, refuseAgents: false }],
+    ["", true, true, { runAs: nobody, refuseAgents: false }],
+    [undefined, true, false, { refuseAgents: false }],
+    [undefined, false, true, { refuseAgents: false }],
+    ["true", true, true, { runAs: nobody, refuseAgents: false }],
+    ["true", false, true, { runAs: undefined, refuseAgents: true }],
+    ["false", true, true, { refuseAgents: false }],
+    ["false", false, true, { refuseAgents: false }],
+  ] as const)("setting %p, root %p, capabilities %p", (setting, root, capable, expected) => {
+    if (setting !== undefined) process.env[FLAG] = setting;
+    expect(
+      resolveWorkflowScriptIdentity(
+        () => (root ? nobody : undefined),
+        () => capable,
+      ),
+    ).toEqual(expected);
+  });
+
+  test("a root API without a capability for the switch cannot switch users", () => {
+    const withCapabilities = (mask: string) => () => `Name:\tapi\nCapEff:\t${mask}\nCapBnd:\t0\n`;
+    // The default set of a Docker container, then the same set without SETUID.
+    expect(canSwitchUser(withCapabilities("00000000a80425fb"))).toBe(true);
+    expect(canSwitchUser(withCapabilities("00000000a804257b"))).toBe(false);
+    expect(canSwitchUser(withCapabilities("0000000000000000"))).toBe(false);
+  });
+});
+
 describe("script node command", () => {
   const cmd = ["bun", "-e", "1", "--", "a"];
   const baseEnv = (dir: string) => ({
@@ -145,6 +180,14 @@ describe("script node command", () => {
     );
     expect(spawn.command.join(" ")).toContain("setpriv --reuid=65534 --regid=65534");
     expect(spawn.cwd).toBe("/tmp/scoped");
+    // The process limit counts all scripts of that user, so no runtime gets the small one.
+    const python = buildScriptNodeSpawn(["python3", "-c", "1"], {
+      scopedTmpdir: "/tmp/scoped",
+      runAs,
+    });
+    expect(python.command.join(" ")).toContain(
+      `ulimit -u ${JAVASCRIPT_RUNTIME_SANDBOX_MAX_PROCS} `,
+    );
   });
 
   test("with the reduced identity the script user enters cwd, and HOME and TMPDIR stay scoped", () => {
@@ -224,8 +267,9 @@ describe("script node runs", () => {
   const script = { runtime: "bash", script: "id -u" };
 
   spawnTest(
-    "with the flag off, workflows of agents and operators run as the API user",
+    "with the flag false, workflows of agents and operators run as the API user",
     async () => {
+      process.env[FLAG] = "false";
       for (const creator of [agentId, undefined]) {
         const { runId } = await workflowRun(creator);
         const result = await runNode(runId, script);
@@ -250,6 +294,14 @@ describe("script node runs", () => {
     },
   );
 
+  sameUserTest("without the flag and one user only, an agent's workflow runs", async () => {
+    const { runId } = await workflowRun(agentId);
+    expect(await runNode(runId, script)).toMatchObject({
+      status: "success",
+      output: { stdout: String(process.getuid?.()) },
+    });
+  });
+
   sameUserTest("with the flag on and one user only, an operator's workflow runs", async () => {
     process.env[FLAG] = "true";
     const { runId } = await workflowRun();
@@ -261,8 +313,21 @@ describe("script node runs", () => {
     });
   });
 
-  rootTest("with the flag on, each runtime runs as the reduced user and can write", async () => {
-    process.env[FLAG] = "true";
+  rootTest("without the flag, a file of the API user stays closed to the script", async () => {
+    const file = join(tempDir(), "private");
+    writeFileSync(file, "dummy", { mode: 0o600 });
+    chmodSync(join(file, ".."), 0o755);
+    const probe = { runtime: "bash", script: `id -u; cat ${file} 2>/dev/null || echo closed` };
+    for (const creator of [agentId, undefined]) {
+      const { runId } = await workflowRun(creator);
+      expect(await runNode(runId, probe)).toMatchObject({
+        status: "success",
+        output: { stdout: `${UNPRIVILEGED_SANDBOX_IDENTITY.uid}\nclosed` },
+      });
+    }
+  });
+
+  rootTest("without the flag, each runtime runs as the reduced user and can write", async () => {
     const { runId } = await workflowRun(agentId);
     const uid = UNPRIVILEGED_SANDBOX_IDENTITY.uid;
     const bash = await runNode(runId, {
@@ -276,6 +341,11 @@ describe("script node runs", () => {
       env: { NAME: "value" },
     });
     expect(ts).toMatchObject({ status: "success", output: { stdout: `${uid} value` } });
+    const python = await runNode(runId, {
+      runtime: "python",
+      script: "import os; open('file', 'w').write('x'); print(os.getuid())",
+    });
+    expect(python).toMatchObject({ status: "success", output: { stdout: String(uid) } });
   });
 
   rootTest("with the flag on, cwd works when readable and names the folder when not", async () => {

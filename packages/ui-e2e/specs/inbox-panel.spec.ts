@@ -121,13 +121,15 @@ test("several questions keep Send and their count, and several answers have one 
   await expect(form.getByText("Pick one option")).toBeVisible();
   await form.getByRole("radio", { name: "Team" }).click();
   await expect(form.getByText("1 of 2 answered")).toBeVisible();
+  // One pick is the whole answer: the question is a line now, and the next one is open.
+  await expect(form.getByRole("button", { name: "Which plan? Team" })).toBeVisible();
+  await expect(form.getByRole("textbox")).toBeVisible();
   // J goes to the next item, and not to the next question.
   await page.keyboard.press("j");
   await expect(picks).toBeFocused();
   await page.keyboard.press("k");
   await expect(form).toBeFocused();
   await expect(form.getByText("1 of 2 answered")).toBeVisible();
-  await form.getByRole("tab", { name: /^Question 2/ }).click();
   await form.getByRole("textbox").fill("It has more seats");
   await expect(form.getByText("2 of 2 answered")).toBeVisible();
   await send.click();
@@ -138,6 +140,97 @@ test("several questions keep Send and their count, and several answers have one 
   for (const name of ["Free", "Team"]) await picks.getByRole("checkbox", { name }).click();
   await picks.getByRole("button", { name: "Send: Free, Team" }).click();
   await expect(receipt(page, "Free, Team Two answers")).toBeVisible();
+  await clean.assertClean();
+});
+
+test("many questions are a list with one open, and each has its reason and its answer", async ({
+  page,
+  api,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const options = ["Review", "Merge anyway", "Take it over", "Close it"].map((label) => ({
+    value: label,
+    label,
+  }));
+  const questions = Array.from({ length: 21 }, (_, n) => ({
+    id: `pr-${n + 1}`,
+    type: "single-select",
+    label: `[shop#${n + 1}](https://github.com/acme/shop/pull/${n + 1}): Repair **part ${n + 1}**`,
+    description: `Waits for ${n + 1} days.`,
+    options,
+    required: false,
+  }));
+  const requestId = await askApproval(api, "Stalled pull requests (21)", { questions });
+  await askApproval(api, "The next list", { questions });
+  await page.goto("/inbox");
+  const form = card(page, "Stalled pull requests (21)");
+  const lines = form.getByRole("list", { name: "Questions" }).getByRole("listitem");
+  const open = (n: number) => form.getByText(`Waits for ${n} days.`);
+  const count = (n: number) => form.getByText(`${n} of 21 answered`);
+  await expect(lines).toHaveCount(21);
+  // The reason stands once, with its question. The others are lines without marks.
+  await expect(open(1)).toHaveCount(1);
+  await expect(form.getByText(/^Waits for/)).toHaveCount(1);
+  await expect(lines.nth(1)).toHaveText("shop#2: Repair part 2");
+  await expect(form.getByRole("link", { name: "shop#1" })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/shop/pull/1",
+  );
+  const [first, second] = [await boxOf(lines.nth(1)), await boxOf(lines.nth(2))];
+  expect(second.y - first.y).toBe(first.height);
+  // The list goes under the bar.
+  const skip = form.getByRole("button", { name: "Skip all" });
+  await expect(skip).toBeInViewport({ ratio: 1 });
+  await expect(lines.last()).not.toBeInViewport();
+
+  // A key and a click both answer, and the next question opens. An arrow leaves one out.
+  await page.keyboard.press("2");
+  await expect(lines.first()).toHaveText(/part 1Merge anyway$/);
+  await expect(open(2)).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(open(3)).toBeVisible();
+  await form.getByRole("radio", { name: "Close it" }).click();
+  await expect(lines.nth(2)).toHaveText(/part 3Close it$/);
+  await expect(open(4)).toBeVisible();
+  await expect(count(2)).toBeVisible();
+  await lines.nth(9).click();
+  await page.keyboard.press("1");
+  await expect(open(11)).toBeVisible();
+  const send = form.getByRole("button", { name: "Send 3 answers" });
+  await expect(send).toBeVisible();
+
+  // An answer can go away again.
+  await lines.nth(2).click();
+  await expect(form.getByRole("radio", { name: "Close it" })).toBeChecked();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await expect(count(2)).toBeVisible();
+  await expect(open(3)).toBeVisible();
+  // To the end: the last question is whole over the bar.
+  await lines.nth(19).click();
+  await page.keyboard.press("ArrowDown");
+  await expect(open(21)).toBeInViewport({ ratio: 1 });
+  const close = form.getByRole("radio", { name: "Close it" });
+  const bar = await boxOf(form.getByRole("button", { name: "Send 2 answers" }));
+  const last = await boxOf(close);
+  expect(last.y + last.height).toBeLessThan(bar.y);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const sent = receipt(page, "Answered Stalled pull requests (21)");
+  await expect(sent).toBeVisible();
+  // Its line does not cover the buttons of the next long list.
+  const nextSkip = card(page, "The next list").getByRole("button", { name: "Skip all" });
+  await expect(async () => {
+    const [line, button] = [await boxOf(sent), await boxOf(nextSkip)];
+    expect(line.y + line.height).toBeLessThanOrEqual(button.y);
+  }).toPass({ timeout: 3_000 });
+  await expect
+    .poll(async () => {
+      const { approvalRequest } = await api.get<{ approvalRequest: { responses: unknown } }>(
+        `/api/approval-requests/${requestId}`,
+      );
+      return approvalRequest.responses;
+    }, NEXT_POLL)
+    .toEqual({ "pr-1": "Merge anyway", "pr-10": "Review" });
   await clean.assertClean();
 });
 
@@ -795,6 +888,42 @@ test.describe("with a finger", () => {
     await expect(page.getByRole("main")).toBeVisible();
     await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
     expect(await pinch()).toBe(true);
+    await sessions.close();
+  });
+
+  test("a sheet with a field stands on the keyboard", async ({ page, api, seed, swarm }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.answered("Write the report", "It is ready.");
+    await page.goto("/inbox");
+    const field = page.getByRole("textbox", { name: "New task" });
+    await page.getByRole("button", { name: /open the list$/ }).tap();
+    await page.getByRole("button", { name: "New task" }).tap();
+    const sheet = page.getByRole("dialog", { name: "New task" });
+    await field.tap();
+    await expect(field).toBeFocused();
+    const tell = (event: string, visible: Record<string, number>, innerHeight: number) =>
+      page.evaluate(
+        ([event, visible, innerHeight]) => {
+          for (const [key, value] of Object.entries(visible))
+            Object.defineProperty(window.visualViewport, key, { value, configurable: true });
+          window.visualViewport!.dispatchEvent(new Event(event));
+          Object.defineProperty(window, "innerHeight", { value: innerHeight, configurable: true });
+        },
+        [event, visible, innerHeight] as const,
+      );
+    // Safari on iOS 27 tells the height, moves the page up to the field, and tells that at the end.
+    const place = await boxOf(sheet);
+    await tell("resize", { height: 334 }, 664);
+    await page.waitForTimeout(100);
+    expect(await boxOf(sheet)).toEqual(place);
+    await tell("scroll", { offsetTop: 330 }, 334);
+    await expect(async () => {
+      const [box, text] = [await boxOf(sheet), await boxOf(field)];
+      expect(Math.round(box.y + box.height)).toBe(330 + 334);
+      expect(box.y).toBeGreaterThan(330);
+      expect(text.y).toBeGreaterThan(330);
+    }).toPass({ timeout: 3_000 });
     await sessions.close();
   });
 

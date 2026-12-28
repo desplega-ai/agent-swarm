@@ -18,6 +18,7 @@ import {
   upsertKv,
 } from "../be/db";
 import { runMcpOverflowSweep } from "../be/mcp-overflow-sweep";
+import { getStorage } from "../be/storage";
 
 const TEST_DB_PATH = "./test-kv-storage.sqlite";
 
@@ -222,21 +223,26 @@ describe("kv-storage helpers", () => {
     expect(await getKv(NS, "del")).toBeNull();
   });
 
-  test("TTL: expired key returns null on read AND is deleted from row store", async () => {
-    await upsertKv({
-      namespace: NS,
-      key: "ttl",
-      value: "soon",
-      valueType: "string",
-      expiresAt: Date.now() - 1, // already expired
-    });
-    expect(await getKv(NS, "ttl")).toBeNull();
-    // Row should have been deleted by the lazy sweep
-    const raw = await getDbClient().get<{ key: string }>(
-      `SELECT key FROM kv_entries WHERE namespace = ? AND key = ?`,
-      [NS, "ttl"],
-    );
-    expect(raw).toBeNull();
+  test("TTL: a read deletes an expired row but preserves a concurrent refresh", async () => {
+    const kv = getStorage().repos.kv;
+    const entry = { namespace: NS, key: "ttl", valueType: "string" as const };
+    await upsertKv({ ...entry, value: "old", expiresAt: Date.now() - 1 });
+    const expired = await kv.findEntry(NS, entry.key);
+    expect(expired).not.toBeNull();
+    expect(await getKv(NS, entry.key)).toBeNull();
+    expect(await kv.findEntry(NS, entry.key)).toBeNull();
+
+    for (const expiresAt of [null, Date.now() + 60_000]) {
+      await upsertKv({ ...entry, value: "new", expiresAt });
+      // Replay a SELECT that read the expired row just before the writer committed.
+      const read = spyOn(kv, "findEntry").mockResolvedValueOnce(expired);
+      try {
+        expect(await getKv(NS, entry.key)).toBeNull();
+      } finally {
+        read.mockRestore();
+      }
+      expect((await getKv(NS, entry.key))?.value).toBe("new");
+    }
   });
 
   test("listKv filters expired but does not delete them inline", async () => {

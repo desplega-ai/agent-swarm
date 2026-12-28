@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Bot,
   Check,
@@ -25,6 +25,7 @@ const iconMap: Record<string, LucideIcon> = {
 };
 import { ComposePreview } from "./compose-preview";
 import {
+  generateApiKey,
   generateCompose,
   generateEnv,
   type ServiceEntry,
@@ -33,6 +34,13 @@ import {
 import type { TemplateConfig } from "../../../../templates/schema";
 
 type TemplateWithCategory = TemplateConfig & { category: string };
+
+// Read only in the browser: the page is prerendered, so a key made during render would be the
+// same for every visitor. One key per page load, so the shown and the downloaded .env match.
+let browserApiKey: string | undefined;
+const getBrowserApiKey = () => (browserApiKey ??= generateApiKey());
+const getServerApiKey = () => "";
+const subscribeToNothing = () => () => {};
 
 interface ComposeBuilderProps {
   templates: TemplateWithCategory[];
@@ -94,7 +102,8 @@ export function ComposeBuilder({ templates }: ComposeBuilderProps) {
   );
 
   const compose = useMemo(() => generateCompose(config), [config]);
-  const env = useMemo(() => generateEnv(config), [config]);
+  const apiKey = useSyncExternalStore(subscribeToNothing, getBrowserApiKey, getServerApiKey);
+  const env = useMemo(() => generateEnv(config, apiKey), [config, apiKey]);
 
   const changeLeadTemplate = (templateKey: string | null) => {
     if (!templateKey) {

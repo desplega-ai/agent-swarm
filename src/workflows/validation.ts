@@ -24,11 +24,10 @@ export interface ValidationRunResult {
   error?: string;
 }
 
-/** The step error of a halted validation: the fixed prefix, then the validator's error. */
-export function validationHaltError(result: ValidationRunResult): string {
-  return result.error
-    ? `Validation failed (mustPass): ${result.error}`
-    : "Validation failed (mustPass)";
+/** The step error of a failed validation: the fixed prefix, then the validator's error. */
+export function validationStepError(result: ValidationRunResult): string {
+  const prefix = result.outcome === "halt" ? "Validation failed (mustPass)" : "Validation failed";
+  return result.error ? `${prefix}: ${result.error}` : prefix;
 }
 
 /**
@@ -140,6 +139,7 @@ export async function runStepValidation(
           previousOutput: stepOutput,
           validationResult: result.output,
         },
+        error: result.error,
       };
     }
     return { outcome: "halt", passed: false, error: result.error };

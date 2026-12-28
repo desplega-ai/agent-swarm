@@ -34,7 +34,7 @@ import { recordSettledScriptStep, type ScriptStepAttempt } from "./script-step-r
 import { rebuildNodeExecutionInput } from "./step-input";
 import { claimAndOweWalk, hasOwedSuccessors, type SuccessorWalkDebt } from "./successor-routing";
 import { getResumeSuccessors } from "./task-step-routing";
-import { runStepValidation, validateOutputSchema, validationHaltError } from "./validation";
+import { runStepValidation, validateOutputSchema, validationStepError } from "./validation";
 
 let pollerTimeout: ReturnType<typeof setTimeout> | null = null;
 /** Bumped by every stop, so a tick in flight can tell that its poller was stopped. */
@@ -247,7 +247,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   await checkpointStepFailure(
                     run.id,
                     step.id,
-                    validationHaltError(validationResult),
+                    validationStepError(validationResult),
                     step.retryCount,
                     undefined,
                     { fence },
@@ -266,7 +266,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   await checkpointStepFailure(
                     run.id,
                     step.id,
-                    "Validation failed, retrying",
+                    validationStepError(validationResult),
                     step.retryCount,
                     retryPolicy,
                     { fence },

@@ -1,15 +1,57 @@
+import { readFileSync } from "node:fs";
 import { getWorkflow, getWorkflowVersions } from "../be/db";
 import { getWorkflowRunSummary } from "../be/db/workflow-runs";
 import { isEnvFlagEnabled } from "../utils/env-flag";
-import { BUN_NO_ORPHANS_FLAG } from "../utils/sandboxed-process";
+import {
+  BUN_NO_ORPHANS_FLAG,
+  resolveSandboxIdentity,
+  type SandboxIdentity,
+} from "../utils/sandboxed-process";
+
+const SETTING = "WORKFLOW_SCRIPT_DROP_PRIVILEGES";
+
+/** CAP_CHOWN, CAP_KILL, CAP_SETGID and CAP_SETUID, as bits of `CapEff`. */
+const SWITCH_USER_CAPABILITIES = 0b1110_0001n;
+
+/** False for a root API whose container dropped a capability that switching users needs. */
+export function canSwitchUser(
+  readStatus: () => string = () => readFileSync("/proc/self/status", "utf8"),
+): boolean {
+  let effective: string | undefined;
+  try {
+    effective = /^CapEff:\s*([0-9a-f]+)$/m.exec(readStatus())?.[1];
+  } catch {
+    // Without /proc, the switch itself reports what is wrong.
+  }
+  if (effective === undefined) return true;
+  return (BigInt(`0x${effective}`) & SWITCH_USER_CAPABILITIES) === SWITCH_USER_CAPABILITIES;
+}
+
+let warnedApiUser = false;
 
 /**
- * With `WORKFLOW_SCRIPT_DROP_PRIVILEGES` on, workflow `script` nodes use the same reduced
- * identity as other scripts (`resolveSandboxIdentity`). Deployment env only: the key is reserved
- * in src/be/swarm-config-guard.ts, so no config row can set it.
+ * The user of a workflow `script` node. Without `runAs` it is the user of the API.
+ *
+ * Nodes use the same reduced identity as other scripts, unless `WORKFLOW_SCRIPT_DROP_PRIVILEGES`
+ * is false. When the API cannot switch users, only an explicit `true` refuses the nodes of agents;
+ * with the variable unset they run as the API user. Deployment env only: the key is reserved in
+ * src/be/swarm-config-guard.ts, so no config row can set it.
  */
-export function workflowScriptsUseReducedIdentity(): boolean {
-  return isEnvFlagEnabled("WORKFLOW_SCRIPT_DROP_PRIVILEGES", false);
+export function resolveWorkflowScriptIdentity(
+  resolveIdentity: () => SandboxIdentity | undefined = resolveSandboxIdentity,
+  canSwitch: () => boolean = canSwitchUser,
+): { runAs?: SandboxIdentity; refuseAgents: boolean } {
+  if (!isEnvFlagEnabled(SETTING, true)) return { refuseAgents: false };
+  const runAs = resolveIdentity();
+  if (isEnvFlagEnabled(SETTING, false)) return { runAs, refuseAgents: !runAs };
+  if (runAs && canSwitch()) return { runAs, refuseAgents: false };
+  if (!warnedApiUser) {
+    warnedApiUser = true;
+    console.warn(
+      `[workflows] script nodes run as the user of the API: this process cannot switch users (it needs root with setpriv and the CHOWN, KILL, SETGID and SETUID capabilities). Set ${SETTING}=false to keep this without the warning, or true to refuse script nodes of workflows that an agent created or last changed.`,
+    );
+  }
+  return { refuseAgents: false };
 }
 
 /** The step error when the API cannot switch the user of an agent's `script` node. */

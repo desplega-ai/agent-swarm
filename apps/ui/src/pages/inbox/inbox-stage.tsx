@@ -47,7 +47,10 @@ export function CenterStage({
   const bottom = useRef<HTMLDivElement | null>(null);
   /** What holds its place: the item, a part above it, or nothing after a move by the person. */
   const held = useRef<"item" | HTMLElement | null>("item");
-  /** A person wrote in what sticks: from then on, the item stays until the view has another height. */
+  /**
+   * A person wrote in what sticks, or goes through a list of questions: from then on, the item stays
+   * until the view has another height.
+   */
   const still = useRef(false);
   const height = useRef(0);
   /** The scroll position at which the item is at the top edge. */
@@ -76,7 +79,11 @@ export function CenterStage({
     const now = box.top - edgeY;
     const text = item.querySelector("[data-sticks]")?.previousElementSibling ?? item;
     const end = text.getBoundingClientRect().bottom - edgeY;
-    if (view.querySelector("[data-sticks] :is(textarea, [role=textbox]):focus"))
+    if (
+      view.querySelector(
+        "[data-sticks] :is(textarea, [role=textbox]):focus, li[data-question-index]:focus-within",
+      )
+    )
       still.current = true;
     // Room to bring the item to its place, or to leave it there, also when little stands around it.
     const before = Math.max(edge, center - above, still.current ? now - above : 0);

@@ -9,6 +9,7 @@ import {
   card,
   checkboxOf,
   citeButton,
+  clearBox,
   countWrites,
   emptyInbox,
   ending,
@@ -1460,7 +1461,7 @@ test("what a person says brings a Done item back, without a reload", async ({
     await expect(item).toBeVisible();
     await page.keyboard.press("o");
     await expect(composer).toHaveText("Do it");
-    await composer.fill("");
+    await clearBox(composer);
     await page.keyboard.press("Escape");
     await expect(sidePanel(page)).toHaveCount(0);
 

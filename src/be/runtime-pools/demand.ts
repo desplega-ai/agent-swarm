@@ -1,9 +1,13 @@
 import type { AgentTask, RuntimeInstance, RuntimePool } from "../../types";
+import { requesterAdmission } from "../budget-admission";
 import { checkDependencies } from "../db";
 import { type AgentTaskRow, rowToAgentTask } from "../db/tasks/read";
 import { getStorage } from "../storage";
 
-export async function pendingWorkForAgent(agentId: string): Promise<{
+export async function pendingWorkForAgent(
+  agentId: string,
+  now = new Date(),
+): Promise<{
   work: number;
   topTask: AgentTask | null;
 }> {
@@ -16,7 +20,20 @@ export async function pendingWorkForAgent(agentId: string): Promise<{
   }
   // claimMentions claims one channel at a time, regardless of its message count.
   const mentions = await repo.countUnreadMentionChannels(agentId);
-  return { work: tasks.length + mentions, topTask: tasks[0] ?? null };
+  // For a single requester the existing check at provision time covers the
+  // entire queue. In a mixed queue count only work a new runtime could claim.
+  const requesters = new Set(tasks.map((task) => task.requestedByUserId));
+  const capped = new Set<string>();
+  if (requesters.size > 1) {
+    for (const id of requesters) {
+      if (id && !(await requesterAdmission(id, now)).allowed) capped.add(id);
+    }
+  }
+  const eligible = capped.size
+    ? tasks.filter((task) => !task.requestedByUserId || !capped.has(task.requestedByUserId))
+    : tasks;
+  // Keep the original gate for a warm floor when every requester is capped.
+  return { work: eligible.length + mentions, topTask: eligible[0] ?? tasks[0] ?? null };
 }
 
 export interface AgentDemand {

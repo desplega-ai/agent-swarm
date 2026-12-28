@@ -56,9 +56,23 @@ export function StagePart(props: ComponentProps<typeof motion.div>) {
 }
 
 /** Buttons: a row where they are, and on a phone the lower row of the bar. */
-export function InBar({ className, children }: { className?: string; children: ReactNode }) {
+export function InBar({
+  className,
+  sticks,
+  children,
+}: {
+  className?: string;
+  /** The row stays at the lower edge of the stage. */
+  sticks?: boolean;
+  children: ReactNode;
+}) {
   const { row } = useContext(BarRow);
-  if (!useIsPhone()) return <div className={className}>{children}</div>;
+  if (!useIsPhone())
+    return (
+      <div data-sticks={sticks ? "" : undefined} className={className}>
+        {children}
+      </div>
+    );
   return row ? createPortal(children, row) : null;
 }
 

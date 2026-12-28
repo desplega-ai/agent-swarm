@@ -77,6 +77,7 @@ export function keySheetGroups(
       title: "Answer",
       rows: [
         { keys: ["1", "to", "9"], label: "Pick an answer" },
+        { keys: ["↓", "↑"], label: "Of several questions, the next and the previous one" },
         { keys: [MOD, "↵"], label: "Send it" },
         { keys: ["Space", "X"], label: "Check a line of a stack" },
         { keys: ["A"], label: "The main button. On a question, Approve" },

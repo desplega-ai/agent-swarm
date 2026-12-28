@@ -3,7 +3,7 @@
 import type { InboxItem, InboxResponse } from "../api/types";
 import { hashText } from "./comb/drafts";
 import { markOf, shortRef, sourceOf, titleWithoutRef } from "./inbox-names";
-import { plainText } from "./inbox-text";
+import { plainText } from "./plain-text";
 
 /** With fewer things of one kind, each one has a card of its own. */
 const MIN = 3;

@@ -39,7 +39,7 @@ The easiest way to deploy a full swarm with API, workers, and lead agent.
 
 - Docker & Docker Compose installed (rootless Podman with a Compose provider also works; see [Rootless Podman](https://docs.agent-swarm.dev/docs/guides/podman-rootless))
 - One supported harness credential from the table below
-- An API key (any secret string you choose — all services share this key)
+- An API key that all services share. Generate it with `openssl rand -hex 32`
 
 ### Quick Start
 
@@ -53,7 +53,8 @@ cp docker-compose.example.yml docker-compose.yml
 
 ```bash
 # ---- Required ----
-API_KEY=your-secret-api-key
+# Swarm API key, shared by the API and every agent. Generate it: openssl rand -hex 32
+API_KEY=
 HARNESS_PROVIDER=claude
 CLAUDE_CODE_OAUTH_TOKEN=your-oauth-token   # Or configure another provider below
 AGENT_SWARM_VERSION=1.150.0                # Pin a release. Blank tracks `:latest` — see Step 4

@@ -4,33 +4,17 @@
 // Each content.md contains exactly one fenced json code block with the workflow
 // definition. This script extracts and validates each definition against
 // the same schema used by the create-workflow API endpoint, then runs
-// the structural DAG checks from src/workflows/definition.ts.
+// the definition checks from src/workflows/definition.ts.
 //
 // Exit code 0 = all valid. Exit code 1 = at least one invalid.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { WorkflowDefinitionSchema } from "../src/types";
+import { getExecutorRegistry } from "../src/workflows";
 import { validateDefinition } from "../src/workflows/definition";
 
 const TEMPLATES_DIR = join(import.meta.dir, "..", "templates", "workflows");
-
-const KNOWN_EXECUTOR_TYPES = new Set([
-  "agent-task",
-  "script",
-  "swarm-script",
-  "raw-llm",
-  "system-one-decision",
-  "system-one-extraction",
-  "validate",
-  "property-match",
-  "code-match",
-  "notify",
-  "vcs",
-  "foreach",
-  "human-in-the-loop",
-  "wait",
-]);
 
 function extractJsonBlock(markdown: string, file: string): unknown {
   // Match the first fenced json block
@@ -138,24 +122,12 @@ for (const slug of dirs) {
     }
   }
 
-  // Run structural DAG checks (next refs, entry nodes, reachability, input sources).
-  // We skip registry-based type validation here and do it ourselves below,
-  // so we can use the plain KNOWN_EXECUTOR_TYPES set without constructing a full
-  // ExecutorRegistry (which requires server-side dependencies).
-  const { valid, errors } = validateDefinition(def);
+  // The registry adds what a save over the API checks: known executor types, node configs
+  // and validator configs.
+  const { valid, errors } = validateDefinition(def, getExecutorRegistry());
 
-  // Check all node types against the known built-in executor types.
-  for (const node of def.nodes) {
-    if (!KNOWN_EXECUTOR_TYPES.has(node.type)) {
-      errors.push(
-        `Node "${node.id}" uses unknown executor type "${node.type}". ` +
-          `Known types: ${[...KNOWN_EXECUTOR_TYPES].join(", ")}`,
-      );
-    }
-  }
-
-  if (!valid || errors.length > 0) {
-    console.error(`[FAIL] ${slug}: DAG validation failed`);
+  if (!valid) {
+    console.error(`[FAIL] ${slug}: definition validation failed`);
     for (const err of errors) {
       console.error(`       ${err}`);
     }

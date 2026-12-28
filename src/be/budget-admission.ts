@@ -118,23 +118,26 @@ export async function canClaim(
   }
 
   // 3. Per-user budget gate. Only applies to tasks tied to a canonical user.
-  if (requestedByUserId) {
-    const userBudget = await getBudget("user", requestedByUserId);
-    if (userBudget !== null) {
-      const userSpend = await getDailySpendForUser(requestedByUserId, dateUtc);
-      if (userSpend >= userBudget.dailyBudgetUsd) {
-        return {
-          allowed: false,
-          cause: "user",
-          userSpend,
-          userBudget: userBudget.dailyBudgetUsd,
-          resetAt,
-        };
-      }
-    }
-  }
+  return requestedByUserId ? requesterAdmission(requestedByUserId, nowUtc) : { allowed: true };
+}
 
-  return { allowed: true };
+/** Demand can exclude capped requesters before the supervisor checks the whole agent. */
+export async function requesterAdmission(
+  userId: string,
+  nowUtc: Date,
+): Promise<BudgetAdmissionResult> {
+  if (isEnvFlagEnabled("BUDGET_ADMISSION_DISABLED", false)) return { allowed: true };
+  const budget = await getBudget("user", userId);
+  if (!budget) return { allowed: true };
+  const userSpend = await getDailySpendForUser(userId, dateUtcFrom(nowUtc));
+  if (userSpend < budget.dailyBudgetUsd) return { allowed: true };
+  return {
+    allowed: false,
+    cause: "user",
+    userSpend,
+    userBudget: budget.dailyBudgetUsd,
+    resetAt: nextUtcMidnight(nowUtc),
+  };
 }
 
 /**
