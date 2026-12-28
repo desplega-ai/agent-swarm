@@ -439,6 +439,16 @@ async function paletteEntry(page: Page): Promise<Locator> {
   return palette.getByRole("option", { name: /^Giveaway/ });
 }
 
+/**
+ * Opens the Marketplace by its URL and waits for the answer that the page renders from. A cold
+ * load on a busy CI runner can take longer than one expect.
+ */
+async function openMarketplace(page: Page, answer = "/api/extensions/catalog") {
+  const answered = page.waitForResponse((response) => new URL(response.url()).pathname === answer);
+  await page.goto("/marketplace");
+  await answered;
+}
+
 test("the marketplace shows by default from API 2.23.0, and an older API needs the flag", async ({
   page,
   api,
@@ -457,17 +467,18 @@ test("the marketplace shows by default from API 2.23.0, and an older API needs t
     await route.fulfill({ response, json: { ...(await response.json()), version } });
   });
   try {
-    await page.goto("/marketplace");
+    await openMarketplace(page);
     await expect(page.getByLabel("Search extensions")).toBeVisible();
     await expect(sidebarLink(page).first()).toBeVisible();
 
     version = "2.22.0";
-    await page.goto("/marketplace");
+    // The page is closed here, so the configuration decides and no list loads.
+    await openMarketplace(page, "/api/config");
     await expect(page).not.toHaveURL(/marketplace/);
     await expect(sidebarLink(page)).toHaveCount(0);
 
     await setFlag(api, "true");
-    await page.goto("/marketplace");
+    await openMarketplace(page);
     await expect(page.getByLabel("Search extensions")).toBeVisible();
   } finally {
     await setFlag(api, "false");

@@ -17,6 +17,7 @@ import {
 import type { InboxItem, InboxResponse, InboxTab } from "@/api/types";
 import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
 import { LinkPreviewOpener, LinkPreviewScope } from "@/components/link-preview/link-preview-state";
+import { loadComposerEditor } from "@/components/sessions/composer-dock";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { ShortcutSheet } from "@/components/shared/questions/keyboard";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -324,7 +325,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   }, [isLoading, empty]);
   useEffect(() => {
     // New task opens ready to type: its editor is a chunk of its own.
-    void import("@/components/sessions/composer-editor").catch(() => {});
+    void loadComposerEditor().catch(() => {});
   }, []);
 
   // An item came while the person writes a task on the empty page: the text moves to the dialog.
