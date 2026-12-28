@@ -31,6 +31,7 @@ import {
 import {
   type ChangeEvent,
   type ClipboardEvent,
+  type ComponentType,
   type DragEvent,
   lazy,
   Suspense,
@@ -38,6 +39,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ComposerEditorProps } from "@/components/sessions/composer-editor";
 import { ErrorBoundary } from "@/components/shared/error-boundary";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -51,7 +53,16 @@ import type { ComposerPeople } from "@/lib/composer-people";
 import { isCoarsePointerInput, shouldSubmitOnEnterKeyDown } from "@/lib/enter-submit";
 import { cn } from "@/lib/utils";
 
-const ComposerEditor = lazy(() => import("@/components/sessions/composer-editor"));
+const LazyEditor = lazy(() => import("@/components/sessions/composer-editor"));
+let loadedEditor: ComponentType<ComposerEditorProps> | undefined;
+
+/**
+ * Loads the editor before its first box. That box then takes the focus once. With the plain textarea
+ * first, the focus moves while the keyboard of an iPhone comes, and an empty strip stays over it.
+ */
+export async function loadComposerEditor() {
+  loadedEditor = (await import("@/components/sessions/composer-editor")).default;
+}
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -346,6 +357,7 @@ export function ComposerDock({
   bare = false,
   className,
 }: ComposerDockProps) {
+  const [ComposerEditor] = useState(() => loadedEditor ?? LazyEditor);
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);

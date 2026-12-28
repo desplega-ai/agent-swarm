@@ -811,8 +811,23 @@ test.describe("with a finger", () => {
     await page.goto("/inbox");
     // All of it is in view, so the person never scrolls.
     await expect(end).toBeInViewport({ ratio: 1 });
+    // The editor is here before the first tap, so the focus goes to it at once. In Safari, a second
+    // change of the focus while the keyboard comes leaves an empty strip over the keyboard.
+    await page.evaluate(async () => {
+      const editor = () =>
+        performance.getEntriesByType("resource").find(({ name }) => /composer-editor/.test(name));
+      while (!editor()) await new Promise((resolve) => setTimeout(resolve, 50));
+      await import(editor()!.name);
+      const { dataset } = document.body;
+      document.addEventListener("focusin", ({ target }) => {
+        const field = target as Element;
+        if (field.matches("textarea, [role=textbox]"))
+          dataset.fields = `${dataset.fields ?? ""}${field.tagName} `;
+      });
+    });
     await phoneBar(page).getByRole("button", { name: "Reply" }).tap();
     await expect(messageBox(item)).toBeFocused();
+    await expect(page.locator("body")).toHaveAttribute("data-fields", "DIV ");
     // From letters to signs, and back.
     for (const height of [380, 350, 380, 382]) {
       await keyboard(page, { offsetTop: 0, height });
