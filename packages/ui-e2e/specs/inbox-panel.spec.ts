@@ -8,6 +8,7 @@ import {
   boxOf,
   callAs,
   card,
+  citeButton,
   expectBigControls,
   expectFreeReceipt,
   fakeAgentFs,
@@ -24,6 +25,7 @@ import {
   phoneBar,
   pullRequestWatch,
   putInLater,
+  quotesOf,
   receipt,
   removeConfig,
   selectBar,
@@ -673,6 +675,9 @@ test.describe("with a finger", () => {
     const send = bar.getByRole("button", { name: "Send" });
     const close = bar.getByRole("button", { name: "Close" });
     const title = item.getByRole("heading");
+    // The card stands still again.
+    await title.tap({ trial: true });
+    const titlePlace = await boxOf(title);
     await reply.tap();
     await expect(field).toBeFocused();
     await expect(field).toBeInViewport({ ratio: 1 });
@@ -684,11 +689,65 @@ test.describe("with a finger", () => {
     await expect(close).toBeVisible();
     await expect(bar.getByRole("link", { name: "Open session" })).toBeVisible();
     await expect(good).toHaveCount(0);
+    expect(await boxOf(title)).toEqual(titlePlace);
     await title.tap();
     await expect(field).toHaveCount(0);
     await expect(good).toBeVisible();
-    // Enter is a new line here, and the bar sends.
+    // The menu of iOS ends 60 px over or under a selection. The button stands behind it.
+    const cite = citeButton(page);
+    const lines = item.getByText("One more line of the result.");
+    const stage = await boxOf(page.locator("[data-inbox-stage]"));
+    const select = (line: Locator) =>
+      line.evaluate((element) => window.getSelection()!.selectAllChildren(element));
+    // Safari does not say when the finger leaves a handle.
+    await lines.first().dispatchEvent("pointerdown", { pointerType: "touch" });
+    // With no room over and under a long one, the button stands on the text, clear of both ends.
+    const all = item.locator("[data-outcome-text]");
+    const view = page.locator("[data-inbox-stage] > div").first();
+    await view.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await select(all);
+    await expect(async () => {
+      const [text, button] = [await boxOf(all), await boxOf(cite)];
+      const end = Math.min(text.y + text.height, stage.y + stage.height);
+      expect(button.y - text.y).toBeGreaterThanOrEqual(60);
+      expect(end - button.y - button.height).toBeGreaterThanOrEqual(60);
+    }).toPass({ timeout: 3_000 });
+    for (const [line, side] of [
+      [lines.first(), "under"],
+      [lines.last(), "over"],
+    ] as const) {
+      await select(line);
+      await expect(async () => {
+        const [text, button] = [await boxOf(line), await boxOf(cite)];
+        const isUnder = button.y > text.y;
+        expect(isUnder).toBe(side === "under");
+        const [over, under] = isUnder ? [text, button] : [button, text];
+        expect(under.y - over.y - over.height).toBeGreaterThanOrEqual(60);
+        expect(button.y).toBeGreaterThanOrEqual(stage.y);
+        expect(button.y + button.height).toBeLessThanOrEqual(stage.y + stage.height);
+      }).toPass({ timeout: 3_000 });
+    }
+    // The keyboard leaves room for the quote.
+    await cite.tap();
+    await expect(field).toBeFocused();
+    await keyboard(page, { offsetTop: 0, height: 300 });
+    await expect(quotesOf(item)).toBeInViewport({ ratio: 1 });
+    await keyboard(page, { offsetTop: 0, height: 664 });
+    await item.getByRole("button", { name: "Remove citation 1" }).tap();
+    await expect(field).toHaveCount(0);
+    // The keyboard takes room. Who saw the end of the answer still sees it, over the box.
+    const end = item.getByText("One more line of the result.").last();
+    await page.keyboard.press("End");
+    await expect(end).toBeInViewport({ ratio: 1 });
     await reply.tap();
+    await expect(field).toBeFocused();
+    await keyboard(page, { offsetTop: 0, height: 380 });
+    await expect.poll(async () => (await boxOf(bar)).y).toBeLessThan(380);
+    await expect(end).toBeInViewport({ ratio: 1 });
+    const [line, box] = [await boxOf(end), await boxOf(field)];
+    expect(line.y + line.height).toBeLessThanOrEqual(box.y);
+    await keyboard(page, { offsetTop: 0, height: 664 });
+    // Enter is a new line here, and the bar sends.
     await expect(field).toHaveAttribute("contenteditable", "true");
     await field.pressSequentially("Make it short");
     await field.press("Enter");
@@ -735,6 +794,48 @@ test.describe("with a finger", () => {
     await expect(page.getByRole("main")).toBeVisible();
     await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
     expect(await pinch()).toBe(true);
+    await sessions.close();
+  });
+
+  test("a keyboard that changes its height leaves the end of the answer over the box", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.answered("Write the report", "One more line of the result.\n\n".repeat(6));
+    const item = card(page, "Write the report");
+    const end = item.getByText("One more line of the result.").last();
+    await page.goto("/inbox");
+    // All of it is in view, so the person never scrolls.
+    await expect(end).toBeInViewport({ ratio: 1 });
+    // The editor is here before the first tap, so the focus goes to it at once. In Safari, a second
+    // change of the focus while the keyboard comes leaves an empty strip over the keyboard.
+    await page.evaluate(async () => {
+      const editor = () =>
+        performance.getEntriesByType("resource").find(({ name }) => /composer-editor/.test(name));
+      while (!editor()) await new Promise((resolve) => setTimeout(resolve, 50));
+      await import(editor()!.name);
+      const { dataset } = document.body;
+      document.addEventListener("focusin", ({ target }) => {
+        const field = target as Element;
+        if (field.matches("textarea, [role=textbox]"))
+          dataset.fields = `${dataset.fields ?? ""}${field.tagName} `;
+      });
+    });
+    await phoneBar(page).getByRole("button", { name: "Reply" }).tap();
+    await expect(messageBox(item)).toBeFocused();
+    await expect(page.locator("body")).toHaveAttribute("data-fields", "DIV ");
+    // From letters to signs, and back.
+    for (const height of [380, 350, 380, 382]) {
+      await keyboard(page, { offsetTop: 0, height });
+      await page.waitForTimeout(100);
+      await expect(end).toBeInViewport({ ratio: 1 });
+      const [line, box] = [await boxOf(end), await boxOf(messageBox(item))];
+      expect(line.y + line.height).toBeLessThanOrEqual(box.y);
+    }
     await sessions.close();
   });
 
@@ -1089,6 +1190,71 @@ test.describe("with a finger", () => {
     await page.goBack();
     await expect(list).toHaveCount(0);
     await expect(card(page, "Merge the cart")).toBeVisible();
+    await sessions.close();
+  });
+
+  test("a swipe does not take a message that is not sent, and says why", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    for (let n = 1; n <= 3; n += 1)
+      await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+    await sessions.finished("Write the plan");
+    await page.goto("/inbox");
+    const list = theList(page);
+    const bar = phoneBar(page);
+    const row = (name: string) => list.getByRole("treeitem", { name });
+    const why = receipt(page, "Your message is not sent. Send or remove it first.");
+    const write = async (title: string) => {
+      const field = messageBox(card(page, title));
+      await bar.getByRole("button", { name: "Reply" }).tap();
+      await expect(field).toHaveAttribute("contenteditable", "true");
+      await field.pressSequentially("Make it shorter");
+      await bar.getByRole("button", { name: "Close" }).tap();
+    };
+    const openList = async () => {
+      await page.getByRole("button", { name: /open the list$/ }).tap();
+      await expect.poll(() => topOf(list)).toBeLessThan(100);
+    };
+    await write("Write the plan");
+    await openList();
+    const plan = row("Write the plan");
+    await swipe(page, plan, -140);
+    await expect(why).toBeVisible();
+    await expect(plan).toBeVisible();
+
+    // Alone in a selection, Done looks off, and a tap says why.
+    await expect(why).toHaveCount(0, NEXT_POLL);
+    const [top, acts] = [selectBar(page).first(), selectBar(page).last()];
+    await hold(page, plan, () => expect(top).toContainText("1 selected"));
+    const done = acts.getByRole("button", { name: "Done" });
+    await expect(done).toBeDisabled();
+    await done.tap({ force: true });
+    await expect(why).toBeVisible();
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+
+    // A stack says how many lines go, and stays with the others.
+    const stack = row("Answers for your other tools");
+    await stack.tap();
+    await bar.getByRole("button", { name: "One by one" }).tap();
+    await expect(card(page, "Count the shelf 3")).toBeVisible();
+    await write("Count the shelf 3");
+    await page.keyboard.press("j");
+    await write("Count the shelf 2");
+    await page.getByRole("button", { name: "Back to Answers for your other tools 3" }).tap();
+    await openList();
+    await swipe(page, stack, -140, () => expect(stack).toContainText("Done 1"));
+    await expect(receipt(page, "Done Count the shelf 1")).toBeVisible();
+    // The row did not leave first: it would come back after 1.2 s.
+    expect((await boxOf(stack)).height).toBeGreaterThanOrEqual(44);
+    await expect(
+      receipt(page, "2 messages are not sent. Send or remove them first."),
+    ).toBeVisible();
+    await expect(stack).toContainText("Answers for your other tools (2)");
     await sessions.close();
   });
 

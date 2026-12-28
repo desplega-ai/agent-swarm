@@ -47,6 +47,9 @@ export function CenterStage({
   const bottom = useRef<HTMLDivElement | null>(null);
   /** What holds its place: the item, a part above it, or nothing after a move by the person. */
   const held = useRef<"item" | HTMLElement | null>("item");
+  /** A person wrote in what sticks: from then on, the item stays until the view has another height. */
+  const still = useRef(false);
+  const height = useRef(0);
   /** The scroll position at which the item is at the top edge. */
   const start = useRef(0);
   const frame = useRef<number | null>(null);
@@ -69,8 +72,14 @@ export function CenterStage({
     const fits = box.height <= room - edge * 2;
     // Whole pixels: a scroll has no halves, so the item would move a little when the story comes.
     const center = fits ? Math.round((room - box.height) / 2) : edge;
-    // Room to bring the item to its place, also when little stands around it.
-    const before = Math.max(edge, center - above);
+    const edgeY = view.getBoundingClientRect().top;
+    const now = box.top - edgeY;
+    const text = item.querySelector("[data-sticks]")?.previousElementSibling ?? item;
+    const end = text.getBoundingClientRect().bottom - edgeY;
+    if (view.querySelector("[data-sticks] :is(textarea, [role=textbox]):focus"))
+      still.current = true;
+    // Room to bring the item to its place, or to leave it there, also when little stands around it.
+    const before = Math.max(edge, center - above, still.current ? now - above : 0);
     const after = Math.max(edge, room - center - (all.bottom - box.top));
     top.current.style.height = `${before}px`;
     bottom.current.style.height = `${after}px`;
@@ -89,7 +98,10 @@ export function CenterStage({
     return {
       y,
       focus: inside && (typing || !fits) ? focus : null,
-      now: box.top - view.getBoundingClientRect().top,
+      now,
+      /** Where the text ends, and the `y` that shows its end over what sticks. */
+      end,
+      endY: Math.min(y, room - box.height),
       scrollFor: (to: number) => before + above - to,
     };
   }, [target, edge]);
@@ -134,20 +146,26 @@ export function CenterStage({
       const [from, scrolled] = [start.current, view.scrollTop];
       const at = measure();
       if (!at) return;
-      const holds = held.current !== null && !at.focus;
+      const [before, room] = [height.current, view.clientHeight];
+      height.current = room;
+      // The keyboard of a phone comes or goes: the item goes to its new place. On a wide screen it is
+      // only a line over the card, and the item does not move under a person who writes.
+      const phone = edge === EDGE.phone;
+      const moves = room !== before && (phone || !at.focus);
+      const holds = held.current !== null && (still.current ? moves : !at.focus);
+      // The person saw the end of the text: often, that is what they answer to.
+      const keepsEnd = phone && still.current && at.end <= before && (room < before || holds);
       // The history came or changed: the item stays where the person sees it.
-      if (!holds && from - scrolled < view.clientHeight)
-        view.scrollTop = scrolled + start.current - from;
-      if (at.focus) {
+      if (!holds && from - scrolled < room) view.scrollTop = scrolled + start.current - from;
+      if (keepsEnd) view.scrollTop = at.scrollFor(at.endY);
+      else if (holds) view.scrollTop = at.scrollFor(at.y);
+      // What sticks stands at the edge, and a scroll does not lift it.
+      else if (at.focus && !at.focus.closest("[data-sticks]")) {
         // Do not move the page under someone who answers. Only keep the whole control in view.
-        // What sticks stands at the edge, and a scroll does not lift it.
-        if (at.focus.closest("[data-sticks]")) return;
         const box = at.focus.getBoundingClientRect();
         const under = box.bottom - (view.getBoundingClientRect().bottom - edge);
         if (under > 0) view.scrollTop += under;
-        return;
       }
-      if (holds) view.scrollTop = at.scrollFor(at.y);
     };
     place();
     const observer = new ResizeObserver(place);
@@ -156,7 +174,7 @@ export function CenterStage({
     // A field can grow while someone types in it: take the center back after.
     const left = () =>
       requestAnimationFrame(() => {
-        if (!held.current || measure()?.focus) return;
+        if (!held.current || still.current || measure()?.focus) return;
         const next = document.activeElement;
         if (!next || !view.contains(next) || !next.matches(":focus-visible")) return glide();
         // The keyboard went to another control: that one must stay in view.
@@ -208,10 +226,13 @@ export function CenterStage({
   }, [target, stop]);
 
   return (
-    <div data-inbox-stage="" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      data-inbox-stage=""
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col [container-type:size]"
+    >
       <div
         ref={scroller}
-        className="min-h-0 flex-1 scroll-py-11 overflow-y-auto overscroll-contain [--fade:2.5rem] [mask-image:linear-gradient(to_bottom,transparent,black_var(--fade),black_calc(100%-var(--fade-end,var(--fade))),transparent)] has-data-sticks:[--fade-end:0rem] max-md:scroll-py-4 max-md:has-data-sticks:scroll-pb-0 max-md:[--fade:0.75rem] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
+        className="min-h-0 flex-1 scroll-py-11 overflow-y-auto overscroll-contain [--fade:2.5rem] [mask-image:linear-gradient(to_bottom,transparent,black_var(--fade),black_calc(100%-var(--fade-end,var(--fade))),transparent)] has-[[data-sticks]:not(:empty)]:[--fade-end:0rem] max-md:scroll-py-4 max-md:has-[[data-sticks]:not(:empty)]:scroll-pb-0 max-md:[--fade:0.75rem] [overflow-anchor:none] [scrollbar-gutter:auto] [scrollbar-width:none]"
       >
         <div ref={top} aria-hidden />
         <div ref={body}>

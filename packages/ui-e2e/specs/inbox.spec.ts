@@ -4,8 +4,10 @@ import {
   answerAs,
   answersOf,
   askApproval,
+  boxOf,
   callAs,
   card,
+  citeButton,
   countInboxCalls,
   countWrites,
   emptyInbox,
@@ -23,6 +25,7 @@ import {
   panelComposer,
   pullRequestWatch,
   putInLater,
+  quotesOf,
   receipt,
   searchEntry,
   sendSeededLeadAway,
@@ -300,6 +303,35 @@ test("the card has a long result to its end, and its buttons stay in view", asyn
   await expect(session).toBeFocused();
   await expect(first).toBeInViewport({ ratio: 1 });
 
+  // So does the box for a message, also with a quote. A long text scrolls inside, and it moves
+  // nothing on the card.
+  const place = await boxOf(first);
+  const field = messageBox(item);
+  await item.getByText(lines[2]!, { exact: true }).click({ clickCount: 3 });
+  await page.keyboard.press("c");
+  await expect(quotesOf(item)).toHaveText([lines[2]!]);
+  await expect(quotesOf(item)).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeFocused();
+  expect(await boxOf(first)).toEqual(place);
+  for (let line = 0; line < 15; line += 1) {
+    await page.keyboard.type("Make it shorter");
+    await page.keyboard.press("Shift+Enter");
+  }
+  await expect(field.locator("p")).toHaveCount(16);
+  await expect(field).toBeInViewport({ ratio: 1 });
+  const stage = await boxOf(page.locator("[data-inbox-stage]"));
+  expect((await boxOf(field)).height).toBeLessThan(stage.height / 3);
+  expect(await boxOf(first)).toEqual(place);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await item.getByRole("button", { name: "Remove citation 1" }).click();
+  // The box is on its way out, and R takes it back.
+  await page.keyboard.press("r");
+  await page.waitForTimeout(300);
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  expect(await boxOf(first)).toEqual(place);
   await page.keyboard.press("End");
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(done).toBeInViewport({ ratio: 1 });
@@ -560,8 +592,10 @@ test("a message goes out from the card with Undo, and the next item opens", asyn
   await page.goto("/inbox");
   await expect(plan).toBeFocused();
   await expect(page.getByText("Moves to Done")).toBeVisible();
+  const place = await boxOf(plan.getByRole("heading"));
   await page.keyboard.press("r");
-  // The buttons change at once, and not again with the first letter.
+  // The buttons change at once, and not again with the first letter. The card does not move, also
+  // when a line such as "Not live" takes some of the height.
   await expect(row).toHaveText([/^Send/, /^Open session/]);
   await expect(send).toHaveAttribute("aria-disabled", "true");
   // The box keeps the focus while its editor loads. If not, these letters are keys of the page.
@@ -571,6 +605,13 @@ test("a message goes out from the card with Undo, and the next item opens", asyn
   await expect(row).toHaveText([/^Send/, /^Open session/]);
   await expect(send).not.toHaveAttribute("aria-disabled");
   await expect(page.getByText("Moves to Working")).toBeVisible();
+  expect(await boxOf(plan.getByRole("heading"))).toEqual(place);
+  const size = page.viewportSize()!;
+  for (const less of [29, 0]) {
+    await page.setViewportSize({ ...size, height: size.height - less });
+    await page.waitForTimeout(100);
+    expect(await boxOf(plan.getByRole("heading"))).toEqual(place);
+  }
 
   // The text stays in view. Done would leave it behind.
   await page.keyboard.press("Escape");
@@ -620,6 +661,162 @@ test("a message goes out from the card with Undo, and the next item opens", asyn
   await expect(page.getByRole("textbox", { name: /^Follow up/ })).toHaveText("");
   await clean.assertClean();
   await api.post(`/api/tasks/${messages[0]!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a selected part of an answer or of a reason goes with the message as a quote", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.failed("Write the letter");
+  const answer = "The plan has **three** parts.\n\nThe last one needs a week.";
+  const id = await sessions.answered("Write the plan", answer);
+  await page.goto(`/inbox?item=task:${id}`);
+  const [letter, plan] = [card(page, "Write the letter"), card(page, "Write the plan")];
+  const cite = citeButton(page);
+  const newTask = page.getByRole("dialog", { name: "New task" });
+  const word = plan.getByText("three", { exact: true });
+  await expect(plan).toBeFocused();
+
+  // The other keys of the page go on: a double click is easy to make.
+  await word.dblclick();
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("k");
+  await expect(letter).toBeFocused();
+  await expect(cite).toHaveCount(0);
+  await page.keyboard.press("j");
+  await expect(plan).toBeFocused();
+  await expect(plan).toHaveCount(1);
+
+  // A triple click on the last line also selects the start of the first button.
+  await plan.getByText("The last one needs a week.").click({ clickCount: 3 });
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(quotesOf(plan)).toHaveText(["The last one needs a week."]);
+  await page.keyboard.type("Why a week?");
+  // C right after the click: the box is on its way out.
+  await word.dblclick();
+  await page.keyboard.press("c");
+  await page.keyboard.type(" And why");
+  await expect(messageBox(plan)).toHaveText("Why a week? And why");
+  await plan.getByText("parts").click({ clickCount: 3 });
+  // The menu of the browser takes the release of the right button.
+  await page.mouse.down({ button: "right" });
+  await cite.click();
+  await page.mouse.up({ button: "right" });
+  await page.keyboard.type(" three?");
+  const quotes = ["The last one needs a week.", "three", "The plan has three parts."];
+  await expect(quotesOf(plan)).toHaveText(quotes);
+  await expect(quotesOf(plan).last()).toBeInViewport({ ratio: 1 });
+  await expect(newTask).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(letter).toBeFocused();
+
+  // Escape ends the selection, and then C is New task.
+  const reason = letter.locator("[data-outcome-text] p");
+  await reason.dblclick({ position: { x: 40, y: 12 } });
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(cite).toHaveCount(0);
+  await page.keyboard.press("c");
+  await expect(newTask).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(newTask).toHaveCount(0);
+  // A long drag goes on over the buttons, and they are no part of the quote.
+  const [from, to] = [
+    await boxOf(reason),
+    await boxOf(letter.getByRole("button", { name: "Done" })),
+  ];
+  await page.mouse.move(from.x + 1, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width - 8, to.y + to.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press("c");
+  await expect(quotesOf(letter)).toHaveText(["No access for Write the letter"]);
+  await expect(messageBox(letter)).toBeFocused();
+  // The same for a drag that ends on the title, and the title alone is no quote.
+  const title = letter.getByRole("heading");
+  await title.click({ clickCount: 3 });
+  await expect.poll(() => page.evaluate(() => `${getSelection()}`.trim())).toBe("Write the letter");
+  await expect(cite).toHaveCount(0);
+  const [low, high] = [await boxOf(reason), await boxOf(title)];
+  await page.mouse.move(low.x + low.width - 2, low.y + low.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(high.x + 2, high.y + high.height / 2, { steps: 5 });
+  await page.mouse.up();
+  // The person can still copy all of it.
+  expect(await page.evaluate(() => `${getSelection()}`)).toContain("Write the letter\n");
+  await page.keyboard.press("c");
+  await expect(quotesOf(letter)).toHaveText(Array(2).fill("No access for Write the letter"));
+
+  // While the filter is open, a letter goes to its rows.
+  const dblclick = () => reason.dblclick({ position: { x: 40, y: 12 } });
+  await dblclick();
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("f");
+  await page.keyboard.press("c");
+  await expect(page.locator("[data-inbox-filter][aria-expanded=true]")).toBeVisible();
+  await expect(quotesOf(letter)).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  // The list of quotes is low. It goes to a new one, and it stays when one goes.
+  for (const count of [3, 4]) {
+    await dblclick();
+    await expect(cite).toBeVisible();
+    await page.keyboard.press("c");
+    await expect(quotesOf(letter)).toHaveCount(count);
+    await expect(quotesOf(letter).last()).toBeInViewport({ ratio: 1 });
+  }
+  const list = letter.getByRole("group", { name: "Cited excerpts" });
+  await list.evaluate((element) => element.scrollTo(0, 0));
+  await letter.getByRole("button", { name: "Remove citation 1" }).click();
+  await expect(quotesOf(letter)).toHaveCount(3);
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(0);
+
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(1);
+  const [message] = await messagesOf(api, id);
+  expect(message!.task).toBe(
+    [...quotes.map((quote) => `> ${quote}`), "Why a week? And why three?"].join("\n\n"),
+  );
+  await clean.assertClean();
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a selection in the side panel stays there when the pointer goes over the card", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.answered("Write the plan", "It has three parts.\n\nThe last one needs a week.");
+  const plan = card(page, "Write the plan");
+  const panel = sidePanel(page);
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("o");
+  const last = panel.getByText("The last one needs a week.");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  const [from, over] = [await boxOf(last), await boxOf(plan.getByText("It has three parts."))];
+  const middle = from.y + from.height / 2;
+  await page.mouse.move(from.x + 150, middle);
+  await page.mouse.down();
+  await page.mouse.move(over.x + 30, over.y + over.height / 2, { steps: 5 });
+  await page.waitForTimeout(100);
+  await expect(citeButton(page)).toHaveCount(0);
+  await page.mouse.move(from.x + 1, middle, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press("c");
+  const quote = panel.getByRole("group", { name: "Cited excerpts" }).locator("blockquote");
+  await expect(quote).toHaveText(/^The last one/);
   await sessions.close();
 });
 
@@ -784,6 +981,40 @@ test("the next visit does not send a message when the session went on without it
   await expect.poll(texts, NEXT_POLL).toEqual(["Rename the file first", "Merge it"]);
   const message = (await messagesOf(api, id)).find(({ task }) => task === "Merge it");
   expect(message).toMatchObject({ parentTaskId: next });
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the next visit sends nothing when it cannot read the session", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Merge it");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await loseMessages(page);
+  await page.goto("/agents");
+
+  const read = new RegExp(`/api/sessions/${id}\\?`);
+  await page.route(read, (route) => route.fulfill({ status: 502, body: "Bad gateway" }));
+  await page.goto("/inbox");
+  await expect(receipt(page, "Not sent. The session has your text.")).toBeVisible();
+  await expect(messageBox(plan)).toHaveText("Merge it");
+  expect(await messagesOf(api, id)).toEqual([]);
+
+  await page.unroute(read);
+  await plan.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(1);
+  const [message] = await messagesOf(api, id);
   await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
   await sessions.close();
 });
@@ -1152,6 +1383,19 @@ test("a message has no files, and a session to read takes none", async ({
   await page.keyboard.type("Well done");
   await page.keyboard.press("Enter");
   await expect(messageBox(letter)).toHaveText("Well done");
+  // A quote can come before the page knows it too. The person can take it away.
+  await messageBox(letter).fill("");
+  await page.keyboard.press("Escape");
+  await expect(messageBox(letter)).toHaveCount(0);
+  await page.reload();
+  await expect(letter).toBeFocused();
+  await letter.getByText("The result of").dblclick({ position: { x: 10, y: 12 } });
+  await expect(citeButton(page)).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(letter.getByText("View only. Shared by ")).toBeVisible();
+  await expect(quotesOf(letter)).toHaveText(["The"]);
+  await letter.getByRole("button", { name: "Remove citation 1" }).click();
+  await expect(messageBox(letter)).toHaveCount(0);
   await sessions.close();
 });
 

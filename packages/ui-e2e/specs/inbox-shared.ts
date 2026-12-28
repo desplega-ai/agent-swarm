@@ -533,6 +533,13 @@ export async function panelComposer(panel: Locator) {
 /** The box for a message on a card. */
 export const messageBox = (item: Locator) => item.getByRole("textbox", { name: "Your message" });
 
+/** The quotes in that box. */
+export const quotesOf = (item: Locator) =>
+  item.getByRole("group", { name: "Cited excerpts" }).locator("blockquote");
+
+/** The button at a selected text. */
+export const citeButton = (page: Page) => page.getByRole("button", { name: "Cite", exact: true });
+
 /** The messages that people sent into a session after its first task. */
 export const messagesOf = async (api: Api, root: string) =>
   (

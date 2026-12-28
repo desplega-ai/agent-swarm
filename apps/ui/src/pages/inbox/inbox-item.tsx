@@ -19,7 +19,6 @@ import { RelativeTime } from "@/components/shared/relative-time";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
-import { useIsPhone } from "@/hooks/use-mobile";
 import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
 import {
@@ -35,7 +34,7 @@ import {
 } from "@/lib/inbox-names";
 import { type Card, isStack } from "@/lib/inbox-stacks";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
-import { writesTo } from "@/lib/session-draft";
+import { hasMessage, takesMessage, writesTo } from "@/lib/session-draft";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
@@ -181,16 +180,16 @@ export function Item({
  * form stays here, with its question.
  */
 export function ItemAnswer({ draft, error, onBringBack, ...props }: ItemProps) {
-  const phone = useIsPhone();
   const { item, act } = props;
   const shelf = shelfOf(item);
+  const [band, setBand] = useState<HTMLElement | null>(null);
   const isDone = shelf === "done";
   // A question that ended does not come back, and a workflow only while it still fails.
   const comesBack = isDone && item.marks.length > 0;
   if (isDone && !comesBack && !item.approval) return null;
   return (
-    // Only buttons: a form can be taller than the stage, and a phone has a bar for them.
-    <AnswerBand sticks={!phone && !item.approval}>
+    // Not a form: it can be taller than the stage.
+    <AnswerBand ref={setBand} sticks={!item.approval}>
       {error && !isDone ? (
         <p
           role="alert"
@@ -206,7 +205,10 @@ export function ItemAnswer({ draft, error, onBringBack, ...props }: ItemProps) {
       ) : item.agent && !hasTime(item) ? (
         <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
       ) : (
-        <SessionAnswer {...props} />
+        <SessionAnswer
+          {...props}
+          stage={band?.closest<HTMLElement>("[data-inbox-stage]") ?? null}
+        />
       )}
     </AnswerBand>
   );
@@ -232,8 +234,9 @@ export function AnswerBand({
         // On a phone, nothing is left of it when it has only buttons. The things around the item come
         // under it: then the bottom of the card is theirs.
         "-mx-5 -mb-5 overflow-hidden border-border border-t bg-background/50 text-card-foreground empty:hidden group-last/item:rounded-b-[11px] max-md:-mx-4 max-md:-mb-4",
-        // What scrolls goes under it: it has the same color, and nothing shines through.
-        sticks && "sticky bottom-0 bg-card bg-linear-to-t from-background/50 to-background/50",
+        // What scrolls goes under it: it has the same color, and nothing shines through. It stands one
+        // pixel lower: with half a pixel in its height, the browser does not paint its lower edge.
+        sticks && "sticky -bottom-px bg-card bg-linear-to-t from-background/50 to-background/50",
       )}
     >
       {children}
@@ -255,6 +258,7 @@ function Prose({
   if (!markdown.children) return null;
   return (
     <div
+      data-outcome-text=""
       className={cn(
         "prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere",
         // The buttons of a long result cover the lower edge.
@@ -456,10 +460,9 @@ function OldAnswer({
 }
 
 /** The person can write to the session of a result or of a failure. */
-function SessionAnswer(props: MessageProps) {
-  const { lane } = props.item;
+function SessionAnswer(props: MessageProps & { stage: HTMLElement | null }) {
   const session = sessionOf(props.item);
-  const mayWrite = useCan("task.create.own") && (lane === "review" || lane === "problem");
+  const mayWrite = useCan("task.create.own") && takesMessage(props.item);
   if (!session || !mayWrite) return <ThingAnswer {...props} session={session} />;
   return (
     <MessageAnswer {...props} root={session.ref}>
@@ -472,7 +475,7 @@ function SessionAnswer(props: MessageProps) {
 type ThingProps = MessageProps & { session?: Session; send?: ReactNode; reply?: ReactNode };
 
 /** An item is done, or its session gets a reply. What to look at comes first, else Retry. */
-function ThingAnswer({ item, userId, act, session, send, reply }: ThingProps) {
+function ThingAnswer({ item, userId, act, onNoDone, session, send, reply }: ThingProps) {
   const place = placeOf(item);
   const { to, open } = useOpenThing(place?.thing);
   const hasPlace = place && (to || place.thing.url);
@@ -505,7 +508,14 @@ function ThingAnswer({ item, userId, act, session, send, reply }: ThingProps) {
           Retry <KeyHint tone="inverted">A</KeyHint>
         </Button>
       ) : null}
-      {send ? null : <DoneButton items={[item]} act={act} main={!first} />}
+      {send ? null : (
+        <DoneButton
+          items={[item]}
+          // In Later and for a comment, the card has no box that shows the message.
+          act={(items, ...how) => (hasMessage(item) ? onNoDone([item]) : act(items, ...how))}
+          main={!first}
+        />
+      )}
       {send ? null : reply}
       {session && !reply && item.lane !== "outside" ? <Reply session={session} /> : null}
       {session ? <OpenSession session={session} /> : null}

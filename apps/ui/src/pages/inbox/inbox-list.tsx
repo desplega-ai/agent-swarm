@@ -116,8 +116,8 @@ export interface ListProps {
   act: Act;
   /** Takes the newest act back. False: there is none. */
   onUndo: () => unknown;
-  /** E does nothing on a question: a line says why. */
-  onNoDone: () => void;
+  /** Says why Done does not take some of these. */
+  onNoDone: (items: InboxItem[]) => void;
   /** Why things came back. */
   returns: ReadonlyMap<string, Return>;
   /** What Undo brought back last: the keys go there. */
@@ -500,9 +500,9 @@ function ListBody({
   };
   const run = (name: ActName, items: InboxItem[], from?: Element) => {
     const { [name]: taken, later } = takenBy(items, mayDiscard);
-    if (taken.length === 0) {
-      if (name === "done" && later.some(({ approval }) => approval)) onNoDone();
-    } else if (name === "done") actNow(taken, "Done", { status: "done" });
+    if (name === "done") onNoDone(later);
+    if (taken.length === 0) return;
+    if (name === "done") actNow(taken, "Done", { status: "done" });
     else if (name === "back") {
       void onBringBack(taken);
       ended();

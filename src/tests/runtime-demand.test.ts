@@ -96,24 +96,26 @@ describe("computeDesired", () => {
     ["too few logical slots", { maxTasks: 1, work: 9 }, 0],
   ] as const) {
     test(name, () => {
-      expect(computeDesired(pool, [{ ...base, ...input }]).get("a")).toBe(expected);
+      expect(computeDesired(pool, [{ ...base, ...input }]).targets.get("a")).toBe(expected);
     });
   }
   test("warm floor respects logical capacity", () => {
-    expect(computeDesired({ ...pool, minRuntimes: 2 }, [base]).get("a")).toBe(2);
-    expect(computeDesired({ ...pool, minRuntimes: 2 }, [{ ...base, maxTasks: 3 }]).get("a")).toBe(
-      1,
-    );
+    expect(computeDesired({ ...pool, minRuntimes: 2 }, [base]).targets.get("a")).toBe(2);
+    expect(
+      computeDesired({ ...pool, minRuntimes: 2 }, [{ ...base, maxTasks: 3 }]).targets.get("a"),
+    ).toBe(1);
   });
   test("pool cap reserves existing runtimes across agents", () => {
     const agents = [
       { ...base, work: 6 },
       { ...base, agentId: "b", current: 1, freeSlots: 2 },
     ];
-    expect([...computeDesired({ ...pool, maxRuntimes: 2 }, agents)]).toEqual([
-      ["a", 1],
+    const { targets, planned } = computeDesired({ ...pool, maxRuntimes: 2 }, agents);
+    expect([...targets]).toEqual([
+      ["a", 3],
       ["b", 1],
     ]);
-    expect([...computeDesired({ ...pool, maxRuntimes: 0 }, [base])]).toEqual([["a", 0]]);
+    expect(planned).toBe(1);
+    expect(computeDesired({ ...pool, maxRuntimes: 0 }, agents).planned).toBe(0);
   });
 });

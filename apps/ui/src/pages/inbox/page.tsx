@@ -17,6 +17,7 @@ import {
 import type { InboxItem, InboxResponse, InboxTab } from "@/api/types";
 import { FeatureFlagRoute } from "@/components/layout/feature-flag-route";
 import { LinkPreviewOpener, LinkPreviewScope } from "@/components/link-preview/link-preview-state";
+import { loadComposerEditor } from "@/components/sessions/composer-dock";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { ShortcutSheet } from "@/components/shared/questions/keyboard";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -26,13 +27,12 @@ import { useIsPhone } from "@/hooks/use-mobile";
 import { usePhoneApp } from "@/hooks/use-phone-app";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { OPEN_OVERLAY } from "@/lib/approval-shortcuts";
-import { composerDraftStorageKey, composerDrafts } from "@/lib/composer-drafts";
+import { takenBy, unsentText } from "@/lib/inbox-acts";
 import { NOT_SENT, resumeMessages } from "@/lib/inbox-messages";
 import { shelfOf } from "@/lib/inbox-names";
 import {
   type Card,
   cardsOf,
-  isMuted,
   isStack,
   isStackId,
   linesOf,
@@ -43,6 +43,7 @@ import {
   workflowOf,
 } from "@/lib/inbox-stacks";
 import { type LinkPreviewTarget, linkPreviewOpenHref } from "@/lib/link-preview";
+import { draftOf } from "@/lib/session-draft";
 import { useCan } from "@/lib/use-can";
 import { OpenCard } from "./inbox-card";
 import { FirstLoad, Gone, LoadFailed, NobodyPicked, Zero } from "./inbox-empty";
@@ -145,6 +146,8 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   const [checks, setChecks] = useState<ReadonlyMap<string, boolean>>(new Map());
   const check = (lines: InboxItem[], isOn: (line: InboxItem) => boolean) =>
     setChecks((all) => new Map([...all, ...lines.map((line) => [line.id, isOn(line)] as const)]));
+  /** The checks of a stack when the person acted on it: Undo brings them back. */
+  const checksAt = useRef(new WeakMap<Card, typeof checks>());
   /** The stacks that show all their lines. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const unfold = ({ id }: Stack) => setUnfolded((all) => new Set([...all, id]));
@@ -165,9 +168,9 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     userId,
     inbox.data?.items,
     // Of a stack, the lines that the person left out are not checked now either.
-    (card, items) => {
-      const ids = new Set(items.map(({ id }) => id));
-      if (card && isStack(card) && !items.some(isMuted)) check(card.lines, ({ id }) => ids.has(id));
+    (card) => {
+      const before = card && checksAt.current.get(card);
+      if (before) check(linesOf(card), ({ id }) => before.get(id) ?? false);
     },
   );
   useEffect(() => {
@@ -322,7 +325,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
   }, [isLoading, empty]);
   useEffect(() => {
     // New task opens ready to type: its editor is a chunk of its own.
-    void import("@/components/sessions/composer-editor").catch(() => {});
+    void loadComposerEditor().catch(() => {});
   }, []);
 
   // An item came while the person writes a task on the empty page: the text moves to the dialog.
@@ -475,7 +478,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     say("Sent. It is in Working now", "done");
     setWriting("");
     // The person writes the next message already.
-    if (isOld || composerDrafts.get(composerDraftStorageKey(`session:${rootId}`)).trim()) return;
+    if (isOld || draftOf(rootId)) return;
     setPicked((now) => (now.item?.id === selected.id ? { ...FIRST, index } : now));
     if (!panel.inline) panel.close();
   });
@@ -524,10 +527,15 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     return isAround ? pressed.current : isInPanel(focused);
   };
   const waitsForAnswer = selected && !selected.ended && linesOf(selected)[0]?.approval;
-  const sayNoDone = (isLater = false) =>
-    say(
-      `A question has no Done. Answer it, or use ${isLater ? "Bring back" : "Later"}${mayDiscard ? " or Discard" : ""}.`,
-    );
+  /** Why Done leaves things where they are. A question says it only when Done takes nothing. */
+  const sayNoDone = (items: InboxItem[], isLater = false) => {
+    const unsent = unsentText(items);
+    if (unsent) say(unsent);
+    else if (items.some(({ approval }) => approval) && takenBy(items, false).done.length === 0)
+      say(
+        `A question has no Done. Answer it, or use ${isLater ? "Bring back" : "Later"}${mayDiscard ? " or Discard" : ""}.`,
+      );
+  };
   useInboxKeys({
     j: next,
     ArrowDown: (event) => !scrolls() && next(event),
@@ -549,7 +557,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     },
     "?": () => setHelp(true),
     // A Done button hears E itself.
-    e: waitsForAnswer ? () => sayNoDone(view === "later") : undefined,
+    e: waitsForAnswer ? () => sayNoDone(linesOf(selected), view === "later") : undefined,
   });
 
   if (isLoading) {
@@ -627,7 +635,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
     onBringBack: bringAllBack,
     act,
     onUndo: takeBack,
-    onNoDone: () => sayNoDone(),
+    onNoDone: sayNoDone,
     returns,
     undone,
     receipts: list && <ListReceipts {...lines} page={column} />,
@@ -730,10 +738,12 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
                           linesOf(picked.item).length > stack.lines.length
                         }
                         act={(items, text, answer) => {
+                          checksAt.current.set(stack, checks);
                           act(items, text, answer, stack);
                           // What is left is checked again.
                           check(stack.lines, () => true);
                         }}
+                        onNoDone={sayNoDone}
                         onMute={onMute}
                         onOpen={(line) => openLines(stack, line)}
                       />
@@ -749,7 +759,7 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
                         }}
                         error={back?.error}
                         act={actNow}
-                        say={say}
+                        onNoDone={sayNoDone}
                         onWrite={(writes) => setWriting(writes ? selected.id : "")}
                         news={isWriting && left ? newsOf(other) : undefined}
                         openTab={panel.open ? panel.of(selected.seeds).active : null}

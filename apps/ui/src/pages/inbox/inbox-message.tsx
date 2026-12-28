@@ -3,10 +3,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useIsPresent } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { useAgents } from "@/api/hooks/use-agents";
 import { sessionDetailKey, useSession } from "@/api/hooks/use-sessions";
 import type { InboxItem, SessionDetailResponse } from "@/api/types";
+import { CiteOutcomeSelection } from "@/components/sessions/cite-outcome-selection";
 import { ComposerDock } from "@/components/sessions/composer-dock";
 import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
@@ -27,7 +29,8 @@ export interface MessageProps {
   item: InboxItem;
   userId: string;
   act: Act;
-  say: (text: string) => void;
+  /** Says why Done does not take these. */
+  onNoDone: (items: InboxItem[]) => void;
   /** The person writes a message, or stops. */
   onWrite: (writes: boolean) => void;
   /** Something is not sent, or nothing any more. */
@@ -43,15 +46,18 @@ export function MessageAnswer({
   item,
   userId,
   act,
-  say,
+  onNoDone,
   onWrite,
   onWaits,
   news,
   openTab,
   root,
+  stage,
   children,
 }: MessageProps & {
   root: string;
+  /** The scroll area around the card: the text of the card can be cited. */
+  stage: HTMLElement | null;
   /** The row of buttons. `send` is there while the person writes, and while something is not sent. */
   children: (buttons: { send: ReactNode; reply: ReactNode }) => ReactNode;
 }) {
@@ -82,7 +88,13 @@ export function MessageAnswer({
   const write = () => {
     if (inSession) return openSession();
     forgetFailed(userId, root);
+    // A click took the focus a moment ago, and the box did not close yet: it opens again.
+    if (isOn) flushSync(() => setWrites(false));
     setOn(true);
+  };
+  const cite = (quote: string) => {
+    write();
+    citations.add(quote);
   };
   const leave = () => {
     setOn(false);
@@ -114,13 +126,17 @@ export function MessageAnswer({
     else if (draftOf(root)) setWrites(false);
     else setOn(false);
   };
-  const sayNoDone = () => say("Your message is not sent. Send or remove it first.");
-  useInboxKeys({ a: waits ? send : undefined, e: waits ? sayNoDone : undefined, r: write });
+  const sayNoDone = waits ? () => onNoDone([item]) : undefined;
+  useInboxKeys({ a: waits ? send : undefined, e: sayNoDone, r: write });
   const slack = session?.root.slackThreadTs ? " and the Slack thread" : "";
   // The box still takes letters: without its focus, they would be keys of the page.
   const line = isReadOnly ? `View only. Shared by ${session?.owner?.name ?? "the owner"}.` : news;
   return (
     <>
+      {/* The message can wait in another session than the one with this answer. */}
+      {stage && isPresent && !isReadOnly && item.id === `task:${root}` ? (
+        <CiteOutcomeSelection timeline={stage} onCite={cite} />
+      ) : null}
       {(isOn || draft) && !inSession ? (
         <div
           ref={box}

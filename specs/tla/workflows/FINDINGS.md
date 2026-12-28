@@ -2106,3 +2106,27 @@ their verdicts and distinct-state counts from the #4404 / #4406 table above, inc
 `Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
 re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
 `test.failing`.
+
+## Sync with #4631 (`main` @ `4b6779fdb1`)
+
+#4631 shows a person only the approval requests that they may see. In the workflow repository it adds
+an optional filter to the approval list (`visibleTo`, `ids`), which no workflow guard uses. In the
+HTTP routes it adds an access check before a read, an answer or a cancel of one request.
+
+Answering or cancelling a request can move a run, so the check was read against `Cancel` and the
+approval resume. It never refuses the request of a workflow node: `human-in-the-loop` stores no source
+task, and a request without one is visible to everybody. The buttons of a chat card and the MCP
+cancel tool do not go through the check. Past it, the answer and the cancel write the same rows in the
+same transactions as before.
+
+It writes no run or step, moves no modelled guard and changes no ordering, so the `.tla` and `.cfg`
+files are unchanged. ACTIONS.md re-pins every `storage/workflows.ts` line (+14, and +43 past
+`approvalListTail`); the cited code is byte-identical. The cited `storage-sqlite/workflows.ts` lines
+do not move.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
+`test.failing`.

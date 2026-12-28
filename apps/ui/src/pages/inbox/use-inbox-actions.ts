@@ -48,7 +48,7 @@ export type Act = (
 ) => void;
 
 /** Things of an act are in the list again: Undo worked, or their answer did not. */
-type OnReturn = (card: Card | null, items: InboxItem[]) => void;
+type OnReturn = (card: Card | null) => void;
 /** Undo worked: this card opens again. */
 type OnUndo = (card: Card | null) => void;
 
@@ -172,7 +172,7 @@ export function useInboxActions(
       const stacks = items.flatMap((item) => stackIdOf(item) ?? []);
       for (const id of new Set([...idsOf(items), ...stacks])) renew(id);
       unhide(idsOf(items));
-      returned(card, items);
+      returned(card);
     };
     const setLines = (next: Receipt[]) => {
       lines.current = next;
