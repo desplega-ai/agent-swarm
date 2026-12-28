@@ -263,6 +263,28 @@ export const telegramAnswerSettings: Scenario = {
         `the completed reaction is the configured heart: ${reactionsOn(first.messageId)}`,
       );
 
+      // ── task-list checkboxes reach the agent task intact ──────────────────
+      const checklistLines = [
+        "- [x] write docs",
+        "- [ ] ship it",
+        "- plain item",
+        "",
+        "1. [x] first",
+        "2. [ ] second",
+      ];
+      const checklistAsk = await ask(`Checklist ${ctx.nonce}:\n\n${checklistLines.join("\n")}`);
+      const checklistTask =
+        ctx.db.get<{ task: string }>(
+          sql`SELECT task FROM agent_tasks WHERE id = ${checklistAsk.taskId}`,
+        )?.task ?? "";
+      for (const line of checklistLines) {
+        if (!line) continue;
+        expect(
+          checklistTask.includes(line),
+          `the task keeps "${line}": ${JSON.stringify(checklistTask)}`,
+        );
+      }
+
       // ── a group keeps the quote; a failed task keeps its status line ──────
       await setKey("CHAT_SDK_TELEGRAM_FOLD_CHARS", "20");
       await reloadConfig(ctx);
