@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type ActName, comesBack } from "@/lib/inbox-acts";
 import {
+  askOf,
   endsSoon,
   hasTime,
   reasonOf,
@@ -29,12 +30,13 @@ import { useInboxPlainText } from "./use-inbox-text";
 /** "PR stalled: acme/shop#212. GitHub, open. Asked 14 hours ago.": the row in one name. */
 function nameOf(item: InboxItem, title: string, ends: string | null, reason: string): string {
   const shelf = shelfOf(item);
+  const ask = askOf(item) && reason;
   const place = [sourceLabel(sourceOf(item)), stateOf(item)?.label.toLowerCase()]
     .filter(Boolean)
     .join(", ");
   const ago = hasTime(item) && `${timeLabel(item)} ${formatRelativeTime(item.at)}`;
   const last = shelf === "queue" ? ago : shelf === "done" ? stepOf(item) : reason;
-  return `${[title, place, ends ?? last].filter(Boolean).join(". ")}.`;
+  return `${[title, ask, place, ends ?? last].filter(Boolean).join(". ")}.`;
 }
 
 /**
@@ -114,6 +116,7 @@ export function InboxRow({
   const reason =
     error ?? [told, number, byRequest && "found in the request"].filter(Boolean).join(", ");
   const ends = endsSoon(item, Date.now());
+  const asks = !stack && !error && askOf(item) !== null;
   // In Later, its time is when it comes back, and in Done when it left.
   const at = item.ended?.at ?? item.at;
   const time = hasTime(item) && shelf !== "later" ? shortAgo(at, Date.now()) : null;
@@ -157,7 +160,7 @@ export function InboxRow({
           {/* A line has the tile of its stack over it. */}
           {stack ? null : <ItemTile item={item} />}
         </SelectBox>
-        {/* A phone has two lines. A long title of the queue takes both, and its reason does not show. */}
+        {/* A phone has two lines. A long title of the queue takes both, and only what it asks for shows. */}
         <span className="min-w-0 flex-1 max-md:max-h-10 max-md:overflow-hidden md:flex md:gap-3">
           {/* On a phone the title goes around it, and the reason has the full width. */}
           <span className="flex h-5 items-center gap-2 text-xs tabular-nums max-md:float-right max-md:pl-2 md:order-last md:shrink-0">
@@ -170,7 +173,9 @@ export function InboxRow({
           </span>
           <span
             className={cn(
-              shelf === "queue" && !error ? "max-md:line-clamp-2 md:truncate" : "block truncate",
+              shelf === "queue" && !error && !asks
+                ? "max-md:line-clamp-2 md:truncate"
+                : "block truncate",
               current && "font-medium",
               reason && "md:max-w-3/5 md:shrink-0",
             )}
@@ -181,7 +186,7 @@ export function InboxRow({
             role={error ? "alert" : undefined}
             className={cn(
               "block min-w-0 flex-1 truncate [&_mark]:text-foreground",
-              error ? "text-status-error-strong" : quiet,
+              error ? "text-status-error-strong" : asks ? "font-medium text-foreground" : quiet,
             )}
           >
             <MatchedTitle title={reason} words={words} patternOf={wordPattern} />

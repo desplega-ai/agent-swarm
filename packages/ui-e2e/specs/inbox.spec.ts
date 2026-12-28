@@ -1919,6 +1919,74 @@ test("answers for other tools are one card, and fast presses of Done do not clos
   await sessions.close();
 });
 
+test("what a result asks for comes first, and the results that ask for nothing are one card", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const nothing = { needs: false, text: null };
+  const asks: Record<string, object> = {
+    "Compare two offers": { needs: true, text: "Take the `first` one?" },
+    "Count the invoices": nothing,
+    "Set the reminder": nothing,
+    "Write the report": nothing,
+  };
+  await sessions.answered("Compare two offers", "The first one is cheaper.\n\nSay if I take it.");
+  // The server does not know what this one needs.
+  await sessions.answered("Name the plan", "It has no name.");
+  await sessions.answeredOverMcp("Count the invoices", "31 are open.", false);
+  await sessions.answered("Set the reminder", "It comes on Friday.");
+  let knows = false;
+  await page.route(/\/api\/inbox\?shelf=queue/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    if (knows) for (const item of json.items) item.ask = asks[item.title];
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/inbox");
+  const reminder = card(page, "Set the reminder");
+  await expect(reminder).toBeFocused();
+  await expect(page.getByRole("button", { name: "1 of 4, open the list" })).toBeVisible();
+
+  // The answers of the small model come: the open thing stays open, and alone.
+  knows = true;
+  await sessions.answered("Write the report", "It is ready.");
+  await expect(page.getByRole("button", { name: "3 of 4, open the list" })).toBeVisible(LIVE);
+  await expect(reminder).toBeFocused();
+  await page.goto("/inbox");
+
+  const offer = card(page, "Compare two offers");
+  await expect(offer).toBeFocused();
+  await expect(offer.getByText("Take the first one?", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "1 of 3, open the list" }).click();
+  const rows = theList(page).getByRole("treeitem");
+  await expect(rows).toHaveText([
+    /Compare two offersTake the first one\?/,
+    /Name the planIt has no name\./,
+    /Nothing to do \(3\)Write the report, Set the reminder and 1 more/,
+  ]);
+  await expect(rows.first()).toHaveAccessibleName(/^Compare two offers\. Take the first one\?/);
+
+  await rows.last().click();
+  const stack = card(page, "Nothing to do");
+  await expect(stack).toBeFocused();
+  await expect(
+    stack.getByRole("heading", { name: "3 results need nothing from you" }),
+  ).toBeVisible();
+  await expect(linesOf(stack, true)).toHaveCount(3);
+  await page.keyboard.press("e");
+  await expect(receipt(page, "Done 3 results")).toBeVisible();
+  await expect(stack).toHaveCount(0);
+  await page.keyboard.press("z");
+  await expect(stack).toBeFocused();
+  await clean.assertClean();
+  await sessions.close();
+});
+
 test("in the list a stack is one row that unfolds, and the search finds each of its things", async ({
   page,
   api,

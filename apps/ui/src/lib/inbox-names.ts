@@ -142,11 +142,17 @@ export function shortName(item: InboxItem): string {
   return `${ref} ${titleWithoutRef(item)}`.trim();
 }
 
+/** "Merge shop#419?": what a result that waits asks the person for. */
+export const askOf = ({ lane, ask }: InboxItem): string | null =>
+  lane === "review" && ask?.needs ? ask.text : null;
+
 /**
- * What a row says after the title: the name of the thing, and the reason or the question. For what
- * does not wait: the step that runs, when it comes back, or how it ended.
+ * What a row says after the title: what a result asks for, or the name of the thing, and the reason
+ * or the question. For what does not wait: the step that runs, when it comes back, or how it ended.
  */
 export function reasonOf(item: InboxItem, readable: (text: string | null) => string): string {
+  const ask = askOf(item);
+  if (ask) return plainText(readable(ask));
   const { lane, main, about, why, question, agent, asker, ended } = item;
   const text = plainText(readable(why || question || null));
   if (ended) {
