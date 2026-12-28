@@ -703,6 +703,7 @@ test.describe("with a finger", () => {
     await lines.first().dispatchEvent("pointerdown", { pointerType: "touch" });
     // With no room over and under a long one, the button stands on the text, clear of both ends.
     const all = item.locator("[data-outcome-text]");
+    await all.evaluate((element) => element.scrollIntoView({ block: "center" }));
     await select(all);
     await expect(async () => {
       const [text, button] = [await boxOf(all), await boxOf(cite)];
