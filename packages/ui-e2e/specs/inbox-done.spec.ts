@@ -572,6 +572,47 @@ test("what left is in Done, by day, with how it ended", async ({
   }
 });
 
+test("a key counts in the moment when the page learns where the open thing is", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  for (const n of [1, 2, 3]) await sessions.finished(`Write page ${n}`);
+  await emptyInbox(swarm, userId);
+  const person = { "X-Swarm-User-Id": userId };
+  const done = await callAs(swarm, person, "GET", "/api/inbox/history?limit=3");
+  const [, before, old] = done.items as { id: string; title: string }[];
+  // The list has the first two, and the next page never comes.
+  await page.route(HISTORY, async (route) => {
+    const url = `${route.request().url()}&limit=2`;
+    if (!url.includes("cursor=")) await route.fulfill({ response: await route.fetch({ url }) });
+  });
+  // A link opens the old one. Then the page asks where it is now: that answer has a new title here.
+  let answers = 0;
+  await page.route(/\/api\/inbox\/items\//, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    answers += 1;
+    if (answers > 1) json.title = "Write it again";
+    await route.fulfill({ response, json });
+  });
+  // The page presses K itself, in the same moment as it shows that title.
+  await page.addInitScript(() => {
+    new MutationObserver((_changes, observer) => {
+      if (!document.querySelector("article h1")?.textContent?.endsWith("again")) return;
+      observer.disconnect();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true }));
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  await page.goto(`/inbox?view=done&item=${old!.id}`);
+  await expect(card(page, before!.title)).toBeFocused();
+  await sessions.close();
+});
+
 test("Done loads page by page, also over an empty one, and J goes on at the end", async ({
   page,
   api,
