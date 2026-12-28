@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.25.1] - 2026-12-28
+
+### Added
+- Approvals: a person sees the approval requests of the sessions that they can read, the requests that are about them, and the requests with no source task. The list leaves out the others, and reading, answering or cancelling one of them returns 403. Agents, and the shared key with no person picked, still see every request (#4631).
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default): a card shows up to 2,000 characters of a result instead of 400, and its buttons stay in view while you read (#4630).
+
+### Changed
+- Worker image: amp 0.0.1798358444-gba1ebc and dsh 0.4.0-rc.1 (#4622, #4623).
+- Docs: who can see an approval request, in the MCP tools, workflows, sessions and self-hosting pages.
+
+### Fixed
+- AgentMail: with `AGENTMAIL_SENDER_DOMAIN_FILTER` set, mail whose sender AgentMail could not authenticate no longer reaches an agent, even when its From address is on the list (#4635).
+- Inbox: the answer to a message that you write after a pull request merged or closed shows in the queue again (#4629).
+- CI and tests: the UI end-to-end tests load the Monaco editor from the installed package instead of a CDN (#4638), the menu test finds its task in a long list (#4632), and the inbox spec is split so the shards take equal time (#4621).
+
 ## [2.25.0] - 2026-12-27
 
 ### Added
