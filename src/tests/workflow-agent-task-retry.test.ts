@@ -227,6 +227,16 @@ describe("agent-task completion checks", () => {
     expect(await getWorkflowRunStepsByRunId(runId)).toHaveLength(1);
   });
 
+  test("a validator that cannot run names its own error on the step", async () => {
+    const broken = { ...validation, config: { match: { ok: true } } };
+    const runId = await startRun({
+      checks: { validation: { ...broken, retry: { ...RETRY_ONCE, maxRetries: 0 } } },
+    });
+    const run = await finish(runId, '{"ok":true}');
+    expect(run.status).toBe("failed");
+    expect((await synthesizeStep(runId)).error).toContain("conditions");
+  });
+
   test("a validation retry dispatches a fresh task and validates its output", async () => {
     const runId = await startRun({ checks: { validation: { ...validation, retry: RETRY_ONCE } } });
     const step = await synthesizeStep(runId);

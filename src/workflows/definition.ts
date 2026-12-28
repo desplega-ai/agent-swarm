@@ -317,6 +317,22 @@ export function validateDefinition(
 
       reportStaticConfigIssues(node, registry.get(node.type).configSchema, node.config, errors);
 
+      if (node.validation) {
+        const validator = node.validation.executor || "validate";
+        if (registry.has(validator)) {
+          reportStaticConfigIssues(
+            node,
+            registry.get(validator).configSchema,
+            // runStepValidation supplies targetNodeId the same way.
+            { targetNodeId: node.id, ...node.validation.config },
+            errors,
+            "validation.config",
+          );
+        } else {
+          errors.push(`Node "${node.id}" uses unregistered validation executor "${validator}"`);
+        }
+      }
+
       // A foreach body is executed by its own executor per item — hold its
       // static config to the same schema a top-level node of that type gets, so
       // an invalid field (priority: 101, tags: "x") fails at authoring instead of

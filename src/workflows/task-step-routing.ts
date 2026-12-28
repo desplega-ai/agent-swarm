@@ -30,7 +30,7 @@ import {
   runStepValidation,
   type ValidationRunResult,
   validateOutputSchema,
-  validationHaltError,
+  validationStepError,
 } from "./validation";
 
 export interface TaskStepRoutingResult {
@@ -442,7 +442,7 @@ async function settleTaskStep(
         const { shouldRetry } = await checkpointStepFailure(
           runId,
           step.id,
-          "Validation failed, retrying",
+          validationStepError(check),
           current.retryCount,
           policy,
         );
@@ -459,7 +459,7 @@ async function settleTaskStep(
         await checkpointStepFailure(
           runId,
           step.id,
-          validationHaltError(check),
+          validationStepError(check),
           current.retryCount,
           undefined,
           { markRunFailed: false },
