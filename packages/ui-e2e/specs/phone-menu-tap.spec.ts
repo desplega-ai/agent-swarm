@@ -3,10 +3,10 @@ import { expect, test } from "../fixtures";
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
 test("a tap that closes a menu presses nothing else", async ({ page }) => {
-  await page.goto("/tasks");
+  // Without the search, tasks of other tests on this worker can push it off the page.
+  await page.goto("/tasks?search=e2e+failed+task");
   const task = page.getByText("e2e failed task", { exact: true });
-  // Tasks of other tests on this worker can push it out of the window: a tap there hits nothing.
-  await task.scrollIntoViewIfNeeded();
+  await expect(task).toBeVisible();
   const { x, y, width, height } = (await task.boundingBox())!;
   const tapOnTask = () => page.touchscreen.tap(x + width / 2, y + height / 2);
 
@@ -20,7 +20,7 @@ test("a tap that closes a menu presses nothing else", async ({ page }) => {
     await expect(menu).toBeVisible();
     await tapOnTask();
     await expect(menu).toHaveCount(0);
-    await expect(page).toHaveURL(/\/tasks$/);
+    await expect(page).toHaveURL(/\/tasks\?/);
     // Safari would draw a focus ring around it.
     await expect(button).not.toBeFocused();
   }

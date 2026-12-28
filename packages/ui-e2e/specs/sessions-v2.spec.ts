@@ -125,6 +125,8 @@ test.describe("desktop", () => {
     await expect(composer).toBeFocused();
     await composer.fill("What needs to happen next?");
 
+    // The button of the first passage is still closing: it is visible, but C does nothing.
+    await expect(cite).toHaveCount(0);
     const secondPassage = page.getByText("A second passage.", { exact: true });
     await secondPassage.click();
     await select(secondPassage);

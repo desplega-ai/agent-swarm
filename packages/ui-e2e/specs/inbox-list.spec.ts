@@ -519,7 +519,8 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await write;
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
-  await expect(item).toBeVisible();
+  // The card from Later can still be on its way out.
+  await expect(item).toHaveCount(1);
 
   // R writes a reply. It does not close the problem.
   await page.keyboard.press("r");
