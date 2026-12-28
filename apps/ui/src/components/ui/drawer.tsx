@@ -1,5 +1,6 @@
 import type * as React from "react";
 import { Drawer as DrawerPrimitive } from "vaul";
+import { useKeyboardViewport } from "@/hooks/use-keyboard-viewport";
 import { cn } from "@/lib/utils";
 
 // The shadcn Drawer on vaul: a bottom sheet that drags to close from
@@ -7,8 +8,15 @@ import { cn } from "@/lib/utils";
 // `styles/globals.css` ("vaul Drawer"): 400 ms open, 250 ms close on the
 // swift curve, and a fade only under reduced motion.
 
+/** What shows of the page over a sheet that stands on the keyboard. */
+const OVER_SHEET = 24;
+
+/**
+ * vaul would move the sheet up by `innerHeight` minus the visible height. Safari on iOS 27 changes
+ * both, one after the other, so the sheet went out of view. `DrawerContent` does it here.
+ */
 function Drawer({ ...props }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  return <DrawerPrimitive.Root data-slot="drawer" {...props} />;
+  return <DrawerPrimitive.Root data-slot="drawer" repositionInputs={false} {...props} />;
 }
 
 function DrawerTrigger({ ...props }: React.ComponentProps<typeof DrawerPrimitive.Trigger>) {
@@ -41,14 +49,22 @@ function DrawerOverlay({
 
 function DrawerContent({
   className,
+  style,
   children,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Content>) {
+  const visible = useKeyboardViewport();
+  // The lower edge of the visible part of the page, which the browser can move up.
+  const overKeyboard = visible && {
+    bottom: document.documentElement.clientHeight - visible.top - visible.height,
+    maxHeight: visible.height - OVER_SHEET,
+  };
   return (
     <DrawerPortal data-slot="drawer-portal">
       <DrawerOverlay />
       <DrawerPrimitive.Content
         data-slot="drawer-content"
+        style={{ ...style, ...overKeyboard }}
         className={cn(
           "group/drawer-content fixed z-50 flex h-auto flex-col bg-background",
           "data-[vaul-drawer-direction=top]:inset-x-0 data-[vaul-drawer-direction=top]:top-0 data-[vaul-drawer-direction=top]:mb-24 data-[vaul-drawer-direction=top]:max-h-[80vh] data-[vaul-drawer-direction=top]:rounded-b-lg data-[vaul-drawer-direction=top]:border-b",

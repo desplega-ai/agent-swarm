@@ -890,6 +890,42 @@ test.describe("with a finger", () => {
     await sessions.close();
   });
 
+  test("a sheet with a field stands on the keyboard", async ({ page, api, seed, swarm }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.answered("Write the report", "It is ready.");
+    await page.goto("/inbox");
+    const field = page.getByRole("textbox", { name: "New task" });
+    await page.getByRole("button", { name: /open the list$/ }).tap();
+    await page.getByRole("button", { name: "New task" }).tap();
+    const sheet = page.getByRole("dialog", { name: "New task" });
+    await field.tap();
+    await expect(field).toBeFocused();
+    const tell = (event: string, visible: Record<string, number>, innerHeight: number) =>
+      page.evaluate(
+        ([event, visible, innerHeight]) => {
+          for (const [key, value] of Object.entries(visible))
+            Object.defineProperty(window.visualViewport, key, { value, configurable: true });
+          window.visualViewport!.dispatchEvent(new Event(event));
+          Object.defineProperty(window, "innerHeight", { value: innerHeight, configurable: true });
+        },
+        [event, visible, innerHeight] as const,
+      );
+    // Safari on iOS 27 tells the height, moves the page up to the field, and tells that at the end.
+    const place = await boxOf(sheet);
+    await tell("resize", { height: 334 }, 664);
+    await page.waitForTimeout(100);
+    expect(await boxOf(sheet)).toEqual(place);
+    await tell("scroll", { offsetTop: 330 }, 334);
+    await expect(async () => {
+      const [box, text] = [await boxOf(sheet), await boxOf(field)];
+      expect(Math.round(box.y + box.height)).toBe(330 + 334);
+      expect(box.y).toBeGreaterThan(330);
+      expect(text.y).toBeGreaterThan(330);
+    }).toPass({ timeout: 3_000 });
+    await sessions.close();
+  });
+
   test("a keyboard that changes its height leaves the end of the answer over the box", async ({
     page,
     api,
