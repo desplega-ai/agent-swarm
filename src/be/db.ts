@@ -561,6 +561,7 @@ export {
   markWorkflowStepTaskSuperseded,
   overwriteTerminalTaskResultText,
   pauseTask,
+  readyPendingTasksForAgent,
   recordTaskProviderIfUnset,
   resetOrphanedInProgressTasksForAgent,
   resumeTask,

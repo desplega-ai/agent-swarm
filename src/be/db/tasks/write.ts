@@ -173,13 +173,25 @@ export async function getPendingTaskForAgent(
   agentId: string,
   probe?: PendingTaskProbe,
 ): Promise<AgentTask | null> {
+  for await (const task of readyPendingTasksForAgent(agentId, probe)) return task;
+  return null;
+}
+
+/** Walk the same priority-ordered assignments when a poll needs to skip a requester. */
+export async function* readyPendingTasksForAgent(
+  agentId: string,
+  probe?: PendingTaskProbe,
+  deniedRequesters?: ReadonlySet<string>,
+): AsyncGenerator<AgentTask> {
   // Get all pending tasks for this agent, ordered by priority (desc) then creation time (asc)
   const rows = await tasksRepo().listPendingTasksForAgent(agentId);
 
   const agent = await getAgentHeader(agentId);
-  if (!agent) return null;
+  if (!agent) return;
 
   for (const row of rows) {
+    // A poll can rule out a whole requester after the preceding yield.
+    if (row.requestedByUserId && deniedRequesters?.has(row.requestedByUserId)) continue;
     const task = rowToAgentTask(row);
     // `task.agentId` (the WHERE clause above) is a direct-assignment decision
     // already made by the task's creator — `createTaskExtended` enforces a
@@ -208,10 +220,8 @@ export async function getPendingTaskForAgent(
       continue;
     }
     const { ready } = await dependencies.checkDependencies(task.id);
-    if (ready) return task;
+    if (ready) yield task;
   }
-
-  return null;
 }
 
 export async function assignUnassignedTaskPending(

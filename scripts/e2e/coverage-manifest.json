@@ -368,8 +368,13 @@
       "scenarios": ["requester-hint"]
     },
     "budget-refusal": {
-      "description": "A zero agent or user budget refuses claims and lifting it lets the task run; a fallback pool claim checks its own requester's budget",
-      "scenarios": ["core-budgets", "budget-pool-fallback", "budget-pool-requester-order"]
+      "description": "Agent and user budgets gate claims. A capped requester leaves other users' work eligible for direct dispatch, cold starts and pool claims.",
+      "scenarios": [
+        "core-budgets",
+        "budget-pool-fallback",
+        "budget-pool-requester-order",
+        "budget-direct-requester-order"
+      ]
     },
     "chat-sdk-tools": {
       "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, card Charts and Tables sent as Telegram photos with a text fallback, the Rocket.Chat webhook and REST round trip, and the Telegram answer format and reaction settings.",
