@@ -14,7 +14,6 @@ import {
   createCappedStreamState,
   DEFAULT_SANDBOX_LIMITS,
   readStreamCapped,
-  resolveSandboxIdentity,
   type SandboxEnvironmentMode,
   type SandboxIdentity,
   sandboxSpawnEnv,
@@ -24,8 +23,8 @@ import { EXTENSION_INLINE_SCRIPT_REFUSED, runActsAsExtension } from "../extensio
 import {
   enterCwdCommand,
   isAgentAuthoredRun,
+  resolveWorkflowScriptIdentity,
   WORKFLOW_SCRIPT_IDENTITY_UNAVAILABLE,
-  workflowScriptsUseReducedIdentity,
 } from "../script-identity";
 import { BaseExecutor, type ExecutorResult } from "./base";
 
@@ -228,9 +227,8 @@ export class ScriptExecutor extends BaseExecutor<
     }
 
     // Same identity as the native script executor: nobody:nogroup on a root API.
-    const dropPrivileges = workflowScriptsUseReducedIdentity();
-    const runAs = dropPrivileges ? resolveSandboxIdentity() : undefined;
-    if (dropPrivileges && !runAs && (await isAgentAuthoredRun(meta.runId))) {
+    const { runAs, refuseAgents } = resolveWorkflowScriptIdentity();
+    if (refuseAgents && (await isAgentAuthoredRun(meta.runId))) {
       return {
         status: "failed",
         error: WORKFLOW_SCRIPT_IDENTITY_UNAVAILABLE,
