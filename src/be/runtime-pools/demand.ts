@@ -46,16 +46,18 @@ export function countPoolRuntimes(
   ).length;
 }
 
+/** Bound the pool's total additions here. Only a boot can spend one of them. */
 export function computeDesired(
   pool: Pick<RuntimePool, "slotsPerRuntime" | "minRuntimes" | "maxRuntimes">,
   agents: AgentDemand[],
-): Map<string, number> {
-  const desired = new Map<string, number>();
+): { targets: Map<string, number>; planned: number } {
+  const targets = new Map<string, number>();
   // Existing runtimes consume the pool cap before any agent receives new capacity.
-  let remaining = Math.max(
+  const available = Math.max(
     0,
     (pool.maxRuntimes ?? Infinity) - agents.reduce((n, a) => n + a.current, 0),
   );
+  let requested = 0;
   for (const agent of agents) {
     const uncovered = Math.max(
       0,
@@ -66,9 +68,8 @@ export function computeDesired(
       limit,
       Math.max(pool.minRuntimes, agent.current + Math.ceil(uncovered / pool.slotsPerRuntime)),
     );
-    const added = Math.min(remaining, Math.max(0, count - agent.current));
-    desired.set(agent.agentId, Math.min(count, agent.current + added));
-    remaining -= added;
+    targets.set(agent.agentId, count);
+    requested += Math.max(0, count - agent.current);
   }
-  return desired;
+  return { targets, planned: Math.min(available, requested) };
 }

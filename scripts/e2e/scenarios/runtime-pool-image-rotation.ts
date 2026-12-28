@@ -8,10 +8,11 @@ type PodBody = {
 };
 
 /** A loopback Kubernetes API for one namespace that records the pods the SUT creates and deletes. */
-function fakeKubernetes() {
+export function fakeKubernetes() {
   const pods = new Map<string, PodBody>();
   const created: PodBody[] = [];
   const deleted: string[] = [];
+  let lists = 0;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -35,10 +36,11 @@ function fakeKubernetes() {
           ? Response.json({ ...pod, status: { phase: "Running" } })
           : Response.json({}, { status: 404 });
       }
+      lists++;
       return Response.json({ items: [...pods.values()], metadata: {} });
     },
   });
-  return { server, created, deleted };
+  return { server, created, deleted, listCount: () => lists };
 }
 
 const container = (pod: PodBody) => pod.spec.containers.find((c) => c.name === "worker");
