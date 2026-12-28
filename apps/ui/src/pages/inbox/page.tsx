@@ -27,6 +27,7 @@ import { usePhoneApp } from "@/hooks/use-phone-app";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { OPEN_OVERLAY } from "@/lib/approval-shortcuts";
 import { composerDraftStorageKey, composerDrafts } from "@/lib/composer-drafts";
+import { NOT_SENT, resumeMessages } from "@/lib/inbox-messages";
 import { shelfOf } from "@/lib/inbox-names";
 import {
   type Card,
@@ -169,6 +170,10 @@ function InboxView({ userId, followsLink }: { userId: string; followsLink: boole
       if (card && isStack(card) && !items.some(isMuted)) check(card.lines, ({ id }) => ids.has(id));
     },
   );
+  useEffect(() => {
+    for (const sent of resumeMessages(userId))
+      void sent.catch(() => say(NOT_SENT, "error")).then(() => refreshInbox(queryClient));
+  }, [userId, queryClient, say]);
   // The queue says first whether there is a history.
   const history = useInboxHistory(view === "done" && numbers ? userId : null, hasHistory);
   const onShelf = view === "working" || view === "later" ? view : null;

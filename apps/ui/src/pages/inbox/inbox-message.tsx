@@ -13,10 +13,11 @@ import { Button } from "@/components/ui/button";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { OPEN_OVERLAY, overlayBlocks } from "@/lib/approval-shortcuts";
 import { useComposerPeople, useMentionSession } from "@/lib/composer-people";
-import { senderNow, sendMessage } from "@/lib/inbox-messages";
+import { forgetFailed, senderNow, sendMessage } from "@/lib/inbox-messages";
 import { draftOf, useSessionDraft } from "@/lib/session-draft";
 import { isReadOnlyAccess } from "@/lib/session-sharing";
 import { sessionComposerTarget } from "@/lib/task-steer";
+import { randomUUID } from "@/lib/uuid";
 import { useOpenThing } from "./inbox-source";
 import type { Act } from "./use-inbox-actions";
 import { focusItem } from "./use-inbox-focus";
@@ -78,7 +79,11 @@ export function MessageAnswer({
   useEffect(() => {
     if (isEmptyThere) setOn(false);
   }, [isEmptyThere, setOn]);
-  const write = () => (inSession ? openSession() : setOn(true));
+  const write = () => {
+    if (inSession) return openSession();
+    forgetFailed(userId, root);
+    setOn(true);
+  };
   const leave = () => {
     setOn(false);
     focusItem();
@@ -97,7 +102,8 @@ export function MessageAnswer({
       const chain = queryClient.getQueryData<SessionDetailResponse>(queryKey)?.chain ?? [];
       const parentTaskId = sessionComposerTarget(chain, root)?.id ?? root;
       const who = { requestedByUserId: userId, shareWithUserIds };
-      return sendMessage(sender, root, { task, parentTaskId, ...who, source: "ui" });
+      const body = { task, parentTaskId, ...who, source: "ui" as const };
+      return sendMessage(sender, root, { key: randomUUID(), body, at: item.at });
     });
   };
   /** An empty box closes after the click that took the focus: the card gets smaller. */

@@ -1219,7 +1219,9 @@ class ApiClient {
     const res = await fetch(url, { method: "POST", headers, ...body });
     if (!res.ok) {
       const error = await res.json().catch(() => ({ error: "Failed to create task" }));
-      throw new Error(error.error || `Failed to create task: ${res.status}`);
+      throw Object.assign(new Error(error.error || `Failed to create task: ${res.status}`), {
+        status: res.status,
+      });
     }
     return res.json();
   }
