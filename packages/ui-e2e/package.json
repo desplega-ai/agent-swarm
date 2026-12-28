@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
+    "@tailwindcss/browser": "4.3.3",
     "@types/node": "^22.20.8",
     "monocart-coverage-reports": "2.13.2"
   }
