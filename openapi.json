@@ -12494,7 +12494,8 @@
                   },
                   "workflowRunStepId": {
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "description": "Refused with 403: only the workflow engine creates the request of a step."
                   },
                   "sourceTaskId": {
                     "type": "string",
@@ -13028,7 +13029,7 @@
             }
           },
           "403": {
-            "description": "Caller may not post to a requested Slack or Chat SDK channel",
+            "description": "The request names a workflow step, or the caller may not post to a requested Slack or Chat SDK channel",
             "content": {
               "application/json": {
                 "schema": {

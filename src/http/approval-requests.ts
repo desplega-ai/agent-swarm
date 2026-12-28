@@ -491,7 +491,11 @@ const createRoute = route({
       ]),
     }),
     workflowRunId: z.string().uuid().optional(),
-    workflowRunStepId: z.string().uuid().optional(),
+    workflowRunStepId: z
+      .string()
+      .uuid()
+      .optional()
+      .describe("Refused with 403: only the workflow engine creates the request of a step."),
     sourceTaskId: z.string().uuid().optional(),
     timeoutSeconds: z
       .number()
@@ -522,7 +526,10 @@ const createRoute = route({
       }),
     },
     400: { description: "Validation error" },
-    403: { description: "Caller may not post to a requested Slack or Chat SDK channel" },
+    403: {
+      description:
+        "The request names a workflow step, or the caller may not post to a requested Slack or Chat SDK channel",
+    },
   },
   auth: { apiKey: true },
   rbac: {
@@ -1058,6 +1065,12 @@ export async function handleApprovalRequests(
     const parsed = await createRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
+    // A step goes on with the answer to the request that names it, so only the engine names one.
+    if (parsed.body.workflowRunStepId) {
+      jsonError(res, STEP_REQUEST_REFUSED, 403);
+      return true;
+    }
+
     // Posting to Slack is lead-only everywhere else (slack-post); a caller that
     // may not post must not reach an arbitrary channel through this route.
     if (parsed.body.notifications?.some((notification) => notification.channel === "slack")) {
@@ -1179,6 +1192,9 @@ export async function handleApprovalRequests(
 
 const CHAT_NOTIFICATION_REFUSED =
   "Chat notifications require lead privileges (integration.chat.post). Create the request without them, or ask the lead to post the link.";
+
+const STEP_REQUEST_REFUSED =
+  "Only the workflow engine creates the request of a step. Leave out workflowRunStepId.";
 
 const SLACK_NOTIFICATION_REFUSED =
   "Slack notifications require lead privileges (integration.slack.post). Create the request without them, or ask the lead to post the link.";
