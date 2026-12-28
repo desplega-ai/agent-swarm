@@ -88,13 +88,15 @@ export function forgetFailed(userId: string, root: string) {
 
 async function resume(userId: string, root: string, message: Message) {
   const sender = senderNow();
-  const { chain } = await api.getSession(root, "core").catch(() => ({ chain: [] }));
+  const session = await api.getSession(root, "core").catch(() => null);
   // The person wrote the next one in the meantime, or left.
   if (senderNow() !== sender || read(userId)[root]?.key !== message.key) return;
-  const later = chain.filter(({ createdAt }) => createdAt > message.at);
-  // The session went on without it, so it can be wrong now: the person decides.
-  if (later.length > 0 && !later.some(({ task }) => task === message.body.task)) {
-    save(userId, root);
+  const later = session?.chain.filter(({ createdAt }) => createdAt > message.at) ?? [];
+  const isThere = later.some(({ task }) => task === message.body.task);
+  // The session went on without it, or nobody knows: it can be wrong now, and the person decides.
+  if (!session || (later.length > 0 && !isThere)) {
+    // Without an answer, it can be there: the same text keeps its key.
+    save(userId, root, session ? undefined : { ...message, failed: true });
     putBack(root, message.body);
     throw new Error(NOT_SENT);
   }

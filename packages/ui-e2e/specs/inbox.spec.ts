@@ -788,6 +788,40 @@ test("the next visit does not send a message when the session went on without it
   await sessions.close();
 });
 
+test("the next visit sends nothing when it cannot read the session", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Merge it");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await loseMessages(page);
+  await page.goto("/agents");
+
+  const read = new RegExp(`/api/sessions/${id}\\?`);
+  await page.route(read, (route) => route.fulfill({ status: 502, body: "Bad gateway" }));
+  await page.goto("/inbox");
+  await expect(receipt(page, "Not sent. The session has your text.")).toBeVisible();
+  await expect(messageBox(plan)).toHaveText("Merge it");
+  expect(await messagesOf(api, id)).toEqual([]);
+
+  await page.unroute(read);
+  await plan.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(1);
+  const [message] = await messagesOf(api, id);
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
 test("the same words are a new message after the person took a failed one away", async ({
   page,
   api,
