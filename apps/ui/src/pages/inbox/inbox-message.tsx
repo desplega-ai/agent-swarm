@@ -1,6 +1,7 @@
 /** Write to the agent from the card. The session shows the same text and quotes. */
 
 import { useQueryClient } from "@tanstack/react-query";
+import { useIsPresent } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAgents } from "@/api/hooks/use-agents";
@@ -82,9 +83,11 @@ export function MessageAnswer({
     setOn(false);
     focusItem();
   };
+  const isPresent = useIsPresent();
   const send = () => {
     if (inSession) return openSession();
-    if (isReadOnly) return;
+    // The last card keeps the focus on its way out: a second Enter sends nothing more.
+    if (isReadOnly || !isPresent) return;
     const [sender, task, shareWithUserIds] = [senderNow(), draftOf(root), people?.shareWith];
     // The parent comes from this read. The one that is here can be from an earlier visit.
     const queryKey = sessionDetailKey(root, userId);

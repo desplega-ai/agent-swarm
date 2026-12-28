@@ -584,6 +584,20 @@ test("a message goes out from the card with Undo, and the next item opens", asyn
   expect(messages).toEqual([
     expect.objectContaining({ task: "Make all of it shorter", parentTaskId: id }),
   ]);
+
+  // On the last card, a second Enter sends nothing more, and one Undo takes all of it back.
+  await page.keyboard.press("r");
+  await page.keyboard.type("Thanks");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  const undo = page.locator("output").getByRole("button", { name: "Undo" });
+  await expect(undo).toHaveCount(1);
+  await undo.click();
+  await expect(letter).toHaveCount(1);
+  await expect(letter).toBeFocused();
+  await expect(undo).toHaveCount(0);
+
   // The session has no text of it any more.
   await page.goto(`/sessions/${id}`);
   await expect(page.getByRole("textbox", { name: /^Follow up/ })).toHaveText("");
