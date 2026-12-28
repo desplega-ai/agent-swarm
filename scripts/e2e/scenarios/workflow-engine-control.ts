@@ -223,6 +223,32 @@ export const workflowEngineControl: Scenario = {
       );
       expect(String(mustPass.run.error).includes("Failed nodes: a"), "run error names the node");
 
+      // A validator that cannot run would fail the step whatever its output, so the save refuses it.
+      const refuseValidator = async (validation: Record<string, unknown>, message: string) => {
+        const refused = await ctx.api("POST", "/api/workflows", {
+          agentId: workerId,
+          body: {
+            name: `ctl-bad-validator-${ctx.nonce}`,
+            definition: { nodes: [bash("a", "echo a", undefined, { validation })] },
+          },
+        });
+        expectStatus(refused, [400], message);
+        expect(JSON.stringify(refused.json).includes(message), `save names it: ${message}`);
+      };
+      await refuseValidator(
+        { executor: "property-match", config: { match: { "a.exitCode": 0 } }, mustPass: true },
+        "validation.config.conditions",
+      );
+      await refuseValidator({ executor: "nope", config: {} }, "unregistered validation executor");
+      // The default validator, with the target node left to the engine.
+      await make("ctl-default-validator", {
+        nodes: [
+          bash("a", "echo a", undefined, {
+            validation: { config: { schema: { type: "object" } } },
+          }),
+        ],
+      });
+
       const parentId = await make(
         "ctl-mustpass-parent",
         parentOf(mustPassId, { success: "after" }),
