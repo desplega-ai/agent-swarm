@@ -717,8 +717,8 @@ scripts run as the reduced user `nobody`. Workflow `script` nodes do too:
 | `false` | The user of the API | The user of the API |
 
 An API cannot switch users when it does not run as root, when `setpriv` is missing,
-or, with the variable unset, when its container dropped the `CHOWN`, `KILL`,
-`SETGID` or `SETUID` capability.
+or when its container dropped the `CHOWN`, `KILL`, `SETGID` or `SETUID` capability.
+With `true`, a container without those capabilities fails every `script` node.
 
 **When you upgrade:** before this default, `script` nodes ran as the user of the API.
 If a script needs the files of that user or a private `cwd`, open the folder to
