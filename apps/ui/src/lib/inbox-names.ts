@@ -1,7 +1,7 @@
 import { differenceInCalendarDays, format } from "date-fns";
 import type { InboxItem, InboxTab, InboxThing } from "../api/types";
 import { wakePhrase } from "../components/sessions-v2/sidebar/snooze-times";
-import { plainText } from "./inbox-text";
+import { plainText } from "./plain-text";
 import { formatRelative } from "./relative-time";
 import { parseUTCDate } from "./utils";
 

@@ -53,7 +53,7 @@ import {
 } from "./inbox-source";
 import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
-import { useWhyMarkdown } from "./use-inbox-text";
+import { useInboxPlainText, useWhyMarkdown } from "./use-inbox-text";
 
 /** The session with something not sent, else the newest one to read. A stack has none. */
 export function sessionOf(item: Card) {
@@ -100,6 +100,10 @@ export function Item({
   const ends = endsSoon(item, Date.now());
   /** A question that ended has no form any more that shows it. */
   const asked = item.ended && item.question;
+  // The server sends the reason of the first question. Of several, each one shows its own.
+  const form = useSessionApprovalRequest((!item.ended && item.approval?.id) || "");
+  const isOne = form.data ? form.data.questions.length === 1 : item.choice || !form.isLoading;
+  const why = isOne ? item.why : null;
   return (
     <div className="flex flex-col gap-3 max-md:gap-2">
       <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
@@ -165,9 +169,7 @@ export function Item({
         {item.title}
       </h1>
       {/* The line above names the main thing already. */}
-      {item.why && item.why !== item.main?.title ? (
-        <Prose text={item.why} citations={item.citations} />
-      ) : null}
+      {why && why !== item.main?.title ? <Prose text={why} citations={item.citations} /> : null}
       {asked && !saysTheSame(`${item.title}\n${item.why ?? ""}`, asked) ? (
         <Prose text={asked} />
       ) : null}
@@ -233,7 +235,7 @@ export function AnswerBand({
       className={cn(
         // On a phone, nothing is left of it when it has only buttons. The things around the item come
         // under it: then the bottom of the card is theirs.
-        "-mx-5 -mb-5 overflow-hidden border-border border-t bg-background/50 text-card-foreground empty:hidden group-last/item:rounded-b-[11px] max-md:-mx-4 max-md:-mb-4",
+        "-mx-5 -mb-5 overflow-clip border-border border-t bg-background/50 text-card-foreground empty:hidden group-last/item:rounded-b-[11px] max-md:-mx-4 max-md:-mb-4",
         // What scrolls goes under it: it has the same color, and nothing shines through. It stands one
         // pixel lower: with half a pixel in its height, the browser does not paint its lower edge.
         sticks && "sticky -bottom-px bg-card bg-linear-to-t from-background/50 to-background/50",
@@ -543,7 +545,13 @@ function sendLabel(questions: ApprovalQuestion[], bar: QuestionFlowBar, to: numb
   const send = to === undefined ? "Send" : `Send to ${to}`;
   const [question] = questions;
   if (to === 0) return "Check a line";
-  if (!question || questions.length > 1 || question.type === "text") return send;
+  if (questions.length > 1) {
+    const { answered, total, blockedReason } = progress;
+    if (blockedReason || answered === total) return send;
+    if (answered === 0) return "Skip all";
+    return answered === 1 ? "Send 1 answer" : `Send ${answered} answers`;
+  }
+  if (!question || question.type === "text") return send;
   if (progress.blockedReason) return selectionRange(question) ?? "Pick one";
   if (progress.answered === 0) return send;
   if (question.type === "approval") return `${send}: ${progress.rejects ? "Reject" : "Approve"}`;
@@ -565,8 +573,17 @@ export function AnswerBar({
 }) {
   const { answered, total, blockedReason, rejects } = bar.progress;
   const isBlocked = blockedReason || to === 0;
+  const isEmpty = total > 1 && answered === 0;
   return (
-    <InBar className={cn(ANSWERS, "flex-nowrap border-t")}>
+    <InBar
+      sticks={total > 1}
+      className={cn(
+        ANSWERS,
+        "flex-nowrap border-t",
+        // A list of questions can be longer than the stage, and goes under it.
+        total > 1 && "sticky -bottom-px z-1 rounded-b-[11px] bg-card",
+      )}
+    >
       {aside}
       {total > 1 ? (
         <span
@@ -579,7 +596,7 @@ export function AnswerBar({
       <Button
         size="sm"
         // It has color when there is an answer to send.
-        variant={isBlocked ? "secondary" : rejects ? "destructive" : "default"}
+        variant={isBlocked || isEmpty ? "secondary" : rejects ? "destructive" : "default"}
         aria-keyshortcuts="Control+Enter Meta+Enter"
         className="ml-auto min-w-0 shrink"
         onClick={bar.submit}
@@ -587,8 +604,8 @@ export function AnswerBar({
         <span className="truncate">{sendLabel(questions, bar, to)}</span>
         {isBlocked ? null : (
           <span className="flex gap-0.5">
-            <KeyHint tone="inverted">{MOD}</KeyHint>
-            <KeyHint tone="inverted">↵</KeyHint>
+            <KeyHint tone={isEmpty ? "default" : "inverted"}>{MOD}</KeyHint>
+            <KeyHint tone={isEmpty ? "default" : "inverted"}>↵</KeyHint>
           </span>
         )}
       </Button>
@@ -598,12 +615,12 @@ export function AnswerBar({
 
 /**
  * The shared form dims the options you did not pick. Here they are the content. Its text starts
- * where the title starts. On a phone, the question tabs and Approve/Reject are 44 px high.
+ * where the title starts. On a phone, Approve/Reject is 44 px high.
  */
 export const FORM = cn(
   "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
-  "md:[&_div.px-4]:px-5",
-  "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",
+  "md:[&_:is(div,button).px-4]:px-5",
+  "max-md:[&_[role=radiogroup].h-11]:h-[50px]",
   // Its bar is not under it there: "Pick one" moves nothing when the answers are in view.
   "max-md:[&_[data-question-index]]:scroll-mb-0",
 );
@@ -620,6 +637,7 @@ function ApprovalAnswer({
   const whoami = useWhoami(true);
   const answer = useApprovalAnswer();
   const mayDiscard = useCan("approval.cancel.any");
+  const readable = useInboxPlainText();
   const { users, policy } = request?.approvers ?? {};
   const eachMustAnswer = policy === "all" && !!users?.length;
   if (request ? eachMustAnswer && whoami.isPending : !isError) {
@@ -642,19 +660,23 @@ function ApprovalAnswer({
     );
   }
   const { questions } = request;
-  const [first, ...others] = questions;
+  const isList = questions.length > 1;
   return (
     <div className={FORM}>
       <QuestionFlow
         embedded
         // The only form of the page.
         alwaysListens
-        // The item shows the description of the first question as its reason.
-        questions={first ? [{ ...first, description: undefined }, ...others] : []}
+        questions={
+          isList
+            ? questions.map((question) => ({ ...question, label: readable(question.label) }))
+            : // The item shows its description as the reason.
+              questions.map((question) => ({ ...question, description: undefined }))
+        }
         initialValues={draft.values}
         onChange={draft.onChange}
         renderQuestion={({ label, description }) =>
-          others.length === 0 && item.why && saysTheSame(item.why, label) ? null : (
+          !isList && item.why && saysTheSame(item.why, label) ? null : (
             <>
               <Prose text={label} strong={isShortQuestion(label)} />
               {description ? <Prose text={description} /> : null}

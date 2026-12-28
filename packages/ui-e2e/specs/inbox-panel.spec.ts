@@ -121,13 +121,15 @@ test("several questions keep Send and their count, and several answers have one 
   await expect(form.getByText("Pick one option")).toBeVisible();
   await form.getByRole("radio", { name: "Team" }).click();
   await expect(form.getByText("1 of 2 answered")).toBeVisible();
+  // One pick is the whole answer: the question is a line now, and the next one is open.
+  await expect(form.getByRole("button", { name: "Which plan? Team" })).toBeVisible();
+  await expect(form.getByRole("textbox")).toBeVisible();
   // J goes to the next item, and not to the next question.
   await page.keyboard.press("j");
   await expect(picks).toBeFocused();
   await page.keyboard.press("k");
   await expect(form).toBeFocused();
   await expect(form.getByText("1 of 2 answered")).toBeVisible();
-  await form.getByRole("tab", { name: /^Question 2/ }).click();
   await form.getByRole("textbox").fill("It has more seats");
   await expect(form.getByText("2 of 2 answered")).toBeVisible();
   await send.click();
@@ -138,6 +140,93 @@ test("several questions keep Send and their count, and several answers have one 
   for (const name of ["Free", "Team"]) await picks.getByRole("checkbox", { name }).click();
   await picks.getByRole("button", { name: "Send: Free, Team" }).click();
   await expect(receipt(page, "Free, Team Two answers")).toBeVisible();
+  await clean.assertClean();
+});
+
+test("many questions are a list with one open, and each has its reason and its answer", async ({
+  page,
+  api,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const options = ["Review", "Merge anyway", "Take it over", "Close it"].map((label) => ({
+    value: label,
+    label,
+  }));
+  const questions = Array.from({ length: 21 }, (_, n) => ({
+    id: `pr-${n + 1}`,
+    type: "single-select",
+    label: `shop#${n + 1}: Repair **part ${n + 1}**`,
+    description: `Waits for ${n + 1} days. [Open it](https://github.com/acme/shop/pull/${n + 1})`,
+    options,
+    required: false,
+  }));
+  const requestId = await askApproval(api, "Stalled pull requests (21)", { questions });
+  await askApproval(api, "The next list", { questions });
+  await page.goto("/inbox");
+  const form = card(page, "Stalled pull requests (21)");
+  const lines = form.getByRole("list", { name: "Questions" }).getByRole("listitem");
+  const open = (n: number) => form.getByText(`Waits for ${n} days.`);
+  const count = (n: number) => form.getByText(`${n} of 21 answered`);
+  await expect(lines).toHaveCount(21);
+  // The reason stands once, with its question. The others are lines without marks.
+  await expect(open(1)).toHaveCount(1);
+  await expect(form.getByText(/^Waits for/)).toHaveCount(1);
+  await expect(lines.nth(1)).toHaveText("shop#2: Repair part 2");
+  const [first, second] = [await boxOf(lines.nth(1)), await boxOf(lines.nth(2))];
+  expect(second.y - first.y).toBe(first.height);
+  // The list goes under the bar.
+  const skip = form.getByRole("button", { name: "Skip all" });
+  await expect(skip).toBeInViewport({ ratio: 1 });
+  await expect(lines.last()).not.toBeInViewport();
+
+  // A key and a click both answer, and the next question opens. An arrow leaves one out.
+  await page.keyboard.press("2");
+  await expect(lines.first()).toHaveText(/part 1Merge anyway$/);
+  await expect(open(2)).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(open(3)).toBeVisible();
+  await form.getByRole("radio", { name: "Close it" }).click();
+  await expect(lines.nth(2)).toHaveText(/part 3Close it$/);
+  await expect(open(4)).toBeVisible();
+  await expect(count(2)).toBeVisible();
+  await lines.nth(9).click();
+  await page.keyboard.press("1");
+  await expect(open(11)).toBeVisible();
+  const send = form.getByRole("button", { name: "Send 3 answers" });
+  await expect(send).toBeVisible();
+
+  // An answer can go away again.
+  await lines.nth(2).click();
+  await expect(form.getByRole("radio", { name: "Close it" })).toBeChecked();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await expect(count(2)).toBeVisible();
+  await expect(open(3)).toBeVisible();
+  // To the end: the last question is whole over the bar.
+  await lines.nth(19).click();
+  await page.keyboard.press("ArrowDown");
+  await expect(open(21)).toBeInViewport({ ratio: 1 });
+  const close = form.getByRole("radio", { name: "Close it" });
+  const bar = await boxOf(form.getByRole("button", { name: "Send 2 answers" }));
+  const last = await boxOf(close);
+  expect(last.y + last.height).toBeLessThan(bar.y);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const sent = receipt(page, "Answered Stalled pull requests (21)");
+  await expect(sent).toBeVisible();
+  // Its line does not cover the buttons of the next long list.
+  const nextSkip = card(page, "The next list").getByRole("button", { name: "Skip all" });
+  await expect(async () => {
+    const [line, button] = [await boxOf(sent), await boxOf(nextSkip)];
+    expect(line.y + line.height).toBeLessThanOrEqual(button.y);
+  }).toPass({ timeout: 3_000 });
+  await expect
+    .poll(async () => {
+      const { approvalRequest } = await api.get<{ approvalRequest: { responses: unknown } }>(
+        `/api/approval-requests/${requestId}`,
+      );
+      return approvalRequest.responses;
+    }, NEXT_POLL)
+    .toEqual({ "pr-1": "Merge anyway", "pr-10": "Review" });
   await clean.assertClean();
 });
 

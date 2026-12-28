@@ -16,7 +16,7 @@ import { useIsPhone } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { type Receipt, WAIT_MS } from "./use-inbox-actions";
 
-/** Answers at the lower edge, under a long stack. */
+/** Answers at the lower edge, under a long stack. Of a list of questions, only its bar. */
 const BAND = "[data-sticks]";
 const GAP = 16;
 
@@ -35,7 +35,8 @@ function useFreeAnswers(isOn: boolean) {
       next = requestAnimationFrame(place);
       // The one before can still be on its way out.
       const answers = [...document.querySelectorAll("[data-inbox-answer]")].at(-1);
-      const band = answers?.matches(BAND) ? answers.getBoundingClientRect() : null;
+      const sticks = answers?.matches(BAND) ? answers : answers?.querySelector(BAND);
+      const band = sticks?.getBoundingClientRect();
       const { bottom } = frame.getBoundingClientRect();
       const covers = band && bottom - GAP - element.offsetHeight < band.bottom;
       element.style.bottom = covers ? `${Math.round(bottom - band.top) + GAP / 2}px` : "";

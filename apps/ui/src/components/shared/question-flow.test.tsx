@@ -24,6 +24,7 @@ afterAll(async () => {
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/lib/approval-format", () => require("../../lib/approval-format"));
 mock.module("@/lib/approval-shortcuts", () => require("../../lib/approval-shortcuts"));
+mock.module("@/lib/plain-text", () => require("../../lib/plain-text"));
 mock.module("@/components/kibo-ui/spinner", () => require("../../components/kibo-ui/spinner"));
 mock.module("@/components/ui/spinner", () => require("../../components/ui/spinner"));
 mock.module("@/components/ui/alert-dialog", () => require("../../components/ui/alert-dialog"));
@@ -31,7 +32,6 @@ mock.module("@/components/ui/button", () => require("../../components/ui/button"
 mock.module("@/components/ui/tooltip", () => require("../../components/ui/tooltip"));
 mock.module("@/components/ui/dialog", () => require("../../components/ui/dialog"));
 mock.module("@/components/ui/kbd", () => require("../../components/ui/kbd"));
-mock.module("@/components/ui/tabs", () => require("../../components/ui/tabs"));
 mock.module("@/components/shared/fade-in", () => require("./fade-in"));
 mock.module("@/components/shared/questions/keyboard", () => require("./questions/keyboard"));
 // SubmitBar is the real one: these tests cover what QuestionFlow hands it.
@@ -45,6 +45,10 @@ mock.module("@/components/shared/questions/question-card", () => ({
       </section>
     ),
   ),
+}));
+mock.module("@/components/shared/questions/question-line", () => ({
+  QuestionLine: () => null,
+  QuestionText: () => null,
 }));
 mock.module("@/components/shared/questions/option-pickers", () =>
   require("./questions/option-pickers"),
