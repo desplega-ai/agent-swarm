@@ -61,6 +61,7 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [Following up on cross-functional meeting decisions with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/meeting-decision-follow-up). Reference.
 - [Reviewing a potential customer service-level breach with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/service-level-breach-review). Reference.
 - [Reviewing supplier invoice and purchase order discrepancies with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/ai-invoice-discrepancy-review). Reference.
+- [Preparing employee expense exceptions for human review with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/ai-employee-expense-review). Reference.
 - [Reviewing purchase order and supplier confirmation differences with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/supplier-order-confirmation-review). Reference.
 - [Reviewing marketplace partner payout discrepancies with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/marketplace-payout-exception-review). Reference.
 - [Preparing marketplace moderation appeals for human review with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/marketplace-moderation-appeals). Reference.
