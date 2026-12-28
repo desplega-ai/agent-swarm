@@ -1,0 +1,108 @@
+---
+title: 'Preparing employee expense exceptions for human review with AI agents'
+description: "Agent Swarm gathers a flagged employee expense claim, its receipt and the dated policy behind it, then hands finance a packet. People decide."
+agent:
+  offer: false
+  when: "Someone wants finance and managers to review an employee expense claim that breaks policy"
+---
+
+Agent Swarm can assemble the source-linked information on a flagged employee expense claim for human review, while approval, reimbursement payment and every message to the employee stay with people. Configured steps gather the claim, the receipt, the dated policy version and any pre-approval, run the checks the team defined, and put one packet in front of the finance reviewer and the manager who decides. The work it removes is the hunt: one claim split across an expense tool, a mailbox, a policy store and an approval thread, with whatever is absent named as absent.
+
+The scope is one employee's own expense claim, set against the employee expense policy in force on the claim date. A supplier invoice that does not match its purchase order is a different guide with a different owner ([supplier invoice discrepancies](/docs/playbooks/use-cases/ai-invoice-discrepancy-review)).
+
+## When another tool fits better
+
+Two established options cover most claims.
+
+**Purpose-built expense management software.** These tools bring receipt collection, policy rules that fire at submission and reimbursement at volume into one product. When all three live in that tool and a configured rule settles the exception, that path is better: the decision and the record stay together.
+
+**Ordinary manual review by a manager.** At low volume, with one system of record and few exceptions, a manager reading the claim and the receipt beats any configuration.
+
+Agent Swarm fits the cross-team shape. The claim sits in an expense tool, the receipt in a mailbox, the policy version in a document store, the pre-approval in a chat thread. Finance and the manager each hold a different part. Where that boundary sits is what [Choosing an AI operating model](/docs/playbooks/use-cases/choosing-an-ai-operating-model) weighs.
+
+## An illustrative workflow
+
+This is an illustrative adaptation, not a built-in expense feature and not a customer result. It needs integrations, data access and configuration the team sets up and tests.
+
+<Mermaid title="Illustrative expense exception flow, from a flagged claim to a decision a manager records." chart={`flowchart LR
+  A["Claim flagged<br/>(breaks a configured check)"] --> B["Gather authorized records<br/>(claim, receipt, dated<br/>policy, pre-approval)"]
+  B --> C["Deterministic checks<br/>swarm-script to JSON"]
+  C --> D["Agent prepares<br/>source-linked packet"]
+  D --> G{{"human-in-the-loop<br/>finance verifies"}}
+  G --> M["Authorized manager decides<br/>approve, return or escalate"]
+`} />
+
+**1. A claim is flagged.** The trigger is a check the team configured: a missing receipt, a claim date under a different policy version than the one cited, an amount above a ceiling the team set, or a category that needs pre-approval.
+
+**2. Authorized records come in.** Each configured connection reads the claim and its lines, the receipts, the policy version dated to the claim and any pre-approval. Scripts reach them through [script connections](/docs/guides/script-connections), with credentials from the [credential broker](/docs/guides/scripts-credential-broker), so no raw secret enters script source.
+
+**3. Deterministic steps run the checks.** A `swarm-script` node compares the claim date against the dated policy versions, looks for the documents the team requires and tests the amount against the ceiling. It emits JSON, so the date arithmetic runs the same way every time. [Reports from multiple sources](/docs/playbooks/reports-multiple-sources) documents that split.
+
+**4. An agent prepares the packet.** A Researcher agent turns the JSON and the records behind it into one document: each fact with a source link and a read time, the checks that fired, the policy version that applies, and the missing records named as missing.
+
+**5. Finance verifies at a gate.** A [human-in-the-loop gate](/docs/playbooks/patterns/hitl-gates) pauses the workflow and posts a summary with a link to the packet, and the run continues only on a human response. This is a review step, not a finding that the claim complies with policy.
+
+**6. The authorized manager decides.** Approve, return or escalate, recorded in the system that owns the decision. The workflow ends there: it holds no path to a payment, a change in the financial records or a message to the employee.
+
+One question it answers plainly.
+
+**How can finance teams use shared AI agents to prepare employee expense exceptions for human review?** By putting one packet in front of both, built from the claim, its receipt, the applicable policy version and any pre-approval, so they start from the same records and the same checks.
+
+## One fictional claim
+
+The employee is a support engineer at a 200-person software company. She files a conference travel claim for a flight, two nights of hotel and local transport. Three configured checks fired.
+
+**A missing document.** The flight line carries a boarding pass. The hotel line has no receipt attached, and the configuration requires one for accommodation. No pre-approval record exists for conference travel. The packet lists both as missing and names who could supply each.
+
+**A policy-version conflict.** The claim form cites the policy published on 15 January 2025. The claim date falls under the version published on 1 February 2026, which changed the nightly accommodation cap. The packet carries both versions with their effective dates, the claim date and the line the newer version governs. It points to the conflict and leaves the reading to finance.
+
+**An amount above a configured ceiling.** The claim total sits above the ceiling the team set for a manager's own approval, so the case follows the team's escalation path.
+
+The packet is built the same way for every claim:
+
+- each fact with a source link and a read time
+- the checks that fired, with the values they tested against
+- both policy versions with their effective dates when two apply
+- every missing record named as missing, with the owner who can supply it
+- the finance reviewer and the deciding manager, plus a backup
+
+It carries no verdict. The agent does not decide whether the claim should be reimbursed, whether the policy was breached or whether anyone did wrong.
+
+## Privacy, access and source accuracy
+
+Expense data is personal. A receipt records where someone stayed and when they travelled, and a claim can name a medical appointment.
+
+**Read only what the credentials allow.** Each source script reads the fields its credential permits, nothing more. The packet links each receipt instead of copying it, so the image stays in the system that governs it. Write that access rule into the workflow's [governance](/docs/playbooks/use-cases/ai-operations-governance) entry, naming which roles may open a claim and its receipts.
+
+**Restrict who sees the packet.** It goes to the finance reviewer and the deciding manager, not a team channel. The gate message carries a summary and a link, as the [HITL gates](/docs/playbooks/patterns/hitl-gates) guide recommends.
+
+**A packet is only as accurate as its sources and the team's checks.** The agent may misread a record or leave one out, and the checks catch only what someone configured. Finance verifies each fact against its source before the manager decides. An approval gate pauses the run for a person. It does not make the packet correct, and it is not an audit.
+
+## What stays human-owned
+
+Four calls here belong to people.
+
+- **Verification.** Finance confirms that each fact matches its source and that the policy version cited is the one that governs.
+- **The decision.** Approve, return or escalate belongs to the manager with the authority to make it, and the reason recorded against it is theirs.
+- **Money and records.** Reimbursement payment, payroll adjustments and every change to a financial record happen in the system that owns them, by a person in the right role.
+- **The conversation with the employee.** Every message about the claim belongs to a person. The workflow sends none.
+
+The HITL guide's rule holds: gate the irreversible steps, let the reversible ones run. Gathering records and writing a packet are reversible. Paying a claim is not.
+
+## Documented capabilities and custom setup
+
+Every piece under Documented exists in agent-swarm today. Aiming the pieces at an expense claim is the team's work.
+
+**Documented:**
+
+- **Source-specific skills.** One integration skill per system the swarm reads, each reached on its own terms. [Reports from Multiple Sources](/docs/playbooks/reports-multiple-sources) sets out the pattern.
+- **Scripted data collection and agent synthesis.** `swarm-script` and `script-run` nodes collect from each source and emit JSON, then a Researcher agent writes the narrative. That playbook documents the split: keep the model out of what a script settles.
+- **A configurable pause for a human decision.** The `human-in-the-loop` node halts the run and posts to Slack, then waits for a person before it continues, with approve and reject branches, a timeout and a fallback. [Human-in-the-loop gates](/docs/playbooks/patterns/hitl-gates) documents it.
+
+**Custom, built by the team:**
+
+- **The source integrations.** Connections, credentials and field mappings for the expense tool, the receipt store, the policy store and the pre-approval queue.
+- **The policy and threshold checks.** Which dated policy version governs a claim date, which documents a claim requires, the approval ceiling and the escalation path.
+- **The packet template.** The sections finance and managers agreed to read.
+
+This workflow does not read or extract data from receipt images. It does not determine on its own whether a claim complies with policy, and it assesses no one's intent. It connects to no accounting or payroll system and issues no payment. The team writes those boundaries into its configuration. Its checks are the only ones that run.
