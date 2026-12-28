@@ -704,7 +704,7 @@ A model error moves on to the next model, then to the next provider. One title r
 
 `INBOX_ASK_ENABLED` (boolean, default `true`, applies on save) works only while the new Inbox is on (`AS_FF_NEW_INBOX`, off by default). When a task ends well in a session that a person started, the API sends its result once to the model of the [task titles](#task-titles), with the same credentials, pin and limits. The model says if the result needs something from the person, and what, in one line: "Merge shop#419?". A question in the last three sentences always counts.
 
-The model gets the title of the session, and the first 1,500 and the last 1,500 characters of the result. The line is stored for 30 days. The generic key-value tools and routes refuse to read or write it. `db-query` can read it, like the result itself. Without a credential, or after an error, nothing is stored. `false` stops the calls.
+The model gets the title of the session, and the first 1,500 and the last 1,500 characters of the result. The line is stored for 30 days, and `GET /api/inbox` returns it in the field `ask` of a finished result. The generic key-value tools and routes refuse to read or write it. `db-query` can read it, like the result itself. Without a credential, or after an error, the field is not there. `false` stops the calls and takes the field away.
 
 ## Comb
 

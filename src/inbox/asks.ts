@@ -6,13 +6,15 @@ import { sweepExpiredKv, upsertKv } from "../be/db";
 import { isStartedByPerson } from "../be/db/session-visibility";
 import { getTaskById } from "../be/db/tasks/read";
 import { getSessionRoot } from "../be/session-shares";
+import { getStorage } from "../be/storage";
 import { getApiKey } from "../utils/api-key";
 import { getScriptApiBaseUrl } from "../utils/constants";
 import { isEnvFlagEnabled, isNewInboxEnabled } from "../utils/env-flag";
-import { generateInboxAsk } from "../utils/internal-ai/inbox-ask";
+import { generateInboxAsk, type InboxAsk } from "../utils/internal-ai/inbox-ask";
 import { TASK_TITLE_TIMEOUT_MS } from "../utils/internal-ai/task-title";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { workflowEventBus } from "../workflows/event-bus";
+import { publishInboxChanged } from "./realtime";
 
 /**
  * Generic key-value reads and writes are refused: an ask can be from a session that only some people
@@ -26,6 +28,14 @@ const TITLE_CHARS = 200;
 
 /** Read at each use, so a change on the Configuration page works without a restart. */
 const isOn = () => isNewInboxEnabled() && isEnvFlagEnabled("INBOX_ASK_ENABLED", true);
+
+/** The stored asks of these tasks, by the id of the task. None while it is off. */
+export async function asksOf(taskIds: string[]): Promise<ReadonlyMap<string, InboxAsk>> {
+  if (taskIds.length === 0 || !isOn()) return new Map();
+  const { sessions } = getStorage().repos;
+  const rows = await sessions.listLiveKvValues(NAMESPACE, taskIds, Date.now());
+  return new Map(rows.map(({ key, value }) => [key, JSON.parse(value) as InboxAsk]));
+}
 
 export function startInboxAsks(): () => void {
   const queue: string[] = [];
@@ -83,6 +93,8 @@ async function readResult(taskId: string): Promise<void> {
     valueType: "json",
     expiresAt: Date.now() + KEEP_MS,
   });
+  // The open pages read the item before the model answered.
+  publishInboxChanged();
   // Without the text: it can be from a private session.
   console.log(`[inbox-ask] ${shortId}: via ${result.model} in ${Date.now() - startedAt}ms`);
 }

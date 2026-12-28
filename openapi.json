@@ -5094,6 +5094,26 @@
             },
             "description": "What the `[citation:N]` markers in `why` cite. Only there when it cites something."
           },
+          "ask": {
+            "type": "object",
+            "properties": {
+              "needs": {
+                "type": "boolean"
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "One line of at most 90 characters"
+              }
+            },
+            "required": [
+              "needs",
+              "text"
+            ],
+            "description": "What the finished result in `why` needs from the person, as a small model read it. Only in the lane `review`, and only when the swarm knows it: treat an item without it as one that needs something."
+          },
           "agent": {
             "type": [
               "object",
