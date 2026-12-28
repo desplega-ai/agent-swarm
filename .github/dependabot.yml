@@ -51,6 +51,8 @@ updates:
       # Must equal the playwright pin in Dockerfile.worker
       # (scripts/check-playwright-version.ts).
       - dependency-name: "@playwright/test"
+      # Must equal the Tailwind pin in src/pages/page-head.ts: pages check its integrity hash.
+      - dependency-name: "@tailwindcss/browser"
   # docs-site deploys with pnpm (vercel.json), so it is an npm-ecosystem entry.
   - package-ecosystem: "npm"
     directory: "/docs-site"
