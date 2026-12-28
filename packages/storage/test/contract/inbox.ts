@@ -82,12 +82,18 @@ export function inboxContract(engine: ContractEngine): void {
           "startedAt", "finishedAt")
         VALUES (${id}, ${workflowId}, ${status}, ${`${id} broke`}, ${over.schedule ?? null},
           ${jsonText(over.input ? JSON.stringify(over.input) : null)}, ${day(n)}, ${day(over.end ?? n)})`);
-    /** The step of a node in a run. */
-    const node = (id: string, runId: string, nodeId: string, status: string, n = 2, retries = 0) =>
+    /** The step of a node in a run. An `agent-task` also needs a task. */
+    const node = (
+      id: string,
+      runId: string,
+      nodeId: string,
+      status: string,
+      { n = 2, retries = 0, type = "script" } = {},
+    ) =>
       storage.executor.run(sql`
         INSERT INTO workflow_run_steps (id, "runId", "nodeId", "nodeType", status, "startedAt",
           "retryCount")
-        VALUES (${id}, ${runId}, ${nodeId}, 'agent-task', ${status}, ${day(n)}, ${retries})`);
+        VALUES (${id}, ${runId}, ${nodeId}, ${type}, ${status}, ${day(n)}, ${retries})`);
     /** A task that a run started, or with `parent` that an agent gave to another one. */
     const step = (
       id: string,
@@ -354,12 +360,12 @@ export function inboxContract(engine: ContractEngine): void {
       await run("done", "fan", "completed", 2, { end: 6, input: { n: 1 } });
       await run("goes-on", "fan", "waiting", 2, { input: { n: 2 } });
       // A retry of the whole run: the old step waits for nothing, and the node has a new one.
-      await node("old", "done", "retried", "pending", 2);
-      await node("new", "done", "retried", "completed", 3);
-      await node("item", "done", "item", "failed", 2);
+      await node("old", "done", "retried", "pending");
+      await node("new", "done", "retried", "completed", { n: 3, retries: 1 });
+      await node("item", "done", "item", "failed");
       // Two rounds of a loop. The first one failed, and the run went on.
-      await node("round-1", "done", "loop", "completed", 2);
-      await node("round-2", "done", "loop", "completed", 3);
+      await node("round-1", "done", "loop", "completed", { type: "agent-task" });
+      await node("round-2", "done", "loop", "completed", { n: 3 });
 
       await step("detached", "done");
       await step("queued", "goes-on");
@@ -394,7 +400,7 @@ export function inboxContract(engine: ContractEngine): void {
       const goesOn = async (n: number, nodes: Record<string, string>) => {
         await run(`run-${n}`, "review", "completed", n, input);
         for (const [name, status] of Object.entries(nodes)) {
-          await node(`${name}-${n}`, `run-${n}`, name, "completed", n);
+          await node(`${name}-${n}`, `run-${n}`, name, "completed", { n, type: "agent-task" });
           await step(`task-${name}-${n}`, `run-${n}`, { status, stepId: `${name}-${n}` });
         }
       };
@@ -409,30 +415,129 @@ export function inboxContract(engine: ContractEngine): void {
       expect(await repairs(failures)).toEqual({ "task-first-1": 3 });
       // A validator can fail a step whose task worked.
       await run("run-4", "review", "completed", 4, input);
-      await node("second-4", "run-4", "second", "failed", 4);
+      await node("first-4", "run-4", "first", "completed", { n: 4 });
+      await node("second-4", "run-4", "second", "failed", { n: 4 });
       expect(await repairs(failures)).toEqual({ "task-first-1": 3 });
       // The first try of this one failed, and a retry of the run took its place.
       await run("run-5", "review", "completed", 5, input);
-      await node("second-5", "run-5", "second", "pending", 5);
+      await node("first-5", "run-5", "first", "completed", { n: 5 });
+      await node("second-5", "run-5", "second", "pending", { n: 5 });
       await step("task-second-5", "run-5", { stepId: "second-5" });
-      await node("second-6", "run-5", "second", "completed", 6);
+      await node("second-6", "run-5", "second", "completed", { n: 6 });
       const all = { "task-first-1": 3, "task-second-1": 5, broke: 5 };
       expect(await repairs(failures)).toEqual(all);
 
       // An attempt that a retry replaced, when the retry failed too and the run went on.
       const other = { input: { n: 2 } };
       await run("tried", "review", "completed", 2, other);
-      await node("tried-step", "tried", "first", "completed", 2, 1);
+      await node("tried-step", "tried", "first", "completed", { retries: 1, type: "agent-task" });
       await step("attempt-1", "tried");
       await step("attempt-2", "tried", { stepId: "tried-step" });
       expect(await repairs(["attempt-1", "attempt-2"])).toEqual({});
       await run("tried-again", "review", "completed", 7, other);
-      await node("tried-again-step", "tried-again", "first", "completed", 7);
-      await step("tried-again-task", "tried-again", {
-        status: "completed",
-        stepId: "tried-again-step",
-      });
+      await node("tried-again-step", "tried-again", "first", "completed", { n: 7 });
       expect(await repairs(["attempt-1", "attempt-2"])).toEqual({ "attempt-1": 7, "attempt-2": 7 });
+    });
+
+    test("a good run that did not do the work of the node repairs nothing", async () => {
+      for (const id of ["send", "child"]) await workflow(id);
+      /** What the run that fails and the next good one have: a node, its state, and its type. */
+      const isRepaired = async (
+        name: string,
+        old: [string, string, string?][],
+        next: [string, string, string?][],
+        arrange?: (runId: string) => Promise<unknown>,
+      ) => {
+        for (const [runId, status, n, nodes] of [
+          [`${name}-old`, "failed", 2, old],
+          [`${name}-next`, "completed", 3, next],
+        ] as const) {
+          await run(runId, "send", status, n, { input: { name } });
+          for (const [i, [nodeId, state, type]] of nodes.entries()) {
+            await node(`${runId}-${i}`, runId, nodeId, state, { n: n + i, type });
+          }
+          await arrange?.(runId);
+        }
+        return Object.keys(await repairs([`${name}-old`])).length === 1;
+      };
+      const broke: [string, string][] = [
+        ["look", "completed"],
+        ["send", "failed"],
+      ];
+      const good: [string, string][] = [
+        ["look", "completed"],
+        ["send", "completed"],
+      ];
+      const taskOf = (status: string) => (runId: string) =>
+        runId.endsWith("next")
+          ? step(`${runId}-task`, runId, { status, stepId: `${runId}-1` })
+          : Promise.resolve();
+      const agent = [good[0]!, [...good[1]!, "agent-task"]] as [string, string, string?][];
+      /** The run of a sub-workflow that the second node of a run started. */
+      const childWith = (next: [string, string][]) => async (runId: string) => {
+        const isOld = runId.endsWith("old");
+        await run(`${runId}-child`, "child", isOld ? "failed" : "completed", 2);
+        await storage.executor.run(
+          sql`UPDATE workflow_runs SET "parentStepId" = ${`${runId}-1`} WHERE id = ${`${runId}-child`}`,
+        );
+        for (const [nodeId, state] of isOld ? broke : next) {
+          await node(`${runId}-${nodeId}`, `${runId}-child`, nodeId, state);
+        }
+      };
+      const sub = (state: string): [string, string, string?][] => [
+        ["look", "completed"],
+        ["sub", state, "sub-workflow"],
+      ];
+      for (const [name, isGood, ...how] of [
+        ["done", true, broke, good],
+        ["branch not taken, or a node that is gone", false, broke, [good[0]!]],
+        ["no steps at all", false, broke, []],
+        ["cancelled", false, broke, [good[0]!, ["send", "cancelled"]]],
+        [
+          "another item",
+          false,
+          [["fan#a", "failed"]],
+          [
+            ["fan", "completed"],
+            ["fan#b", "completed"],
+          ],
+        ],
+        [
+          "the same item",
+          true,
+          [["fan#a", "failed"]],
+          [
+            ["fan", "completed"],
+            ["fan#a", "completed"],
+          ],
+        ],
+        [
+          "the list of a fan-out",
+          false,
+          [["fan", "failed", "foreach"]],
+          [["fan", "completed", "foreach"]],
+        ],
+        ["the task worked", true, broke, agent, taskOf("completed")],
+        ["the task was cancelled", false, broke, agent, taskOf("cancelled")],
+        ["the task is gone", false, broke, agent],
+        ["a run that stopped in the middle", false, [["send", "running"]], [good[0]!]],
+        ["a run that stopped after its last step", false, good, good],
+        ["a run that failed before its first step", true, [], [good[0]!]],
+        ["the child did it", true, sub("failed"), sub("completed"), childWith(good)],
+        [
+          "the child did not get there",
+          false,
+          sub("failed"),
+          sub("completed"),
+          childWith([good[0]!]),
+        ],
+      ] as [
+        string,
+        boolean,
+        ...(Parameters<typeof isRepaired> extends [string, ...infer R] ? R : never),
+      ][]) {
+        expect([name, await isRepaired(name, ...how)]).toEqual([name, isGood]);
+      }
     });
 
     test("things and runs that a person marked Done, page by page", async () => {

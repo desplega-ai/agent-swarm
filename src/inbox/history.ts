@@ -298,7 +298,7 @@ async function doneSessions(
 }
 
 /** The sessions on things that closed, and the repaired ones. Work after a close ends it later. */
-function closedSessions({ threads, repaired }: Inbox): Map<string, SessionEnd> {
+function closedSessions({ threads, fixed }: Inbox): Map<string, SessionEnd> {
   const ends: SessionEnd[] = threads
     .filter(({ shelf }) => shelf === "closed" || shelf === "done")
     .flatMap(({ needs, at }) =>
@@ -306,7 +306,7 @@ function closedSessions({ threads, repaired }: Inbox): Map<string, SessionEnd> {
         row ? [{ id, at: [at, row.__lastActivityAt].toSorted()[1]!, byHand: false, row }] : [],
       ),
     );
-  for (const end of repaired.sessions) ends.push({ ...end, byHand: false, repaired: true });
+  for (const end of fixed.sessions) ends.push({ ...end, byHand: false, repaired: true });
   return new Map(ends.map((end) => [end.id, end]));
 }
 
@@ -356,11 +356,8 @@ async function leftThings(userId: string, rootIds: string[], inbox: Inbox): Prom
   const failures = done.rows.filter(
     ({ byHand, row }) => !byHand && row.__latestStatus === "failed",
   );
-  const repairs = await repairsOf(
-    userId,
-    failures.map(({ id }) => ({ id, rootId: id })),
-    mains,
-  );
+  const failedIds = failures.map(({ id }) => id);
+  const repairs = await repairsOf(userId, failedIds, mains);
   const ends: SessionEnd[] = [
     ...done.rows
       .filter(({ id }) => !inInbox.has(id))
@@ -427,7 +424,7 @@ async function leftAsks(userId: string, asks: AskEnd[]): Promise<Left[]> {
  */
 async function doneRuns(
   { userId, principal }: InboxViewer,
-  { repaired }: Inbox,
+  { fixed }: Inbox,
   page: HistoryPage,
   { runIds, words = [] }: { runIds?: string[]; words?: string[] } = {},
 ): Promise<Read<AskEnd>> {
@@ -439,7 +436,7 @@ async function doneRuns(
     // It does not come back when a newer failure has its place.
     return { ...run, comesBack: run.stands === 1, ended };
   });
-  const byRun = repaired.runs
+  const byRun = fixed.runs
     .filter(({ runId, at }) => {
       const isOnPage = !page.before || lastFirst(page.before, { id: runId, at }) < 0;
       return isOnPage && (!runIds || runIds.includes(runId));

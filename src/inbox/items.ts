@@ -295,16 +295,13 @@ export type Shows = Awaited<ReturnType<typeof sectionsOf>>;
 
 export type Inbox = Awaited<ReturnType<typeof readThreads>>;
 
-/**
- * All threads of one person, and the failures that left because a newer run repaired them. With
- * `rootIds`, only these sessions are read.
- */
+/** All threads of one person, and the repaired failures. With `rootIds`, of these sessions only. */
 export async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   const { userId } = viewer;
   const shows = await sectionsOf(userId);
   const sessions = (filter: SessionFilters) =>
     shows("sessions") ? sessionRows(userId, { ...filter, rootIds }) : NO_ROWS;
-  const [approvals, credentials, runs, mine, failed, snoozed, done] = await Promise.all([
+  const [approvals, credentials, workflows, mine, failed, snoozed, done] = await Promise.all([
     shows("approvals") ? approvalAsks(viewer, shows) : NO_ASKS,
     shows("agents") ? credentialAsks() : NO_ASKS,
     shows("workflows") ? failedRuns(userId) : NO_RUNS,
@@ -329,22 +326,16 @@ export async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   addRows(newestFirst(done.rows), "done");
 
   // The session of a failed run only tells what the run was about: nothing of it shows.
-  const ofRuns = runs.rows.flatMap(({ rootId }) => rootId ?? []);
+  const ofRuns = workflows.rows.flatMap(({ rootId }) => rootId ?? []);
   const abouts = await mainObjectsOf(userId, [...new Set([...needs.keys(), ...ofRuns])]);
   const mains = new Map([...abouts].filter(([id]) => needs.has(id)));
   const problems = [...needs.values()].filter(
     ({ state, row }) => state === "open" && row && isProblem(row, userId),
   );
-  const repairs = await repairsOf(
-    userId,
-    [
-      ...problems.map(({ id }) => ({ id, rootId: id })),
-      ...runs.rows.map(({ runId, rootId }) => ({ id: runId, rootId })),
-    ],
-    abouts,
-  );
+  const failedIds = problems.map(({ id }) => id);
+  const repairs = await repairsOf(userId, failedIds, abouts, workflows.rows);
   for (const need of problems) if (repairs.has(need.id)) need.state = "done";
-  const sorted = sortRuns(runs.rows, repairs);
+  const sorted = sortRuns(workflows.rows, repairs);
   addAsks(await failureAsks(viewer.principal, sorted.shown));
 
   const people = await peopleOn(userId, [...mains.values()]);
@@ -359,8 +350,8 @@ export async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
     const at = repairs.get(id);
     return at && row && !inThreads.has(id) ? { id, at, row } : [];
   });
-  const repaired = { sessions: ofSessions, runs: sorted.repaired };
-  return { threads, repaired, approvals, credentials, runs, mine, failed, snoozed, done, shows };
+  const fixed = { sessions: ofSessions, runs: sorted.repaired };
+  return { threads, fixed, approvals, credentials, workflows, mine, failed, snoozed, done, shows };
 }
 
 /**
@@ -373,7 +364,7 @@ export async function inboxFor(
   viewer: InboxViewer,
   { shelf, limit }: { shelf: Shelf; limit: number },
 ): Promise<z.infer<typeof InboxSchema>> {
-  const { threads, approvals, credentials, runs, mine, failed, snoozed, done, shows } =
+  const { threads, approvals, credentials, workflows, mine, failed, snoozed, done, shows } =
     await readThreads(viewer);
   const onShelf = (name: Shelf) => threads.filter((thread) => thread.shelf === name);
 
@@ -381,7 +372,7 @@ export async function inboxFor(
   const items = await threadItems(viewer, shown.slice(0, limit));
   // An older Done session is on something that closed long ago, and an older failure is no problem.
   const cutsDone = leavesOut(done, CLOSED_DAYS);
-  const asks = [approvals, credentials, runs];
+  const asks = [approvals, credentials, workflows];
   const cutsQueue =
     leavesOut(failed, PROBLEM_DAYS) || [...asks, mine].some((read) => read.truncated);
   const cutsList = items.length < shown.length;

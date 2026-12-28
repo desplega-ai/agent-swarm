@@ -2,7 +2,7 @@
  * Reads what the sessions of an inbox are about (the PR, the issue, the page and so on), and what
  * people said about it.
  */
-import { TASK_FTS_COMPLETE } from "@desplega/storage";
+import { type FailedWorkflowRow, TASK_FTS_COMPLETE } from "@desplega/storage";
 import {
   isVcsObject,
   mainObjectOf,
@@ -94,20 +94,21 @@ export async function mainObjectsOf(
 }
 
 /**
- * The failures that a newer run repaired, and when that run ended, by the id of the failed session
- * or run. `rootId` is the session that tells what the failure is about. What `userId` brought back
- * is not in it.
+ * When a newer run repaired each failure, by the id of the failed session or run. What `userId`
+ * brought back is not in it.
  */
 export async function repairsOf(
   userId: string,
-  failures: { id: string; rootId: string | null }[],
+  rootIds: string[],
   mains: ReadonlyMap<string, SessionObject>,
+  runs: FailedWorkflowRow[] = [],
 ): Promise<Map<string, string>> {
-  const rows = await getStorage().repos.inbox.listRepairs(
-    failures.map(({ id, rootId }) => ({ id, thing: mains.get(rootId ?? "") ?? null })),
-    JOINING,
-    { userId, back: UNREAD_CURSOR },
-  );
+  const failures = [
+    ...rootIds.map((id) => ({ id, thing: mains.get(id) ?? null })),
+    ...runs.map(({ runId, rootId }) => ({ id: runId, thing: mains.get(rootId ?? "") ?? null })),
+  ];
+  const mine = { userId, back: UNREAD_CURSOR };
+  const rows = await getStorage().repos.inbox.listRepairs(failures, JOINING, mine);
   return new Map(rows.map(({ id, at }) => [id, at]));
 }
 

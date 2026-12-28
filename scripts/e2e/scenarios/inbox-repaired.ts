@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
@@ -28,8 +29,8 @@ const BACK = { status: "open", lastReadAt: "1970-01-01T00:00:00.000Z" };
 
 /**
  * A failed run and its failed steps leave the queue when a newer run of the workflow did the same
- * work, and the node that failed worked in it. Done says so. Work on something else repairs nothing,
- * and what the person did wins.
+ * work: each node that failed ran in it, and worked. Done says so. Work on something else repairs
+ * nothing, and what the person did wins.
  */
 export const inboxRepaired: Scenario = {
   name: "inbox-repaired",
@@ -39,6 +40,8 @@ export const inboxRepaired: Scenario = {
     const roles = await ctx.api("PUT", `/api/users/${ana}/roles`, { body: { roles: ["admin"] } });
     expectStatus(roles, [200], "make Ana an admin");
     const worker = await registerWorker(ctx, "inbox-repaired");
+    /** What the first step of a workflow reads, and its gate compares. */
+    const flag = `/tmp/e2e-inbox-repaired-${ctx.nonce}`;
     const workflows: string[] = [];
     const schedules: string[] = [];
 
@@ -328,7 +331,84 @@ export const inboxRepaired: Scenario = {
         [`task:${before.tasks[0]}`]: REPAIRED,
         [`task:${after.tasks[1]}`]: "queue",
       });
+
+      // ── A good run that did not get to the node repairs nothing. ──
+      const send = { agentId: worker, template: `Send it ${ctx.nonce}` };
+      const nodes = [
+        { id: "look", type: "script", config: { runtime: "bash", script: `cat ${flag}` } },
+        {
+          id: "gate",
+          type: "property-match",
+          inputs: { look: "look" },
+          config: { conditions: [{ field: "look.stdout", op: "eq", value: "send" }] },
+          next: { true: "send" },
+        },
+        { id: "send", type: "agent-task", config: send },
+      ].map((node, i) => (i === 0 ? { ...node, next: "gate" } : node));
+      const gated = await workflow("gated", { nodes });
+      const parent = await workflow("parent", {
+        nodes: [{ id: "sub", type: "sub-workflow", config: { workflowId: gated, inputs: {} } }],
+      });
+      /** The run that the step of the parent started. */
+      const childOf = async ({ runId }: Ran): Promise<Ran> => {
+        const find = () =>
+          ctx.db.get<{ id: string }>(sql`SELECT c.id FROM workflow_runs c
+            JOIN workflow_run_steps s ON s.id = c."parentStepId" WHERE s."runId" = ${runId}`);
+        expect(await pollUntil(async () => find() !== null, 20_000), `${runId} has no child`);
+        return { runId: find()!.id, tasks: [] };
+      };
+      const self = async (ran: Ran) => ran;
+      for (const [what, id, sender] of [
+        ["branch", gated, self],
+        ["branch of a sub-workflow", parent, childOf],
+      ] as const) {
+        const input = { of: what };
+        await Bun.write(flag, "send");
+        const stopped = await start(id, input);
+        const inner = await sender(stopped);
+        await ends(inner, false);
+        await expectRunStatus(ctx, stopped.runId, "failed");
+        const seeds = [`workflow:${stopped.runId}`, ...seedsOf(inner)];
+        const expectAll = (why: string, place: string) =>
+          expectPlaces(why, Object.fromEntries(seeds.map((seed) => [seed, place])));
+        await Bun.write(flag, "wait");
+        await expectRunStatus(ctx, (await start(id, input)).runId, "completed");
+        await expectAll(`after a good run that did not take the ${what}`, "queue");
+        await Bun.write(flag, "send");
+        const sent = await start(id, input);
+        await ends(await sender(sent), true);
+        await expectRunStatus(ctx, sent.runId, "completed");
+        await expectAll(`after a good run that took the ${what}`, REPAIRED);
+      }
+
+      // The same pull request, but the fan-out has another item.
+      const item = await start(fanOutId, { items: [{ id: "four" }] });
+      await work(item, false, 7103);
+      const otherItem = await start(fanOutId, { items: [{ id: "five" }] });
+      await work(otherItem, true, 7103);
+      await expectRunStatus(ctx, otherItem.runId, "completed");
+      await expectPlaces("after a good run without the item", {
+        [`task:${item.tasks[0]}`]: "queue",
+      });
+
+      // A fan-out that stops at its first failure: the items behind it did not start.
+      const failFast = { ...fan, config: { ...fan.config, failurePolicy: "fail-fast" } };
+      const fanFast = await workflow("fan-fast", { node: failFast });
+      const stopped = await ends(await start(fanFast, { items }), false);
+      await expectBoth("a fan-out that stopped", stopped, "queue");
+      await goes(fanFast, { items }, [true, true, true]);
+      await expectBoth("after a good run of all items", stopped, REPAIRED);
+
+      // Somebody took the node out of the workflow.
+      const edited = await workflow("edited");
+      const gone = await ends(await start(edited, { n: 1 }), false);
+      const definition = { nodes: [{ id: "other", type: "agent-task", config: send }] };
+      const edit = await ctx.api("PUT", `/api/workflows/${edited}`, { body: { definition } });
+      expectStatus(edit, [200], "change the workflow");
+      await ends(await start(edited, { n: 1 }), true);
+      await expectBoth("after a good run without the node", gone, "queue");
     } finally {
+      await rm(flag, { force: true });
       for (const id of schedules) await ctx.api("DELETE", `/api/schedules/${id}`);
       for (const id of workflows) await deleteWorkflowQuietly(ctx, id);
       await retireAgent(ctx, worker);

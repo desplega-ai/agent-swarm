@@ -177,29 +177,44 @@ const FAILED_WORKFLOW = sql`w.id, w.name, failed.id AS "runId", failed."finished
     ORDER BY CASE t.status WHEN 'failed' THEN 0 ELSE 1 END, t."lastUpdatedAt" DESC, t.id LIMIT 1
   ) AS "rootId"`;
 
-/**
- * Whether a retry took the place of the `step`. A retry of the whole run gives the node a new step.
- * A loop does that too, but its older rounds are completed.
- */
+/** Whether the `step` did its work. It is completed too when a run goes on after a failed task. */
+const isDone = (step: SqlQuery) => sql`(${step}.status = 'completed' AND (
+  ${step}."nodeType" <> 'agent-task' OR EXISTS (SELECT 1 FROM agent_tasks x
+    WHERE x."workflowRunStepId" = ${step}.id AND x.status = 'completed')))`;
+
+/** Whether a retry of the run gave the node a new step. A loop does too, after a completed one. */
 const isReplaced = (step: SqlQuery) => sql`(${step}.status <> 'completed' AND EXISTS (
   SELECT 1 FROM workflow_run_steps x WHERE x."runId" = ${step}."runId"
     AND x."nodeId" = ${step}."nodeId" AND x."startedAt" > ${step}."startedAt"))`;
 
-/** Whether the `step` failed for good. In a run that goes on after it, only its task tells it. */
-const isBroken = (step: SqlQuery) => sql`((${step}.status = 'failed' OR EXISTS (
-  SELECT 1 FROM agent_tasks x WHERE x."workflowRunStepId" = ${step}.id
-    AND x.status IN ('failed', 'cancelled', 'superseded'))) AND NOT ${isReplaced(step)})`;
+const isOpen = (step: SqlQuery) => sql`NOT ${isDone(step)} AND NOT ${isReplaced(step)}`;
+
+/** The run that a sub-workflow `step` started. */
+const childOf = (step: SqlQuery) => sql`(SELECT c.id FROM workflow_runs c
+  WHERE c."parentStepId" = ${step}.id AND c."parentStepAttempt" = ${step}."retryCount")`;
 
 /**
- * Whether no node of the failure `failed f` failed for good in the `run`. A retry takes a task off
- * its step, so such an attempt can be of each node that had a retry.
+ * 1 when each node that `isAsked` of the run `old` ran in the run `next` and did its work in all
+ * rounds, else 0. Only a run that failed before its first step asks for nothing. The unclear cases
+ * are 0: a fan-out that failed before its items, and a sub-workflow inside of a sub-workflow.
  */
-const worksIn = (run: SqlQuery) => sql`NOT EXISTS (
-  SELECT 1 FROM workflow_run_steps s WHERE s."runId" = ${run}
-    AND CASE WHEN f."nodeId" IS NOT NULL THEN s."nodeId" = f."nodeId" ELSE s."nodeId" IN (
-      SELECT o."nodeId" FROM workflow_run_steps o WHERE o."runId" = f."runId"
-        AND CASE WHEN f.replaced = 1 THEN o."retryCount" > 0 ELSE ${isBroken(sql`o`)} END) END
-    AND ${isBroken(sql`s`)})`;
+function isRedone(old: SqlQuery, next: SqlQuery, isAsked = isOpen, isChild = false): SqlQuery {
+  const [o, n] = isChild ? [sql`o2`, sql`n2`] : [sql`o1`, sql`n1`];
+  const child = isChild ? sql`0` : isRedone(childOf(o), childOf(n), isOpen, true);
+  return sql`COALESCE((SELECT MIN(COALESCE((
+      SELECT MIN(CASE WHEN NOT ${isDone(n)} OR ${o}."nodeType" = 'foreach' AND ${o}.status = 'failed'
+        THEN 0 WHEN ${n}."nodeType" = 'sub-workflow' THEN ${child} ELSE 1 END)
+      FROM workflow_run_steps ${n} WHERE ${n}."runId" = ${next}
+        AND ${n}."nodeId" = ${o}."nodeId" AND NOT ${isReplaced(n)}), 0))
+    FROM workflow_run_steps ${o} WHERE ${o}."runId" = ${old} AND ${isAsked(o)}),
+    CASE WHEN EXISTS (SELECT 1 FROM workflow_run_steps x WHERE x."runId" = ${old}) THEN 0 ELSE 1 END)`;
+}
+
+/** What the failure `failed f` asks for. A retried task lost its step: it can be of each such node. */
+const ofFailure = (step: SqlQuery) => sql`CASE WHEN f."nodeId" IS NOT NULL
+  THEN ${step}."nodeId" = f."nodeId" WHEN f.id <> f."runId" THEN ${step}."retryCount" > 0
+  ELSE ${isOpen(step)} END`;
+const worksIn = (run: SqlQuery) => sql`${isRedone(sql`f."runId"`, run, ofFailure)} = 1`;
 
 /** What the inbox reads about the things its sessions worked on. */
 export class InboxRepository {
@@ -340,11 +355,9 @@ export class InboxRepository {
   }
 
   /**
-   * Which of the failures are repaired, and when the run ended that repaired each. That is a newer
-   * run of the same workflow that did the same work: for the same schedule, with the same input, or
-   * on the same thing. The nodes that failed must not fail for good in it. A session counts by its
-   * newest task. When a retry in the same run took its place, that run can repair it too.
-   *
+   * Which of the failures are repaired, and when the run ended that repaired each: a newer run of the
+   * workflow for the same schedule, with the same input or on the same thing, in which each node that
+   * failed did its work. After a retry it can be the same run. A session counts by its newest task.
    * `back` is the read cursor of a session that `userId` brought back: such a one is not repaired.
    */
   async listRepairs(
@@ -356,21 +369,20 @@ export class InboxRepository {
     const asked = failures.map(
       ({ id, thing }) => sql`(${id}, ${thing?.kind ?? null}, ${thing?.ref ?? null})`,
     );
-    // Without MATERIALIZED, SQLite repeats `failed` for each use: 22 s, and not 20 ms. `same` reads the
-    // input of each run once, for one `twin` of the failures with that input. The input of a schedule
-    // has its time in it. The work of a step can be in a task that its agent gave to another one.
+    // Without MATERIALIZED, SQLite repeats `failed` for each use: 22 s, and not 28 ms. Of the failures
+    // with the same input and node, only the first one, their `twin`, looks for runs. The input of a
+    // schedule has its time in it. An agent can give the work of its step to another task.
     return this.db.query<HistoryPlace>(sql`
       WITH asked(id, kind, ref) AS (VALUES ${sqlJoin(asked, sql`, `)}),
       failed AS MATERIALIZED (
-        SELECT b.*, r."workflowId", r."scheduleId", r.status, r."startedAt", r."finishedAt",
-          CASE WHEN r."scheduleId" IS NULL THEN COALESCE(r."triggerData", 'null') END AS input,
-          MIN(b.id) OVER (PARTITION BY r."workflowId", r."scheduleId", r."triggerData") AS twin
+        SELECT b.*, r."workflowId", r."scheduleId", r."startedAt", FIRST_VALUE(b.id) OVER w AS twin,
+          CASE WHEN r."scheduleId" IS NULL AND ROW_NUMBER() OVER w = 1
+            THEN COALESCE(r."triggerData", 'null') END AS input
         FROM (
-          SELECT id, id AS "runId", NULL AS "nodeId", 0 AS replaced
+          SELECT id, id AS "runId", NULL AS "nodeId"
           FROM workflow_runs WHERE id IN (SELECT id FROM asked)
           UNION ALL
-          SELECT s."rootId", t."workflowRunId", o."nodeId",
-            CASE WHEN o.id IS NULL OR ${isReplaced(sql`o`)} THEN 1 ELSE 0 END
+          SELECT s."rootId", t."workflowRunId", o."nodeId"
           FROM session_summaries s CROSS JOIN session_members m CROSS JOIN agent_tasks t
           LEFT JOIN workflow_run_steps o ON o.id = t."workflowRunStepId"
           WHERE s."rootId" IN (SELECT id FROM asked) AND m."rootId" = s."rootId"
@@ -379,21 +391,20 @@ export class InboxRepository {
               WHERE i."userId" = ${userId} AND i."itemType" = 'to_read' AND i."itemId" = s."rootId"
                 AND i.status = 'open' AND i."lastReadAt" = ${back})
         ) b JOIN workflow_runs r ON r.id = b."runId"
+        WINDOW w AS (PARTITION BY r."workflowId", r."scheduleId", r."triggerData",
+          COALESCE(b."nodeId", b.id) ORDER BY r."startedAt", b.id)
       ),
       same AS MATERIALIZED (
-        SELECT f.twin, r.id, r."startedAt", r."finishedAt", CASE WHEN EXISTS (
-          SELECT 1 FROM workflow_run_steps s WHERE s."runId" = r.id AND ${isBroken(sql`s`)}
-        ) THEN 1 ELSE 0 END AS broke
-        FROM workflow_runs r CROSS JOIN (
-          SELECT DISTINCT twin, "workflowId", input FROM failed WHERE input IS NOT NULL) f
+        SELECT f.twin, r."startedAt", r."finishedAt" FROM workflow_runs r CROSS JOIN failed f
         WHERE r."workflowId" IN (SELECT "workflowId" FROM failed WHERE input IS NOT NULL)
           AND r.status = 'completed'
           AND r."startedAt" > (SELECT MIN("startedAt") FROM failed WHERE input IS NOT NULL)
           AND f."workflowId" = r."workflowId" AND f.input = COALESCE(r."triggerData", 'null')
+          AND f."startedAt" < r."startedAt" AND ${worksIn(sql`r.id`)}
       )
       SELECT id, MIN(at) AS at FROM (
-        SELECT f.id, f."finishedAt" AS at FROM failed f
-        WHERE f.replaced = 1 AND f.status = 'completed' AND ${worksIn(sql`f."runId"`)}
+        SELECT f.id, n."finishedAt" AS at FROM same n JOIN failed f ON f.twin = n.twin
+        WHERE n."startedAt" > f."startedAt"
         UNION ALL
         SELECT f.id, (
           SELECT n."finishedAt" FROM workflow_runs n
@@ -402,16 +413,16 @@ export class InboxRepository {
           ORDER BY n."startedAt" LIMIT 1)
         FROM failed f WHERE f."scheduleId" IS NOT NULL
         UNION ALL
-        SELECT f.id, n."finishedAt" FROM same n JOIN failed f ON f.twin = n.twin
-        WHERE n."startedAt" > f."startedAt" AND (n.broke = 0 OR ${worksIn(sql`n.id`)})
-        UNION ALL
-        SELECT f.id, n."finishedAt" FROM asked a JOIN failed f ON f.id = a.id
-        CROSS JOIN links l JOIN session_members m ON m."taskId" = l."fromRef"
-        JOIN agent_tasks t ON t.id IN (m."taskId", m."rootId")
-        JOIN workflow_runs n ON n.id = t."workflowRunId"
-        WHERE l."toKind" = a.kind AND l."toRef" = a.ref AND l.relation IN (${sqlList(relations)})
-          AND n."workflowId" = f."workflowId" AND n.status = 'completed'
-          AND n."startedAt" > f."startedAt" AND ${worksIn(sql`n.id`)}
+        SELECT f.id, n."finishedAt" FROM (
+          SELECT id, "runId" FROM failed
+          UNION ALL
+          SELECT a.id, t."workflowRunId" FROM asked a
+          CROSS JOIN links l JOIN session_members m ON m."taskId" = l."fromRef"
+          JOIN agent_tasks t ON t.id IN (m."taskId", m."rootId")
+          WHERE l."toKind" = a.kind AND l."toRef" = a.ref AND l.relation IN (${sqlList(relations)})
+        ) c JOIN failed f ON f.id = c.id JOIN workflow_runs n ON n.id = c."runId"
+        WHERE n."workflowId" = f."workflowId" AND n.status = 'completed'
+          AND (n."startedAt" > f."startedAt" OR n.id = f."runId") AND ${worksIn(sql`n.id`)}
       ) worked GROUP BY id HAVING MIN(at) IS NOT NULL`);
   }
 
