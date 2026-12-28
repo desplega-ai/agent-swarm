@@ -10,9 +10,8 @@ import { cn, normalizeNewlines } from "@/lib/utils";
 import { WRAP } from "./answer-view";
 
 /**
- * One of several questions in the card of a host: a line with its name and its answer. One question
- * is open and shows all of itself, in the place of its line. Nothing slides: a person goes through
- * many of these.
+ * One of several questions in the card of a host: a line with its name and its answer. The open one
+ * shows all of itself in that place. Nothing slides: a person goes through many of these.
  */
 export const QuestionLine = forwardRef<
   HTMLLIElement,

@@ -83,6 +83,7 @@ export function QuestionFlow({
   alwaysListens = false,
   renderQuestion,
   renderBar,
+  lineName = plainText,
 }: {
   questions: ApprovalQuestion[];
   /** Pre-filled answers (for example a website from the email domain). Read on mount. */
@@ -125,6 +126,8 @@ export function QuestionFlow({
   renderQuestion?: (question: ApprovalQuestion) => ReactNode;
   /** Draws the bar in place of the `SubmitBar`. */
   renderBar?: (bar: QuestionFlowBar) => ReactNode;
+  /** The label of a question in its line, where it draws no Markdown. */
+  lineName?: (label: string) => string;
 }) {
   const reduceMotion = useReducedMotion();
   const finePointer = useFinePointer();
@@ -366,7 +369,7 @@ export function QuestionFlow({
           key={question.id}
           ref={card}
           index={index}
-          name={plainText(question.label)}
+          name={lineName(question.label)}
           answer={answered ? formatApprovalAnswer(question, response).text : null}
           statusTone={tone}
           // The answer stands in the line, and a word at each open question would be noise.
@@ -396,6 +399,7 @@ export function QuestionFlow({
               size="sm"
               variant="ghost"
               className="-my-1 -ml-2.5 self-start text-muted-foreground max-md:h-11"
+              disabled={submitting}
               onClick={() => {
                 answer(index, undefined, false);
                 cards.current[index]?.focus({ preventScroll: true });

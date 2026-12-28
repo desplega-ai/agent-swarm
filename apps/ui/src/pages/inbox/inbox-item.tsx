@@ -34,6 +34,7 @@ import {
 } from "@/lib/inbox-names";
 import { type Card, isStack } from "@/lib/inbox-stacks";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
+import { plainText } from "@/lib/plain-text";
 import { hasMessage, takesMessage, writesTo } from "@/lib/session-draft";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
@@ -667,14 +668,11 @@ function ApprovalAnswer({
         embedded
         // The only form of the page.
         alwaysListens
-        questions={
-          isList
-            ? questions.map((question) => ({ ...question, label: readable(question.label) }))
-            : // The item shows its description as the reason.
-              questions.map((question) => ({ ...question, description: undefined }))
-        }
+        // The item shows the description of a single question as the reason.
+        questions={isList ? questions : [{ ...questions[0]!, description: undefined }]}
         initialValues={draft.values}
         onChange={draft.onChange}
+        lineName={(label) => plainText(readable(label))}
         renderQuestion={({ label, description }) =>
           !isList && item.why && saysTheSame(item.why, label) ? null : (
             <>

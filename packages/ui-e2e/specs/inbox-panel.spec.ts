@@ -156,8 +156,8 @@ test("many questions are a list with one open, and each has its reason and its a
   const questions = Array.from({ length: 21 }, (_, n) => ({
     id: `pr-${n + 1}`,
     type: "single-select",
-    label: `shop#${n + 1}: Repair **part ${n + 1}**`,
-    description: `Waits for ${n + 1} days. [Open it](https://github.com/acme/shop/pull/${n + 1})`,
+    label: `[shop#${n + 1}](https://github.com/acme/shop/pull/${n + 1}): Repair **part ${n + 1}**`,
+    description: `Waits for ${n + 1} days.`,
     options,
     required: false,
   }));
@@ -173,6 +173,10 @@ test("many questions are a list with one open, and each has its reason and its a
   await expect(open(1)).toHaveCount(1);
   await expect(form.getByText(/^Waits for/)).toHaveCount(1);
   await expect(lines.nth(1)).toHaveText("shop#2: Repair part 2");
+  await expect(form.getByRole("link", { name: "shop#1" })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/shop/pull/1",
+  );
   const [first, second] = [await boxOf(lines.nth(1)), await boxOf(lines.nth(2))];
   expect(second.y - first.y).toBe(first.height);
   // The list goes under the bar.
