@@ -8,6 +8,7 @@ import {
   boxOf,
   callAs,
   card,
+  citeButton,
   expectBigControls,
   expectFreeReceipt,
   fakeAgentFs,
@@ -24,6 +25,7 @@ import {
   phoneBar,
   pullRequestWatch,
   putInLater,
+  quotesOf,
   receipt,
   removeConfig,
   selectBar,
@@ -691,6 +693,46 @@ test.describe("with a finger", () => {
     await title.tap();
     await expect(field).toHaveCount(0);
     await expect(good).toBeVisible();
+    // The menu of iOS ends 60 px over or under a selection. The button stands behind it.
+    const cite = citeButton(page);
+    const lines = item.getByText("One more line of the result.");
+    const stage = await boxOf(page.locator("[data-inbox-stage]"));
+    const select = (line: Locator) =>
+      line.evaluate((element) => window.getSelection()!.selectAllChildren(element));
+    // Safari does not say when the finger leaves a handle.
+    await lines.first().dispatchEvent("pointerdown", { pointerType: "touch" });
+    // With no room over and under a long one, the button stands on the text, clear of both ends.
+    const all = item.locator("[data-outcome-text]");
+    await select(all);
+    await expect(async () => {
+      const [text, button] = [await boxOf(all), await boxOf(cite)];
+      const end = Math.min(text.y + text.height, stage.y + stage.height);
+      expect(button.y - text.y).toBeGreaterThanOrEqual(60);
+      expect(end - button.y - button.height).toBeGreaterThanOrEqual(60);
+    }).toPass({ timeout: 3_000 });
+    for (const [line, side] of [
+      [lines.first(), "under"],
+      [lines.last(), "over"],
+    ] as const) {
+      await select(line);
+      await expect(async () => {
+        const [text, button] = [await boxOf(line), await boxOf(cite)];
+        const isUnder = button.y > text.y;
+        expect(isUnder).toBe(side === "under");
+        const [over, under] = isUnder ? [text, button] : [button, text];
+        expect(under.y - over.y - over.height).toBeGreaterThanOrEqual(60);
+        expect(button.y).toBeGreaterThanOrEqual(stage.y);
+        expect(button.y + button.height).toBeLessThanOrEqual(stage.y + stage.height);
+      }).toPass({ timeout: 3_000 });
+    }
+    // The keyboard leaves room for the quote.
+    await cite.tap();
+    await expect(field).toBeFocused();
+    await keyboard(page, { offsetTop: 0, height: 300 });
+    await expect(quotesOf(item)).toBeInViewport({ ratio: 1 });
+    await keyboard(page, { offsetTop: 0, height: 664 });
+    await item.getByRole("button", { name: "Remove citation 1" }).tap();
+    await expect(field).toHaveCount(0);
     // The keyboard takes room. Who saw the end of the answer still sees it, over the box.
     const end = item.getByText("One more line of the result.").last();
     await page.keyboard.press("End");

@@ -182,13 +182,14 @@ export function Item({
 export function ItemAnswer({ draft, error, onBringBack, ...props }: ItemProps) {
   const { item, act } = props;
   const shelf = shelfOf(item);
+  const [band, setBand] = useState<HTMLElement | null>(null);
   const isDone = shelf === "done";
   // A question that ended does not come back, and a workflow only while it still fails.
   const comesBack = isDone && item.marks.length > 0;
   if (isDone && !comesBack && !item.approval) return null;
   return (
     // Not a form: it can be taller than the stage.
-    <AnswerBand sticks={!item.approval}>
+    <AnswerBand ref={setBand} sticks={!item.approval}>
       {error && !isDone ? (
         <p
           role="alert"
@@ -204,7 +205,10 @@ export function ItemAnswer({ draft, error, onBringBack, ...props }: ItemProps) {
       ) : item.agent && !hasTime(item) ? (
         <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
       ) : (
-        <SessionAnswer {...props} />
+        <SessionAnswer
+          {...props}
+          stage={band?.closest<HTMLElement>("[data-inbox-stage]") ?? null}
+        />
       )}
     </AnswerBand>
   );
@@ -254,6 +258,7 @@ function Prose({
   if (!markdown.children) return null;
   return (
     <div
+      data-outcome-text=""
       className={cn(
         "prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere",
         // The buttons of a long result cover the lower edge.
@@ -455,7 +460,7 @@ function OldAnswer({
 }
 
 /** The person can write to the session of a result or of a failure. */
-function SessionAnswer(props: MessageProps) {
+function SessionAnswer(props: MessageProps & { stage: HTMLElement | null }) {
   const session = sessionOf(props.item);
   const mayWrite = useCan("task.create.own") && takesMessage(props.item);
   if (!session || !mayWrite) return <ThingAnswer {...props} session={session} />;

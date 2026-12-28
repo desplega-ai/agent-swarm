@@ -351,7 +351,16 @@ export function ComposerDock({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { engaged, handlers: engageHandlers } = useBoxEngaged(bar, formRef);
   // A bar folds to one line while the user is elsewhere and the box is empty.
-  const hasCitations = !!citations?.quotes.length;
+  const quoteCount = citations?.quotes.length ?? 0;
+  const hasCitations = quoteCount > 0;
+  const quoteList = useRef<HTMLFieldSetElement | null>(null);
+  const shownQuotes = useRef(0);
+  useEffect(() => {
+    // The list is low there, and a new quote must show.
+    if (bare && quoteCount > Math.max(1, shownQuotes.current))
+      quoteList.current?.scrollTo({ top: quoteList.current.scrollHeight });
+    shownQuotes.current = quoteCount;
+  }, [bare, quoteCount]);
   const folded =
     bare ||
     (bar && !engaged && !value.length && !attachments.length && !hasCitations && !isPending);
@@ -531,10 +540,12 @@ export function ComposerDock({
         {decoration}
         {hasCitations && citations ? (
           <fieldset
+            ref={quoteList}
             aria-label="Cited excerpts"
             className={cn(
               "max-h-40 min-w-0 space-y-1.5 overflow-auto px-3 pt-2.5",
-              bare && "max-h-[min(10rem,15cqh)]",
+              // On a phone, the keyboard leaves little room: one quote fits.
+              bare && "max-h-[clamp(4.25rem,15cqh,10rem)]",
             )}
           >
             {citations.quotes.map((quote, index) => (
