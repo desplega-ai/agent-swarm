@@ -1052,7 +1052,7 @@ test("sessions on one merge request are one item, which closes when it is merged
   try {
     const mr = await mergeRequest(api, swarm, "Fix the cart");
     await sessions.finished(first, mr.vcs);
-    await sessions.finished(second, mr.vcs);
+    const secondId = await sessions.finished(second, mr.vcs);
     const dropped = await mergeRequest(api, swarm, "Drop the cart");
     const old = `Drop the old cart ${suffix}`;
     await sessions.finished(old, dropped.vcs);
@@ -1102,6 +1102,20 @@ test("sessions on one merge request are one item, which closes when it is merged
     await expect(item.getByText("Merged", { exact: true })).toBeVisible();
     await expect(openPr).toHaveCount(0);
 
+    // The panel closes before it has the session, so the page keeps an unread one from before Done.
+    const detail = new RegExp(`/api/sessions/${secondId}(\\?|$)`);
+    await page.route(detail, async (route) => {
+      await page.waitForTimeout(1_500);
+      await route.fallback();
+    });
+    const read = page.waitForResponse(detail);
+    await page.keyboard.press("o");
+    await expect(sidePanel(page).getByRole("tab", { selected: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(sidePanel(page)).toHaveCount(0);
+    await read;
+    await page.unroute(detail);
+
     // Done answers for both sessions.
     await page.keyboard.press("e");
     await expect(item).toHaveCount(0);
@@ -1121,6 +1135,9 @@ test("sessions on one merge request are one item, which closes when it is merged
     await expect(item).toBeFocused();
     await page.keyboard.press("r");
     await followUp(sidePanel(page), "Make it short");
+    // To open it does not take it out of Done.
+    await page.waitForTimeout(1_000);
+    await expect(page).toHaveURL(/view=done/);
     await page.keyboard.press("Enter");
     await expect(receipt(page, "Sent. It is in Working now")).toBeVisible();
     await expect(page.getByText("It comes back when it ends")).toBeVisible();

@@ -410,8 +410,9 @@ function Session({
   onFollowedUp: (rootId: string) => void;
 }) {
   // The conversation reads it again and again: the head has the same answer.
-  const { data } = useSession(rootId, { poll: "off" });
-  useMarkReadOnOpen(data);
+  const { data, isFetchedAfterMount } = useSession(rootId, { poll: "off" });
+  // The read from before can be older than Done, and a thing that gets "read" leaves Done.
+  useMarkReadOnOpen(isFetchedAfterMount ? data : undefined);
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     // The tab was open already.
