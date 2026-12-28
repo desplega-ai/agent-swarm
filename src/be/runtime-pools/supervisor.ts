@@ -823,7 +823,7 @@ async function reconcilePools(
       const replacements = new Set<string>();
       for (const agent of agents) {
         if (signal.aborted) return;
-        const pending = await pendingWorkForAgent(agent.id);
+        const pending = await pendingWorkForAgent(agent.id, now);
         work.set(agent.id, pending);
         const runtimes = await listRuntimeInstancesForAgent(agent.id);
         if (needsReplacement(pool, runtimes)) replacements.add(agent.id);

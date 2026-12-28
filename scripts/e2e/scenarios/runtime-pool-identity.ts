@@ -15,7 +15,7 @@ type ListHold = {
 };
 
 /** A loopback Kubernetes API for one namespace that records every pod the SUT creates. */
-function fakeKubernetes(namespace: string) {
+export function fakeKubernetes(namespace: string) {
   const collection = `/api/v1/namespaces/${namespace}/pods`;
   const pods = new Map<string, PodBody & { metadata: { uid: string } }>();
   const created: PodBody[] = [];
@@ -126,7 +126,7 @@ async function poolAgentWithTask(api: ApiClient, poolId: string, name: string) {
   return { agentId, taskId: asString(asRecord(task.json).id, "task ID") };
 }
 
-async function registerPod(api: ApiClient, pod: PodBody, name: string) {
+export async function registerPod(api: ApiClient, pod: PodBody, name: string) {
   const worker = pod.spec.containers.find((container) => container.name === "worker");
   const env = (key: string) => asString(worker?.env.find((v) => v.name === key)?.value, key);
   const auth = { apiKey: env("API_KEY"), agentId: env("AGENT_ID") };
