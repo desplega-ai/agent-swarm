@@ -4,10 +4,18 @@ import {
   readStoredStrings,
   useComposerCitations,
 } from "./composer-citations";
-import { composerDraftStorageKey, composerDrafts, useComposerDraft } from "./composer-drafts";
+import {
+  composerDraftStorageKey,
+  composerDrafts,
+  composerPicksKey,
+  useComposerDraft,
+} from "./composer-drafts";
 
+/** The text, the quotes, and the people picked in the text. */
 const keysOf = (root: string) =>
-  [`session:${root}`, `session-citations:${root}`].map(composerDraftStorageKey);
+  [`session:${root}`, `session-citations:${root}`, composerPicksKey(`session:${root}`)].map(
+    composerDraftStorageKey,
+  );
 
 /** The unsent text and quotes of a session. The inbox and the composer of the session share them. */
 export function useSessionDraft(root: string) {
@@ -22,7 +30,7 @@ export function draftOf(root: string): string {
   return messageWithCitations(text, { quotes: readStoredStrings(quotes) });
 }
 
-/** In the place of the text and the quotes. */
+/** In the place of all of it. */
 export function setDraft(root: string, message: string) {
   for (const key of keysOf(root)) composerDrafts.set(key, "");
   composerDrafts.set(keysOf(root)[0]!, message);

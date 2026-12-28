@@ -671,6 +671,76 @@ test("a message that fails comes back with its text", async ({ page, api, seed, 
   await sessions.close();
 });
 
+test("the people that a message names get access, also after a try that failed", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the letter");
+  const id = await sessions.finished("Write the plan");
+  const names = ["Ana", "Ben"].map((first) => `${first}${Date.now()} Example`);
+  const people = await Promise.all(
+    names.map((name) => api.post<{ user: { id: string } }>("/api/users", { name })),
+  );
+  const sharedWith = async () => {
+    const path = `/api/sessions/${id}/shares`;
+    const { users } = await api.get<{ users: { userId: string; access: string }[] }>(path);
+    return users.map(({ userId, access }) => `${userId} ${access}`).sort();
+  };
+  const pick = async (name: string) => {
+    await page.keyboard.type(`@${name.split(" ")[0]}`);
+    const list = page.getByRole("listbox", { name: "Mention suggestions" });
+    await list.getByRole("option", { name }).click();
+  };
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  // The card and the session have one draft, with its people.
+  await page.keyboard.press("o");
+  await (await panelComposer(sidePanel(page))).click();
+  await page.keyboard.type("Show it to ");
+  await pick(names[0]!);
+  const willGet = (who: string) => `${who} will get edit access when you send.`;
+  await expect(sidePanel(page).getByText(willGet(names[0]!))).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(plan.getByText(willGet(names[0]!))).toBeVisible();
+  await page.keyboard.press("r");
+  await expect(messageBox(plan)).toBeFocused();
+  await page.keyboard.type("and ");
+  await pick(names[1]!);
+  const notice = willGet(names.join(" and "));
+  await expect(plan.getByText(notice)).toBeVisible();
+  await page.route("**/api/tasks", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 500, json: { error: "It is broken" } })
+      : route.fallback(),
+  );
+  await plan.getByRole("button", { name: "Send" }).click();
+  await receipt(page, "Back in the queue Write the plan")
+    .getByRole("button", { name: "Show" })
+    .click(NEXT_POLL);
+  await expect(plan.getByRole("alert")).toHaveText("It is broken");
+  await expect(plan.getByText(notice)).toBeVisible();
+  expect(await sharedWith()).toEqual([]);
+
+  await page.unroute("**/api/tasks");
+  await plan.getByRole("button", { name: "Send" }).click();
+  const both = people.map(({ user }) => `${user.id} write`).sort();
+  await expect.poll(sharedWith, NEXT_POLL).toEqual(both);
+  // The next message shares nothing: the picks went with this one.
+  await expect
+    .poll(() =>
+      page.evaluate(() => Object.keys(localStorage).filter((key) => /:people$/.test(key))),
+    )
+    .toEqual([]);
+  const [message] = await messagesOf(api, id);
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
 test("a message goes only to the swarm where the person wrote it, and in their name", async ({
   page,
   api,

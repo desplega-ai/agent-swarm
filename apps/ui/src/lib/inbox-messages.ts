@@ -2,13 +2,21 @@
 
 import { api } from "@/api/client";
 import { composerDraftStorageKey, composerDrafts } from "./composer-drafts";
+import { addComposerPicks } from "./composer-people";
 import { getConfig } from "./config";
 import { dashboardUserIdFor } from "./dashboard-user";
 import { draftOf, setDraft } from "./session-draft";
 
 export const NOT_SENT = "Not sent. The session has your text.";
 
-type Message = { task: string; parentTaskId: string; requestedByUserId: string; source: "ui" };
+interface Message {
+  task: string;
+  parentTaskId: string;
+  requestedByUserId: string;
+  /** People named in the text: they get edit access. */
+  shareWithUserIds?: string[];
+  source: "ui";
+}
 
 /** The swarm and the person that a call goes out for. Both can change before it does. */
 export const senderNow = () => JSON.stringify([getConfig(), dashboardUserIdFor(getConfig())]);
@@ -25,6 +33,7 @@ export async function sendMessage(sender: string, root: string, body: Message) {
   } catch (error) {
     const text = composerDrafts.get(key);
     if (!text.includes(task)) composerDrafts.set(key, `${task}\n\n${text}`.trim());
+    if (senderNow() === sender) addComposerPicks(`session:${root}`, body.shareWithUserIds);
     throw error;
   }
 }

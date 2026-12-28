@@ -11,6 +11,7 @@ import { KeyHint } from "@/components/shared/questions/keyboard";
 import { Button } from "@/components/ui/button";
 import { useStableHandler } from "@/hooks/use-stable-handler";
 import { OPEN_OVERLAY, overlayBlocks } from "@/lib/approval-shortcuts";
+import { useComposerPeople, useMentionSession } from "@/lib/composer-people";
 import { senderNow, sendMessage } from "@/lib/inbox-messages";
 import { draftOf, useSessionDraft } from "@/lib/session-draft";
 import { isReadOnlyAccess } from "@/lib/session-sharing";
@@ -58,6 +59,7 @@ export function MessageAnswer({
   const queryClient = useQueryClient();
   const lead = useAgents().data?.find(({ isLead }) => isLead)?.name ?? "the lead";
   const { data: session } = useSession(writes || draft ? root : undefined, { poll: "background" });
+  const people = useComposerPeople(`session:${root}`, text, useMentionSession(session));
   const { open: openSession } = useOpenThing({ kind: "task", ref: root }, { write: true });
   /** Its composer has the same text, and maybe files, which only go out from there. */
   const inSession = openTab === root;
@@ -83,7 +85,7 @@ export function MessageAnswer({
   const send = () => {
     if (inSession) return openSession();
     if (isReadOnly) return;
-    const [sender, task] = [senderNow(), draftOf(root)];
+    const [sender, task, shareWithUserIds] = [senderNow(), draftOf(root), people?.shareWith];
     // The parent comes from this read. The one that is here can be from an earlier visit.
     const queryKey = sessionDetailKey(root, userId);
     void queryClient.refetchQueries({ queryKey }, { cancelRefetch: false });
@@ -91,8 +93,8 @@ export function MessageAnswer({
     act([item], "Sent", () => {
       const chain = queryClient.getQueryData<SessionDetailResponse>(queryKey)?.chain ?? [];
       const parentTaskId = sessionComposerTarget(chain, root)?.id ?? root;
-      const body = { task, parentTaskId, requestedByUserId: userId, source: "ui" as const };
-      return sendMessage(sender, root, body);
+      const who = { requestedByUserId: userId, shareWithUserIds };
+      return sendMessage(sender, root, { task, parentTaskId, ...who, source: "ui" });
     });
   };
   /** An empty box closes after the click that took the focus: the card gets smaller. */
@@ -134,6 +136,7 @@ export function MessageAnswer({
             value={text}
             onChange={setText}
             citations={citations}
+            people={people}
             onSubmit={send}
             isPending={false}
             placeholder={isReadOnly ? "" : `Write to ${lead}${slack}…`}
