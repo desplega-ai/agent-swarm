@@ -673,6 +673,9 @@ test.describe("with a finger", () => {
     const send = bar.getByRole("button", { name: "Send" });
     const close = bar.getByRole("button", { name: "Close" });
     const title = item.getByRole("heading");
+    // The card stands still again.
+    await title.tap({ trial: true });
+    const titlePlace = await boxOf(title);
     await reply.tap();
     await expect(field).toBeFocused();
     await expect(field).toBeInViewport({ ratio: 1 });
@@ -684,11 +687,23 @@ test.describe("with a finger", () => {
     await expect(close).toBeVisible();
     await expect(bar.getByRole("link", { name: "Open session" })).toBeVisible();
     await expect(good).toHaveCount(0);
+    expect(await boxOf(title)).toEqual(titlePlace);
     await title.tap();
     await expect(field).toHaveCount(0);
     await expect(good).toBeVisible();
-    // Enter is a new line here, and the bar sends.
+    // The keyboard takes room. Who saw the end of the answer still sees it, over the box.
+    const end = item.getByText("One more line of the result.").last();
+    await page.keyboard.press("End");
+    await expect(end).toBeInViewport({ ratio: 1 });
     await reply.tap();
+    await expect(field).toBeFocused();
+    await keyboard(page, { offsetTop: 0, height: 380 });
+    await expect.poll(async () => (await boxOf(bar)).y).toBeLessThan(380);
+    await expect(end).toBeInViewport({ ratio: 1 });
+    const [line, box] = [await boxOf(end), await boxOf(field)];
+    expect(line.y + line.height).toBeLessThanOrEqual(box.y);
+    await keyboard(page, { offsetTop: 0, height: 664 });
+    // Enter is a new line here, and the bar sends.
     await expect(field).toHaveAttribute("contenteditable", "true");
     await field.pressSequentially("Make it short");
     await field.press("Enter");
@@ -735,6 +750,33 @@ test.describe("with a finger", () => {
     await expect(page.getByRole("main")).toBeVisible();
     await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
     expect(await pinch()).toBe(true);
+    await sessions.close();
+  });
+
+  test("a keyboard that changes its height leaves the end of the answer over the box", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.answered("Write the report", "One more line of the result.\n\n".repeat(6));
+    const item = card(page, "Write the report");
+    const end = item.getByText("One more line of the result.").last();
+    await page.goto("/inbox");
+    // All of it is in view, so the person never scrolls.
+    await expect(end).toBeInViewport({ ratio: 1 });
+    await phoneBar(page).getByRole("button", { name: "Reply" }).tap();
+    await expect(messageBox(item)).toBeFocused();
+    // From letters to signs, and back.
+    for (const height of [380, 350, 380, 382]) {
+      await keyboard(page, { offsetTop: 0, height });
+      await page.waitForTimeout(100);
+      await expect(end).toBeInViewport({ ratio: 1 });
+      const [line, box] = [await boxOf(end), await boxOf(messageBox(item))];
+      expect(line.y + line.height).toBeLessThanOrEqual(box.y);
+    }
     await sessions.close();
   });
 
