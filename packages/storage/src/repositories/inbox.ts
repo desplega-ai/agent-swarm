@@ -47,15 +47,20 @@ export type PersonEventFilter = {
   exceptActors: readonly string[];
 };
 
-/** A workflow whose newest run with a result failed. */
+/** A failed run, by its workflow. */
 export type FailedWorkflowRow = {
   id: string;
   name: string;
   runId: string;
+  /** The session of its failed step, else of the last task in it. A run without tasks has none. */
+  rootId: string | null;
   /** The start of the error. */
   error: string | null;
   failedAt: string;
 };
+
+/** A failed run or a failed session, and the one thing that it is about. */
+export type InboxFailure = { id: string; thing: InboxObject | null };
 
 /** A task of a session, as far as the timeline tells it. */
 export type SessionTaskRow = {
@@ -109,6 +114,8 @@ export type SessionLinkRow = InboxObject & {
   linkedAt: string;
 };
 
+/** Newest failures that one workflow returns. */
+const FAILURES_PER_WORKFLOW = 10;
 /** Newest objects that one session returns per kind. */
 const OBJECTS_PER_KIND = 5;
 /** Ids per statement. */
@@ -164,7 +171,11 @@ const personOf = (data: SqlQuery) =>
 
 /** A `FailedWorkflowRow`, of the run `failed` and its workflow `w`. */
 const FAILED_WORKFLOW = sql`w.id, w.name, failed.id AS "runId", failed."finishedAt" AS "failedAt",
-  substr(failed.error, 1, ${SESSION_TEXT_CHARS}) AS error`;
+  substr(failed.error, 1, ${SESSION_TEXT_CHARS}) AS error, (
+    SELECT m."rootId" FROM agent_tasks t JOIN session_members m ON m."taskId" = t.id
+    WHERE t."workflowRunId" = failed.id
+    ORDER BY CASE t.status WHEN 'failed' THEN 0 ELSE 1 END, t."lastUpdatedAt" DESC, t.id LIMIT 1
+  ) AS "rootId"`;
 
 /** What the inbox reads about the things its sessions worked on. */
 export class InboxRepository {
@@ -272,26 +283,24 @@ export class InboxRepository {
   }
 
   /**
-   * The workflows whose newest run with a result failed after `since`, newest first. A run that
-   * was skipped or cancelled has no result. It starts at the failures, which are few. The list of
-   * statuses is the condition of the partial index: without it SQLite reads every failure ever.
+   * The runs that failed after `since`: the newest one of each workflow comes first, then the
+   * second ones, and so on. It starts at the failures, which are few. The list of statuses is the
+   * condition of the partial index: without it SQLite reads every failure ever.
    */
-  listFailedWorkflows(since: string, limit: number): Promise<FailedWorkflowRow[]> {
+  listFailedRuns(since: string, limit: number): Promise<FailedWorkflowRow[]> {
     return this.db.query<FailedWorkflowRow>(sql`
       SELECT ${FAILED_WORKFLOW} FROM (
-        SELECT r.id, r."workflowId", r.error, r."startedAt", r."finishedAt", ROW_NUMBER() OVER (
+        SELECT r.id, r."workflowId", r.error, r."finishedAt", ROW_NUMBER() OVER (
           PARTITION BY r."workflowId" ORDER BY r."startedAt" DESC, r.id DESC) AS place
         FROM workflow_runs r WHERE r.status = 'failed' AND r."finishedAt" >= ${since}
           AND r.status IN ('completed', 'failed', 'skipped', 'cancelled')
       ) failed
       JOIN workflows w ON w.id = failed."workflowId"
-      WHERE failed.place = 1 AND NOT EXISTS (
-        SELECT 1 FROM workflow_runs n WHERE n."workflowId" = failed."workflowId"
-          AND n.status = 'completed' AND n."startedAt" > failed."startedAt")
-      ORDER BY failed."finishedAt" DESC, failed.id LIMIT ${limit}`);
+      WHERE failed.place <= ${FAILURES_PER_WORKFLOW}
+      ORDER BY failed.place, failed."finishedAt" DESC, failed.id LIMIT ${limit}`);
   }
 
-  /** Those of the runs that failed. `stands`: 1 for the newest result of its workflow, else 0. */
+  /** Those of the runs that failed. `stands`: 1 for the newest failure of its workflow, else 0. */
   async listFailures(
     runIds: readonly string[],
   ): Promise<(FailedWorkflowRow & { stands: number })[]> {
@@ -299,11 +308,86 @@ export class InboxRepository {
     return this.db.query<FailedWorkflowRow & { stands: number }>(sql`
       SELECT ${FAILED_WORKFLOW}, CASE WHEN EXISTS (
         SELECT 1 FROM workflow_runs n WHERE n."workflowId" = failed."workflowId"
-          AND n.status IN ('completed', 'failed')
+          AND n.status = 'failed'
           AND (n."startedAt" > failed."startedAt"
             OR (n."startedAt" = failed."startedAt" AND n.id > failed.id))) THEN 0 ELSE 1 END AS stands
       FROM workflow_runs failed JOIN workflows w ON w.id = failed."workflowId"
       WHERE failed.id IN (${sqlList(runIds)}) AND failed.status = 'failed'`);
+  }
+
+  /**
+   * Which of the failures are repaired, and when the run ended that repaired each. That is a newer
+   * run of the same workflow that worked and did the same work: for the same schedule, with the
+   * same input, or on the same thing. A session counts by its newest task. When a retry in the
+   * same run took the place of that task, the end of its own run counts too.
+   *
+   * `back` is the read cursor of a session that `userId` brought back: such a one is not repaired.
+   */
+  async listRepairs(
+    failures: readonly InboxFailure[],
+    relations: readonly string[],
+    { userId, back }: { userId: string; back: string },
+  ): Promise<HistoryPlace[]> {
+    if (failures.length === 0) return [];
+    const ids = sqlList(failures.map(({ id }) => id));
+    const about = failures.flatMap(({ id, thing }) =>
+      thing ? [sql`(${id}, ${thing.kind}, ${thing.ref})`] : [],
+    );
+    // A retry of the step takes the task off its step. A retry of the whole run leaves it there,
+    // and the node gets a new step. A step that failed for good in a run that went on has neither.
+    const isReplaced = sql`(t."workflowRunStepId" IS NULL OR EXISTS (
+      SELECT 1 FROM workflow_run_steps o
+      JOIN workflow_run_steps n ON n."runId" = o."runId" AND n."nodeId" = o."nodeId"
+      WHERE o.id = t."workflowRunStepId" AND o.status <> 'completed'
+        AND n."startedAt" > o."startedAt"))`;
+    // The input of a schedule has its time in it: no other run has the same.
+    const input = sql`CASE WHEN r."scheduleId" IS NULL THEN COALESCE(r."triggerData", 'null') END`;
+    const repaired = [
+      sql`SELECT id, "finishedAt" AS at FROM failed WHERE replaced = 1 AND status = 'completed'`,
+      sql`SELECT f.id, (
+          SELECT n."finishedAt" FROM workflow_runs n
+          WHERE n."workflowId" = f."workflowId" AND n."scheduleId" = f."scheduleId"
+            AND n.status = 'completed' AND n."startedAt" > f."startedAt"
+          ORDER BY n."startedAt" LIMIT 1) AS at
+        FROM failed f WHERE f."scheduleId" IS NOT NULL`,
+      // The runs come first: each input is read once, and not once for each failure.
+      sql`SELECT f.id, r."finishedAt" AS at FROM workflow_runs r CROSS JOIN failed f
+        WHERE r."workflowId" IN (SELECT "workflowId" FROM failed WHERE input IS NOT NULL)
+          AND r.status = 'completed'
+          AND r."startedAt" > (SELECT MIN("startedAt") FROM failed WHERE input IS NOT NULL)
+          AND f."workflowId" = r."workflowId" AND f.input = ${input}
+          AND f."startedAt" < r."startedAt"`,
+      // The work of a step can be in a task that its agent gave to another one.
+      about.length === 0
+        ? EMPTY
+        : sql`SELECT f.id, n."finishedAt" AS at
+        FROM about a JOIN failed f ON f.id = a.id
+        CROSS JOIN links l JOIN session_members m ON m."taskId" = l."fromRef"
+        JOIN agent_tasks t ON t.id IN (m."taskId", m."rootId")
+        JOIN workflow_runs n ON n.id = t."workflowRunId"
+        WHERE l."toKind" = a.kind AND l."toRef" = a.ref AND l.relation IN (${sqlList(relations)})
+          AND n."workflowId" = f."workflowId" AND n.status = 'completed'
+          AND n."startedAt" > f."startedAt"`,
+    ];
+    return this.db.query<HistoryPlace>(sql`
+      WITH ${about.length === 0 ? EMPTY : sql`about(id, kind, ref) AS (VALUES ${sqlJoin(about, sql`, `)}),`}
+      failed AS MATERIALIZED (
+        SELECT b.id, b.replaced, r."workflowId", r."scheduleId", ${input} AS input, r.status,
+          r."startedAt", r."finishedAt"
+        FROM (
+          SELECT id, id AS "runId", 0 AS replaced FROM workflow_runs WHERE id IN (${ids})
+          UNION ALL
+          SELECT s."rootId", t."workflowRunId", CASE WHEN ${isReplaced} THEN 1 ELSE 0 END
+          FROM session_summaries s CROSS JOIN session_members m CROSS JOIN agent_tasks t
+          WHERE s."rootId" IN (${ids}) AND m."rootId" = s."rootId" AND t.id = m."taskId"
+            AND t.status = 'failed' AND t."lastUpdatedAt" = s."lastActivityAt"
+            AND NOT EXISTS (SELECT 1 FROM inbox_item_state i
+              WHERE i."userId" = ${userId} AND i."itemType" = 'to_read' AND i."itemId" = s."rootId"
+                AND i.status = 'open' AND i."lastReadAt" = ${back})
+        ) b JOIN workflow_runs r ON r.id = b."runId"
+      )
+      SELECT id, MIN(at) AS at FROM (${sqlJoin(repaired, sql` UNION ALL `)}) worked
+      GROUP BY id HAVING MIN(at) IS NOT NULL`);
   }
 
   /**

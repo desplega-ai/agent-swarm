@@ -18,6 +18,7 @@ import type { VcsProvider } from "../../vcs/types";
 import { getUserGrant } from "../rbac-roles";
 import { getStorage } from "../storage";
 import { getUserIdentities } from "../users";
+import { UNREAD_CURSOR } from "./session-tree";
 
 /** The relations that say what a session worked on. */
 export const JOINING = RELATION_NAMES.filter((name) => RELATIONS[name].joins);
@@ -90,6 +91,24 @@ export async function mainObjectsOf(
   return new Map(
     mains.map(({ rootId, url, ...main }) => [rootId, { ...things.get(objectKey(main))!, url }]),
   );
+}
+
+/**
+ * The failures that a newer run repaired, and when that run ended, by the id of the failed session
+ * or run. `rootId` is the session that tells what the failure is about. What `userId` brought back
+ * is not in it.
+ */
+export async function repairsOf(
+  userId: string,
+  failures: { id: string; rootId: string | null }[],
+  mains: ReadonlyMap<string, SessionObject>,
+): Promise<Map<string, string>> {
+  const rows = await getStorage().repos.inbox.listRepairs(
+    failures.map(({ id, rootId }) => ({ id, thing: mains.get(rootId ?? "") ?? null })),
+    JOINING,
+    { userId, back: UNREAD_CURSOR },
+  );
+  return new Map(rows.map(({ id, at }) => [id, at]));
 }
 
 /** The things with their title and state, by `objectKey`. */

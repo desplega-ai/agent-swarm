@@ -1,0 +1,286 @@
+import { sql } from "../db";
+import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
+import type { Scenario } from "../run";
+import {
+  asUser,
+  claimTask,
+  createUser,
+  readTask,
+  registerWorker,
+  retireAgent,
+} from "./core-helpers";
+import { pr } from "./inbox-helpers";
+import {
+  createWorkflow,
+  deleteWorkflowQuietly,
+  expectRunStatus,
+  triggerWorkflow,
+  type WorkflowDef,
+} from "./workflow-helpers";
+
+type Row = Record<string, unknown>;
+/** A run of a workflow, and the sessions of its steps in their order. */
+type Ran = { runId: string; tasks: string[] };
+
+const DAY_MS = 86_400_000;
+const DONE = { status: "done" };
+const BACK = { status: "open", lastReadAt: "1970-01-01T00:00:00.000Z" };
+
+/**
+ * A failed run and its failed steps leave the queue when a newer run of the workflow did the same
+ * work. Done says so. Work on something else repairs nothing, and what the person did wins.
+ */
+export const inboxRepaired: Scenario = {
+  name: "inbox-repaired",
+  order: 717,
+  async run(ctx) {
+    const ana = await createUser(ctx, "inbox-repaired-ana");
+    const roles = await ctx.api("PUT", `/api/users/${ana}/roles`, { body: { roles: ["admin"] } });
+    expectStatus(roles, [200], "make Ana an admin");
+    const worker = await registerWorker(ctx, "inbox-repaired");
+    const workflows: string[] = [];
+    const schedules: string[] = [];
+
+    /** A workflow with one step for an agent. */
+    const workflow = async (
+      name: string,
+      { node = {}, ...over }: { node?: Row; onNodeFailure?: "continue"; nodes?: unknown } = {},
+      extra: Row = {},
+    ) => {
+      const config = { agentId: worker, template: `${name} ${ctx.nonce}` };
+      const nodes = [{ id: "work", type: "agent-task", config, ...node }];
+      const id = await createWorkflow(ctx, name, { nodes, ...over } as WorkflowDef, extra);
+      workflows.push(id);
+      return id;
+    };
+    /** Does the next task of the run. With `pull`, it is about that pull request. */
+    const work = async (ran: Ran, works: boolean, pull?: number) => {
+      const next = () =>
+        ctx.db.get<{ id: string }>(sql`SELECT id FROM agent_tasks
+          WHERE "workflowRunId" = ${ran.runId} AND status IN ('pending', 'in_progress')
+          ORDER BY "createdAt" LIMIT 1`);
+      expect(await pollUntil(async () => next() !== null, 20_000), `${ran.runId} has no task`);
+      const { id } = next()!;
+      await claimTask(ctx, worker, id);
+      if (pull) {
+        const vcs = await ctx.api("PATCH", `/api/tasks/${id}/vcs`, { body: pr(pull) });
+        expectStatus(vcs, [200], "set the pull request");
+      }
+      const body = works
+        ? { status: "completed", output: "It works" }
+        : { status: "failed", failureReason: "It broke" };
+      const finished = await ctx.api("POST", `/api/tasks/${id}/finish`, { agentId: worker, body });
+      expectStatus(finished, [200], "finish the task");
+      ran.tasks.push(id);
+    };
+    const start = async (id: string, input: Row): Promise<Ran> => {
+      const { runId } = await triggerWorkflow(ctx, id, input);
+      return { runId, tasks: [] };
+    };
+    const fires = async (schedule: string): Promise<Ran> => {
+      const fired = await ctx.api("POST", `/api/schedules/${schedule}/run`);
+      expectStatus(fired, [200], "run the schedule");
+      const [runId] = asRecord(fired.json).workflowRunIds as string[];
+      return { runId: asString(runId, "the run of the schedule"), tasks: [] };
+    };
+    const ends = async (ran: Ran, works: boolean, pull?: number) => {
+      await work(ran, works, pull);
+      await expectRunStatus(ctx, ran.runId, works ? "completed" : "failed");
+      return ran;
+    };
+
+    const shelf = async (path: string) => {
+      const response = await ctx.api("GET", path, { headers: asUser(ana) });
+      expectStatus(response, [200], path);
+      return asRecords(response.json, "items");
+    };
+    const itemWith = (items: Row[], seed: string) =>
+      items.find((item) => (item.seeds as string[]).includes(seed));
+    const seedsOf = ({ runId, tasks }: Ran) => [`workflow:${runId}`, `task:${tasks[0]}`];
+    /** Where each of the things is: "queue", "later", or how it ended. */
+    const places = async (seeds: string[]) => {
+      const queue = await shelf("/api/inbox?limit=200");
+      const later = await shelf("/api/inbox?limit=200&shelf=later");
+      const done = await shelf("/api/inbox/history?limit=100");
+      return seeds.map((seed) => {
+        const left = itemWith(done, seed)?.ended as Row | undefined;
+        const found = [
+          itemWith(queue, seed) && "queue",
+          itemWith(later, seed) && "later",
+          left && (left.repaired ? `repaired, ${left.how}` : String(left.how)),
+        ].filter(Boolean);
+        return found.join(" and ") || "nowhere";
+      });
+    };
+    const REPAIRED = "repaired, quiet";
+    const expectPlaces = async (why: string, expected: Record<string, string>) => {
+      const seeds = Object.keys(expected);
+      const found = Object.fromEntries((await places(seeds)).map((place, i) => [seeds[i], place]));
+      expect(Bun.deepEquals(found, expected), `${why}: ${JSON.stringify([found, expected])}`);
+    };
+    /** The run and its step are in the same place. */
+    const expectBoth = (why: string, ran: Ran, place: string) =>
+      expectPlaces(why, Object.fromEntries(seedsOf(ran).map((seed) => [seed, place])));
+    const mark = async (seed: string, state: Row) => {
+      const [kind, itemId] = seed.split(":");
+      const itemType = kind === "task" ? "to_read" : "workflow_run";
+      const items = [{ itemType, itemId, ...state }];
+      const body = { userId: ana, items };
+      const url = "/api/inbox-state/bulk";
+      expectStatus(await ctx.api("PATCH", url, { headers: asUser(ana), body }), [200], url);
+    };
+
+    try {
+      // ── The same schedule. A run of another schedule did other work. ──
+      for (const name of ["nightly", "weekly"]) {
+        const created = await ctx.api("POST", "/api/schedules", {
+          body: {
+            name: `inbox-${name}-${ctx.nonce}`,
+            intervalMs: DAY_MS,
+            taskTemplate: "Not used",
+          },
+        });
+        expectStatus(created, [201], `create the schedule ${name}`);
+        schedules.push(asString(asRecord(created.json).id, "schedule"));
+      }
+      const [nightly, weekly] = schedules as [string, string];
+      const triggers = schedules.map((scheduleId) => ({ type: "schedule", scheduleId }));
+      await workflow("export", {}, { triggers });
+      const night = await ends(await fires(nightly), false);
+      await expectBoth("a failure", night, "queue");
+      await ends(await fires(weekly), true);
+      await expectBoth("after a good run of another schedule", night, "queue");
+      const good = await ends(await fires(nightly), true);
+      await expectBoth("after a good run of its schedule", night, REPAIRED);
+      const finishedAt = ctx.db.get<{ at: string }>(
+        sql`SELECT "finishedAt" AS at FROM workflow_runs WHERE id = ${good.runId}`,
+      )!.at;
+      const history = await shelf("/api/inbox/history?limit=100");
+      for (const seed of seedsOf(night)) {
+        const { ended, marks } = itemWith(history, seed)!;
+        expect(
+          Date.parse(String((ended as Row).at)) === Date.parse(finishedAt) &&
+            (ended as Row).by === null &&
+            (marks as Row[]).length === 1,
+          `the end of ${seed}: ${JSON.stringify([ended, marks, finishedAt])}`,
+        );
+        const [kind, id] = seed.split(":");
+        const alone = `/api/inbox/items/${kind}/${id}`;
+        const headers = asUser(ana);
+        expectStatus(await ctx.api("GET", alone, { headers }), [404], `${alone} in the queue`);
+        const story = await ctx.api("GET", `${alone}?ended=true`, { headers });
+        expectStatus(story, [200], `${alone} in Done`);
+        expect(
+          Bun.deepEquals(asRecord(story.json).ended, ended),
+          `${alone} alone: ${JSON.stringify(asRecord(story.json).ended)}`,
+        );
+      }
+      const search = await shelf(
+        `/api/inbox/history?q=${encodeURIComponent(`export ${ctx.nonce}`)}`,
+      );
+      for (const seed of seedsOf(night)) {
+        expect(itemWith(search, seed) !== undefined, `the search does not find ${seed}`);
+      }
+
+      // ── Back holds, also after one more good run. To open a session is not Back. ──
+      const [runSeed, stepSeed] = seedsOf(night) as [string, string];
+      await mark(stepSeed, { status: "open", lastReadAt: new Date().toISOString() });
+      await expectBoth("after a look at the session", night, REPAIRED);
+      await mark(runSeed, { status: "open" });
+      await mark(stepSeed, BACK);
+      await expectBoth("after Back", night, "queue");
+      await ends(await fires(nightly), true);
+      await expectBoth("after Back and one more good run", night, "queue");
+      await mark(runSeed, DONE);
+      await mark(stepSeed, DONE);
+      await expectBoth("after Back and Done", night, "done");
+
+      // ── Later and Done of the person win. ──
+      const [later, byHand] = [await ends(await fires(nightly), false), night];
+      const snoozeUntil = new Date(Date.now() + DAY_MS).toISOString();
+      for (const seed of seedsOf(later)) await mark(seed, { status: "snoozed", snoozeUntil });
+      await ends(await fires(nightly), true);
+      await expectBoth("in Later after a good run", later, "later");
+      await expectBoth("Done by hand after a good run", byHand, "done");
+
+      // ── The same input. ──
+      const onboard = await workflow("onboard");
+      const forAna = await ends(await start(onboard, { customer: "Ana" }), false);
+      await ends(await start(onboard, { customer: "Ben" }), true);
+      await expectBoth("a failure for Ana after a good run for Ben", forAna, "queue");
+      const forBen = await ends(await start(onboard, { customer: "Ben" }), false);
+      await ends(await start(onboard, { customer: "Ben" }), true);
+      await expectBoth("the failure for Ben", forBen, REPAIRED);
+      await expectBoth("the older failure for Ana", forAna, "queue");
+      await ends(await start(onboard, { customer: "Ana" }), true);
+      await expectBoth("after a good run for Ana", forAna, REPAIRED);
+
+      // ── The same pull request. Each event has an input of its own. ──
+      const review = await workflow("review");
+      const first = await ends(await start(review, { event: 1 }), false, 7101);
+      await ends(await start(review, { event: 2 }), true, 7102);
+      await expectPlaces("after a good run on another pull request", {
+        [`workflow:${first.runId}`]: "queue",
+        [`task:${first.tasks[0]}`]: "queue",
+      });
+      const second = await ends(await start(review, { event: 3 }), true, 7101);
+      expect(second.runId !== first.runId, "the same run");
+      await expectBoth("after a good run on its pull request", first, REPAIRED);
+
+      // ── A retry in the same run: of the step, and of the whole run. ──
+      const retry = { maxRetries: 1, strategy: "static", baseDelayMs: 1_000 };
+      const flaky = await start(await workflow("flaky", { node: { retry } }), { n: 1 });
+      await work(flaky, false);
+      const attempt = `task:${flaky.tasks[0]}`;
+      await expectPlaces("while the retry waits", { [attempt]: "queue" });
+      await ends(flaky, true);
+      const detached = await readTask(ctx, flaky.tasks[0]!);
+      expect(
+        !detached.workflowRunStepId && flaky.tasks.length === 2,
+        `the first attempt: ${JSON.stringify(detached.workflowRunStepId)}`,
+      );
+      await expectPlaces("after the retry", { [attempt]: REPAIRED });
+
+      const again = await ends(await start(await workflow("again"), { n: 1 }), false);
+      const retried = await ctx.api("POST", `/api/workflow-runs/${again.runId}/retry`);
+      expectStatus(retried, [200], "retry the run");
+      await ends(again, true);
+      await expectPlaces("after a retry of the run", { [`task:${again.tasks[0]}`]: REPAIRED });
+
+      // ── The run went on after a failure for good: its end repairs nothing. ──
+      const goesOn = await start(await workflow("goes-on", { onNodeFailure: "continue" }), {
+        n: 1,
+      });
+      await work(goesOn, false);
+      await expectRunStatus(ctx, goesOn.runId, "completed");
+      const fan = {
+        type: "foreach",
+        inputs: { items: "trigger.items" },
+        config: {
+          over: "{{items}}",
+          itemKey: "id",
+          concurrency: 1,
+          failurePolicy: "collect-outcomes",
+          body: {
+            type: "agent-task",
+            config: { agentId: worker, template: `Item {{item.id}} ${ctx.nonce}` },
+          },
+        },
+      };
+      const items = ["one", "two", "three"].map((id) => ({ id }));
+      const fanOut = await start(await workflow("fan-out", { node: fan }), { items });
+      for (const works of [false, true, false]) await work(fanOut, works);
+      await expectRunStatus(ctx, fanOut.runId, "completed");
+      const [one, , three] = fanOut.tasks;
+      await expectPlaces("a failure for good in a run that went on", {
+        [`task:${goesOn.tasks[0]}`]: "queue",
+        [`task:${one}`]: "queue",
+        [`task:${three}`]: "queue",
+      });
+    } finally {
+      for (const id of schedules) await ctx.api("DELETE", `/api/schedules/${id}`);
+      for (const id of workflows) await deleteWorkflowQuietly(ctx, id);
+      await retireAgent(ctx, worker);
+    }
+  },
+};

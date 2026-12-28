@@ -187,7 +187,7 @@ export function ItemAnswer({ draft, error, onBringBack, ...props }: ItemProps) {
   const shelf = shelfOf(item);
   const [band, setBand] = useState<HTMLElement | null>(null);
   const isDone = shelf === "done";
-  // A question that ended does not come back, and a workflow only while it still fails.
+  // A question that ended does not come back, and a workflow only without a newer failure.
   const comesBack = isDone && item.marks.length > 0;
   if (isDone && !comesBack && !item.approval) return null;
   return (

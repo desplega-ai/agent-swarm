@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   type HistoryPlace,
+  type InboxObject,
   type InboxRepository,
+  jsonText,
   type NewLink,
   type Storage,
   sql,
@@ -10,6 +12,8 @@ import type { ContractEngine } from "./env";
 
 const day = (n: number) => `2026-12-${String(n).padStart(2, "0")}T10:00:00.000Z`;
 const JOINS = ["works-on", "changed"];
+/** The read cursor of a session that a person brought back. */
+const BACK = "1970-01-01T00:00:00.000Z";
 const pull = (n: number) => ({ kind: "pull-request", ref: `github|acme/app#${n}` });
 const page = (id: string) => ({ kind: "page", ref: id });
 
@@ -60,6 +64,35 @@ export function inboxContract(engine: ContractEngine): void {
           ...over,
         },
       ]);
+
+    const workflow = (id: string) =>
+      storage.executor.run(
+        sql`INSERT INTO workflows (id, name, definition) VALUES (${id}, ${`The ${id}`}, '{}')`,
+      );
+    /** A run that started on day `n`. */
+    const run = (
+      id: string,
+      workflowId: string,
+      status: string,
+      n: number,
+      over: { end?: number; schedule?: string; input?: object } = {},
+    ) =>
+      storage.executor.run(sql`
+        INSERT INTO workflow_runs (id, "workflowId", status, error, "scheduleId", "triggerData",
+          "startedAt", "finishedAt")
+        VALUES (${id}, ${workflowId}, ${status}, ${`${id} broke`}, ${over.schedule ?? null},
+          ${jsonText(over.input ? JSON.stringify(over.input) : null)}, ${day(n)}, ${day(over.end ?? n)})`);
+    /** A task that a run started, or with `parent` that an agent gave to another one. */
+    const step = (
+      id: string,
+      runId: string | null,
+      over: { status?: string; stepId?: string; parent?: string; n?: number } = {},
+    ) =>
+      storage.executor.run(sql`
+        INSERT INTO agent_tasks (id, task, status, "createdAt", "lastUpdatedAt", "parentTaskId",
+          "workflowRunId", "workflowRunStepId")
+        VALUES (${id}, 't', ${over.status ?? "failed"}, ${day(1)}, ${day(over.n ?? 1)},
+          ${over.parent ?? null}, ${runId}, ${over.stepId ?? null})`);
 
     beforeEach(async () => {
       storage = await engine.fresh();
@@ -196,64 +229,160 @@ export function inboxContract(engine: ContractEngine): void {
       });
     });
 
-    test("workflows whose newest run with a result failed, newest first", async () => {
-      const workflow = (id: string) =>
-        storage.executor.run(
-          sql`INSERT INTO workflows (id, name, definition) VALUES (${id}, ${`The ${id}`}, '{}')`,
-        );
-      const run = (id: string, workflowId: string, status: string, n: number, end = n) =>
-        storage.executor.run(sql`
-          INSERT INTO workflow_runs (id, "workflowId", status, error, "startedAt", "finishedAt")
-          VALUES (${id}, ${workflowId}, ${status}, ${`${id} broke`}, ${day(n)}, ${day(end)})`);
+    test("the failed runs, the newest one of each workflow first", async () => {
       for (const id of ["report", "sync", "old", "good"]) await workflow(id);
       await run("report-1", "report", "completed", 4);
       await run("report-2", "report", "failed", 5);
       await run("report-3", "report", "failed", 6);
       await run("report-4", "report", "skipped", 7);
       await run("report-5", "report", "cancelled", 8);
-      await run("sync-1", "sync", "failed", 1, 9);
+      await run("sync-1", "sync", "failed", 1, { end: 9 });
       await run("old-1", "old", "failed", 2);
       await run("good-1", "good", "failed", 6);
       await run("good-2", "good", "completed", 7);
+      // The failed step tells what the run was about, also when another task ended after it.
+      await step("report-ok", "report-3", { status: "completed", n: 9 });
+      await step("report-broke", "report-3");
+      await step("sync-ok", "sync-1", { status: "completed" });
 
-      expect(await repo.listFailedWorkflows(day(5), 9)).toEqual([
-        {
-          id: "sync",
-          name: "The sync",
-          runId: "sync-1",
-          error: "sync-1 broke",
-          failedAt: day(9),
-        },
-        {
-          id: "report",
-          name: "The report",
-          runId: "report-3",
-          error: "report-3 broke",
-          failedAt: day(6),
-        },
-      ]);
-      expect((await repo.listFailedWorkflows(day(5), 1)).map((row) => row.id)).toEqual(["sync"]);
+      const list = async (limit: number) =>
+        (await repo.listFailedRuns(day(5), limit)).map((row) => row.runId);
+      expect(await list(9)).toEqual(["sync-1", "good-1", "report-3", "report-2"]);
+      expect(await list(1)).toEqual(["sync-1"]);
+      const [sync, good, report] = await repo.listFailedRuns(day(5), 9);
+      expect(sync).toEqual({
+        id: "sync",
+        name: "The sync",
+        runId: "sync-1",
+        error: "sync-1 broke",
+        failedAt: day(9),
+        rootId: "sync-ok",
+      });
+      expect([good?.rootId, report?.rootId]).toEqual([null, "report-broke"]);
 
-      // By their id, however old they are.
+      // By their id, however old they are. A good run after it does not take its place.
       const failures = await repo.listFailures([
         ...["report-2", "report-3", "report-4", "sync-1", "old-1", "good-1", "good-2"],
       ]);
       expect(failures.map((row) => [row.runId, row.stands]).toSorted()).toEqual([
-        ["good-1", 0],
+        ["good-1", 1],
         ["old-1", 1],
         ["report-2", 0],
         ["report-3", 1],
         ["sync-1", 1],
       ]);
-      expect(failures.find((row) => row.id === "old")).toEqual({
-        id: "old",
-        name: "The old",
-        runId: "old-1",
-        error: "old-1 broke",
-        failedAt: day(2),
-        stands: 1,
-      });
       expect(await repo.listFailures([])).toEqual([]);
+
+      // One workflow that fails all the time does not take the place of the others.
+      for (let n = 1; n <= 12; n++) await run(`many-${n}`, "old", "failed", 10 + n);
+      const many = await list(99);
+      expect(many.filter((id) => id.startsWith("many-"))).toHaveLength(10);
+      expect(many[0]).toBe("many-12");
+    });
+
+    /** The ids of the repaired failures, each with the day on which the good run ended. */
+    const repairs = async (failures: string[], about: Record<string, InboxObject> = {}) => {
+      const rows = await repo.listRepairs(
+        failures.map((id) => ({ id, thing: about[id] ?? null })),
+        JOINS,
+        { userId: "me", back: BACK },
+      );
+      return Object.fromEntries(rows.map(({ id, at }) => [id, Number(at.slice(8, 10))]));
+    };
+
+    test("a newer run repairs a failure with the same schedule, input or thing", async () => {
+      for (const id of ["report", "onboard", "review", "other"]) await workflow(id);
+      const nightly = { schedule: "nightly" };
+      await run("night-0", "report", "completed", 1, nightly);
+      await run("night-1", "report", "failed", 2, nightly);
+      await run("night-2", "report", "failed", 3, nightly);
+      await run("week-1", "report", "failed", 3, { schedule: "weekly" });
+      await run("night-3", "report", "completed", 4, { ...nightly, end: 5 });
+      await run("night-4", "report", "completed", 6, nightly);
+      await step("night-step", "night-1");
+      expect(await repairs(["night-1", "night-2", "week-1", "night-step"])).toEqual({
+        "night-1": 5,
+        "night-2": 5,
+        "night-step": 5,
+      });
+
+      const [ana, ben] = [{ input: { who: "Ana" } }, { input: { who: "Ben" } }];
+      await run("ana-0", "onboard", "completed", 1, ana);
+      await run("ana-1", "onboard", "failed", 2, ana);
+      await run("none-1", "onboard", "failed", 2);
+      await run("ben-1", "onboard", "completed", 3, ben);
+      await run("ana-other", "other", "completed", 3, ana);
+      await run("ana-late", "onboard", "running", 3, ana);
+      expect(await repairs(["ana-1", "none-1"])).toEqual({});
+      await run("ana-2", "onboard", "completed", 7, ana);
+      await run("none-2", "onboard", "completed", 8);
+      expect(await repairs(["ana-1", "none-1"])).toEqual({ "ana-1": 7, "none-1": 8 });
+
+      await run("pull-1", "review", "failed", 2, { input: { event: 1 } });
+      await step("pull-step", "pull-1");
+      const about = { "pull-1": pull(1), "pull-step": pull(1) };
+      for (const [n, thing, relation] of [
+        [3, pull(2), "works-on"],
+        [4, pull(1), "attached"],
+      ] as const) {
+        await run(`pull-other-${n}`, "review", "completed", n, { input: { event: n } });
+        await step(`pull-task-${n}`, `pull-other-${n}`, { status: "completed" });
+        await link(`pull-task-${n}`, thing, { relation });
+      }
+      expect(await repairs(["pull-1", "pull-step"], about)).toEqual({});
+      // The agent of the step gave the work to another one.
+      await run("pull-2", "review", "completed", 9, { input: { event: 9 } });
+      await step("pull-lead", "pull-2", { status: "completed" });
+      await step("pull-child", null, { status: "completed", parent: "pull-lead" });
+      await link("pull-child", pull(1), { relation: "changed" });
+      expect(await repairs(["pull-1", "pull-step"], about)).toEqual({
+        "pull-1": 9,
+        "pull-step": 9,
+      });
+      expect(await repairs(["pull-1"])).toEqual({});
+      expect(await repairs([])).toEqual({});
+    });
+
+    test("a retry in the same run repairs the attempt before it, and nothing else", async () => {
+      await workflow("fan");
+      await run("done", "fan", "completed", 2, { end: 6, input: { n: 1 } });
+      await run("goes-on", "fan", "waiting", 2, { input: { n: 2 } });
+      const node = (id: string, nodeId: string, status: string, n: number) =>
+        storage.executor.run(sql`
+          INSERT INTO workflow_run_steps (id, "runId", "nodeId", "nodeType", status, "startedAt")
+          VALUES (${id}, 'done', ${nodeId}, 'agent-task', ${status}, ${day(n)})`);
+      // A retry of the whole run: the old step waits for nothing, and the node has a new one.
+      await node("old", "retried", "pending", 2);
+      await node("new", "retried", "completed", 3);
+      await node("item", "item", "failed", 2);
+      // Two rounds of a loop. The first one failed, and the run went on.
+      await node("round-1", "loop", "completed", 2);
+      await node("round-2", "loop", "completed", 3);
+
+      await step("detached", "done");
+      await step("queued", "goes-on");
+      await step("replaced", "done", { stepId: "old" });
+      await step("for-good", "done", { stepId: "item" });
+      await step("round", "done", { stepId: "round-1" });
+      // The newest failure of this session is not a part of the run.
+      await step("root", "done");
+      await step("later", null, { parent: "root", n: 3 });
+      expect(
+        await repairs(["detached", "queued", "replaced", "for-good", "round", "root"]),
+      ).toEqual({ detached: 6, replaced: 6 });
+
+      // Back holds. A person who only opened the session did not bring it back.
+      await storage.executor.run(sql`INSERT INTO users (id, name) VALUES ('me', 'Me')`);
+      for (const [itemId, cursor] of [
+        ["detached", BACK],
+        ["replaced", day(1)],
+      ] as const) {
+        await storage.executor.run(sql`
+          INSERT INTO inbox_item_state ("userId", "itemType", "itemId", status, "lastReadAt",
+            "createdAt", "lastUpdatedAt")
+          VALUES ('me', 'to_read', ${itemId}, 'open', ${cursor}, ${day(7)}, ${day(7)})`);
+      }
+      expect(await repairs(["detached", "replaced"])).toEqual({ replaced: 6 });
     });
 
     test("things and runs that a person marked Done, page by page", async () => {
