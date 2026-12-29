@@ -2130,3 +2130,32 @@ their verdicts and distinct-state counts from the #4404 / #4406 table above, inc
 `Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
 re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
 `test.failing`.
+
+## Sync with #4660, #4662, #4667 and #4672 (`main` @ `338cb4d3a4`)
+
+#4662 refuses to save a workflow whose step validator cannot run: a config that does not parse, or
+an executor that is not registered. The check runs before a run exists. A definition stored earlier,
+or seeded without the executor registry, still reaches the validator at run time and takes the exits
+the model already has (`XHalt`, `XCheckFails`, `CheckSettle`, `P6Retry`, `P7NoRetry`). A validation
+retry now stores the validator's error on the step instead of a fixed text; no guard reads that text.
+
+#4660 lets a worker poll skip the pending tasks of a requester over their daily budget and start the
+next one. The model holds a task as `run` from its insert until it ends, so this changes only when
+`TaskFinish` fires, and the model already lets that happen at any later point or never.
+
+#4667 makes the lazy expiry of a KV read delete the row only if it is still expired. No workflow guard
+reads the KV store. #4672, in the same range, runs inline script steps as the reduced user by default.
+It refuses an agent-authored run under the same condition as before (`XRefuse`).
+
+None of the four changes a run, step or task status write, a modelled guard or an ordering, so the
+`.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line (+1), `db/tasks/write.ts`
+line (+10), `validation.ts` line (-1 up to the `retry` result) and `script.ts` line (-1 / -2).
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run, so it has no verdict this sync. The same 13 workflow test files, with #4662's new case in
+`workflow-agent-task-retry`: 208 pass / 0 fail / 0 `test.failing`; `workflow-engine-v2`,
+`workflow-convergence`, `workflow-retry-validation` and `workflow-validation-port-routing`: 68 pass;
+#4672's `workflow-script-identity`: 22 pass / 3 skip.
