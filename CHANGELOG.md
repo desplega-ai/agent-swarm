@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Self-hosted dashboard: opt-in native email/password login with individual RBAC sessions, secure one-time administrator setup, People password resets, and a same-origin local-auth Compose overlay. See [local web login](docs/local-web-login.md).
+
 ## [2.25.2] - 2026-12-29
 
 ### Added

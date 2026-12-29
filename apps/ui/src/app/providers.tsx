@@ -10,6 +10,7 @@ import { CurrentUserProvider } from "@/contexts/current-user-context";
 import { ConfigContext, useConfigProvider } from "@/hooks/use-config";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { bindAllUsersScopeCache } from "@/lib/all-users-scope";
+import { isLocalWebAuth } from "@/lib/deployment-config";
 import {
   PERSIST_THROTTLE_MS,
   restorePersistedCache,
@@ -71,7 +72,7 @@ export function Providers({ children }: { children: ReactNode }) {
     </MotionConfig>
   );
 
-  if (!localStoragePersister) {
+  if (!localStoragePersister || isLocalWebAuth) {
     return <QueryClientProvider client={queryClient}>{content}</QueryClientProvider>;
   }
 

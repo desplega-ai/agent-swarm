@@ -87,6 +87,8 @@ const RESERVED_KEYS = new Set([
   // Fast polling is a deployment-only switch for disposable e2e stacks.
   TEST_MODE_ENV_KEY,
   "SECRETS_ENCRYPTION_KEY",
+  "WEB_AUTH_ORIGIN",
+  "WEB_AUTH_BOOTSTRAP_TOKEN",
   "CORS_ALLOW_ANY_ORIGIN",
   "EXTENSION_ALLOW_LEAD_ACTIVATION",
   "CHAT_SDK_API_URL_OVERRIDES",

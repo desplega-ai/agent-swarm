@@ -204,6 +204,7 @@ import {
   writeUnhandledError,
 } from "./utils";
 import { handleVcsLinkStates } from "./vcs-link-states";
+import { handleWebLogin } from "./web-login";
 import { handleWebhooks } from "./webhooks";
 import { handleWorkflowEvents } from "./workflow-events";
 import { handleWorkflows } from "./workflows";
@@ -492,6 +493,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleChecklist(req, res, pathSegments, queryParams, myAgentId),
         () => handleFavorites(req, res, pathSegments, queryParams, myAgentId),
         () => handleUserRoles(req, res, pathSegments, queryParams),
+        () => handleWebLogin(req, res, pathSegments, queryParams),
         () => handleUsers(req, res, pathSegments, queryParams),
         () => handleSessions(req, res, pathSegments, queryParams, myAgentId),
         () => handleInbox(req, res, pathSegments, queryParams, myAgentId),

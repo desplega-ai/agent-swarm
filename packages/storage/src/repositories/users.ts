@@ -240,15 +240,27 @@ export interface UsersRepository {
     limitPerUser: number,
   ): Promise<IdentityEventRow[]>;
 
+  // ---- native web login ----
+  getWebPassword(userId: string): Promise<{ passwordHash: string } | null>;
+  setWebPassword(userId: string, passwordHash: string): Promise<void>;
+  deleteWebPassword(userId: string): Promise<void>;
+  /** Compare and lock the credential for issuance of a session in the same transaction. */
+  lockWebPassword(userId: string, passwordHash: string): Promise<boolean>;
+  webBootstrapClaimed(): Promise<boolean>;
+  claimWebBootstrap(): Promise<boolean>;
+
   // ---- user_tokens ----
   insertUserToken(token: NewUserToken): Promise<void>;
   /** Tokens without an expiry (MCP tokens), newest first, ties in insertion order. */
   listUserTokens(userId: string): Promise<UserTokenSummaryRow[]>;
   /** `listUserTokens` for many users in one statement, by userId, then in its order. */
   listUserTokensForUsers(userIds: readonly string[]): Promise<UserTokenSummaryRow[]>;
-  findUserTokenSummary(
-    tokenId: string,
-  ): Promise<{ userId: string; label: string | null; tokenPreview: string } | null>;
+  findUserTokenSummary(tokenId: string): Promise<{
+    userId: string;
+    label: string | null;
+    tokenPreview: string;
+    expiresAt: string | null;
+  } | null>;
   /** Unrevoked tokens of the user, insertion order. */
   listUnrevokedUserTokens(
     userId: string,
@@ -587,6 +599,46 @@ export abstract class BaseUsersRepository implements UsersRepository {
     limitPerUser: number,
   ): Promise<IdentityEventRow[]>;
 
+  // ---- native web login ----
+
+  getWebPassword(userId: string): Promise<{ passwordHash: string } | null> {
+    return this.db.get(
+      sql`SELECT "passwordHash" FROM web_login_credentials WHERE "userId" = ${userId}`,
+    );
+  }
+
+  async setWebPassword(userId: string, passwordHash: string): Promise<void> {
+    await this.db.run(sql`
+      INSERT INTO web_login_credentials ("userId", "passwordHash") VALUES (${userId}, ${passwordHash})
+      ON CONFLICT ("userId") DO UPDATE SET "passwordHash" = excluded."passwordHash"`);
+  }
+
+  async deleteWebPassword(userId: string): Promise<void> {
+    await this.db.run(sql`DELETE FROM web_login_credentials WHERE "userId" = ${userId}`);
+  }
+
+  async lockWebPassword(userId: string, passwordHash: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      UPDATE web_login_credentials SET "passwordHash" = "passwordHash"
+      WHERE "userId" = ${userId} AND "passwordHash" = ${passwordHash}
+      RETURNING "userId"`);
+    return row !== null;
+  }
+
+  async webBootstrapClaimed(): Promise<boolean> {
+    return (
+      (await this.db.get(sql`SELECT id FROM web_login_bootstrap WHERE id = 'initial'`)) !== null
+    );
+  }
+
+  async claimWebBootstrap(): Promise<boolean> {
+    return (
+      (await this.db.get(sql`
+      INSERT INTO web_login_bootstrap (id) VALUES ('initial')
+      ON CONFLICT (id) DO NOTHING RETURNING id`)) !== null
+    );
+  }
+
   // ---- user_tokens ----
 
   async insertUserToken(t: NewUserToken): Promise<void> {
@@ -600,11 +652,14 @@ export abstract class BaseUsersRepository implements UsersRepository {
 
   abstract listUserTokensForUsers(userIds: readonly string[]): Promise<UserTokenSummaryRow[]>;
 
-  findUserTokenSummary(
-    tokenId: string,
-  ): Promise<{ userId: string; label: string | null; tokenPreview: string } | null> {
+  findUserTokenSummary(tokenId: string): Promise<{
+    userId: string;
+    label: string | null;
+    tokenPreview: string;
+    expiresAt: string | null;
+  } | null> {
     return this.db.get(
-      sql`SELECT "userId", label, "tokenPreview" FROM user_tokens WHERE id = ${tokenId}`,
+      sql`SELECT "userId", label, "tokenPreview", "expiresAt" FROM user_tokens WHERE id = ${tokenId}`,
     );
   }
 

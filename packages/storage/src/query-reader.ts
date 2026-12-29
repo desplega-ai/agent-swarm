@@ -14,6 +14,8 @@ export const DB_QUERY_DENIED_TABLES: ReadonlySet<string> = new Set([
   "oauth_apps",
   "oauth_pending",
   "user_tokens",
+  "web_login_credentials",
+  "web_login_bootstrap",
   "session_tokens",
   "script_apis",
   "codex_oauth_device_flows",

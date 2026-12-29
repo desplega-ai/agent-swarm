@@ -1,0 +1,26 @@
+# Extend the current Compose stack for a private test of the local dashboard.
+# The existing worker and agent-fs services remain unchanged.
+services:
+  api:
+    image: agent-swarm-local-auth:dev
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: build
+    environment:
+      WEB_AUTH_ORIGIN: ${WEB_AUTH_ORIGIN:-http://localhost:8080}
+      WEB_AUTH_BOOTSTRAP_TOKEN: ${WEB_AUTH_BOOTSTRAP_TOKEN:-}
+  ui:
+    image: agent-swarm-ui-local-auth:dev
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+      args:
+        VITE_LOCAL_WEB_AUTH: "true"
+    pull_policy: build
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped

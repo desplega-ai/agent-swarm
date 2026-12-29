@@ -510,7 +510,7 @@ export async function mintToken(
   userId: string,
   label: string | null,
   actor: IdentityActor,
-  options: { source?: string } = {},
+  options: { source?: string; expiresAt?: string } = {},
 ): Promise<{ tokenId: string; plaintext: string }> {
   // 24 uniformly random base62 chars (~143 bits of entropy).
   const plaintext = `${TOKEN_PREFIX}${randomChars(TOKEN_ALPHABET, 24)}`;
@@ -527,7 +527,7 @@ export async function mintToken(
       tokenHash: hash,
       tokenPreview: preview,
       createdAt: now,
-      expiresAt: null,
+      expiresAt: options.expiresAt ?? null,
     });
     await recordIdentityEvent(userId, "token_minted", actor, null, {
       tokenId,

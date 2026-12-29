@@ -144,6 +144,20 @@ export default defineConfig({
       // dev server's origin (`bun run ui:dev`): the page frame and its cookie stay same-origin.
       // A regex key: a plain "/p" prefix would also catch the dashboard's /pages routes.
       "^/p/": {
+        configure: (proxy) => {
+          if (
+            process.env.VITE_LOCAL_WEB_AUTH === "true" ||
+            process.env.VITE_LOCAL_WEB_AUTH === "1"
+          ) {
+            proxy.on("proxyRes", (response) => {
+              const original = response.headers["content-security-policy"];
+              response.headers["content-security-policy"] = [
+                ...(Array.isArray(original) ? original : original ? [original] : []),
+                "sandbox allow-scripts allow-forms allow-popups",
+              ];
+            });
+          }
+        },
         target: process.env.VITE_PROXY_TARGET || "http://localhost:3013",
         changeOrigin: true,
       },

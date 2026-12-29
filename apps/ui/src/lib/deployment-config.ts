@@ -1,4 +1,5 @@
 interface UiEnvironment {
+  VITE_LOCAL_WEB_AUTH?: string | boolean;
   VITE_API_URL?: string;
   VITE_API_KEY?: string;
   VITE_USER_ID?: string;
@@ -60,10 +61,19 @@ function runtimeUiEnvironment(): UiEnvironment {
   return value && typeof value === "object" ? (value as UiEnvironment) : {};
 }
 
-export const uiDeploymentConfig = parseUiDeploymentConfig({
-  ...import.meta.env,
-  ...runtimeUiEnvironment(),
-});
+const uiEnvironment = { ...import.meta.env, ...runtimeUiEnvironment() };
+export const isLocalWebAuth = enabled(uiEnvironment.VITE_LOCAL_WEB_AUTH);
+export const WEB_SESSION_MARKER = "aswt_web_session";
+export const uiDeploymentConfig = parseUiDeploymentConfig(
+  isLocalWebAuth
+    ? {
+        ...uiEnvironment,
+        VITE_API_URL: globalThis.location.origin,
+        VITE_API_KEY: WEB_SESSION_MARKER,
+        VITE_USER_ID: undefined,
+      }
+    : uiEnvironment,
+);
 export const isDemoMode = uiDeploymentConfig.demoMode;
 /** One switch for agent preview loads; each telemetry or nudge surface checks it. */
 export const isAgentPreview = uiDeploymentConfig.agentPreview;

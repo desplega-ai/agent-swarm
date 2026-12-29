@@ -36,6 +36,7 @@ import { Label } from "@/components/ui/label";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { cn } from "@/lib/utils";
+import { LocalLogoutButton } from "./local-auth";
 
 export function userInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
@@ -77,6 +78,7 @@ export function UserSwitcher() {
               <span className="sr-only">Signed in as </span>
               <span className="truncate font-medium">{user.name}</span>
             </span>
+            <LocalLogoutButton />
           </div>
         </SidebarMenuItem>
       </SidebarMenu>

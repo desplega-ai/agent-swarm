@@ -11,6 +11,7 @@ import type { User } from "../types";
 import { verifyPageSession } from "../utils/page-session";
 import type { HttpRequestAuth } from "../utils/request-auth-context";
 import { verifyTokenEquality } from "../workflows/triggers";
+import { resolveWebSession, WEB_SESSION_MARKER } from "./web-session";
 
 export function extractBearer(req: IncomingMessage): string | null {
   const raw = req.headers.authorization;
@@ -31,6 +32,7 @@ export async function resolveHttpRequestAuth(
 ): Promise<HttpRequestAuth | null> {
   const bearer = extractBearer(req);
   if (!bearer) return null;
+  if (bearer === WEB_SESSION_MARKER) return resolveWebSession(req);
 
   if (apiKey && verifyTokenEquality(apiKey, bearer)) {
     const pageSession = singleHeader(req, "x-page-session");

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useApiVersion } from "@/api/hooks/use-stats";
 import { useUpdateUser, useUser } from "@/api/hooks/use-users";
 import type { MediaIcon, User, UserCommsPrefs } from "@/api/types";
+import { WebPasswordDialog } from "@/components/identity/local-auth";
 import { MediaIconField } from "@/components/shared/media-icon-field";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { UserAvatar } from "@/components/shared/user-avatar";
@@ -31,6 +32,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useCurrentUser } from "@/contexts/current-user-context";
 import { useRolesGate } from "@/hooks/use-roles-gate";
 import { formatRelative } from "@/lib/relative-time";
 import { titleEdit, titleWriteKey, userTitle } from "@/lib/user-title";
@@ -587,6 +589,7 @@ export default function PersonDetailPage() {
   const navigate = useNavigate();
   const { data: user, isLoading, error } = useUser(id);
   const roles = useRolesGate();
+  const { grants } = useCurrentUser();
 
   // Tabs are URL-driven (`?tab=profile|identities|events`) so deep-linking,
   // refresh, and shared screenshots all land on the right tab. Mirrors the
@@ -651,6 +654,9 @@ export default function PersonDetailPage() {
         <UserAvatar id={user.id} name={user.name} avatar={user.avatar ?? null} size="default" />
         <h1 className="text-2xl font-semibold tracking-tight">{user.name}</h1>
         <UserStatusPill status={user.status} />
+        {grants?.grantsAll && user.email && user.status !== "suspended" && (
+          <WebPasswordDialog userId={user.id} />
+        )}
         {user.email && (
           <span className="text-sm text-muted-foreground font-mono">{user.email}</span>
         )}

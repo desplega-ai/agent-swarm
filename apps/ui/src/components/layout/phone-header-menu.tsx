@@ -4,6 +4,7 @@ import {
   Github,
   Lightbulb,
   ListChecks,
+  LogOut,
   MessageSquarePlus,
   Moon,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import { useUiTelemetry } from "@/api/hooks/use-ui-telemetry";
 import { useStatusContext } from "@/app/status-context";
 import { useContextPanel } from "@/components/context-panel/context-panel-state";
 import { useContextPanelOffered } from "@/components/context-panel/context-session-panel";
+import { localLogout } from "@/components/identity/local-auth";
 import { userInitials } from "@/components/identity/user-switcher";
 import { useWaitingImprovements } from "@/components/improvements/improvement-header-button";
 import { ImprovementsSheet } from "@/components/improvements/improvements-sheet";
@@ -29,6 +31,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useTheme } from "@/hooks/use-theme";
+import { isLocalWebAuth } from "@/lib/deployment-config";
 import { cn } from "@/lib/utils";
 import { HEALTH_DOT_CLASS, HEALTH_LABEL, HealthPopoverBody } from "./health-badge";
 
@@ -163,6 +166,9 @@ export function PhoneHeaderMenu() {
           checked={theme === "dark"}
           onCheckedChange={() => toggleTheme()}
         />
+        {isLocalWebAuth && (
+          <ActionSheetItem icon={LogOut} label="Sign out" onSelect={() => void localLogout()} />
+        )}
         <ActionSheetItem
           icon={Github}
           label="View on GitHub"

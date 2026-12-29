@@ -654,6 +654,7 @@ export async function setUserRoles(
     // or the operator issues fresh ones; other users are refused from now on.
     if (gated.length > 0) {
       await revokeAllUserCredentials(userId, { kind: "system", id: "operator-granted-role" });
+      await storage.repos.users.deleteWebPassword(userId);
     }
     storage.afterCommit(() => {
       invalidateTelemetryUserRole(userId);
