@@ -683,6 +683,43 @@ export const AI_PROVIDERS: AiProvider[] = [
     ],
   },
   {
+    id: "io-net",
+    name: "IO Intelligence",
+    group: "gateway",
+    type: "Gateway",
+    logo: { provider: "io-net" },
+    harnesses: ["pi", "opencode"],
+    noun: "key",
+    vendor: "io.net",
+    poolVar: "IONET_API_KEY",
+    liveCheck: true,
+    summary:
+      "Open-weight chat and reasoning models on IO Intelligence (io.net) for the pi and opencode harnesses.",
+    steps: [
+      {
+        text: "Create an API key in your [IO Intelligence account](https://io.net/docs/guides/intelligence/api-keys-and-secrets).",
+      },
+      { text: "Paste it below." },
+    ],
+    docs: GATEWAY_GUIDE,
+    fields: [
+      {
+        key: "IONET_API_KEY",
+        label: "API key",
+        kind: "pool",
+        placeholder: "Paste your API key",
+      },
+      {
+        key: "IO_NET_BASE_URL",
+        label: "Base URL",
+        kind: "text",
+        optional: true,
+        placeholder: "https://api.intelligence.io.solutions/api/v1",
+        help: "OpenAI-compatible API root. Leave it empty for the default.",
+      },
+    ],
+  },
+  {
     id: "gateway",
     name: "Your own gateway",
     group: "gateway",

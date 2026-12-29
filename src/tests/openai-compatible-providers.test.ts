@@ -31,6 +31,7 @@ describe("openai-compatible provider table", () => {
   test("providerForModel routes by exact prefix only", () => {
     expect(providerForModel("nan/glm5.3-flash")?.id).toBe("nan");
     expect(providerForModel("helmcode/gemma4")?.id).toBe("helmcode");
+    expect(providerForModel("io-net/openai/gpt-oss-20b")?.id).toBe("io-net");
     expect(providerForModel("openrouter/nan/glm5.3")).toBeUndefined();
     expect(providerForModel("glm5.3")).toBeUndefined();
     expect(providerForModel("nanx/glm5.3")).toBeUndefined();
@@ -44,6 +45,9 @@ describe("openai-compatible provider table", () => {
     expect(providerForKeyVar("HELMCODE_API_KEY")?.id).toBe("helmcode");
     // Z.ai is ZAI_API_KEY only: models.dev's ZHIPU_API_KEY is not honored.
     expect(providerForKeyVar("ZHIPU_API_KEY")).toBeUndefined();
+    expect(providerForKeyVar("IONET_API_KEY")?.id).toBe("io-net");
+    // IO Intelligence is IONET_API_KEY only: models.dev's IOINTELLIGENCE_API_KEY is not honored.
+    expect(providerForKeyVar("IOINTELLIGENCE_API_KEY")).toBeUndefined();
     expect(providerForKeyVar("OPENROUTER_API_KEY")).toBeUndefined();
   });
 
