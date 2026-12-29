@@ -958,6 +958,7 @@ export const platformKeys: Scenario = {
 };
 
 const NAN_KEY = "NAN_API_KEY";
+const IO_NET_KEY = "IONET_API_KEY";
 
 // The pick ranks keys by the score of `selectionStrategy` (lowest first, 0.10 band), so these
 // assertions on keyPace and keyUsage decide which key the worker draws.
@@ -1299,6 +1300,48 @@ export const platformPoolKeys: Scenario = {
           .length === 0,
         "the config row is gone",
       );
+
+      // ── a hyphenated provider id with a stored base URL ────────────────────
+      // `io-net` reads IO_NET_BASE_URL; these calls send no `baseUrl` of their own.
+      const ioBase = await putConfig(ctx, {
+        key: "IO_NET_BASE_URL",
+        value: `${provider.origin}/io-net/v1`,
+      });
+      cleanup.add("remove the IO Intelligence base URL", async () => {
+        await deleteConfig(ctx, String(ioBase.id));
+        await reloadConfig(ctx);
+      });
+      const ioRejected = await ctx.api("POST", "/api/config/pool-keys", {
+        body: { key: IO_NET_KEY, value: `io-${ctx.nonce}-reject` },
+      });
+      expectStatus(ioRejected, [422], "append an IO Intelligence key the provider rejects");
+      expect(
+        asRecords(ioRejected.json, "checks")[0]?.result === "rejected" &&
+          asRecord((await ctx.api("GET", `/api/config/pool-keys?key=${IO_NET_KEY}`)).json)
+            .source === "none",
+        "a rejected IO Intelligence key is not stored",
+      );
+      const ioGood = `io-${ctx.nonce}-good1`;
+      const ioGoodPath = `/api/config/pool-keys?key=${IO_NET_KEY}&index=0&suffix=${ioGood.slice(-5)}`;
+      const ioAdded = await ctx.api("POST", "/api/config/pool-keys", {
+        body: { key: IO_NET_KEY, value: ioGood },
+      });
+      expectStatus(ioAdded, [200], "append a good IO Intelligence key");
+      cleanup.add("remove the IO Intelligence key", async () => {
+        await ctx.api("DELETE", ioGoodPath);
+      });
+      expect(
+        asRecords(ioAdded.json, "checks")[0]?.result === "verified",
+        "the IO Intelligence key is verified against the provider",
+      );
+      expect(
+        provider.requests.some(
+          (r) =>
+            r.path === "/io-net/v1/models" && r.headers.get("authorization") === `Bearer ${ioGood}`,
+        ),
+        "the check used the stored IO_NET_BASE_URL",
+      );
+      expectStatus(await ctx.api("DELETE", ioGoodPath), [200], "delete the IO Intelligence key");
     } finally {
       await cleanup.run();
     }
