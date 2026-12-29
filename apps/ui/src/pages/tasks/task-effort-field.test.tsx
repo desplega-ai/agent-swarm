@@ -118,10 +118,10 @@ describe("TaskEffortField", () => {
     // smol on claude = haiku, now Haiku 5.5: effort levels up to xhigh, no off.
     expect(await optionLabels(view.container)).toEqual([
       "Agent default",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
+      "Low",
+      "Medium",
+      "High",
+      "X-High",
     ]);
     await view.unmount();
   });

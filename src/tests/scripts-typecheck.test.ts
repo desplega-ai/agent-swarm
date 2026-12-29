@@ -2,7 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { unlink } from "node:fs/promises";
 import { createApp } from "../apps/store";
 import { closeDb, getDbClient, initDb } from "../be/db";
-import { typecheckScript } from "../be/scripts/typecheck";
+import { typecheckScript, typecheckWithAmbient } from "../be/scripts/typecheck";
+import { compileInWorker, terminateTypecheckWorker } from "../be/scripts/typecheck-client";
 
 const TEST_DB_PATH = "./test-scripts-typecheck.sqlite";
 
@@ -250,4 +251,70 @@ describe("per-app generated types", () => {
 
     expect((await typecheckScript("export default async () => ({ ok: true });")).ok).toBe(true);
   });
+});
+
+describe("typecheck worker", () => {
+  const check = (source: string, big = "export {};") =>
+    typecheckWithAmbient({
+      source,
+      modules: { big },
+      checkFile: `import value from "./user-script"; void value;`,
+    });
+  const job = () => ({
+    source: "export default 1;",
+    modules: {},
+    checkFile: `import value from "./user-script"; void value;`,
+    runtimeGlobals: "",
+    paths: {},
+  });
+
+  test("a large cold check does not freeze the event loop", async () => {
+    // About the size of the generated connection types that froze the API.
+    const big = Array.from(
+      { length: 8_000 },
+      (_, i) =>
+        `export interface Big${i} { id: string; count: number; next?: Big${(i + 1) % 8_000}; tags: Array<{ key: string; value: number }>; load(args: { id: string; limit?: number }): Promise<Big${i}> }`,
+    ).join("\n");
+    let last = performance.now();
+    let maxGap = 0;
+    const tick = () => {
+      const now = performance.now();
+      maxGap = Math.max(maxGap, now - last);
+      last = now;
+    };
+    const timer = setInterval(tick, 5);
+    const start = performance.now();
+    const result = await check(
+      `import type { Big0 } from "big"; export default 1 as unknown as Big0;`,
+      big,
+    );
+    const wall = performance.now() - start;
+    tick();
+    clearInterval(timer);
+
+    expect(result).toEqual({ ok: true });
+    // Relative to the check itself, so a loaded runner does not flip it. An inline
+    // compile blocks for the whole check.
+    expect(maxGap).toBeLessThan(wall / 2);
+  }, 60_000);
+
+  test("concurrent checks each get their own result", async () => {
+    const [bad, good] = await Promise.all([
+      check(`const n: number = "one"; export default n;`),
+      check("export default 2;"),
+    ]);
+    expect(bad.ok).toBe(false);
+    expect(good).toEqual({ ok: true });
+  }, 30_000);
+
+  test("a killed or timed-out worker rejects and the next check succeeds", async () => {
+    const killed = compileInWorker(job());
+    queueMicrotask(terminateTypecheckWorker);
+    await expect(killed).rejects.toThrow("script typecheck worker");
+
+    terminateTypecheckWorker();
+    await expect(compileInWorker(job(), { timeoutMs: 1 })).rejects.toThrow("timed out after 1 ms");
+
+    expect(await compileInWorker(job())).toEqual({ ok: true });
+  }, 30_000);
 });

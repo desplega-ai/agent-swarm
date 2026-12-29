@@ -106,10 +106,10 @@ test("Self-hosted SigNoz registers a separate MCP endpoint without Cloud OAuth @
 }) => {
   await page.goto("/integrations/signoz");
   await page.getByRole("link", { name: "Add MCP server" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add MCP Server" });
+  const dialog = page.getByRole("dialog", { name: "Add MCP server" });
   await expect(dialog.getByRole("textbox").first()).toHaveValue("signoz-self-hosted");
   await expect(dialog.getByRole("combobox")).toHaveText("http");
-  const save = dialog.getByRole("button", { name: "Save" });
+  const save = dialog.getByRole("button", { name: "Add server" });
   await expect(save).toBeDisabled();
   await dialog.getByPlaceholder(/^https:\/\//).fill("https://example.com/mcp");
   await save.click();

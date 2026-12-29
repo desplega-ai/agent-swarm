@@ -171,12 +171,14 @@ function svixHeaders(secret: string, body: string): Record<string, string> {
 
 /**
  * Verified AgentMail deliveries reach task routing. The sender is linked to a user only when
- * AgentMail authenticated it, and the sender filter reads the mailbox, not the display name.
+ * AgentMail authenticated it. The sender filter reads the mailbox, not the display name, and
+ * lets through authenticated senders only.
  */
 async function checkAgentMailSenders(
   ctx: ScenarioContext,
   secret: string,
   domain: string,
+  clearSenderFilter: () => Promise<void>,
 ): Promise<void> {
   const boss = await ctx.api("POST", "/api/users", {
     body: { name: `Boss ${ctx.nonce}`, email: `boss@${domain}`, role: "admin" },
@@ -185,7 +187,12 @@ async function checkAgentMailSenders(
   const bossId = String(asRecord(asRecord(boss.json).user).id);
   const leadId = await registerLead(ctx, `e2e-agentmail-lead-${ctx.nonce}`);
   try {
-    const deliver = async (eventType: string, from: string | string[], subject: string) => {
+    const deliver = async (
+      eventType: string,
+      from: string | string[],
+      subject: string,
+      labels = eventType.endsWith(".unauthenticated") ? ["unauthenticated"] : [],
+    ) => {
       const body = JSON.stringify({
         event_type: eventType,
         event_id: `evt_${subject}`,
@@ -195,7 +202,7 @@ async function checkAgentMailSenders(
           message_id: `msg_${subject}`,
           from_: Array.isArray(from) ? from : [from],
           to: [`inb_${ctx.nonce}@agentmail.to`],
-          labels: eventType.endsWith(".unauthenticated") ? ["unauthenticated"] : [],
+          labels,
           subject,
           text: "hello",
         },
@@ -233,14 +240,22 @@ async function checkAgentMailSenders(
       ["Other <other@elsewhere.test>", `Boss <boss@${domain}>`],
       second,
     );
+    // The filter needs an authenticated sender; the event type or the label says it is not one.
+    const byType = `by-type-${ctx.nonce}`;
+    await deliver("message.received.unauthenticated", `Boss <boss@${domain}>`, byType, []);
+    const byLabel = `by-label-${ctx.nonce}`;
+    await deliver("message.received", `Boss <boss@${domain}>`, byLabel, ["unauthenticated"]);
     const signed = `signed-${ctx.nonce}`;
     await deliver("message.received", `Boss <boss@${domain}>`, signed);
     expect((await waitForTask(signed))?.requestedByUserId === bossId, "signed mail is linked");
     expect(merges() === 1, `signed mail links the user once, got ${merges()}`);
     expect(taskFor(quoted) === null, "the sender filter reads the mailbox, not the display name");
     expect(taskFor(second) === null, "the sender filter reads the first From entry only");
+    expect(taskFor(byType) === null, "the sender filter drops an unauthenticated event type");
+    expect(taskFor(byLabel) === null, "the sender filter drops an unauthenticated label");
 
-    // A sender AgentMail could not authenticate still reaches the lead, unlinked.
+    // With no sender filter, a sender AgentMail could not authenticate reaches the lead, unlinked.
+    await clearSenderFilter();
     const unsigned = `unsigned-${ctx.nonce}`;
     await deliver("message.received.unauthenticated", `Boss <boss@${domain}>`, unsigned);
     const task = await waitForTask(unsigned);
@@ -525,18 +540,28 @@ export const platformWebhooks: Scenario = {
         !(await requestReview(2, head("a"))),
         "a request on a head under review opens no task",
       );
-      expect(await requestReview(3, head("a")), "a run on #2 does not cover #3 at the same head");
       await reviewRun(4, head("a"), { sideEffects: true });
-      expect(await requestReview(4, head("b")), "a request on a new head opens a task");
       await reviewRun(5, head("c"), {});
-      expect(await requestReview(5, head("c")), "a run that posts nothing does not cover #5");
       const finished = await reviewRun(6, head("d"), { sideEffects: true });
       expectStatus(
         await ctx.api("POST", `/api/workflow-runs/${finished}/cancel`, { body: {} }),
         [200],
         "end the review run of #6",
       );
-      expect(await requestReview(6, head("d")), "a request after the run ended opens a task");
+      // A request with no run waits 7 s for one, so send these together.
+      const [otherPr, newHead, silentRun, endedRun, lateRun] = await Promise.all([
+        requestReview(3, head("a")),
+        requestReview(4, head("b")),
+        requestReview(5, head("c")),
+        requestReview(6, head("d")),
+        requestReview(7, head("e")),
+        Bun.sleep(1_500).then(() => reviewRun(7, head("e"), { sideEffects: true })),
+      ]);
+      expect(otherPr, "a run on #2 does not cover #3 at the same head");
+      expect(newHead, "a request on a new head opens a task");
+      expect(silentRun, "a run that posts nothing does not cover #5");
+      expect(endedRun, "a request after the run ended opens a task");
+      expect(!lateRun, "a run that starts during the wait covers #7");
 
       for (const login of [strangerLogin, memberLogin]) {
         await ctx.api("DELETE", `/api/kv/_/integration:unmapped:github/${login}:meta`);
@@ -697,7 +722,10 @@ export const platformWebhooks: Scenario = {
         "a verified delivery that cannot be archived asks for a retry",
       );
 
-      await checkAgentMailSenders(ctx, agentmailSecret, mailDomain);
+      await checkAgentMailSenders(ctx, agentmailSecret, mailDomain, async () => {
+        await putConfig(ctx, { key: "AGENTMAIL_SENDER_DOMAIN_FILTER", value: "" });
+        await reloadConfig(ctx);
+      });
 
       // ── Kapso (HMAC secret read straight from config) ──────────────────────
       const kapso = (body: string, signature?: string) =>

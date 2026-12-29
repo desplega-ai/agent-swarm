@@ -10,7 +10,6 @@ import { useEnvPresence } from "@/api/hooks/use-integrations-meta";
 import type { SwarmConfig } from "@/api/types";
 import { Spinner } from "@/components/kibo-ui/spinner";
 import { BrandLogo } from "@/components/shared/brand-logo";
-import { KeyStatusPill } from "@/components/shared/key-status-pill";
 import { SecretInput } from "@/components/shared/secret-input";
 import { StatusLine } from "@/components/shared/status-icon";
 import { Button } from "@/components/ui/button";
@@ -76,19 +75,7 @@ function subtitle(status: TranscriptionStatus | null, pinned: string | undefined
   if (status.provider === null) {
     return "TRANSCRIPTION_PROVIDER is set in the deployment env. Its key decides the provider.";
   }
-  if (status.source === "explicit") {
-    return (
-      <>
-        Uses its own key, <KeyName>{TRANSCRIPTION_API_KEY}</KeyName>.
-      </>
-    );
-  }
-  return (
-    <>
-      Auto-detected: reuses <KeyName>{status.keyEnv ?? ""}</KeyName>, already configured on the
-      swarm.
-    </>
-  );
+  return null;
 }
 
 /** Transcription state from the stored rows and the env presence of its keys. */
@@ -116,7 +103,6 @@ export function TranscriptionTab() {
   if (loading) return <Skeleton className="h-56 w-full" />;
 
   const spec = providerSpec(status?.provider ?? null);
-  const pinned = stored(configs, "TRANSCRIPTION_PROVIDER") !== undefined;
   const model = stored(configs, "TRANSCRIPTION_MODEL");
   const baseUrl =
     status?.source === "explicit" ? stored(configs, "TRANSCRIPTION_BASE_URL") : undefined;
@@ -136,37 +122,23 @@ export function TranscriptionTab() {
         mark={
           <span
             aria-hidden
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-border bg-background "
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-border bg-background"
           >
             {spec ? <ProviderMark id={spec.id} className="size-5" /> : <Mic className="size-5" />}
           </span>
         }
         title={title}
-        status={
-          <KeyStatusPill tone={status ? "success" : "neutral"}>
-            {status ? "On" : "Off"}
-          </KeyStatusPill>
-        }
         subtitle={subtitle(status, stored(configs, "TRANSCRIPTION_PROVIDER")?.toLowerCase())}
         facts={
           <>
-            <FactRow
-              label="Provider"
-              note={
-                status
-                  ? pinned
-                    ? "pinned"
-                    : status.provider
-                      ? "auto-detected"
-                      : undefined
-                  : undefined
-              }
-            >
-              {status ? title : "None"}
-            </FactRow>
             {spec ? (
               <FactRow label="Model" note={model ? undefined : "provider default"}>
                 <Mono>{model ?? spec.defaultModel}</Mono>
+              </FactRow>
+            ) : null}
+            {status?.provider ? (
+              <FactRow label="Picked by">
+                {stored(configs, "TRANSCRIPTION_PROVIDER") ? "Your setting" : "Auto-detect"}
               </FactRow>
             ) : null}
             {status?.keyEnv ? (
@@ -179,7 +151,6 @@ export function TranscriptionTab() {
                 <Mono>{baseUrl ?? spec.defaultBaseUrl}</Mono>
               </FactRow>
             ) : null}
-            <FactRow label="Applies">To the next voice note. No restart.</FactRow>
           </>
         }
         aside={
@@ -207,12 +178,9 @@ export function TranscriptionTab() {
           </>
         }
         footer={
-          <>
-            <span>The stored values are on the transcription settings page.</span>
-            <Link to="/integrations/transcription" className="text-primary hover:underline">
-              All settings
-            </Link>
-          </>
+          <Link to="/integrations/transcription" className="text-primary hover:underline">
+            All transcription settings
+          </Link>
         }
       />
     </div>

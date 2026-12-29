@@ -146,7 +146,7 @@ export function useTabInfo(tab: string, view: string | null, poll: SessionPoll =
   const crumb = groupCrumb(item.groupKey, me, nameOf, labels);
   return {
     title,
-    tip: `${title} · ${crumb}`,
+    tip: `${title}, ${crumb}`,
     icon: null,
     unread: showsUnread(item),
     activity: activityOf(item),

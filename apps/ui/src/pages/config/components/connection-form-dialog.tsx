@@ -65,11 +65,9 @@ export function ConnectionFormDialog({
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{editConnection ? "Edit Connection" : "Add Connection"}</DialogTitle>
+            <DialogTitle>{editConnection ? "Edit server" : "Add server"}</DialogTitle>
             <DialogDescription>
-              {editConnection
-                ? "Update connection settings. A health check will run on save."
-                : "Add a new API server connection. A health check will verify the connection."}
+              The server must answer a health check before it is saved.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -94,7 +92,7 @@ export function ConnectionFormDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="conn-key">API Key</Label>
+              <Label htmlFor="conn-key">API key</Label>
               <div className="flex gap-1">
                 <Input
                   id="conn-key"
@@ -132,9 +130,8 @@ export function ConnectionFormDialog({
               type="submit"
               disabled={!form.apiUrl || !form.apiKey}
               status={status === "loading" ? "loading" : "idle"}
-              className="bg-primary hover:bg-primary/90"
             >
-              {editConnection ? "Save" : "Connect"}
+              {editConnection ? "Save server" : "Add server"}
             </Button>
           </DialogFooter>
         </form>

@@ -6,6 +6,94 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.25.2] - 2026-12-29
+
+### Added
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default):
+  - Write to the agent from the card of a result or a failed session, with Undo for 5 seconds (#4642). Select a part of the answer to quote it (#4650).
+  - A message goes out once, also when the page closes or the connection drops (#4644, #4646).
+  - Many questions show as a list with one open at a time (#4673), and the card keeps its place while you write (#4647).
+
+### Changed
+- Workflows: `script` nodes now run as the reduced user `nobody`, like other scripts, when the API runs as root with `setpriv`, as in the published images (#4672). **When you upgrade:** if a script needs files of the API user, open the folder to `nobody`, or set `WORKFLOW_SCRIPT_DROP_PRIVILEGES=false` on the API and restart it.
+- Install: the Templates Builder makes a random `API_KEY` for each install, and the example Compose files stop with a message when `API_KEY` is not set. The API logs a warning at startup when its key is an example value from the docs (#4671).
+- agent-fs pins bumped 0.18.64 -> 0.18.65. A share link now ends when its file is deleted or moved, and shared files stream through the agent-fs server on every storage backend.
+- Worker image: amp 0.0.1798459239-g35b8ba and qwen-code 0.33.1 (#4656, #4682).
+- Docs: guides for employee expense exceptions (#4684) and partner API changes (#4683), release notes for the week of 2026-12-28 (#4663), TLA+ specs synced with main (#4661), and how budgets affect runtime pools and what a workflow save checks.
+
+### Fixed
+- Budgets: a worker skips tasks from a user who is over their budget and takes the next task that is assigned to it (#4660).
+- Runtime pools: an agent that is over its budget no longer holds a pool slot that another agent can use (#4658).
+- Workflows: saving a workflow refuses a validator config that cannot run, and a failed check names the validator's error (#4662).
+- KV: a read that finds an expired key no longer deletes a new value that was written at the same moment (#4667).
+- Rocket.Chat: code, links and lone `*` or `~` characters reach the agent unchanged (#4628).
+- Kapso: WhatsApp error 131051 (unsupported message type) is no longer reported as an expired session window (#4668).
+- UI: on an iPhone, the box that you write in stays in view while the keyboard opens (#4675, #4654).
+- Inbox: a result that you marked Done stays in Done when you open its session (#4640), and Done leaves out an item with a message that is not sent (#4649).
+- CI and tests: less flaky UI end-to-end tests (#4641, #4645, #4653, #4676) and a stricter E2E coverage check (#4655).
+
+## [2.25.1] - 2026-12-28
+
+### Added
+- Approvals: a person sees the approval requests of the sessions that they can read, the requests that are about them, and the requests with no source task. The list leaves out the others, and reading, answering or cancelling one of them returns 403. Agents, and the shared key with no person picked, still see every request (#4631).
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default): a card shows up to 2,000 characters of a result instead of 400, and its buttons stay in view while you read (#4630).
+
+### Changed
+- Worker image: amp 0.0.1798358444-gba1ebc and dsh 0.4.0-rc.1 (#4622, #4623).
+- Docs: who can see an approval request, in the MCP tools, workflows, sessions and self-hosting pages.
+
+### Fixed
+- AgentMail: with `AGENTMAIL_SENDER_DOMAIN_FILTER` set, mail whose sender AgentMail could not authenticate no longer reaches an agent, even when its From address is on the list (#4635).
+- Inbox: the answer to a message that you write after a pull request merged or closed shows in the queue again (#4629).
+- CI and tests: the UI end-to-end tests load the Monaco editor from the installed package instead of a CDN (#4638), the menu test finds its task in a long list (#4632), and the inbox spec is split so the shards take equal time (#4621).
+
+## [2.25.0] - 2026-12-27
+
+### Added
+- Sessions: type `@` in the composer to pick a person. When the session owner sends the message, the session is shared with that person, and the composer says so first (#4514). A person named in a session is a chip with a card on hover, focus or tap (#4511).
+- Approvals: people can answer approval requests from Discord and Microsoft Teams (#4560).
+- Workers: with `WORKER_TOKEN_EXCHANGE=true`, each worker container trades the shared key for its own worker token at start. Off by default (#4498).
+- Mistral Vibe: steering messages reach a running task (#4570), and each model offers its own reasoning-effort levels (#4572).
+- Links: the swarm records which task made, works on or names a pull request, page, file, app row or web address (#4510, #4512, #4522, #4540). Agents name what their work is about with `about` in `store-progress` and a `links` skill (#4517), and use `link-add`, `link-list` and `link-remove` by hand (#4516).
+- Events: the swarm records what happens to linked pull requests and issues from provider webhooks (#4523). Without a webhook it asks the provider every 15 minutes; `VCS_LINK_POLL_MINUTES` changes that, and `0` turns it off (#4528). `OBJECT_EVENTS_RETENTION_DAYS` limits how long the rows stay (#4523).
+- OpenTelemetry: a task's trace continues into agent-fs (#4545) and into the shell of most harnesses (#4546).
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default): one page with what waits for you.
+  - Queue: approvals and agents that wait for credentials (#4543), results to review and problems to retry (#4548), one item per pull request (#4551), people, failed workflows and live updates (#4557).
+  - Context: a timeline (#4553), a side panel (#4555), who asks and what a question is about (#4584, #4589), and the sources of a result (#4578).
+  - Answers: Discard (#4583), one card for things that need the same answer (#4604), an Undo for each act (#4592), and mute for a workflow that asks too often (#4617).
+  - List: a tab for each shelf (#4598), search (#4600, #4593, #4609), Done by day (#4588, #4605), opening things from any tab (#4599), and keys and multi-select (#4587, #4614, #4615).
+  - Phone: an app-like layout (#4575), one arrow back (#4612), one bottom bar (#4613), swipe and hold (#4616).
+- Full worker image: `bjq` 0.1.2 (experimental) next to `jq`, for large JSON files (#4542).
+- Evals: a `link-about` scenario (#4518), and the Lead's extension offer is graded in `docs-suggestion` (#4529).
+
+### Changed
+- Worker image: the Claude Code tool hooks start in about 50 ms instead of about 400 ms, from a small bundle (#4547).
+- Worker image: claude-code 2.1.358, pi 1.12.0, amp, vibe 3.2.9, agy 1.6.4, qwen-code 0.32.0 and dsh 0.4.0-alpha.3 (#4503, #4532, #4571, #4582, #4594, #4608).
+- agent-fs pins: 0.18.57 to 0.18.64 (#4539, #4558, #4567, #4579, #4585, #4611).
+- Apps: named queries filter in the database. A filtered query on 84,000 rows takes about 30 ms instead of 2.4 s on Postgres (#4507).
+- API: secret scrubbing of large results is much faster (#4515, #4562).
+- UI: plainer pages across the dashboard (#4591).
+- Dependencies: 33 minor and patch updates (#4457), and patched docs-site packages for three Dependabot alerts (#4535).
+- Docs: guides for shared context and for self-hosting in production (#4595), a complete agent-fs backup list (#4569), an extensions skill patch (#4531), and TLA+ specs synced with main (#4533, #4573, #4596).
+
+### Fixed
+- Scheduler: a slow workflow no longer delays every other schedule (#4556).
+- Schedules: a stale edit no longer re-enables a one-time schedule that already fired (#4527).
+- Scripts: the typecheck of a script save no longer blocks the API (#4581).
+- Security: environment secrets are redacted whatever their name ends in (#4505), invite tokens are redacted in request logs (#4549), and script-run tokens cannot use the swarm's VCS tokens (#4538).
+- Extensions: a script that a legacy extension runs can no longer run app or task actions (#4521).
+- Messaging: an unread message beyond the first page stays unread (#4525).
+- Runtime pools: an always-on pool moves to a new image without a gap (#4513).
+- GitHub: a review request waits a few seconds for a review workflow before it opens a review task (#4590).
+- Slack: `*` bullets and lone asterisks no longer turn into italic text (#4520).
+- Internal AI: internal `claude -p` calls load no MCP servers (#4564).
+- Inbox: a reload keeps an answer that you just gave (#4603), and a fast answer to the next question goes out (#4607).
+- UI: session replies show people's names instead of Slack tokens (#4508).
+- UI: on an iPhone, the session stays in view while you write (#4610), and a tap that closes a menu presses nothing else (#4618).
+- UI: a middle click on a tab no longer pastes into the composer (#4561), and a quick click on a link leaves no preview open (#4563).
+- UI: the marketplace keeps the chosen view when you reset the search (#4519) and stops asking for an extension that you deleted (#4586).
+- CI and tests: the unit suite no longer inherits a worker's environment (#4504), artifact uploads run one at a time (#4568), and many flaky tests are fixed (#4501, #4502, #4506, #4530, #4534, #4536, #4559, #4566, #4574, #4577, #4580, #4597, #4601, #4606, #4619).
+
 ## [2.24.0] - 2026-12-23
 
 ### Added

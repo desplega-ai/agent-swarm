@@ -30,12 +30,14 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { taskListTitle } from "@/lib/task-title";
 import { useCan } from "@/lib/use-can";
 import { userTitle } from "@/lib/user-title";
-import { formatRelativeTime } from "@/lib/utils";
+import { formatSmartTime } from "@/lib/utils";
 import { CreateTaskDialog, type TaskFormData } from "./create-task-dialog";
 import { useStalePageCorrection } from "./use-stale-page-correction";
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
 const DEFAULT_PAGE_SIZE = 100;
+/** The params "Clear filters" removes; the view and the page size stay. */
+const FILTER_KEYS = ["status", "agent", "schedule", "requester", "search", "heartbeat"] as const;
 
 export default function TasksPage() {
   // A Viewer lists tasks but cannot create one.
@@ -62,28 +64,32 @@ export default function TasksPage() {
   // Single setter that updates one key while preserving others
   const setParam = useCallback(
     (key: string, value: string, resetPage = true) => {
-      setSearchParams((prev) => {
-        const next = new URLSearchParams(prev);
-        // Set or delete the key
-        const defaultValues: Record<string, string> = {
-          status: "all",
-          agent: "all",
-          schedule: "all",
-          requester: "all",
-          search: "",
-          view: "table",
-          page: "0",
-          pageSize: String(DEFAULT_PAGE_SIZE),
-        };
-        if (value === (defaultValues[key] ?? "")) {
-          next.delete(key);
-        } else {
-          next.set(key, value);
-        }
-        // Reset page when changing filters
-        if (resetPage && key !== "page") next.delete("page");
-        return next;
-      });
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          // Set or delete the key
+          const defaultValues: Record<string, string> = {
+            status: "all",
+            agent: "all",
+            schedule: "all",
+            requester: "all",
+            search: "",
+            view: "table",
+            page: "0",
+            pageSize: String(DEFAULT_PAGE_SIZE),
+          };
+          if (value === (defaultValues[key] ?? "")) {
+            next.delete(key);
+          } else {
+            next.set(key, value);
+          }
+          // Reset page when changing filters
+          if (resetPage && key !== "page") next.delete("page");
+          return next;
+        },
+        // Back leaves the list instead of undoing each filter or typed letter.
+        { replace: key !== "page" },
+      );
     },
     [setSearchParams],
   );
@@ -225,7 +231,6 @@ export default function TasksPage() {
     });
   }
 
-  const total = tasksData?.total ?? 0;
   const { page: listPage, stale: pageStale } = useStalePageCorrection(
     page,
     pageSize,
@@ -238,8 +243,7 @@ export default function TasksPage() {
     scheduleFilter !== "all" ||
     requesterFilter !== "all" ||
     searchParam !== "" ||
-    includeHeartbeat ||
-    page !== 0;
+    includeHeartbeat;
 
   // Facets inside the Filters popover; search and page are counted apart.
   const activeFilterCount = [
@@ -251,7 +255,15 @@ export default function TasksPage() {
   ].filter(Boolean).length;
 
   const clearFilters = useCallback(() => {
-    setSearchParams(new URLSearchParams());
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const key of FILTER_KEYS) next.delete(key);
+        next.delete("page");
+        return next;
+      },
+      { replace: true },
+    );
   }, [setSearchParams]);
 
   const onRowClicked = useMemo(
@@ -296,16 +308,16 @@ export default function TasksPage() {
                   checked={includeHeartbeat}
                   onCheckedChange={(checked) => setParam("heartbeat", checked ? "true" : "")}
                 />
-                Show system
+                Show system tasks
               </label>
               {hasActiveFilters ? (
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-xs text-muted-foreground"
+                  className="text-xs text-muted-foreground sm:hidden"
                   onClick={clearFilters}
                 >
-                  Clear all
+                  Clear filters
                 </Button>
               ) : null}
             </div>
@@ -318,14 +330,14 @@ export default function TasksPage() {
               triggerClassName="w-full"
               placeholder="Status"
               options={[
-                { value: "all", label: "All Statuses" },
+                { value: "all", label: "All statuses" },
                 { value: "draft", label: "Draft" },
                 { value: "backlog", label: "Backlog" },
                 { value: "unassigned", label: "Unassigned" },
                 { value: "offered", label: "Offered" },
                 { value: "reviewing", label: "Reviewing" },
                 { value: "pending", label: "Pending" },
-                { value: "in_progress", label: "In Progress" },
+                { value: "in_progress", label: "In progress" },
                 { value: "paused", label: "Paused" },
                 { value: "completed", label: "Completed" },
                 { value: "failed", label: "Failed" },
@@ -343,7 +355,7 @@ export default function TasksPage() {
               placeholder="Agent"
               searchPlaceholder="Search agents…"
               options={[
-                { value: "all", label: "All Agents" },
+                { value: "all", label: "All agents" },
                 ...(agents ?? []).map((a) => ({
                   value: a.id,
                   label: a.name,
@@ -360,7 +372,7 @@ export default function TasksPage() {
               placeholder="Schedule"
               searchPlaceholder="Search schedules…"
               options={[
-                { value: "all", label: "All Schedules" },
+                { value: "all", label: "All schedules" },
                 ...(schedules ?? []).map((s) => ({
                   value: s.id,
                   label: s.name,
@@ -382,7 +394,7 @@ export default function TasksPage() {
                   ...(currentUserState === "ready" && currentUserId
                     ? [{ value: "me", label: "Me" }]
                     : []),
-                  { value: "none", label: "Unattributed" },
+                  { value: "none", label: "No requester" },
                   ...(users ?? []).map((u) => ({
                     value: u.id,
                     label: u.name?.trim() || u.email?.trim() || u.id,
@@ -453,14 +465,13 @@ export default function TasksPage() {
             <MobileListRow
               key={task.id}
               to={`/tasks/${task.id}`}
-              live={task.status === "in_progress"}
               title={taskListTitle(task)}
               status={<StatusBadge status={task.status} />}
               meta={[
                 task.agentId
                   ? (agentMapRef.current.get(task.agentId) ?? "Unknown agent")
                   : "Unassigned",
-                formatRelativeTime(task.createdAt),
+                formatSmartTime(task.createdAt),
               ]}
             />
           ))}
@@ -489,7 +500,7 @@ export default function TasksPage() {
       <ListPager
         page={listPage}
         pageSize={pageSize}
-        total={total}
+        total={tasksData?.total}
         pageSizeOptions={PAGE_SIZE_OPTIONS}
         onPageChange={(next) => setParam("page", String(next), false)}
         onPageSizeChange={(size) => setParam("pageSize", String(size))}

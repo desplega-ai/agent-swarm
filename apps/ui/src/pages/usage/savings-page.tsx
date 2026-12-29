@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { StatusLine } from "@/components/shared/status-icon";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { InfoTip } from "@/components/ui/info-tip";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatPanel } from "@/components/ui/stat-panel";
@@ -33,7 +34,7 @@ const TIERS: readonly SavingsTier[] = ["smol", "regular", "smart", "ultra"];
 const TIER_OPTIONS: readonly SegmentedControlOption<SavingsTier>[] = TIERS.map((tier) => ({
   value: tier,
   label: tier,
-  tooltip: `Agents on ${TIER_MODEL[tier]}`,
+  tooltip: `Compare with agents on ${TIER_MODEL[tier]}`,
 }));
 
 const coerceRange = (v: string): Range => (v in RANGE_DAYS ? (v as Range) : "30d");
@@ -55,10 +56,11 @@ function rankedRows(rows: SavingsJobRow[], href: (row: SavingsJobRow) => string 
 function KindRow({ label, kind }: { label: string; kind: SavingsKindTotals }) {
   return (
     <DetailRow label={label}>
-      {formatUsd(kind.savingUsd)}
-      <span className="text-muted-foreground">
-        {" "}
-        · {formatCount(kind.jobs)} {kind.jobs === 1 ? "job" : "jobs"}
+      <span className="flex gap-4">
+        <span className="text-muted-foreground">
+          {formatCount(kind.jobs)} {kind.jobs === 1 ? "job" : "jobs"}
+        </span>
+        {formatUsd(kind.savingUsd)}
       </span>
     </DetailRow>
   );
@@ -152,11 +154,11 @@ export function SavingsPage() {
     body = (
       <EmptyState
         icon={PiggyBank}
-        title={data.reason === "not-computed" ? "Not computed yet" : "No runs in this window"}
+        title={data.reason === "not-computed" ? "Not computed yet" : "No runs in this range"}
         description={
           data.reason === "not-computed"
-            ? `The savings rollup is still filling the last ${data.window.days} days. It runs every hour.`
-            : "No workflow or script ran in this range. Pick a longer range."
+            ? `The savings of the last ${data.window.days} days are still being computed. They update every hour.`
+            : "No workflow or script ran. Pick a longer range."
         }
       />
     );
@@ -170,42 +172,30 @@ export function SavingsPage() {
           updating && "opacity-60",
         )}
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatPanel
-            label={`Saved (${data.window.days}d)`}
+            label={`Saved in ${data.window.days} days`}
             value={
               <span className="font-mono tabular-nums text-status-success-strong">
                 {formatUsd(total.savingUsd.p50)}
               </span>
             }
-            detail={`${formatUsd(total.savingUsd.p10)} to ${formatUsd(total.savingUsd.p90)}`}
-            info={`What every workflow and script run would have cost as agent tasks, minus their estimated cost. The range is the fleet's 80% band. ${note}`}
+            detail={`Likely ${formatUsd(total.savingUsd.p10)} to ${formatUsd(total.savingUsd.p90)}`}
+            info={`What the workflow and script runs would have cost as agent tasks, minus what they cost. ${note}`}
           />
           <StatPanel
-            label="Agent-hours saved"
+            label="Agent hours saved"
             value={
               <span className="font-mono tabular-nums">{formatHours(total.hoursSaved.p50)}</span>
             }
-            detail={`${formatHours(total.hoursSaved.p10)} to ${formatHours(total.hoursSaved.p90)}`}
-            info={`Agent-active hours the same work would have taken, minus the time it took. ${note}`}
+            detail={`Likely ${formatHours(total.hoursSaved.p10)} to ${formatHours(total.hoursSaved.p90)}`}
+            info="The hours agents would have worked to do the same, minus the time the runs took."
           />
           <StatPanel
-            label="Self-optimization"
-            value={
-              <span className="font-mono tabular-nums">
-                {data.selfOptimizationRatio === null
-                  ? "n/a"
-                  : `${data.selfOptimizationRatio.toFixed(1)}x`}
-              </span>
-            }
-            detail={`vs ${formatUsd(data.fleetLlmUsd)} agent spend`}
-            info="What the swarm would have spent without its automations, per dollar it spent on agent sessions in the window: (spend + saved) / spend."
-          />
-          <StatPanel
-            label="Automation cost (est.)"
+            label="Cost of the counted runs (est.)"
             value={<span className="font-mono tabular-nums">{formatUsd(total.actualUsd)}</span>}
-            detail={`${formatUsd(total.measuredUsd)} measured`}
-            info="What the substituted runs cost: agent tasks they started, their reviews and LLM calls, scaled to the substituted share of runs. Measured is the unscaled recorded spend of every run."
+            detail={`All runs cost ${formatUsd(total.measuredUsd)}`}
+            info="The agent tasks the runs started, their reviews and their LLM calls."
           />
         </div>
 
@@ -237,33 +227,35 @@ export function SavingsPage() {
         <div className="grid gap-4 @4xl:grid-cols-2">
           <Card className="gap-2 py-4">
             <CardHeader className="px-5">
-              <CardTitle>By kind</CardTitle>
+              <CardTitle>Saved by kind</CardTitle>
             </CardHeader>
             <CardContent className="px-5">
               <dl className="text-sm">
                 <KindRow label="Workflows" kind={byKind.workflows} />
                 <KindRow label="Scheduled scripts" kind={byKind.scheduledScripts} />
                 <KindRow label="Scripts called by agents" kind={byKind.agentInvokedScripts} />
-                <DetailRow label="Substituted runs">
+                <DetailRow
+                  label={
+                    <span className="inline-flex items-center gap-1">
+                      Runs counted
+                      <InfoTip content="Runs an agent would have had to do. Not counted: events and API calls with no effect, scheduled runs above 24 a day, skipped and cancelled runs." />
+                    </span>
+                  }
+                >
                   {formatCount(total.substitutedRuns)} of {formatCount(total.runs)}
                 </DetailRow>
               </dl>
-              <p className="pt-2 text-xs text-muted-foreground">
-                Excluded: {formatCount(data.excluded?.enabledOnlyRuns ?? 0)} runs an agent would not
-                have done (router events and API calls with no effect, polls above 24 a day, skipped
-                and cancelled runs).
-              </p>
             </CardContent>
           </Card>
           <Card className="gap-2 py-4">
             <CardHeader className="px-5">
-              <CardTitle>Method</CardTitle>
+              <CardTitle>How it is computed</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 px-5 text-xs leading-relaxed text-muted-foreground">
               <p>
-                Each counted run is priced as the agent session that would have done the same work,
-                with its length growing with the run's deterministic operations. The saving is that
-                cost minus what the run cost. {note}
+                Each counted run is priced as an agent session that does the same work. The more
+                operations a run has, the longer that session. The saving is that price minus what
+                the run cost. {note}
               </p>
               <details>
                 <summary className="cursor-pointer text-foreground">Assumptions</summary>
@@ -291,9 +283,9 @@ export function SavingsPage() {
 function SavingsSkeleton() {
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-[88px] rounded-xl" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <Skeleton key={i} className="h-24 rounded-xl" />
         ))}
       </div>
       <Skeleton className="h-64 rounded-xl" />

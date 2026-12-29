@@ -49,11 +49,6 @@ export function matchIntegrations(defs: IntegrationDef[], search: string): Integ
   );
 }
 
-/** The page name on phones only: on wider screens the breadcrumb carries it. */
-export function ConnectPhoneTitle({ title }: { title: string }) {
-  return <h1 className="text-lg font-semibold tracking-tight md:hidden">{title}</h1>;
-}
-
 /** The search input bound to `?search`. */
 export function ConnectSearch({
   placeholder,
@@ -145,7 +140,7 @@ export function IntegrationCardGrid({
     return (
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {defs.slice(0, 3).map((def) => (
-          <Skeleton key={def.id} className="h-36" />
+          <Skeleton key={def.id} className="h-40 rounded-xl" />
         ))}
       </div>
     );

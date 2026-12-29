@@ -36,6 +36,7 @@ mock.module("@/contexts/current-user-context", () => ({
   useCurrentUser: () => ({ userId: "u1", user: { email: "dana@acme.com" } }),
 }));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
+mock.module("@/components/shared/meta-items", () => require("../shared/meta-items"));
 mock.module("@/components/ui/button", () => require("../ui/button"));
 mock.module("@/components/ui/input", () => require("../ui/input"));
 mock.module("@/components/ui/label", () => require("../ui/label"));

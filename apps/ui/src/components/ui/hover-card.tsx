@@ -1,13 +1,39 @@
 import { HoverCard as HoverCardPrimitive } from "radix-ui";
 import type * as React from "react";
+import { useRef } from "react";
 import { cn } from "@/lib/utils";
 
 function HoverCard({ ...props }: React.ComponentProps<typeof HoverCardPrimitive.Root>) {
   return <HoverCardPrimitive.Root data-slot="hover-card" {...props} />;
 }
 
-function HoverCardTrigger({ ...props }: React.ComponentProps<typeof HoverCardPrimitive.Trigger>) {
-  return <HoverCardPrimitive.Trigger data-slot="hover-card-trigger" {...props} />;
+function HoverCardTrigger({
+  onPointerEnter,
+  onPointerLeave,
+  onFocus,
+  ...props
+}: React.ComponentProps<typeof HoverCardPrimitive.Trigger>) {
+  const hovered = useRef(false);
+  return (
+    <HoverCardPrimitive.Trigger
+      data-slot="hover-card-trigger"
+      onPointerEnter={(event) => {
+        onPointerEnter?.(event);
+        hovered.current = event.pointerType !== "touch";
+      }}
+      onPointerLeave={(event) => {
+        onPointerLeave?.(event);
+        hovered.current = false;
+      }}
+      onFocus={(event) => {
+        onFocus?.(event);
+        // For the focus of a click, Radix starts a second open timer and loses the first. The card
+        // then opens after the pointer left, and stays.
+        if (hovered.current) event.preventDefault();
+      }}
+      {...props}
+    />
+  );
 }
 
 function HoverCardContent({

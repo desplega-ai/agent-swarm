@@ -58,7 +58,7 @@ export function NameConnectionModal() {
         </DialogHeader>
         <div className="space-y-4 py-4">
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground uppercase tracking-wide">API URL</Label>
+            <Label className="text-xs text-muted-foreground">API URL</Label>
             <p className="text-sm font-mono rounded-md bg-muted p-2 break-all">
               {pendingConnection.apiUrl}
             </p>

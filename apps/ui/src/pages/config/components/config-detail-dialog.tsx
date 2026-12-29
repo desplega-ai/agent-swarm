@@ -1,7 +1,7 @@
 import { Braces, Check, Copy, Eye, EyeOff, Pencil } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { SwarmConfig } from "@/api/types";
-import { Badge } from "@/components/ui/badge";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,9 +10,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { parseJsonContainer, prettyJson } from "@/lib/json-value";
+
+const SCOPE_LABEL: Record<SwarmConfig["scope"], string> = {
+  global: "Global",
+  agent: "Agent",
+  repo: "Repo",
+};
 
 export function ConfigDetailDialog({
   config,
@@ -42,31 +47,30 @@ export function ConfigDetailDialog({
 
   return (
     <Dialog open={!!config} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent
+        className="sm:max-w-2xl"
+        {...(config?.description ? {} : { "aria-describedby": undefined })}
+      >
         <DialogHeader>
           <DialogTitle className="font-mono text-base">{config?.key}</DialogTitle>
-          <DialogDescription>{config?.description || "No description"}</DialogDescription>
+          {config?.description ? <DialogDescription>{config.description}</DialogDescription> : null}
         </DialogHeader>
         {config && (
           <div className="space-y-4 py-2">
             <div className="flex items-center gap-2">
-              <Badge variant="outline" size="tag">
-                {config.scope}
-              </Badge>
-              {config.isSecret && (
-                <Badge
-                  variant="outline"
-                  size="tag"
-                  className="border-status-active/30 text-status-active-strong"
-                >
-                  secret
-                </Badge>
-              )}
-              {!config.exportToEnv && (
-                <Badge variant="outline" size="tag">
-                  not in agent env
-                </Badge>
-              )}
+              <MetaItems
+                className="text-sm text-muted-foreground"
+                items={[
+                  SCOPE_LABEL[config.scope],
+                  config.scope !== "global" && config.scopeId
+                    ? agentName || (
+                        <span className="font-mono">{`${config.scopeId.slice(0, 8)}…`}</span>
+                      )
+                    : null,
+                  config.isSecret ? "Secret" : null,
+                  config.exportToEnv ? null : "Not in agent env",
+                ]}
+              />
               {onEdit && (
                 <Button
                   type="button"
@@ -81,20 +85,9 @@ export function ConfigDetailDialog({
               )}
             </div>
 
-            {config.scope !== "global" && config.scopeId && (
-              <div>
-                <Label className="text-xs text-muted-foreground uppercase tracking-wide">
-                  {config.scope === "agent" ? "Agent" : "Scope ID"}
-                </Label>
-                <p className="text-sm mt-0.5">{agentName || `${config.scopeId.slice(0, 8)}...`}</p>
-              </div>
-            )}
-
             <div>
               <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs text-muted-foreground uppercase tracking-wide">
-                  Value
-                </Label>
+                <span className="text-xs font-medium text-muted-foreground">Value</span>
                 {isJson && showValue && (
                   <Button
                     type="button"
@@ -144,11 +137,7 @@ export function ConfigDetailDialog({
                   </Button>
                 </div>
               </div>
-              {isJson && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  JSON value. Stored on one line; Copy copies the stored value.
-                </p>
-              )}
+              {isJson && <p className="mt-1 text-xs text-muted-foreground">Copies as one line.</p>}
             </div>
           </div>
         )}

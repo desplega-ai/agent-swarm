@@ -22,6 +22,7 @@ export function SnoozeSheet({
   open,
   onOpenChange,
   what,
+  note = true,
   onSnooze,
   onPickDate,
   onCloseAutoFocus,
@@ -30,6 +31,8 @@ export function SnoozeSheet({
   onOpenChange: (open: boolean) => void;
   /** The session title, or "3 sessions". */
   what: string;
+  /** Says that this browser notifies (see `SnoozeMenuItems`). */
+  note?: boolean;
   onSnooze: (at: string) => void;
   onPickDate: () => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -52,10 +55,12 @@ export function SnoozeSheet({
         />
       ))}
       <ActionSheetItem icon={CalendarClock} label="Pick a date and time…" onSelect={onPickDate} />
-      <ActionSheetNote>
-        <Bell aria-hidden className="mr-1.5 inline size-3.5 align-[-2px]" />
-        {LATER_NOTE}
-      </ActionSheetNote>
+      {note ? (
+        <ActionSheetNote>
+          <Bell aria-hidden className="mr-1.5 inline size-3.5 align-[-2px]" />
+          {LATER_NOTE}
+        </ActionSheetNote>
+      ) : null}
     </ActionSheet>
   );
 }

@@ -741,7 +741,7 @@ export function deferralText(
   };
 }
 
-/** Live deferral label: "Waiting on Fast Coder · ~12m left", or a fallback when overdue / unscheduled. */
+/** Live deferral label: "Waiting on Fast Coder, ~12m left", or a fallback when overdue / unscheduled. */
 export function liveDeferralLabel(task: AgentTask, now = Date.now()): string {
   const { who, by } = deferralText(task.output, task.deferredUntil, new Date(now));
   if (task.deferredUntil) {
@@ -749,13 +749,13 @@ export function liveDeferralLabel(task: AgentTask, now = Date.now()): string {
     if (Number.isFinite(until)) {
       const remainingMs = until - now;
       const eta = remainingMs > 0 ? `~${formatSpan(remainingMs)} left` : "resuming soon";
-      return who ? `Waiting on ${who} · ${eta}` : `Waiting · ${eta}`;
+      return who ? `Waiting on ${who}, ${eta}` : `Waiting, ${eta}`;
     }
   }
   const back = by ? `Checking back ${/^\d{1,2}:\d{2}$/.test(by) ? "at " : ""}${by}` : "Waiting";
   return [who ? `Waiting on ${who}` : back, who && by ? `resumes by ${by}` : null]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }
 
 /** How long a resolved deferral waited, in milliseconds. */
@@ -778,11 +778,11 @@ export function resumedWaitLabel(wait: ResolvedWait): string {
   return who ? `Waited ${dur} on ${who}${range}` : `Waited ${dur}${range}`;
 }
 
-/** Collapsed wait step inside an answer's work list: one wait or "Waited N times · Xm total". */
+/** Collapsed wait step inside an answer's work list: one wait or "Waited N times, Xm total". */
 export function resumedWaitsSummaryLabel(waits: readonly ResolvedWait[]): string {
   if (waits.length === 1) return resumedWaitLabel(waits[0]);
   const totalMs = waits.reduce((sum, wait) => sum + waitDurationMs(wait), 0);
-  return `Waited ${waits.length} times · ${formatSpan(totalMs)} total`;
+  return `Waited ${waits.length} times, ${formatSpan(totalMs)} total`;
 }
 
 /** A part that only waits (and has not resumed yet): its reply deferred, with no steps or live work. */

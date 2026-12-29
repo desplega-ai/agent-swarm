@@ -1,4 +1,4 @@
-import { FolderGit2, GitBranch, Info, User } from "lucide-react";
+import { Info } from "lucide-react";
 import { useRef, useState } from "react";
 import { AgentLink } from "@/components/shared/agent-link";
 import { MarkdownView } from "@/components/shared/markdown-view";
@@ -104,37 +104,27 @@ export function WorkflowInfoPopover({
             <MarkdownView text={trimmedDescription} />
           </div>
         )}
-        {trimmedDescription && hasMeta && <div className="border-t border-border-subtle" />}
         {hasMeta && (
-          <dl className="space-y-2 text-xs">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
             {createdByAgentId && (
-              <div className="flex items-center gap-2">
-                <dt className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                  <User className="h-3.5 w-3.5" />
-                  <span>Created by</span>
-                </dt>
+              <>
+                <dt className="text-muted-foreground">Created by</dt>
                 <dd className="min-w-0 truncate">
                   <AgentLink agentId={createdByAgentId} />
                 </dd>
-              </div>
+              </>
             )}
             {dir && (
-              <div className="flex items-start gap-2">
-                <dt className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                  <FolderGit2 className="h-3.5 w-3.5" />
-                  <span>Dir</span>
-                </dt>
+              <>
+                <dt className="text-muted-foreground">Directory</dt>
                 <dd className="min-w-0 font-mono text-foreground break-all">{dir}</dd>
-              </div>
+              </>
             )}
             {vcsRepo && (
-              <div className="flex items-start gap-2">
-                <dt className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                  <GitBranch className="h-3.5 w-3.5" />
-                  <span>Repo</span>
-                </dt>
+              <>
+                <dt className="text-muted-foreground">Repository</dt>
                 <dd className="min-w-0 font-mono text-foreground break-all">{vcsRepo}</dd>
-              </div>
+              </>
             )}
           </dl>
         )}

@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, LifeBuoy, Mail } from "lucide-react";
+import { Check, Copy, ExternalLink, Mail } from "lucide-react";
 import type { RefObject } from "react";
 import type { AgentTask } from "@/api/types";
 import { MarkdownView } from "@/components/shared/markdown-view";
@@ -65,17 +65,13 @@ export function TaskFailureHelpDialog({
         }
       >
         <DialogHeader>
-          <div className="flex items-center gap-2 text-status-error-strong">
-            <LifeBuoy className="size-5" aria-hidden="true" />
-            <DialogTitle>Need help?</DialogTitle>
-          </div>
+          <DialogTitle>Get help with this task</DialogTitle>
           <DialogDescription>
-            This task failed. Share the diagnostics with the Agent Swarm community or email us and
-            we’ll help you get unstuck.
+            Copy the diagnostics, then share them on the Agent Swarm Discord or by email.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-48 overflow-auto rounded-md border border-status-error/30 bg-status-error/5 p-3 text-sm text-status-error-strong/80">
+        <div className="max-h-48 overflow-auto rounded-md border border-status-error/30 bg-status-error/5 p-3 text-sm text-status-error-strong">
           <MarkdownView text={task.failureReason ?? "No failure reason was recorded."} />
         </div>
 
@@ -88,7 +84,7 @@ export function TaskFailureHelpDialog({
             <Button asChild variant="outline">
               <a href={emailHref}>
                 <Mail aria-hidden="true" />
-                Email us
+                Send an email
               </a>
             </Button>
             <Button asChild>

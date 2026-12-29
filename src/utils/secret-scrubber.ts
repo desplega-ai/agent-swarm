@@ -1701,10 +1701,9 @@ export function findSecretsIn(text: string): SecretFindings {
   return { knownValues: [...knownValues].sort(), gitleaksRules: [...gitleaksRules].sort() };
 }
 
-/** Reuse one matcher for a synchronous walk over plain data. Resolve it
- * again on the next call so newly registered secrets take effect. */
+/** Same as `scrubObject` with its defaults. */
 export function scrubObjectWithSweep<T>(value: T): T {
-  return scrubObject(value, undefined, undefined, createSweepScrubber());
+  return scrubObject(value);
 }
 
 export function scrubObject<T>(
@@ -1712,8 +1711,9 @@ export function scrubObject<T>(
   seen = new WeakSet<object>(),
   // Rows of one result repeat the same keys: scrub each distinct key once per call.
   keyCache = new Map<string, string>(),
-  // A hot caller passes `createSweepScrubber()` to skip rules a text cannot trigger.
-  scrub: (text: string) => string = scrubSecrets,
+  // One matcher per top-level call: the walk is synchronous, and `scrubSecrets`
+  // re-reads the environment for every string.
+  scrub: (text: string) => string = createSweepScrubber(),
 ): T {
   if (value === null || value === undefined) return value;
   if (typeof value === "string") return scrub(value) as T;

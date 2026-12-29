@@ -407,8 +407,12 @@ test("a pending mutation with no write in flight keeps a page change client-side
   await expect(page.getByRole("button", { name: UPDATE_LABEL })).toBeVisible();
   await markDocument(page);
 
+  // Arm the hold only when the page has its task: the page's own first read is the same GET, and
+  // a held one leaves the loading skeleton with no Retry button.
+  const retry = page.getByRole("button", { name: "Retry", exact: true }).first();
+  await expect(retry).toBeVisible();
   armed = true;
-  await page.getByRole("button", { name: "Retry", exact: true }).first().click();
+  await retry.click();
   await arrived.opened;
   await page.getByRole("link", { name: "Schedules" }).first().click();
   await expect(page).toHaveURL(/\/schedules$/);

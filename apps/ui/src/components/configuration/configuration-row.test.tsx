@@ -13,6 +13,7 @@ mock.module("@/components/shared/image-preview", () => require("../shared/image-
 mock.module("@/components/ui/badge", () => require("../ui/badge"));
 mock.module("@/components/ui/button", () => require("../ui/button"));
 mock.module("@/components/ui/dropdown-menu", () => require("../ui/dropdown-menu"));
+mock.module("@/components/ui/info-tip", () => require("../ui/info-tip"));
 mock.module("@/components/ui/input", () => require("../ui/input"));
 mock.module("@/components/ui/label", () => require("../ui/label"));
 mock.module("@/components/ui/select", () => require("../ui/select"));
@@ -73,5 +74,33 @@ describe("ConfigurationRow remove-override action", () => {
     // Deployment env RBAC_ENABLED=false + saved "true" (the default): the saved
     // row is the only thing holding RBAC on, so removing it must stay possible.
     expect(renderRow("true")).toContain("Remove the saved value for RBAC_ENABLED");
+  });
+});
+
+describe("ConfigurationRow description", () => {
+  test("the description stays on the page, the help moves to the tooltip", () => {
+    const html = renderRow(
+      null,
+      {
+        ...RBAC,
+        description: "How often each worker runs the sweep. Deletion is permanent.",
+        help: "Accepts 5 minutes to 24 hours.",
+      },
+      false,
+    );
+    const visible = html.replace(/<span class="sr-only">.*?<\/span>/g, "");
+    expect(visible).toContain("Deletion is permanent.");
+    expect(visible).toContain("What is this?");
+    expect(visible).not.toContain("Accepts 5 minutes");
+    // A screen reader still reads the help with the control.
+    expect(html).toContain("Accepts 5 minutes to 24 hours.");
+  });
+});
+
+describe("ConfigurationRow live state", () => {
+  test("only a saved value the server has not loaded is flagged", () => {
+    expect(renderRow("true", RBAC, false)).toContain("Not live yet");
+    expect(renderRow("true", RBAC, true)).not.toContain("Not live yet");
+    expect(renderRow(null, RBAC, true)).not.toContain("Not live yet");
   });
 });

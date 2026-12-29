@@ -1,12 +1,13 @@
 import { memo, useMemo, useState } from "react";
 import type { IntegrationsCatalogEntry, ScriptConnectionKind } from "@/api/types";
-import { Badge } from "@/components/ui/badge";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { cn } from "@/lib/utils";
-import { KindBadge } from "@/pages/connections/page";
+import { connectionKindLabel } from "@/pages/connections/page";
 
 // The catalog browser owns its search/filter state so keystrokes only
 // re-render this subtree — hoisting the query into the (very large)
@@ -109,23 +110,16 @@ const CatalogCard = memo(function CatalogCard({
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-medium">{entry.name}</span>
-                {entry.feeds?.includes("blessed") ? (
-                  <Badge
-                    variant="outline"
-                    size="tag"
-                    className="border-status-success/30 text-status-success-strong"
-                  >
-                    Blessed
-                  </Badge>
-                ) : null}
-              </div>
-              <div className="truncate text-xs text-muted-foreground">
-                {entry.domain || entry.slug}
-              </div>
+              <div className="truncate text-sm font-medium">{entry.name}</div>
+              <MetaItems
+                className="text-xs text-muted-foreground"
+                items={[
+                  connectionKindLabel(entry.kind),
+                  entry.domain || entry.slug,
+                  entry.feeds?.includes("blessed") && "Curated",
+                ]}
+              />
             </div>
-            <KindBadge kind={entry.kind} />
           </div>
           {entry.description ? (
             <p className="line-clamp-2 text-xs text-muted-foreground">{entry.description}</p>
@@ -138,14 +132,10 @@ const CatalogCard = memo(function CatalogCard({
         className="max-w-sm px-3 py-2.5 text-left whitespace-normal"
       >
         <div className="space-y-1.5 text-xs leading-relaxed">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold">{entry.name}</span>
-            <span className="uppercase opacity-70">{entry.kind}</span>
-          </div>
-          {entry.domain ? <div className="font-mono opacity-90">{entry.domain}</div> : null}
-          {entry.description ? <p className="opacity-90">{entry.description}</p> : null}
+          <div className="font-semibold">{entry.name}</div>
+          {entry.description ? <p>{entry.description}</p> : null}
           {entry.categories.length > 0 ? (
-            <div className="opacity-70">Categories: {entry.categories.join(", ")}</div>
+            <div>Categories: {entry.categories.join(", ")}</div>
           ) : null}
         </div>
       </TooltipContent>
@@ -200,7 +190,7 @@ export function CatalogBrowser({
     <>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Input
-          placeholder="Search APIs, MCP servers, domains..."
+          placeholder="Search APIs, MCP servers, domains"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           className="flex-1"
@@ -226,15 +216,13 @@ export function CatalogBrowser({
       </div>
       <div className="grid max-h-[52vh] grid-cols-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 lg:grid-cols-3">
         {loading ? (
-          <div className="col-span-full rounded-md border border-dashed p-4 text-sm text-muted-foreground">
-            Loading catalog...
-          </div>
+          Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-16 w-full" />)
         ) : error ? (
           <div className="col-span-full">{renderError(error)}</div>
         ) : results.length === 0 ? (
-          <div className="col-span-full rounded-md border border-dashed p-4 text-sm text-muted-foreground">
-            No matching integrations.
-          </div>
+          <p className="col-span-full py-6 text-center text-sm text-muted-foreground">
+            No matching integrations
+          </p>
         ) : (
           results.map((entry) => (
             <CatalogCard

@@ -27,6 +27,8 @@ export interface ChatSdkField {
   optionHints?: Record<string, string>;
   placeholder?: string;
   hint?: string;
+  /** A warning about access, cost or data loss: shown on the page, not in the tooltip. */
+  hintOnPage?: true;
 }
 
 export interface ChatSdkAdapterDef {
@@ -87,6 +89,7 @@ export const CHAT_SDK_ADAPTER_DEFS: ChatSdkAdapterDef[] = [
         kind: "list",
         placeholder: "12345678, 87654321",
         hint: "Only these Telegram users reach the swarm. Leave blank to allow everyone.",
+        hintOnPage: true,
       },
       USER_NAME,
     ],

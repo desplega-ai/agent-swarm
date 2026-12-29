@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { ScriptConnectionOperation } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
 import { Input } from "@/components/ui/input";
+import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { OperationDetailDialog } from "./operation-detail-dialog";
 
 export type ConnectionOperation = ScriptConnectionOperation;
@@ -22,7 +23,8 @@ export function OperationsTable({
   operations: ConnectionOperation[];
   slug: string;
 }) {
-  const [filter, setFilter] = useState("");
+  const { searchParams, setParam } = useUrlSearchState();
+  const filter = readStringParam(searchParams, "operation");
   const [selected, setSelected] = useState<ConnectionOperation | null>(null);
 
   const columnDefs = useMemo<ColDef<ConnectionOperation>[]>(
@@ -51,8 +53,10 @@ export function OperationsTable({
         <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder="Filter operations (name, method, path)..."
+          onChange={(event) =>
+            setParam("operation", event.target.value, { reset: ["operationsPage"] })
+          }
+          placeholder="Filter operations"
           className="pl-8"
           aria-label="Filter operations"
         />

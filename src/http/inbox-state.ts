@@ -134,8 +134,11 @@ export async function handleInboxState(
     try {
       const items = await getStorage().transaction(async () => {
         const rows = [];
+        // What one press closes has one time, so the history shows it together.
+        const now = new Date().toISOString();
         for (const item of parsed.body.items) {
-          rows.push(await upsertInboxState({ ...item, userId: parsed.body.userId }));
+          const doneAt = item.status === "done" ? now : undefined;
+          rows.push(await upsertInboxState({ ...item, doneAt, userId: parsed.body.userId }));
         }
         return rows;
       });

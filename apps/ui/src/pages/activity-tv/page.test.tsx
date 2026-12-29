@@ -81,11 +81,14 @@ mock.module("@/lib/task-title", () => require("../../lib/task-title"));
 mock.module("@/lib/format-tokens", () => require("../../lib/format-tokens"));
 mock.module("@/lib/format-duration-ms", () => require("../../lib/format-duration-ms"));
 mock.module("@/lib/cost-format", () => require("../../lib/cost-format"));
+mock.module("@/lib/status-labels", () => require("../../lib/status-labels"));
 mock.module("@/lib/activity-density", () => require("../../lib/activity-density"));
 mock.module("@/hooks/use-mobile", () => require("../../hooks/use-mobile"));
 mock.module("@/hooks/use-minute-clock", () => require("../../hooks/use-minute-clock"));
 mock.module("@/hooks/use-idle", () => require("../../hooks/use-idle"));
+mock.module("@/hooks/use-url-search-state", () => require("../../hooks/use-url-search-state"));
 mock.module("@/hooks/use-element-width", () => require("../../hooks/use-element-width"));
+mock.module("@/components/shared/meta-items", () => require("../../components/shared/meta-items"));
 mock.module("@/components/ui/button", () => require("../../components/ui/button"));
 mock.module("@/components/ui/segmented-control", () =>
   require("../../components/ui/segmented-control"),

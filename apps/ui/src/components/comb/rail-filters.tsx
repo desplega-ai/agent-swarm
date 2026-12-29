@@ -178,7 +178,7 @@ export function SendBar({
             type="button"
             aria-pressed={showing}
             onClick={onShow}
-            className="rounded-sm text-xs text-muted-foreground tabular-nums underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 aria-pressed:font-medium aria-pressed:text-foreground"
+            className="rounded-sm text-xs text-muted-foreground tabular-nums underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 aria-pressed:text-foreground"
           >
             {count} not sent
           </button>

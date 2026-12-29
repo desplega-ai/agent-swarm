@@ -24,6 +24,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 
 // ---------------------------------------------------------------------------
@@ -60,9 +61,9 @@ export function LinearOAuthSection() {
   if (isLoading) {
     return (
       <OAuthSection title="Connection">
-        <div className="p-4 animate-pulse">
-          <div className="h-5 w-32 bg-muted rounded mb-2" />
-          <div className="h-4 w-48 bg-muted rounded" />
+        <div className="space-y-2 p-4">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-4 w-64" />
         </div>
       </OAuthSection>
     );
@@ -70,20 +71,15 @@ export function LinearOAuthSection() {
 
   if (isError) {
     return (
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase text-muted-foreground tracking-wide">
-          Connection
-        </h2>
-        <Alert>
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            <p>
-              Failed to load Linear connection status:{" "}
-              {error instanceof Error ? error.message : "unknown error"}.
-            </p>
-          </AlertDescription>
-        </Alert>
-      </section>
+      <Alert>
+        <AlertCircle className="h-4 w-4" />
+        <AlertDescription>
+          <p>
+            Failed to load Linear connection status:{" "}
+            {error instanceof Error ? error.message : "unknown error"}.
+          </p>
+        </AlertDescription>
+      </Alert>
     );
   }
 
@@ -91,22 +87,17 @@ export function LinearOAuthSection() {
 
   if (data.notConfigured) {
     return (
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase text-muted-foreground tracking-wide">
-          Connection
-        </h2>
-        <Alert>
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            <p>
-              Linear integration isn't enabled on this server yet. Fill in{" "}
-              <CodeChip>LINEAR_CLIENT_ID</CodeChip>, <CodeChip>LINEAR_CLIENT_SECRET</CodeChip>, and{" "}
-              <CodeChip>LINEAR_SIGNING_SECRET</CodeChip> below, save, and restart the API to enable
-              OAuth.
-            </p>
-          </AlertDescription>
-        </Alert>
-      </section>
+      <Alert>
+        <AlertCircle className="h-4 w-4" />
+        <AlertDescription>
+          <p>
+            Linear integration is off on this server. Fill in <CodeChip>LINEAR_CLIENT_ID</CodeChip>,{" "}
+            <CodeChip>LINEAR_CLIENT_SECRET</CodeChip>, and{" "}
+            <CodeChip>LINEAR_SIGNING_SECRET</CodeChip> below, save, and restart the API to enable
+            OAuth.
+          </p>
+        </AlertDescription>
+      </Alert>
     );
   }
 
@@ -128,7 +119,7 @@ export function LinearOAuthSection() {
               {expiryLabel && <div>Token expires: {expiryLabel}</div>}
             </div>
           ) : (
-            "Click Connect to authorize a Linear workspace via OAuth."
+            "Opens the Linear consent screen in a new tab."
           )
         }
         actions={
@@ -150,9 +141,7 @@ export function LinearOAuthSection() {
       {/* Redirect URI row */}
       {data.redirectUri && (
         <OAuthSectionRow>
-          <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-            Redirect URI
-          </div>
+          <div className="text-xs font-medium text-muted-foreground">Redirect URI</div>
           <div className="flex items-center gap-2">
             <code className="flex-1 font-mono text-xs bg-muted px-2 py-1 rounded truncate">
               {data.redirectUri}
@@ -173,7 +162,7 @@ export function LinearOAuthSection() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Paste this into your Linear OAuth app's Callback URLs — must match exactly.
+            Paste this into your Linear OAuth app's Callback URLs. It must match exactly.
           </p>
         </OAuthSectionRow>
       )}
@@ -181,9 +170,7 @@ export function LinearOAuthSection() {
       {/* Webhook URL row */}
       {data.webhookUrl && (
         <OAuthSectionRow>
-          <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-            Webhook URL
-          </div>
+          <div className="text-xs font-medium text-muted-foreground">Webhook URL</div>
           <div className="flex items-center gap-2">
             <code className="flex-1 font-mono text-xs bg-muted px-2 py-1 rounded truncate">
               {data.webhookUrl}
@@ -234,19 +221,18 @@ export function LinearOAuthSection() {
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={() => disconnect.mutate()}>
-                  Disconnect
+                <AlertDialogAction variant="destructive" onClick={() => disconnect.mutate()}>
+                  Disconnect Linear
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
-        ) : (
-          <span className="text-xs text-muted-foreground italic">Not connected.</span>
-        )}
+        ) : null}
         <Button
           type="button"
           size="sm"
           variant="ghost"
+          className="ml-auto"
           onClick={() => refetch()}
           disabled={isFetching}
         >

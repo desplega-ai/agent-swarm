@@ -58,27 +58,23 @@ import { StepMemory } from "./steps/step-memory";
 import { StepName } from "./steps/step-name";
 import { StepSource } from "./steps/step-source";
 
-const STEP_COPY: Record<OnboardingStepId, { title: string; description: string }> = {
-  connect: {
-    title: "Connect your swarm",
-    description: "You are connected. Continue to the next step.",
-  },
+const STEP_COPY: Record<OnboardingStepId, { title: string; description?: string }> = {
+  connect: { title: "Connect your swarm" },
   name: {
     title: "Name your swarm",
     description: "Your team sees it in the sidebar, in Slack, and on pages.",
   },
   source: {
     title: "How did you hear about us?",
-    description: "One tap, optional. It helps us find more teams like yours.",
+    description: "Optional.",
   },
   ai: {
     title: "Choose your AI providers",
-    description:
-      "Each card is a harness, the runtime your agents use. Add the key or login it needs. One verified key is enough to start.",
+    description: "Add a key or a login for at least one provider.",
   },
   agents: {
     title: "Pick a model for each agent",
-    description: "Each agent runs at one of three levels. Optimal fits most swarms.",
+    description: "Each agent runs at one of three levels.",
   },
   memory: {
     title: "Turn on memory",
@@ -86,12 +82,11 @@ const STEP_COPY: Record<OnboardingStepId, { title: string; description: string }
   },
   integrations: {
     title: "Connect your tools",
-    description: "All optional. Connect what your team already uses.",
+    description: "Optional. Connect the tools your team already uses.",
   },
   files: {
     title: "Share files with agents",
-    description:
-      "Agents save their work in agent-fs, the shared drive of your swarm. You review it in Files.",
+    description: "Agents save their work to a shared drive. You review it in Files.",
   },
   first_task: {
     title: "Run your first task",
@@ -100,19 +95,22 @@ const STEP_COPY: Record<OnboardingStepId, { title: string; description: string }
 };
 
 /**
- * Step 1 says what to do next: get a swarm, pick who you are, or move on. A
- * deep link (`deepLink`) arrives with a swarm that runs: it only connects.
+ * Step 1 says what to do next: get a swarm, or pick who you are. A deep link
+ * (`deepLink`) arrives with a swarm that runs: it only connects.
  */
-function connectDescription(configured: boolean, pickIdentity: boolean, deepLink: boolean): string {
+function connectDescription(
+  configured: boolean,
+  pickIdentity: boolean,
+  deepLink: boolean,
+): string | undefined {
   if (!configured && deepLink) return "Connect to your swarm to open the page you followed.";
   if (!configured) return "Start a swarm with your coding agent, or connect one that runs.";
-  if (pickIdentity) return "You are connected. Now tell the swarm who you are.";
-  return STEP_COPY.connect.description;
+  return pickIdentity ? "Now say who you are." : undefined;
 }
 
 /** Skip tooltips that say what skipping costs. */
 const SKIP_HINT: Partial<Record<OnboardingStepId, string>> = {
-  memory: "Agents still remember, but find past work by keyword only. Add a key later in Settings.",
+  memory: "Agents still remember, but find past work by keyword only. Add a key later in Connect.",
 };
 
 const STEP_BODIES: Record<Exclude<OnboardingStepId, "connect">, ComponentType<StepProps>> = {
@@ -309,7 +307,6 @@ function SetupFlow() {
   // Before a connection exists only step 1 renders, whatever the cache holds.
   const data = isConfigured ? query.data : undefined;
   const steps = isConfigured ? visibleSteps : visibleOnboardingSteps(null, null);
-  const total = steps.length;
   const fresh = query.dataUpdatedAt >= mountedAt;
   const paramStep = parseStepParam(searchParams.get("step"), steps);
   // Nobody picked a user yet (a fresh install): step 1 asks "Who are you?"
@@ -614,8 +611,6 @@ function SetupFlow() {
             <div data-step-root className="flex flex-1 flex-col">
               <StepHeader
                 stepId={stepId}
-                index={index}
-                total={total}
                 title={copy.title}
                 description={
                   stepId === "connect"
@@ -709,7 +704,7 @@ function SetupForAdminsOnly() {
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4">
       <AlertCallout tone="info" icon={Lock} title="Setup is for admins" className="w-full max-w-md">
-        <p>Setup is for admins. Ask an admin of this swarm to finish it.</p>
+        <p>Ask an admin of this swarm to finish it.</p>
         <div className="mt-3">
           <Button asChild variant="outline" size="sm">
             <Link to="/">Go to dashboard</Link>

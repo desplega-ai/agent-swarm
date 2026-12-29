@@ -34,14 +34,14 @@ export function runtimeLivenessHelp(
   liveness: RuntimeLiveness,
   staleThresholdMinutes?: number,
 ): string {
-  const window = staleThresholdMinutes ? `${staleThresholdMinutes}-minute ` : "";
+  const window = staleThresholdMinutes ? `${staleThresholdMinutes} minutes` : "few minutes";
   switch (liveness) {
     case "live":
-      return `Reporting within the ${window}staleness window and eligible for new work.`;
+      return `Reported in the last ${window} and can take new work.`;
     case "stale":
-      return `No ping within the ${window}staleness window; not eligible for new work until it re-registers. In-flight work is not assumed dead.`;
+      return `No report in the last ${window}. It gets no new work until it registers again. Work in progress can still finish.`;
     case "offline":
-      return "The process closed; re-registration is the only way back to live.";
+      return "The process closed. It must register again to go live.";
   }
 }
 
@@ -62,17 +62,17 @@ export const RUNTIME_CREDENTIAL_TONE: Record<
   ready: {
     label: "Ready",
     badge: "border-status-success/30 text-status-success-strong",
-    help: "This runtime reported its credentials as ready.",
+    help: "This runtime has its credentials.",
   },
   waiting: {
     label: "Waiting",
     badge: "border-status-pending/30 text-status-pending-strong",
-    help: "This runtime is waiting on credentials and cannot execute work until they arrive.",
+    help: "This runtime cannot work until it gets its credentials.",
   },
   unreported: {
-    label: "Unreported",
+    label: "Not reported",
     badge: "border-status-neutral/30 text-status-neutral-strong",
-    help: "No credential report yet (e.g. CRED_CHECK_DISABLE) — treated as ready for dispatch.",
+    help: "No credential report yet, for example because CRED_CHECK_DISABLE is set. It still gets work.",
   },
 };
 

@@ -115,6 +115,13 @@ An open app page uses the same dashboard ticket (`app.use` is enough to get one)
 Both need an operator or active-user dashboard principal with `app.use`, and the app must exist. Agents and page sessions get neither.
 The event carries no row data: the client refetches through the normal query route. One API replica, like the rest of the bus.
 
+## Inbox
+
+An open inbox subscribes to namespace `inbox`, channel `changed`, with the same dashboard ticket. It joins no room.
+The server sends one event right after the subscription, then at most one per second (`src/inbox/realtime.ts`). An event has no data: the page reads `GET /api/inbox` again, which has the access rules.
+Tasks, approvals, workflow runs, credentials of agents and new rows in `object_events` cause an event. The progress of a task does not.
+Only signed-in people can subscribe: a user token, or the operator key with a picked user. Agents, guests and page sessions can not, and nobody can publish.
+
 ## Development and verification
 
 Regenerate the browser module after changing the browser SDK or shared document operations:

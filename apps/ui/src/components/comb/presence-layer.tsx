@@ -236,7 +236,7 @@ function CursorLayer({ path, version, kind, viewerRef, setLocal }: CursorLayerPr
               className="absolute top-0 left-0 w-0.5 bg-current opacity-0 transition-opacity duration-150"
             >
               <span
-                className="absolute bottom-full left-0 mb-px whitespace-nowrap rounded-sm px-1 py-px text-[10px] font-medium leading-tight data-[flip]:right-0 data-[flip]:left-auto"
+                className="absolute bottom-full left-0 mb-px whitespace-nowrap rounded-sm px-1 py-px text-meta font-medium leading-tight data-[flip]:right-0 data-[flip]:left-auto"
                 style={{ backgroundColor: peerColorVar(peer.color), color: PEER_FOREGROUND_VAR }}
               >
                 {peer.name}
@@ -258,7 +258,7 @@ function CursorLayer({ path, version, kind, viewerRef, setLocal }: CursorLayerPr
                 <path d="M1 1v14.5l4-4 2.8 5.8 2.4-1.1-2.7-5.7H13z" strokeWidth="1.25" />
               </svg>
               <span
-                className="absolute top-4 left-3 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-[11px] font-medium leading-tight shadow-xs data-[flip]:right-full data-[flip]:left-auto"
+                className="absolute top-4 left-3 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-meta font-medium leading-tight shadow-xs data-[flip]:right-full data-[flip]:left-auto"
                 style={{ backgroundColor: peerColorVar(peer.color), color: PEER_FOREGROUND_VAR }}
               >
                 {peer.name}

@@ -439,6 +439,16 @@ async function paletteEntry(page: Page): Promise<Locator> {
   return palette.getByRole("option", { name: /^Giveaway/ });
 }
 
+/**
+ * Opens the Marketplace by its URL and waits for the answer that the page renders from. A cold
+ * load on a busy CI runner can take longer than one expect.
+ */
+async function openMarketplace(page: Page, answer = "/api/extensions/catalog") {
+  const answered = page.waitForResponse((response) => new URL(response.url()).pathname === answer);
+  await page.goto("/marketplace");
+  await answered;
+}
+
 test("the marketplace shows by default from API 2.23.0, and an older API needs the flag", async ({
   page,
   api,
@@ -457,17 +467,18 @@ test("the marketplace shows by default from API 2.23.0, and an older API needs t
     await route.fulfill({ response, json: { ...(await response.json()), version } });
   });
   try {
-    await page.goto("/marketplace");
+    await openMarketplace(page);
     await expect(page.getByLabel("Search extensions")).toBeVisible();
     await expect(sidebarLink(page).first()).toBeVisible();
 
     version = "2.22.0";
-    await page.goto("/marketplace");
+    // The page is closed here, so the configuration decides and no list loads.
+    await openMarketplace(page, "/api/config");
     await expect(page).not.toHaveURL(/marketplace/);
     await expect(sidebarLink(page)).toHaveCount(0);
 
     await setFlag(api, "true");
-    await page.goto("/marketplace");
+    await openMarketplace(page);
     await expect(page.getByLabel("Search extensions")).toBeVisible();
   } finally {
     await setFlag(api, "false");
@@ -654,6 +665,7 @@ test("the browse page shows the Giveaway until January 7, and examples on hover"
     const flow = page.getByRole("figure", { name: "Example flow for Deploy awareness" });
     for (const view of ["List", "Grid"]) {
       await page.getByRole("radio", { name: view }).click();
+      await expect(page.getByRole("radio", { name: view })).toBeChecked();
       await page.getByRole("link", { name: "Deploy awareness" }).hover();
       await expect(flow.locator(".react-flow__node").first()).toBeVisible();
       await page.mouse.move(0, 0);
@@ -1104,7 +1116,12 @@ test("the page shows an installation only as far as the server proves it", async
     }));
     await page.reload();
     await expect(page.getByText("Installed on this swarm only")).toBeVisible();
-    await expect(page.getByText("notify-on-complete · 2.0.0 · by")).toBeVisible();
+    const identity = page
+      .locator("header")
+      .filter({ has: page.getByRole("heading", { level: 1 }) });
+    await expect(identity.getByText("notify-on-complete", { exact: true })).toBeVisible();
+    await expect(identity.getByText("2.0.0", { exact: true })).toBeVisible();
+    await expect(identity.getByText("By This swarm", { exact: true })).toBeVisible();
     await expect(page.getByText("Shipped with this server")).toHaveCount(0);
     await expect(page.getByText("Update available")).toHaveCount(0);
   } finally {
@@ -1210,8 +1227,7 @@ test("only a verified Agent Swarm extension shows the Agent Swarm logo", async (
       // Every place draws the same mark, so the list and the grid only need the case with a logo.
       for (const view of logos ? ["list", "grid"] : []) {
         await page.goto(`/marketplace?view=${view}&q=probe`);
-        const line = page.getByText(/ · By$/).locator("..");
-        await expectPublisher(line.filter({ hasText: publisher }).last());
+        await expectPublisher(page.getByText(`By ${publisher}`, { exact: true }).last());
       }
       await page.goto(`/marketplace/${PROBE}`);
       await expectPublisher(page.locator("header").filter({ hasText: "Registry probe" }).last());
@@ -1334,7 +1350,9 @@ test("a registry extension shows the images of its listing, or its glyph without
   const registry = await startRegistry((await asUser(seed!.user.id)).api);
   // The hero is the box around the highlights. Its color comes from the icon (`rgb`), or from
   // the category (`oklch` only).
-  const hero = page.locator("div[style*='gradient']").filter({ hasText: "Reports each new task" });
+  const hero = page
+    .locator("div[style*='background']")
+    .filter({ hasText: "Reports each new task" });
   const heroColor = () =>
     hero.first().evaluate((box) => (box.style.background.includes("rgb(") ? "icon" : "category"));
   const loaded = (image: Locator) =>

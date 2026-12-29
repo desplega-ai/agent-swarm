@@ -249,6 +249,19 @@ array built upstream, for example one question per item:
   `{{decision.responses.<questionId>}}`. An optional question the human skipped is absent from
   `responses`, so give the consumer a default (for example the proposed action).
 
+Who may see a request (`GET /api/approval-requests`, `GET /api/approval-requests/{id}`). A person
+sees it when one of these is true:
+
+- It has no source task. A request of a human-in-the-loop node has none, so everybody sees it.
+- They may read the session of its source task (their own, shared with them, or with no owner).
+- It is about them: `approvers` names them or one of their roles, they answered it, or an agent asked
+  for them (`createdBy`).
+
+The list leaves out the other requests, and the read by id answers 403. Respond and cancel follow the
+same rule. The all-users session scope lifts it for reads only. Agents, and the shared key with no
+picked person, see every request. A chat card goes where its author sends it, and its buttons work
+for the people there.
+
 Who may answer (`POST /api/approval-requests/{id}/respond`, permission `approval.respond`):
 
 - Only a person. A user token (`aswt_`) or a page session signed for a user answers as that user's
@@ -258,13 +271,18 @@ Who may answer (`POST /api/approval-requests/{id}/respond`, permission `approval
   `resolvedBy`.
 - `approvers.users` entries match a user's ID or email. `approvers.roles` entries match assigned RBAC role names.
   The user must hold `approval.respond`. Built-in `requester` and `viewer` lack that permission.
-  With neither list set, any person with permission may answer. The operator may answer any request.
+  With neither list set, any person with permission who may see the request may answer. The operator
+  may answer any request, but with a picked person only the requests that this person sees.
 - Run `agent-swarm rbac match-titles` to find stored approval entries that name unknown roles or roles
   without `approval.respond`. The report covers workflow nodes and pending approval requests.
 - `policy`: a rejection resolves the request at once. `any` resolves on the first approval,
   `{ min: N }` on N distinct responders, `all` when every listed user has approved (one approval
   when no users are listed). Until then the request stays `pending` and each answer is kept in
   `approvals`. A responder answers once.
+
+Chat cards (`notifications` with `telegram`, `discord` or `teams`): setup, targets and who may
+click are in the [Chat SDK guide](../docs-site/content/docs/(documentation)/integrations/chat-sdk.mdx).
+Try them without an account: `bun scripts/dev/chat-approval.ts discord` (or `teams`).
 
 Rendering limits:
 
@@ -459,7 +477,11 @@ Both executors emit the `success` port. To branch on a check, add a `validation`
 
 A `script` node runs as a native subprocess. When the API server sets `SCRIPT_EXECUTOR=quickjs`, the step fails before it spawns; use a `swarm-script` node there.
 
-With `WORKFLOW_SCRIPT_DROP_PRIVILEGES=true` in the API deployment environment, the node runs with the same reduced user as other scripts (`src/workflows/script-identity.ts`). `HOME` and `TMPDIR` are then a private folder, and `cwd` must be readable for that user. Scripts that write into folders of the API user need another folder. An API that cannot switch users (not root, or no `setpriv`) fails the step in workflows that an agent created or last changed; other workflows keep the user of the API.
+The node runs with the same reduced user as other scripts when the API runs as root with `setpriv` (`src/workflows/script-identity.ts`). `HOME` and `TMPDIR` are then a private folder, and `cwd` must be readable for that user. Scripts that write into folders of the API user need another folder. `WORKFLOW_SCRIPT_DROP_PRIVILEGES` in the API deployment environment changes this:
+
+- Unset: an API that cannot switch users (not root, no `setpriv`, or a container without the `CHOWN`, `KILL`, `SETGID` or `SETUID` capability) runs the node as its own user and logs one warning.
+- `true`: an API that cannot switch users (not root, or no `setpriv`) fails the step in workflows that an agent created or last changed; other workflows keep the user of the API.
+- `false`: the node runs as the user of the API.
 
 Reserved `env` names:
 

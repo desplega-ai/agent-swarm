@@ -157,7 +157,7 @@ export function StepIntegrations({
         >
           {groups.map((group) => (
             <Fragment key={group.label}>
-              <p className="hidden px-3 pt-3 pb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground sm:block">
+              <p className="hidden px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground sm:block">
                 {group.label}
               </p>
               {group.items.map((item) => (
@@ -179,7 +179,7 @@ export function StepIntegrations({
             className="flex h-8 shrink-0 items-center gap-2 rounded-full border px-3 text-sm text-muted-foreground hover:text-foreground hover-linger transition-colors sm:mt-1 sm:h-auto sm:rounded-none sm:border-0 sm:border-t sm:border-border-subtle sm:px-3 sm:py-2.5"
           >
             <ExternalLink className="size-4 shrink-0" />
-            <span className="font-medium">More in Connect</span>
+            More in Connect
           </Link>
         </nav>
 
@@ -290,8 +290,8 @@ function IntegrationItem({
       onClick={onSelect}
       className={cn(
         "flex h-8 shrink-0 items-center gap-2 rounded-full border px-3 text-sm hover:bg-accent/50 hover-linger transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-        "sm:h-auto sm:rounded-none sm:border-0 sm:border-l-2 sm:border-l-transparent sm:py-2 sm:pr-3 sm:pl-2.5",
-        active && "border-primary/60 bg-primary/5 font-medium sm:border-l-primary",
+        "sm:h-auto sm:rounded-none sm:border-0 sm:py-2",
+        active && "border-primary/60 bg-accent hover:bg-accent",
       )}
     >
       <ItemIcon item={item} className="size-4" />

@@ -1,5 +1,6 @@
 import { useKeyWindowUsage } from "@/api/hooks/use-api-keys";
 import type { KeyWindowUsage, WindowUsageCounter } from "@/api/types";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Badge } from "@/components/ui/badge";
 import { InfoRow } from "@/components/ui/info-row";
 import { type ProviderKey, resetLabel } from "@/lib/ai-providers";
@@ -94,7 +95,7 @@ function ObservedUsage({
   state: "loading" | "error" | "ready";
   nowMs: number;
 }) {
-  const muted = "text-xs text-foreground/70";
+  const muted = "text-xs text-muted-foreground";
   if (state === "loading") return <p className={muted}>Loading Swarm usage…</p>;
   if (state === "error") return <p className={muted}>Swarm usage is not available.</p>;
   // A cached answer can outlive the window: the client clock decides.
@@ -113,7 +114,7 @@ function ObservedUsage({
   return (
     <div className="space-y-1.5">
       <p className="text-xs">
-        <span className="text-foreground/70">Swarm runs: </span>
+        <span className="text-muted-foreground">Swarm runs: </span>
         {plural(usage.sessions, "session")}
         {usage.errorSessions > 0 ? ` (${usage.errorSessions} with errors)` : ""},{" "}
         {plural(usage.completedTasks, "task")} completed
@@ -122,7 +123,7 @@ function ObservedUsage({
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
           {COUNTERS.map(([key, label]) => (
             <div key={key} className="contents">
-              <dt className="text-foreground/70">{label}</dt>
+              <dt className="text-muted-foreground">{label}</dt>
               <dd className="font-mono tabular-nums">
                 {counterText(usage.tokens[key], usage.sessions)}
               </dd>
@@ -165,7 +166,7 @@ function WindowCard({
   const credits = usageCreditsLabel(window);
   const pace = quotaPace(window, nowMs);
   return (
-    <li className="space-y-2 rounded-md border border-border-subtle bg-card px-3 py-2.5">
+    <li className="space-y-2 py-3 first:pt-0 last:pb-0">
       <div className="flex items-baseline justify-between gap-2">
         <span className="min-w-0 truncate text-sm font-medium" title={quotaLabel(window)}>
           {quotaLabel(window)}
@@ -183,19 +184,22 @@ function WindowCard({
         <QuotaBar percent={window.percent} expected={pace?.expected} />
       ) : null}
       {pace ? (
-        <p className="text-xs text-foreground/70">
+        <p className="text-xs text-muted-foreground">
           <span className={PACE_TONE[pace.status]}>{pace.label}</span>. {pace.tip}
         </p>
       ) : null}
-      <p className="text-xs text-foreground/70">
-        {window.resetsAtMs === null
-          ? "Reset not reported"
-          : `Resets ${resetLabel(window.resetsAtMs)}`}
-        {` · seen ${formatRelativeTime(window.observedAt)}`}
-        {window.resetObservedAt
-          ? ` · reset reported ${formatRelativeTime(window.resetObservedAt)}`
-          : ""}
-      </p>
+      <MetaItems
+        className="text-xs text-muted-foreground"
+        items={[
+          window.resetsAtMs === null
+            ? "Reset not reported"
+            : `Resets ${resetLabel(window.resetsAtMs)}`,
+          `Seen ${formatRelativeTime(window.observedAt)}`,
+          window.resetObservedAt
+            ? `Reset reported ${formatRelativeTime(window.resetObservedAt)}`
+            : null,
+        ]}
+      />
       {window.limited ? (
         <Badge
           variant="outline"
@@ -205,9 +209,9 @@ function WindowCard({
           Limit reached
         </Badge>
       ) : null}
-      {credits ? <p className="text-xs text-foreground/70">{credits}</p> : null}
+      {credits ? <p className="text-xs text-muted-foreground">{credits}</p> : null}
       <details className="text-xs">
-        <summary className="cursor-pointer rounded-sm text-foreground/70 outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+        <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
           Swarm usage
         </summary>
         <div className="pt-2">
@@ -227,7 +231,7 @@ function FactValue<T>({
   render: (v: T) => string;
   expiredAtMs?: number | null;
 }) {
-  if (!fact) return <span className="text-foreground/70">Not reported</span>;
+  if (!fact) return <span className="text-muted-foreground">Not reported</span>;
   return (
     <span>
       {expiredAtMs != null && Date.parse(fact.at) <= expiredAtMs
@@ -235,7 +239,7 @@ function FactValue<T>({
         : fact.value === null
           ? "Not reported"
           : render(fact.value)}
-      <span className="block text-xs text-foreground/70">
+      <span className="block text-xs text-muted-foreground">
         reported {formatRelativeTime(fact.at)}
       </span>
     </span>
@@ -251,12 +255,12 @@ function LimitFacts({ limit, nowMs }: { limit: AccountLimit; nowMs: number }) {
   return (
     <>
       {planRaw ? (
-        <InfoRow className="[&>span]:text-foreground/70" label="Plan reported">
+        <InfoRow label="Plan reported">
           <FactValue fact={planRaw} render={(v) => String(v)} />
         </InfoRow>
       ) : null}
       {credits ? (
-        <InfoRow className="[&>span]:text-foreground/70" label="Credits">
+        <InfoRow label="Credits">
           <FactValue
             fact={credits}
             render={(v) =>
@@ -272,7 +276,7 @@ function LimitFacts({ limit, nowMs }: { limit: AccountLimit; nowMs: number }) {
         </InfoRow>
       ) : null}
       {spend ? (
-        <InfoRow className="[&>span]:text-foreground/70" label="Spend control">
+        <InfoRow label="Spend control">
           <FactValue
             fact={spend}
             render={(v) =>
@@ -284,12 +288,12 @@ function LimitFacts({ limit, nowMs }: { limit: AccountLimit; nowMs: number }) {
         </InfoRow>
       ) : null}
       {spendControlReached ? (
-        <InfoRow className="[&>span]:text-foreground/70" label="Spend cap reached">
+        <InfoRow label="Spend cap reached">
           <FactValue fact={spendControlReached} render={yesNo} expiredAtMs={expiredAtMs} />
         </InfoRow>
       ) : null}
       {reachedType?.value ? (
-        <InfoRow className="[&>span]:text-foreground/70" label="Blocked by">
+        <InfoRow label="Blocked by">
           <FactValue
             fact={reachedType}
             render={(v) => v.replaceAll("_", " ")}
@@ -309,15 +313,15 @@ function AccountSection({ facts, nowMs }: { facts: AccountFacts; nowMs: number }
   const single = rest.length === 0;
   return (
     <div className="space-y-3">
-      <p className="text-xs font-medium text-foreground/70">Account</p>
+      <p className="text-xs font-medium text-muted-foreground">Account</p>
       <div className={FACT_GRID}>
         {facts.ordinaryUsageAllowed ? (
-          <InfoRow className="[&>span]:text-foreground/70" label="Included use allowed">
+          <InfoRow label="Included use allowed">
             <FactValue fact={facts.ordinaryUsageAllowed} render={yesNo} />
           </InfoRow>
         ) : null}
         {facts.resetCreditsAvailable ? (
-          <InfoRow className="[&>span]:text-foreground/70" label="Reset credits">
+          <InfoRow label="Reset credits">
             <FactValue fact={facts.resetCreditsAvailable} render={(v) => v.toLocaleString()} />
           </InfoRow>
         ) : null}
@@ -359,16 +363,16 @@ export function KeyQuotaDetails({
   return (
     <section aria-label={`${k.label} limits and usage`} className="space-y-3">
       <div className="space-y-2">
-        <p className="text-xs font-medium text-foreground/70">Current limits</p>
+        <p className="text-xs font-medium text-muted-foreground">Current limits</p>
         {windows.length === 0 ? (
-          <p className="text-sm text-foreground/70">
+          <p className="text-sm text-muted-foreground">
             No current limit data.{" "}
             {codex
               ? "Native Codex runs report quota. Runs through pi do not."
               : "The provider reports limits while agents run."}
           </p>
         ) : (
-          <ul className="grid items-start gap-2">
+          <ul className="divide-y divide-border-subtle">
             {windows.map((w) => (
               <WindowCard
                 key={w.key}

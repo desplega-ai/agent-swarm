@@ -88,12 +88,15 @@ import type {
   IdentityEventsResponse,
   Improvement,
   ImprovementsResponse,
+  InboxHistoryResponse,
   InboxItemState,
   InboxItemStatus,
   InboxItemType,
   InboxResponse,
+  InboxShelf,
   InboxStateResponse,
   InboxStateUpsertResponse,
+  InboxStory,
   IntegrationsCatalogResponse,
   IntegrationsSurfaceResponse,
   LinkPreview,
@@ -707,6 +710,12 @@ export const ALL_WORKFLOW_RUNS_PER_WORKFLOW = 50;
 /** Per-workflow run reads in flight at once for the Runs tab. */
 export const ALL_WORKFLOW_RUNS_CONCURRENCY = 6;
 
+/** A write that goes on when the page closes. A browser takes at most 64 KB of these at a time. */
+function lasting(value: unknown): Pick<RequestInit, "body" | "keepalive"> {
+  const body = JSON.stringify(value);
+  return { body, keepalive: new Blob([body]).size < 64_000 };
+}
+
 class ApiClient {
   private getHeaders(config: Config = getConfig()): HeadersInit {
     const headers: HeadersInit = {
@@ -1199,15 +1208,20 @@ class ApiClient {
        * task the first request created, never a second one.
        */
       idempotencyKey?: string;
+      /** It goes on when the page closes. */
+      lasting?: boolean;
     },
   ): Promise<TaskWithLogs> {
     const url = `${this.getBaseUrl()}/api/tasks`;
     const headers = new Headers(this.getHeaders());
     if (opts?.idempotencyKey) headers.set("Idempotency-Key", opts.idempotencyKey);
-    const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(data) });
+    const body = opts?.lasting ? lasting(data) : { body: JSON.stringify(data) };
+    const res = await fetch(url, { method: "POST", headers, ...body });
     if (!res.ok) {
       const error = await res.json().catch(() => ({ error: "Failed to create task" }));
-      throw new Error(error.error || `Failed to create task: ${res.status}`);
+      throw Object.assign(new Error(error.error || `Failed to create task: ${res.status}`), {
+        status: res.status,
+      });
     }
     return res.json();
   }
@@ -3418,10 +3432,15 @@ class ApiClient {
     return res.json();
   }
 
+  /** The error carries the HTTP `status` (403: the caller may not see this request). */
   async fetchApprovalRequest(id: string): Promise<{ approvalRequest: ApprovalRequest }> {
     const url = `${this.getBaseUrl()}/api/approval-requests/${id}`;
     const res = await fetch(url, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch approval request: ${res.status}`);
+    if (!res.ok) {
+      throw Object.assign(new Error(`Failed to fetch approval request: ${res.status}`), {
+        status: res.status,
+      });
+    }
     return res.json();
   }
 
@@ -3440,7 +3459,7 @@ class ApiClient {
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify({ responses, respondedBy: claimedRespondedBy }),
+      ...lasting({ responses, respondedBy: claimedRespondedBy }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => null);
@@ -3467,7 +3486,7 @@ class ApiClient {
     const res = await fetch(url, {
       method: "POST",
       headers: this.getHeaders(),
-      body: JSON.stringify({ reason }),
+      ...lasting({ reason }),
     });
     if (!res.ok) throw new Error(`Failed to cancel approval request: ${res.status}`);
     return res.json();
@@ -4679,10 +4698,44 @@ class ApiClient {
     return data.templates;
   }
 
-  /** What waits for the current person. */
-  async fetchInbox(): Promise<InboxResponse> {
-    const res = await fetch(`${this.getBaseUrl()}/api/inbox`, { headers: this.getHeaders() });
+  /** One shelf of the inbox of the current person. The queue is what waits for them. */
+  async fetchInbox(shelf: InboxShelf): Promise<InboxResponse> {
+    const url = `${this.getBaseUrl()}/api/inbox?shelf=${shelf}&limit=200`;
+    const res = await fetch(url, { headers: this.getHeaders() });
     if (!res.ok) throw new Error(`Failed to load the inbox: ${res.status}`);
+    return res.json();
+  }
+
+  /**
+   * What left the inbox. With `q`, only what has all its words. Null when there is no such route, as
+   * on an older API server.
+   */
+  async fetchInboxHistory(
+    cursor?: string,
+    q?: string,
+    signal?: AbortSignal,
+  ): Promise<InboxHistoryResponse | null> {
+    const query = new URLSearchParams({ ...(cursor && { cursor }), ...(q && { q }) });
+    const url = `${this.getBaseUrl()}/api/inbox/history?${query}`;
+    const res = await fetch(url, { headers: this.getHeaders(), signal });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Failed to load the history of the inbox: ${res.status}`);
+    return res.json();
+  }
+
+  /**
+   * What happened around an item of the inbox, or with `ended` also of its history. `itemId` is
+   * `<kind>:<id>`. Null when it is not there.
+   */
+  async fetchInboxStory(itemId: string, ended: boolean): Promise<InboxStory | null> {
+    const cut = itemId.indexOf(":");
+    const path = `${itemId.slice(0, cut)}/${encodeURIComponent(itemId.slice(cut + 1))}`;
+    const query = ended ? "?ended=true" : "";
+    const res = await fetch(`${this.getBaseUrl()}/api/inbox/items/${path}${query}`, {
+      headers: this.getHeaders(),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Failed to load the inbox item: ${res.status}`);
     return res.json();
   }
 
@@ -4746,7 +4799,7 @@ class ApiClient {
     const res = await fetch(url, {
       method: "PATCH",
       headers: this.getHeaders(),
-      body: JSON.stringify(body),
+      ...lasting(body),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: "Failed to update inbox state" }));

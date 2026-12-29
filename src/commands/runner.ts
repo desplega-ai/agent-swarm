@@ -69,6 +69,7 @@ import {
   type ProviderSession,
   type ProviderSessionConfig,
 } from "../providers/index.ts";
+import { buildOtelTraceparentEnv } from "../providers/otel-env.ts";
 import { effectiveReasoningEffort } from "../providers/reasoning-effort.ts";
 import { validateProviderDependencies } from "../providers/runtime-dependencies.ts";
 import {
@@ -96,6 +97,7 @@ import {
   type RequestCompositionToolLoading,
   resolveTaskModelSelection,
   type SteeringMessage,
+  type SteerMode,
 } from "../types.ts";
 import { isApiDrainingResponse } from "../utils/api-drain.ts";
 import { getApiKey } from "../utils/api-key.ts";
@@ -797,6 +799,33 @@ async function pollAndStartSteeringDispatches(
   );
 }
 
+/** `SteerDelivery.claim`: `pending` -> `delivered`. Repeating a claim the session holds succeeds. */
+async function claimSteeringMessage(
+  config: ApiConfig,
+  taskId: string,
+  messageId: string,
+  mode: SteerMode,
+  fetchImpl: typeof fetch,
+): Promise<boolean> {
+  const response = await fetchImpl(
+    `${config.apiUrl}/api/steering-messages/${encodeURIComponent(messageId)}/delivered`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "X-Agent-ID": config.agentId,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ mode, taskId }),
+      signal: AbortSignal.timeout(3_000), // A harness hook may wait for this, 5 seconds at most.
+    },
+  );
+  if (response.status === 409) return false;
+  if (!response.ok) throw new Error(`Steering claim failed (HTTP ${response.status})`);
+  const { message } = (await response.json()) as { message?: SteeringMessage };
+  return message?.status === "delivered";
+}
+
 async function dispatchSteeringMessage(
   config: ApiConfig,
   taskId: string,
@@ -815,6 +844,7 @@ async function dispatchSteeringMessage(
         ? await session.deliverSteering({
             mode: message.mode,
             text: text ?? message.body,
+            claim: (mode) => claimSteeringMessage(config, taskId, message.id, mode, fetchImpl),
           })
         : {
             delivered: false,
@@ -1955,7 +1985,7 @@ Extract the structured data from the progress updates above${providerOutput ? " 
 
     const schemaJson = JSON.stringify(taskData.outputSchema);
     const result =
-      await Bun.$`claude -p ${extractionPrompt} --json-schema ${schemaJson} --output-format json --model sonnet`
+      await Bun.$`claude -p ${extractionPrompt} --json-schema ${schemaJson} --output-format json --model sonnet --strict-mcp-config`
         .json()
         .catch(() => null);
 
@@ -5773,11 +5803,9 @@ export async function spawnProviderProcess(
   // Create the long-lived `worker.session` span up front so the provider
   // session — and the harness subprocess it spawns — is created within its
   // trace context. This makes `worker.session.create` a child of
-  // `worker.session` instead of a separate root span, and gives the
-  // claude-adapter an active span to derive `TRACEPARENT` from when
-  // `SWARM_ENABLE_CLAUDE_CODE_OTEL` is on, so Claude Code's spans nest under
-  // our trace. `agentswarm.provider.session_id` is stamped once the provider
-  // session exists (below) and refreshed on the `session_init` event.
+  // `worker.session` instead of a separate root span.
+  // `agentswarm.provider.session_id` is stamped once the provider session
+  // exists (below) and refreshed on the `session_init` event.
   const sessionSpan = startSpan("worker.session", {
     "agent.id": opts.agentId,
     "agentswarm.task.id": effectiveTaskId,
@@ -5791,6 +5819,11 @@ export async function spawnProviderProcess(
   // The harness sends its swarm MCP calls itself, with headers fixed at spawn,
   // so `worker.session` is the closest span a `POST /mcp` can name as parent.
   config.traceHeaders = withSpanContext(sessionSpan, () => injectTraceContext({}));
+  // The same parent for the harness's own spans and for the shell commands it runs.
+  config.env = {
+    ...config.env,
+    ...withSpanContext(sessionSpan, () => buildOtelTraceparentEnv(freshEnv)),
+  };
 
   const session = await withSpanContext(sessionSpan, () =>
     withSpan(

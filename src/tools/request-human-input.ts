@@ -4,7 +4,7 @@ import {
   ConfigQuestionSettingsSchema,
   normalizeApprovalQuestions,
 } from "@/be/approval-config-question";
-import { resolveTaskAuditUserId } from "@/be/audit-user";
+import { resolveCallerTask, resolveTaskAuditUserId } from "@/be/audit-user";
 import { createApprovalRequest, getAgentCurrentTask } from "@/be/db";
 import { extensionActorId } from "@/extensions/principal";
 import { setupApprovalNotifications } from "@/extensions/setup-task";
@@ -115,10 +115,14 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         );
       }
 
-      // Resolve sourceTaskId: prefer header, fall back to agent's current in-progress task.
+      // Resolve sourceTaskId: prefer the header when the caller owns that task (a foreign one would
+      // post into another agent's chat), fall back to agent's current in-progress task.
       // An extension request is always detached so it cannot attach to a foreign task or spawn a
       // hitl-follow-up task on an agent.
-      let sourceTaskId = extension || detached ? undefined : requestInfo.sourceTaskId;
+      let sourceTaskId =
+        extension || detached
+          ? undefined
+          : (await resolveCallerTask(requestInfo.sourceTaskId, requestInfo.agentId))?.id;
       if (!extension && !sourceTaskId && !detached && requestInfo.agentId) {
         const currentTask = await getAgentCurrentTask(requestInfo.agentId);
         if (currentTask) {

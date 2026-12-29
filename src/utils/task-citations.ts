@@ -205,7 +205,7 @@ function stripCitationMarkers(text: string, keep: (index: number) => boolean): s
       const after = text[offset + run.length];
       return cleaned
         .replace(/^[ \t]+/, before && before !== "\n" ? " " : "")
-        .replace(/[ \t]+$/, after && !/[\n.,;:!?)}\]]/.test(after) ? " " : "");
+        .replace(/[ \t]+$/, after && !/[\n.,;:!?)}\]…]/.test(after) ? " " : "");
     },
   );
 }
@@ -390,6 +390,8 @@ export function taskVerifications(citations: readonly TaskCitation[]): TaskVerif
 
 /** The in-text link `renderTaskCitations` writes for a verification when `inlineVerified` is on. */
 export const VERIFIED_CHECK_HREF = /^#(?:user-content-)?verified-(\d+)$/;
+/** The in-text link that `renderTaskCitations` writes for any other source in the format `drawn`. */
+export const CITED_SOURCE_HREF = /^#(?:user-content-)?source-(\d+)$/;
 
 /** The renderable citations of `taskCitationSourceGroups`, unformatted, for a UI that draws them. */
 export function taskCitationSourceCitations(
@@ -423,8 +425,9 @@ export function renderTaskCitations(
   /**
    * `slack-markdown` is Markdown for Slack's `markdown` block: standard links,
    * and each check links to its proof as in `slack` (no UI to draw a fragment).
+   * `drawn` is Markdown for a UI that also draws the sources (`CITED_SOURCE_HREF`).
    */
-  format: "slack" | "markdown" | "slack-markdown" = "slack",
+  format: "slack" | "markdown" | "slack-markdown" | "drawn" = "slack",
   appendSources = true,
   /**
    * A verification's marker becomes a check. Markdown writes `[✓](#verified-N)`,
@@ -462,10 +465,14 @@ export function renderTaskCitations(
   const body = stripped.replace(CITATION_MARKER, (_, raw: string) => {
     const index = Number(raw);
     const verification = claimOf.get(index);
-    if (!verification) return citationMarker(index, valid, linkFormat);
+    if (!verification) {
+      return format === "drawn"
+        ? `[${index}](#source-${index})`
+        : citationMarker(index, valid, linkFormat);
+    }
     const own = citationUrl(valid.find((entry) => entry.index === index));
     const check =
-      format === "markdown"
+      format === "markdown" || format === "drawn"
         ? `[✓](#verified-${index})`
         : citationLink(
             own ?? verification.citations.map(citationUrl).find(Boolean) ?? null,

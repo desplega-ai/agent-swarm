@@ -17,7 +17,7 @@ import {
   MessageCircle,
   X,
 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useAgents } from "@/api/hooks/use-agents";
@@ -30,12 +30,13 @@ import type {
   CredentialMissingAgent,
   SessionListItem,
 } from "@/api/types";
-import { Badge } from "@/components/ui/badge";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useMinuteClock } from "@/hooks/use-minute-clock";
 import { useNeedsYou } from "@/hooks/use-needs-you";
+import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { quorumLabel } from "@/lib/approval-format";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { failuresNotListed, type NeedsYouItems } from "@/lib/needs-you";
@@ -56,29 +57,12 @@ const REVIEW_PAGE = 30;
 const REVIEW_DAYS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** What a row asks for, and its colour: decisions amber, failures red, blocked orange, reviews blue. */
-type RowTone = "decide" | "failed" | "blocked" | "review";
-const TONE: Record<RowTone, { tile: string; icon: string; chip: string }> = {
-  decide: {
-    tile: "border-status-active/40 bg-status-active/10",
-    icon: "text-status-active-strong",
-    chip: "border-status-active/40 text-status-active-strong",
-  },
-  failed: {
-    tile: "border-status-error/40 bg-status-error/10",
-    icon: "text-status-error-strong",
-    chip: "border-status-error/40 text-status-error-strong",
-  },
-  blocked: {
-    tile: "border-status-warning/40 bg-status-warning/10",
-    icon: "text-status-warning-strong",
-    chip: "border-status-warning/40 text-status-warning-strong",
-  },
-  review: {
-    tile: "border-status-info/40 bg-status-info/10",
-    icon: "text-status-info-strong",
-    chip: "border-status-info/40 text-status-info-strong",
-  },
+/** The icon colour of a row: only a failure or a blocked agent stands out. */
+type RowTone = "neutral" | "failed" | "blocked";
+const TONE: Record<RowTone, string> = {
+  neutral: "text-muted-foreground",
+  failed: "text-status-error-strong",
+  blocked: "text-status-warning-strong",
 };
 
 /**
@@ -100,7 +84,10 @@ function sessionsToReview(
   );
 }
 
-type NeedsFilter = "all" | "approvals" | "waiting" | "blocked" | "failed" | "review";
+type NeedsKind = "approvals" | "waiting" | "blocked" | "failed" | "review";
+type NeedsFilter = "all" | NeedsKind;
+/** The search param that holds the filter; left out for "all". */
+const FILTER_PARAM = "needs";
 
 export function NeedsYou({ className }: { className?: string }) {
   const { items, count, approvals, sessions, credentials } = useNeedsYou();
@@ -202,7 +189,7 @@ export function NeedsYouView({
   retrying = null,
   review = [],
 }: NeedsYouViewProps) {
-  const [filter, setFilter] = useState<NeedsFilter>("all");
+  const { searchParams, setParam } = useUrlSearchState();
   const recent = useMemo(
     () => summarizeRecentFailures(failed.data?.tasks ?? [], FAILURE_PAGE, now),
     [failed.data, now],
@@ -215,8 +202,19 @@ export function NeedsYouView({
     (approvals.isLoading && !approvals.data) ||
     (sessions.isLoading && !sessions.data) ||
     (credentials.isLoading && !credentials.data);
-  const failuresKnown = failed.data !== undefined;
-  const credentialsKnown = credentials.data !== undefined;
+  const counts: Record<NeedsKind, number> = {
+    approvals: items.approvals.length,
+    waiting: items.sessions.length,
+    blocked: items.credentials.length,
+    failed: failures.length,
+    review: review.length,
+  };
+  const kinds = KINDS.filter((kind) => counts[kind] > 0);
+  const countLabel = (kind: NeedsKind) =>
+    `${counts[kind]}${kind === "failed" && !recent.complete ? "+" : ""}`;
+  // A kind that has no rows left (or an unknown one in the URL) shows everything.
+  const wanted = readStringParam(searchParams, FILTER_PARAM, "all");
+  const filter: NeedsFilter = (kinds.length > 1 && kinds.find((kind) => kind === wanted)) || "all";
   const nothing =
     !loading &&
     count === 0 &&
@@ -238,12 +236,12 @@ export function NeedsYouView({
         icon={<Check className="size-4 shrink-0 text-status-success-strong" aria-hidden />}
         meta={
           <span className="truncate text-xs text-muted-foreground max-md:hidden">
-            All good. Nothing waits on you.
+            Nothing waits on you.
           </span>
         }
         action={<HomeWidgetLink to="/sessions">All sessions</HomeWidgetLink>}
       >
-        <p className="px-4 py-2.5 text-xs text-muted-foreground">All good. Nothing waits on you.</p>
+        <p className="px-4 py-2.5 text-xs text-muted-foreground">Nothing waits on you.</p>
       </HomeWidget>
     );
   }
@@ -260,19 +258,13 @@ export function NeedsYouView({
           <span
             role="img"
             aria-label={`${count} ${count === 1 ? "item needs" : "items need"} you`}
-            className="grid h-[18px] min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1.5 font-mono text-[11px] font-bold text-primary-foreground tabular-nums"
+            className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground"
           >
             {count}
           </span>
         ) : null
       }
       action={<HomeWidgetLink to="/sessions">All sessions</HomeWidgetLink>}
-      footer={
-        <AllClearLine
-          credentialsClear={credentialsKnown && items.credentials.length === 0}
-          failuresClear={failuresKnown && failures.length === 0 && recent.complete}
-        />
-      }
     >
       {loading ? (
         <LoadingRows />
@@ -280,14 +272,9 @@ export function NeedsYouView({
         <div>
           <FilterChips
             filter={filter}
-            onFilter={setFilter}
-            counts={{
-              approvals: items.approvals.length,
-              waiting: items.sessions.length,
-              blocked: items.credentials.length,
-              failed: failures.length,
-              review: review.length,
-            }}
+            onFilter={(next) => setParam(FILTER_PARAM, next, { defaultValue: "all" })}
+            kinds={kinds}
+            countLabel={countLabel}
           />
           {/* j / k (or the arrows) move between rows; Enter opens one. */}
           <div className="divide-y divide-border-subtle" onKeyDown={moveBetweenRows}>
@@ -331,10 +318,11 @@ export function NeedsYouView({
                   <div className="divide-y divide-border-subtle">
                     <SectionHeader to="/tasks?status=failed">
                       Failed in the last 24h
-                      <span className="font-mono tabular-nums text-foreground">
-                        {failures.length}
-                        {recent.complete ? "" : "+"}
-                      </span>
+                      {kinds.length > 1 ? null : (
+                        <span className="font-mono font-normal tabular-nums">
+                          {countLabel("failed")}
+                        </span>
+                      )}
                     </SectionHeader>
                     {failures.slice(0, MAX_FAILURE_ROWS).map((task) => (
                       <FailureRow
@@ -354,19 +342,18 @@ export function NeedsYouView({
               <div className="divide-y divide-border-subtle">
                 <SectionHeader to="/sessions?view=inbox">
                   To review, last {REVIEW_DAYS} days
-                  <span className="font-mono tabular-nums text-foreground">{review.length}</span>
+                  {kinds.length > 1 ? null : (
+                    <span className="font-mono font-normal tabular-nums">
+                      {countLabel("review")}
+                    </span>
+                  )}
                 </SectionHeader>
                 {review.slice(0, MAX_ROWS).map((session) => (
                   <NeedsRow
                     key={session.root.id}
                     icon={Eye}
-                    tone="review"
-                    kind="To review"
                     title={taskListTitle(session.root)}
-                    meta={[
-                      groupName(session.groupKey),
-                      formatRelativeTime(session.lastActivityAt),
-                    ].join(" · ")}
+                    meta={[groupName(session.groupKey), formatRelativeTime(session.lastActivityAt)]}
                     to={`/sessions/${session.root.id}`}
                     action="Open"
                   />
@@ -380,58 +367,33 @@ export function NeedsYouView({
   );
 }
 
-function AllClearLine({
-  credentialsClear,
-  failuresClear,
-}: {
-  credentialsClear: boolean;
-  failuresClear: boolean;
-}) {
-  const text =
-    credentialsClear && failuresClear
-      ? "No blocked agents and no failed runs in the last 24h."
-      : credentialsClear
-        ? "No blocked agents."
-        : failuresClear
-          ? "No failed runs in the last 24h."
-          : null;
-  if (!text) return null;
-  return (
-    <>
-      <Check className="size-3.5 shrink-0 text-status-success-strong" aria-hidden />
-      {text}
-    </>
-  );
-}
-
-function show(filter: NeedsFilter, kind: Exclude<NeedsFilter, "all">): boolean {
+function show(filter: NeedsFilter, kind: NeedsKind): boolean {
   return filter === "all" || filter === kind;
 }
 
-const FILTER_LABELS: Record<Exclude<NeedsFilter, "all">, string> = {
+const FILTER_LABELS: Record<NeedsKind, string> = {
   approvals: "Approvals",
   waiting: "Waiting",
   blocked: "Blocked",
   failed: "Failed",
   review: "To review",
 };
+const KINDS = Object.keys(FILTER_LABELS) as NeedsKind[];
 
 /** All, then one chip per kind that has rows. Hidden when only one kind does. */
 function FilterChips({
   filter,
   onFilter,
-  counts,
+  kinds,
+  countLabel,
 }: {
   filter: NeedsFilter;
   onFilter: (filter: NeedsFilter) => void;
-  counts: Record<Exclude<NeedsFilter, "all">, number>;
+  kinds: NeedsKind[];
+  countLabel: (kind: NeedsKind) => string;
 }) {
-  const kinds = (Object.keys(FILTER_LABELS) as Exclude<NeedsFilter, "all">[]).filter(
-    (kind) => counts[kind] > 0,
-  );
   if (kinds.length < 2) return null;
-  const total = kinds.reduce((sum, kind) => sum + counts[kind], 0);
-  const chip = (value: NeedsFilter, label: string, count: number) => (
+  const chip = (value: NeedsFilter, label: string, count?: string) => (
     <button
       key={value}
       type="button"
@@ -445,13 +407,13 @@ function FilterChips({
       )}
     >
       {label}
-      <span className="font-mono tabular-nums">{count}</span>
+      {count ? <span className="font-mono tabular-nums">{count}</span> : null}
     </button>
   );
   return (
     <div className="flex gap-1.5 overflow-x-auto px-4 py-2.5 [scrollbar-width:none]">
-      {chip("all", "All", total)}
-      {kinds.map((kind) => chip(kind, FILTER_LABELS[kind], counts[kind]))}
+      {chip("all", "All")}
+      {kinds.map((kind) => chip(kind, FILTER_LABELS[kind], countLabel(kind)))}
     </div>
   );
 }
@@ -479,9 +441,7 @@ function SectionHeader({ to, children }: { to: string; children: ReactNode }) {
   const canOpen = useCanSeeHref()(to);
   return (
     <div className="flex h-9 items-center gap-2 pl-4 pr-3 text-xs text-muted-foreground">
-      <span className="flex items-center gap-2 font-medium uppercase tracking-wide">
-        {children}
-      </span>
+      <span className="flex items-center gap-2 font-medium">{children}</span>
       {canOpen ? (
         <Link
           to={to}
@@ -496,22 +456,29 @@ function SectionHeader({ to, children }: { to: string; children: ReactNode }) {
 
 function LoadingRows() {
   return (
-    <div className="flex flex-col gap-3 px-4 py-3" aria-busy="true">
-      <Skeleton className="h-4 w-2/3" />
-      <Skeleton className="h-4 w-1/2" />
+    <div className="divide-y divide-border-subtle" aria-busy="true">
+      {["w-2/3", "w-1/2"].map((width) => (
+        <div key={width} className="flex min-h-14 items-center gap-3 px-4 py-2">
+          <Skeleton className="size-4 shrink-0 rounded" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton className={cn("h-4", width)} />
+            <Skeleton className="h-3 w-1/3" />
+          </div>
+          <Skeleton className="h-6 w-14 shrink-0" />
+        </div>
+      ))}
     </div>
   );
 }
 
 /**
- * One row: an icon tile, the title over a kind chip and meta, an optional
- * reason, and one action. The title link covers the whole row; the action
- * sits above it. The queue's top row gets the primary (amber) action.
+ * One row: an icon, the title over its facts, an optional reason, and one
+ * action. The title link covers the whole row; the action sits above it. The
+ * queue's top row gets the primary (amber) action.
  */
 function NeedsRow({
   icon: Icon,
-  tone,
-  kind,
+  tone = "neutral",
   title,
   meta,
   why,
@@ -520,10 +487,9 @@ function NeedsRow({
   primary = false,
 }: {
   icon: LucideIcon;
-  tone: RowTone;
-  kind: string;
+  tone?: RowTone;
   title: string;
-  meta: ReactNode;
+  meta: ReactNode[];
   why?: string | null;
   to: string;
   action: string | ReactNode;
@@ -532,12 +498,8 @@ function NeedsRow({
   // A row whose page the caller's role hides keeps its content, with no link.
   const canOpen = useCanSeeHref()(to);
   return (
-    <div className="group/row relative flex min-h-[56px] items-center gap-3 px-4 py-2 transition-colors hover:bg-accent focus-within:bg-accent">
-      <span
-        className={cn("grid size-7 shrink-0 place-items-center rounded-md border", TONE[tone].tile)}
-      >
-        <Icon className={cn("size-3.5", TONE[tone].icon)} aria-hidden />
-      </span>
+    <div className="relative flex min-h-14 items-center gap-3 px-4 py-2 transition-colors hover:bg-accent focus-within:bg-accent">
+      <Icon className={cn("size-4 shrink-0", TONE[tone])} aria-hidden />
       <div className="min-w-0 flex-1">
         {canOpen ? (
           <Link
@@ -550,12 +512,7 @@ function NeedsRow({
         ) : (
           <p className="truncate text-sm font-medium leading-snug">{title}</p>
         )}
-        <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <Badge variant="outline" size="tag" className={cn("shrink-0", TONE[tone].chip)}>
-            {kind}
-          </Badge>
-          <span className="truncate">{meta}</span>
-        </p>
+        <MetaItems items={meta} className="text-xs text-muted-foreground" />
       </div>
       {why ? (
         <span
@@ -593,18 +550,14 @@ function ApprovalRow({
   primary?: boolean;
 }) {
   const meta = [
-    approval.workflowRunId ? "Workflow" : null,
+    approval.workflowRunId ? "Workflow approval" : "Approval",
     `${approval.questionCount} ${approval.questionCount === 1 ? "question" : "questions"}`,
     quorumLabel(approval.approvalProgress),
     formatRelativeTime(approval.createdAt),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ];
   return (
     <NeedsRow
       icon={ClipboardCheck}
-      tone="decide"
-      kind="Approval"
       primary={primary}
       title={approval.title || "Approval requested"}
       meta={meta}
@@ -623,14 +576,24 @@ function SessionRow({
   groupName: (key: string | undefined) => string;
   primary?: boolean;
 }) {
+  const isFailed = session.latestStatus === "failed";
   return (
     <NeedsRow
       icon={MessageCircle}
-      tone={session.latestStatus === "failed" ? "failed" : "decide"}
-      kind={session.latestStatus === "failed" ? "Failed" : "Waiting"}
+      tone={isFailed ? "failed" : "neutral"}
       primary={primary}
       title={taskListTitle(session.root)}
-      meta={[groupName(session.groupKey), formatRelativeTime(session.lastActivityAt)].join(" · ")}
+      meta={[
+        isFailed ? (
+          <span key="status" className="text-status-error-strong">
+            Failed
+          </span>
+        ) : (
+          "Waiting"
+        ),
+        groupName(session.groupKey),
+        formatRelativeTime(session.lastActivityAt),
+      ]}
       to={`/sessions/${session.root.id}`}
       action="Open"
     />
@@ -644,14 +607,13 @@ function CredentialRow({ agent }: { agent: CredentialMissingAgent }) {
       : agent.missing;
   const meta = missing.length
     ? `Missing ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? `, +${missing.length - 3}` : ""}`
-    : "Waiting for credentials";
+    : null;
   return (
     <NeedsRow
       icon={KeyRound}
       tone="blocked"
-      kind="Blocked"
       title={`${agent.name || "An agent"} is blocked on credentials`}
-      meta={meta}
+      meta={[meta]}
       to={`/agents/${agent.agentId}`}
       action="Fix"
     />
@@ -700,11 +662,8 @@ function FailureRow({
     <NeedsRow
       icon={CircleX}
       tone="failed"
-      kind="Failed"
       title={title}
-      meta={[agent, formatRelativeTime(task.finishedAt ?? task.lastUpdatedAt)]
-        .filter(Boolean)
-        .join(" · ")}
+      meta={[agent, formatRelativeTime(task.finishedAt ?? task.lastUpdatedAt)]}
       why={firstLine(task.failureReason)}
       to={to}
       action={

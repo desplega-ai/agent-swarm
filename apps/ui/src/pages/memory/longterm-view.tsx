@@ -5,6 +5,7 @@ import { useMemoryKeys } from "@/api/hooks/use-memory";
 import type { MemoryKeySummary } from "@/api/types";
 import { DataGridColumnsMenu } from "@/components/shared/columns-menu";
 import { DataGrid, HIDE_WHEN_COMPACT, useDataGridColumns } from "@/components/shared/data-grid";
+import { MetaItems } from "@/components/shared/meta-items";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -102,7 +103,7 @@ export function LongtermView({
         width: 110,
         type: "rightAligned",
         sort: "desc",
-        headerTooltip: "accessCount summed over chunks: memory-get, search hits, prompt injection",
+        headerTooltip: "How often tasks were given this memory",
       },
       {
         field: "rating",
@@ -110,12 +111,12 @@ export function LongtermView({
         context: HIDE_WHEN_COMPACT,
         width: 100,
         type: "rightAligned",
-        headerTooltip: "Usefulness posterior mean alpha / (alpha + beta). Muted = no ratings yet",
+        headerTooltip: "How useful tasks found this memory, from 0 to 1. Grey: no ratings yet",
         cellRenderer: (p: ICellRendererParams<MemoryKeySummary, number>) => (
           <span
             className={cn(
               "tabular-nums",
-              p.data && !hasRatingSignal(p.data) && "text-muted-foreground/60",
+              p.data && !hasRatingSignal(p.data) && "text-muted-foreground",
             )}
           >
             {formatRating(p.value ?? undefined)}
@@ -128,7 +129,7 @@ export function LongtermView({
         context: HIDE_WHEN_COMPACT,
         width: 100,
         type: "rightAligned",
-        headerTooltip: "Estimated tokens: ceil(chars / 4) over all chunks",
+        headerTooltip: "Estimated from the text length, at 4 characters per token",
         valueFormatter: (p) => (typeof p.value === "number" ? formatTokens(p.value) : ""),
       },
       {
@@ -141,7 +142,7 @@ export function LongtermView({
           p.data && !p.data.complete ? (
             <span
               className="inline-flex items-center gap-1 text-status-warning-strong"
-              title={`${p.data.chunkRows} rows present, rows claim up to ${p.data.totalChunks}`}
+              title={`${p.data.chunkRows} of ${p.data.totalChunks} chunks are stored`}
             >
               <AlertTriangle className="h-3 w-3" />
               {p.value}/{p.data.totalChunks}
@@ -156,7 +157,7 @@ export function LongtermView({
         context: HIDE_WHEN_COMPACT,
         width: 160,
         valueGetter: (p) =>
-          p.data ? (p.data.scope === "swarm" ? "swarm" : agentName(p.data.agentId)) : "",
+          p.data ? (p.data.scope === "swarm" ? "Swarm" : agentName(p.data.agentId)) : "",
       },
       {
         field: "updatedAt",
@@ -178,11 +179,11 @@ export function LongtermView({
   return (
     <div className="flex flex-1 min-h-0 gap-4">
       <aside
-        aria-label="Longterm memory folders"
+        aria-label="Long-term memory folders"
         className="hidden md:flex w-[280px] shrink-0 flex-col rounded-md border border-border"
       >
-        <div className="px-3 py-2 border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
-          Key tree
+        <div className="px-3 py-2 border-b border-border text-xs font-medium text-muted-foreground">
+          Folders
         </div>
         <ScrollArea className="flex-1 min-h-0">
           <ul className="py-1 text-sm">
@@ -202,24 +203,25 @@ export function LongtermView({
       <div className="flex flex-1 min-w-0 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-sm break-all">{selectedFolder}</span>
-          <Badge variant="outline" size="tag">
-            {rows.length} {rows.length === 1 ? "memory" : "memories"}
-          </Badge>
-          <Badge variant="outline" size="tag">
-            {neverUsed} never used
-          </Badge>
-          <Badge variant="outline" size="tag">
-            {formatTokens(tokens)} tokens
-          </Badge>
+          {rows.length > 0 && (
+            <MetaItems
+              className="text-xs tabular-nums text-muted-foreground"
+              items={[
+                `${rows.length} ${rows.length === 1 ? "memory" : "memories"}`,
+                neverUsed > 0 && `${neverUsed} never used`,
+                `${formatTokens(tokens)} tokens`,
+              ]}
+            />
+          )}
           {incomplete > 0 && (
             <Badge variant="outline" size="tag" className="text-status-warning-strong">
               {incomplete} with chunk mismatch
             </Badge>
           )}
           {data?.truncated && (
-            <Badge variant="outline" size="tag">
-              truncated
-            </Badge>
+            <span className="text-xs text-status-warning-strong">
+              Only the first {keys.length} memories are listed
+            </span>
           )}
           {error && (
             <span className="text-sm text-status-error-strong">
@@ -234,7 +236,7 @@ export function LongtermView({
         </div>
         {isMobile ? (
           // A phone gets rows, not a clipped grid: key, then the facts that decide whether to open it.
-          <MobileList label="Longterm memories" emptyMessage="No memories under this folder">
+          <MobileList label="Long-term memories" emptyMessage="No memories in this folder">
             {[...rows]
               .sort((a, b) => b.accessCount - a.accessCount)
               .map((row) => (
@@ -256,7 +258,7 @@ export function LongtermView({
                     )
                   }
                   meta={[
-                    row.scope === "swarm" ? "swarm" : agentName(row.agentId),
+                    row.scope === "swarm" ? "Swarm" : agentName(row.agentId),
                     `${row.accessCount} uses`,
                     hasRatingSignal(row) ? `rating ${formatRating(row.rating ?? undefined)}` : null,
                     formatSmartTime(row.updatedAt),
@@ -270,7 +272,7 @@ export function LongtermView({
             columnDefs={columnDefs}
             columns={gridColumns}
             loading={isLoading}
-            emptyMessage="No memories under this folder"
+            emptyMessage="No memories in this folder"
             onRowClicked={onRowClicked}
             getRowId={(p) => p.data.memoryId}
             pagination={false}
@@ -315,7 +317,7 @@ function FolderRow({
         }}
         className={cn(
           "flex w-full items-center gap-1.5 py-1 pr-2 text-left hover:bg-muted/50",
-          isSelected && "bg-muted font-medium",
+          isSelected && "bg-muted",
         )}
         style={pad}
       >

@@ -140,7 +140,8 @@ export default function AppsListingPage() {
               <AppGlyph icon={params.data.icon} className="size-4 shrink-0 text-muted-foreground" />
               <Link
                 to={`/apps/${params.data.id}`}
-                className="text-primary hover:underline font-medium truncate"
+                // The underline shows before hover that the row opens the app.
+                className="truncate font-medium text-foreground underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-foreground"
                 onClick={(e) => e.stopPropagation()}
               >
                 {params.value}
@@ -182,7 +183,7 @@ export default function AppsListingPage() {
     <EmptyState
       icon={LayoutGrid}
       title="No apps yet"
-      description="Agents create apps with the `app-upsert` tool."
+      description="Ask an agent to build one."
       entity="app"
       fullPage
     />

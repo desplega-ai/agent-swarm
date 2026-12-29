@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { getStorage } from "@/be/storage";
 import { isApiDraining } from "../be/api-drain";
-import { canClaim } from "../be/budget-admission";
+import { type BudgetAdmissionRefused, canClaim } from "../be/budget-admission";
 import {
   type BudgetRefusalContext,
   emitBudgetRefusalSideEffects,
@@ -15,12 +15,12 @@ import {
   getAgentHeader,
   getAllChannelActivityCursors,
   getOfferedTasksForAgent,
-  getPendingTaskForAgent,
   getTaskAttachments,
   getTaskById,
   getUnassignedTaskIdsForAgent,
   hasCapacity,
   isExtensionAgent,
+  readyPendingTasksForAgent,
   recordBudgetRefusalNotification,
   startTask,
   updateAgentStatusFromCapacity,
@@ -103,6 +103,48 @@ function buildBudgetRefusedTrigger(refusal: {
   if (refusal.userSpend !== undefined) trigger.userSpend = refusal.userSpend;
   if (refusal.userBudget !== undefined) trigger.userBudget = refusal.userBudget;
   return trigger;
+}
+
+/** Keep the first refusal's notification even if another requester gets this poll. */
+async function recordPollRefusal(
+  agentId: string,
+  taskId: string,
+  task: AgentTask | null,
+  refusal: BudgetAdmissionRefused,
+) {
+  const detail = {
+    agentId,
+    date: new Date().toISOString().slice(0, 10),
+    cause: refusal.cause,
+    agentSpendUsd: refusal.agentSpend,
+    agentBudgetUsd: refusal.agentBudget,
+    globalSpendUsd: refusal.globalSpend,
+    globalBudgetUsd: refusal.globalBudget,
+    userSpendUsd: refusal.userSpend,
+    userBudgetUsd: refusal.userBudget,
+  };
+  const { inserted } = await recordBudgetRefusalNotification({ taskId, ...detail });
+  return {
+    trigger: buildBudgetRefusedTrigger(refusal),
+    refusalSideEffects: task
+      ? {
+          inserted,
+          context: {
+            ...detail,
+            resetAt: refusal.resetAt,
+            task: {
+              id: task.id,
+              task: task.task,
+              requestedByUserId: task.requestedByUserId,
+              slackChannelId: task.slackChannelId,
+              slackThreadTs: task.slackThreadTs,
+              slackUserId: task.slackUserId,
+              creatorAgentId: task.creatorAgentId,
+            },
+          },
+        }
+      : undefined,
+  };
 }
 
 // ─── Route Definitions ───────────────────────────────────────────────────────
@@ -393,7 +435,7 @@ export async function handlePoll(
     // Use transaction for consistent reads across all trigger checks
     type PollTriggerResult = {
       trigger: { type: string; [key: string]: unknown } | null;
-      // A pool claim for one requester can also notify the lead about another.
+      // A claim for one requester can also notify the lead about another.
       refusalSideEffects?: { context: BudgetRefusalContext; inserted: boolean };
     };
     type PollTxnResult = { error: string; status: number } | PollTriggerResult;
@@ -499,61 +541,37 @@ export async function handlePoll(
         if (await hasCapacity(myAgentId)) {
           // The probe also escalates when only an affinity-skip log row is due.
           const pendingProbe = probe ? { skipLogDue: false } : undefined;
-          const pendingTask = await getPendingTaskForAgent(myAgentId, pendingProbe);
-          if (pendingProbe && (pendingTask || pendingProbe.skipLogDue)) return NEEDS_WRITE;
-          if (pendingTask) {
-            // READ COMMITTED: lock the task, then confirm it is still this agent's
-            // and unchanged; a concurrent reassignment waits for the next poll.
+          const denied = new Set<string>();
+          let firstRefusal: PollTriggerResult | undefined;
+          for await (const pendingTask of readyPendingTasksForAgent(
+            myAgentId,
+            pendingProbe,
+            denied,
+          )) {
+            if (probe) return NEEDS_WRITE;
+            const requester = pendingTask.requestedByUserId;
+
+            // READ COMMITTED: a reassignment or change of requester must not
+            // let us start a task against a stale budget decision.
             const locked = await getStorage().repos.tasks.lockTask(pendingTask.id);
-            if (locked?.status !== pendingTask.status || locked.agentId !== myAgentId) {
-              return { trigger: null };
+            if (
+              locked?.status !== pendingTask.status ||
+              locked.agentId !== myAgentId ||
+              (locked.requestedByUserId ?? undefined) !== requester
+            ) {
+              return firstRefusal ?? { trigger: null };
             }
-            // Budget admission gate (Phase 3). Runs in the same transaction as
-            // the capacity check so capacity AND budget gates share atomicity.
-            // Phase 5 also records the dedup row + captures the side-effect
-            // context here so the after-commit step can notify the lead.
-            const admission = await canClaim(myAgentId, new Date(), pendingTask.requestedByUserId);
+            const admission = await canClaim(myAgentId, new Date(), requester);
             if (!admission.allowed) {
-              const utcDate = new Date().toISOString().slice(0, 10);
-              const dedup = await recordBudgetRefusalNotification({
-                taskId: pendingTask.id,
-                date: utcDate,
-                agentId: myAgentId,
-                cause: admission.cause,
-                agentSpendUsd: admission.agentSpend,
-                agentBudgetUsd: admission.agentBudget,
-                globalSpendUsd: admission.globalSpend,
-                globalBudgetUsd: admission.globalBudget,
-                userSpendUsd: admission.userSpend,
-                userBudgetUsd: admission.userBudget,
-              });
-              return {
-                trigger: buildBudgetRefusedTrigger(admission),
-                refusalSideEffects: {
-                  context: {
-                    task: {
-                      id: pendingTask.id,
-                      task: pendingTask.task,
-                      requestedByUserId: pendingTask.requestedByUserId,
-                      slackChannelId: pendingTask.slackChannelId,
-                      slackThreadTs: pendingTask.slackThreadTs,
-                      slackUserId: pendingTask.slackUserId,
-                      creatorAgentId: pendingTask.creatorAgentId,
-                    },
-                    agentId: myAgentId,
-                    date: utcDate,
-                    cause: admission.cause,
-                    agentSpendUsd: admission.agentSpend,
-                    agentBudgetUsd: admission.agentBudget,
-                    globalSpendUsd: admission.globalSpend,
-                    globalBudgetUsd: admission.globalBudget,
-                    userSpendUsd: admission.userSpend,
-                    userBudgetUsd: admission.userBudget,
-                    resetAt: admission.resetAt,
-                  },
-                  inserted: dedup.inserted,
-                },
-              };
+              firstRefusal ??= await recordPollRefusal(
+                myAgentId,
+                pendingTask.id,
+                pendingTask,
+                admission,
+              );
+              if (admission.cause !== "user" || !requester) return firstRefusal;
+              denied.add(requester);
+              continue;
             }
 
             // Mark task as in_progress immediately to prevent duplicate polling
@@ -601,6 +619,7 @@ export async function handlePoll(
             );
 
             return {
+              refusalSideEffects: firstRefusal?.refusalSideEffects,
               trigger: {
                 type: "task_assigned",
                 taskId: pendingTask.id,
@@ -618,6 +637,8 @@ export async function handlePoll(
               },
             };
           }
+          if (pendingProbe?.skipLogDue) return NEEDS_WRITE;
+          if (firstRefusal) return firstRefusal;
         }
 
         // Check for unread mentions (internal chat) - all agents can be woken by @mentions
@@ -735,48 +756,12 @@ export async function handlePoll(
               );
               admittedRequesters.set(candidateTask?.requestedByUserId ?? "", admission.allowed);
               if (!admission.allowed) {
-                const utcDate = new Date().toISOString().slice(0, 10);
-                const dedup = await recordBudgetRefusalNotification({
-                  taskId: candidateId,
-                  date: utcDate,
-                  agentId: myAgentId,
-                  cause: admission.cause,
-                  agentSpendUsd: admission.agentSpend,
-                  agentBudgetUsd: admission.agentBudget,
-                  globalSpendUsd: admission.globalSpend,
-                  globalBudgetUsd: admission.globalBudget,
-                  userSpendUsd: admission.userSpend,
-                  userBudgetUsd: admission.userBudget,
-                });
-                firstRefusal = {
-                  trigger: buildBudgetRefusedTrigger(admission),
-                  refusalSideEffects: candidateTask
-                    ? {
-                        context: {
-                          task: {
-                            id: candidateTask.id,
-                            task: candidateTask.task,
-                            requestedByUserId: candidateTask.requestedByUserId,
-                            slackChannelId: candidateTask.slackChannelId,
-                            slackThreadTs: candidateTask.slackThreadTs,
-                            slackUserId: candidateTask.slackUserId,
-                            creatorAgentId: candidateTask.creatorAgentId,
-                          },
-                          agentId: myAgentId,
-                          date: utcDate,
-                          cause: admission.cause,
-                          agentSpendUsd: admission.agentSpend,
-                          agentBudgetUsd: admission.agentBudget,
-                          globalSpendUsd: admission.globalSpend,
-                          globalBudgetUsd: admission.globalBudget,
-                          userSpendUsd: admission.userSpend,
-                          userBudgetUsd: admission.userBudget,
-                          resetAt: admission.resetAt,
-                        },
-                        inserted: dedup.inserted,
-                      }
-                    : undefined,
-                };
+                firstRefusal = await recordPollRefusal(
+                  myAgentId,
+                  candidateId,
+                  candidateTask,
+                  admission,
+                );
                 if (admission.cause !== "user") return firstRefusal;
               }
             }

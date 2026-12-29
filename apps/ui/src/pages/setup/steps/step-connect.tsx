@@ -230,7 +230,7 @@ function WhoAreYou({
       <SetupCard
         icon={<UserRound className="size-4" />}
         title="Who are you?"
-        description="Enter your email. The swarm attributes your tasks to this user."
+        description="The swarm attributes your tasks to this user."
         actions={
           switching ? (
             <Button

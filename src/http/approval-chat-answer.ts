@@ -24,7 +24,7 @@ export interface ChatApprovalClick {
   text?: string;
   /** Option indexes checked in a multi-select form. */
   picked?: string[];
-  /** The clicker on the platform: `kind` is the `user_external_ids` kind (`slack`, `telegram`). */
+  /** The clicker on the platform: `kind` is the `user_external_ids` kind (`slack`, `telegram`, `discord`, `teams`). */
   identity: { kind: string; externalId: string };
 }
 

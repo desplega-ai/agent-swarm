@@ -20,7 +20,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -75,7 +74,7 @@ const CONFIRM: Record<Confirm, { title: string; text: string; action: string }> 
 };
 
 /**
- * The key that this agent's worker uses, as a chip that opens a dialog to create, rotate or
+ * The key that this agent's worker uses, as a button that opens a dialog to create, rotate or
  * revoke the worker's own token. Renders nothing for a viewer who may not manage tokens and
  * on an API that does not report the credential. Give it the agent id as `key`.
  */
@@ -92,23 +91,19 @@ export function WorkerTokenControl({ agent }: { agent: Pick<Agent, "id" | "name"
 
   return (
     <>
-      <Badge
-        asChild
+      <Button
+        ref={chip}
+        type="button"
         variant="outline"
-        size="tag"
-        className="h-6 cursor-pointer px-2 text-[10px] text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground"
+        size="xs"
+        className="text-muted-foreground"
+        aria-haspopup="dialog"
+        aria-label={`${label}: show the key of this worker`}
+        onClick={() => setOpened(credential)}
       >
-        <button
-          ref={chip}
-          type="button"
-          aria-haspopup="dialog"
-          aria-label={`${label}: show the key of this worker`}
-          onClick={() => setOpened(credential)}
-        >
-          <KeyRound aria-hidden />
-          {label}
-        </button>
-      </Badge>
+        <KeyRound aria-hidden />
+        {label}
+      </Button>
       {opened ? (
         <WorkerTokenDialog
           agent={agent}

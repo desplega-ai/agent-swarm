@@ -873,10 +873,10 @@ jobs:
         if: github.run_attempt > 1
         run: bash scripts/ci-newest-attempt.sh e2e-shards e2e-pg-shards
 
-      # The three downloads run side by side, and beside Setup Bun. A shard that wrote nothing
-      # shows up as a missing file in its merge step below.
+      # One download at a time: an action step that starts beside a `background: true` action
+      # can crash it (see the uploads in ui-e2e-shards.yml). A shard that wrote nothing shows up
+      # as a missing file in its merge step below.
       - name: Download shard results
-        background: true
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -885,7 +885,6 @@ jobs:
           merge-multiple: true
 
       - name: Download shard results (Postgres)
-        background: true
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -895,7 +894,6 @@ jobs:
 
       - name: Download shard coverage
         if: github.event_name == 'pull_request'
-        background: true
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -906,9 +904,6 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-
-      - name: Wait for the downloads
-        wait-all:
 
       # merge.ts imports no package, so no install. A missing shard file fails the merge.
       - name: Merge shards (strict coverage gate)

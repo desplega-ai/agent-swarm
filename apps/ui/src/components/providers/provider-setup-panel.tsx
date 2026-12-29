@@ -15,7 +15,6 @@ import { CopyIconButton } from "@/components/shared/copy-icon-button";
 import { SecretInput } from "@/components/shared/secret-input";
 import { StatusLine } from "@/components/shared/status-icon";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -602,12 +601,7 @@ function PanelBody({ provider }: { provider: AiProvider }) {
       <SheetHeader className="flex-row items-start gap-3 border-b border-border-subtle px-5 py-4 pr-12">
         <ProviderLogo provider={provider} className="size-10" />
         <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <SheetTitle>{provider.name}</SheetTitle>
-            <Badge variant="outline" size="tag">
-              {provider.type}
-            </Badge>
-          </div>
+          <SheetTitle>{provider.name}</SheetTitle>
           <SheetDescription>{provider.summary}</SheetDescription>
           <p className="text-xs text-muted-foreground">Used by {provider.harnesses.join(", ")}.</p>
         </div>

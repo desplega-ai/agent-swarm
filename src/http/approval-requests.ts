@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ApprovalViewer } from "@desplega/storage";
 import { z } from "zod";
 import {
   applyConfigAnswer,
@@ -39,6 +40,7 @@ import type { User } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { cancelApprovalRequest } from "../workflows/approval-cancel";
+import { CHAT_APPROVAL_CHANNELS, isChatApprovalChannel } from "../workflows/approval-inline";
 import {
   createApprovalFollowUpTask,
   dispatchApprovalNotifications,
@@ -49,6 +51,13 @@ import { ensureConfigAdmin, ensureHumanOnlyConfigWrite, runConfigWriteSideEffect
 import { type ApprovalResponder, approvalResponder, responderKey } from "./person-responder";
 import { agentFirstPrincipal, authUserId } from "./request-principal";
 import { bodyTask, route } from "./route-def";
+import {
+  headerAgentId,
+  readableByFor,
+  resolveSessionActor,
+  SESSION_READ_DENIED,
+  type SessionActor,
+} from "./session-access";
 import { jsonError } from "./utils";
 
 /** A config value an approved answer wrote, for the post-commit side effects. */
@@ -118,13 +127,13 @@ const ApproversSchema = z.object({
 export type ApproversShape = z.infer<typeof ApproversSchema>;
 
 const NotificationChannelSchema = z.object({
-  channel: z.enum(["slack", "email", "telegram"]),
+  channel: z.enum(["slack", "email", ...CHAT_APPROVAL_CHANNELS]),
   target: z.string(),
   // Added post-creation by workflows/executors/human-in-the-loop.ts once the
   // notification message is sent (see `updateApprovalRequestNotifications`).
   messageTs: z.string().optional(),
-  threadId: z.string().optional().describe("Telegram: the Chat SDK thread the card was posted in."),
-  messageId: z.string().optional().describe("Telegram: the card's message id."),
+  threadId: z.string().optional().describe("Chat SDK channels: the thread the card was posted in."),
+  messageId: z.string().optional().describe("Chat SDK channels: the card's message id."),
 });
 type NotificationChannelShape = z.infer<typeof NotificationChannelSchema>;
 
@@ -217,7 +226,7 @@ const ApprovalRequestSummarySchema = ApprovalRequestSchema.omit({
     .boolean()
     .optional()
     .describe(
-      "Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed).",
+      "Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). False for a request that the caller sees only with the all-users session scope.",
     ),
 });
 
@@ -258,17 +267,20 @@ async function toApprovalRequestResponse(
 /**
  * Slim rows plus `approvalProgress` and `viewerCanRespond` for the pending ones
  * (one extra read). `viewer` is null when the caller cannot answer any request.
+ * With the all-users scope, `actor` reads requests that they cannot answer.
  */
 async function withApprovalProgress(
   rows: Awaited<ReturnType<typeof listApprovalRequestSummaries>>,
   viewer: ApprovalResponder | null,
+  actor: SessionActor,
 ): Promise<z.infer<typeof ApprovalRequestSummarySchema>[]> {
   const pendingIds = rows.filter((row) => row.status === "pending").map((row) => row.id);
   const entries = await getPendingApprovalVoteState(pendingIds);
   const state = new Map(entries.map((entry) => [entry.id, entry]));
-  const [roles, voterEmails] = await Promise.all([
+  const [roles, voterEmails, answerable] = await Promise.all([
     approverRoleNames(viewer, entries),
     loadApprovalVoterEmails(entries),
+    readsAll(actor) ? visibleWithoutScope(actor, pendingIds) : null,
   ]);
   return Promise.all(
     rows.map(async (row) => {
@@ -284,11 +296,50 @@ async function withApprovalProgress(
           : null,
         ...(entry && {
           viewerCanRespond:
-            viewer !== null && isListedApprover(entry.approvers as ApproversShape, viewer, roles),
+            viewer !== null &&
+            (answerable?.has(row.id) ?? true) &&
+            isListedApprover(entry.approvers as ApproversShape, viewer, roles),
         }),
       };
     }),
   );
+}
+
+/** The person for the SQL rule who may see a request (`approvalVisibleTo` in the repository). */
+async function approvalViewer(userId: string | null): Promise<ApprovalViewer> {
+  if (!userId) return { userId, email: null, roles: [] };
+  const [user, roles] = await Promise.all([
+    findUserById(userId),
+    getStorage().repos.rbac.listUserRoleNames([userId]),
+  ]);
+  return { userId, email: user?.email ?? null, roles: roles.map(({ name }) => name) };
+}
+
+const readsAll = (actor: SessionActor) => actor.kind === "user" && actor.readAll === true;
+
+/** Those of the requests that the caller sees without the all-users scope, which lifts reads only. */
+async function visibleWithoutScope(actor: SessionActor, ids: string[]): Promise<Set<string>> {
+  if (actor.kind === "bypass" || ids.length === 0) return new Set(ids);
+  const visibleTo = await approvalViewer(actor.userId);
+  const rows = await listApprovalRequestSummaries({ ids, visibleTo, limit: ids.length });
+  return new Set(rows.map(({ id }) => id));
+}
+
+/**
+ * Refuses to change a request that the caller may not see: writes the 403 and returns true. An
+ * unknown id passes, so the handler answers 404. Only for HTTP callers: a chat button works for
+ * the people of its channel.
+ */
+async function refuseHiddenApproval(
+  req: IncomingMessage,
+  res: ServerResponse,
+  id: string,
+): Promise<boolean> {
+  const actor = await resolveSessionActor(req, headerAgentId(req));
+  const visible = await visibleWithoutScope(actor, [id]);
+  if (visible.has(id) || !(await getApprovalRequestById(id))) return false;
+  jsonError(res, SESSION_READ_DENIED, 403);
+  return true;
 }
 
 /** Live state per config question id, or undefined when there are none. */
@@ -453,13 +504,13 @@ const createRoute = route({
     notifications: z
       .array(
         z.object({
-          channel: z.enum(["slack", "email", "telegram"]),
+          channel: z.enum(["slack", "email", ...CHAT_APPROVAL_CHANNELS]),
           target: z.string(),
         }),
       )
       .optional()
       .describe(
-        "Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped.",
+        "Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. `telegram` takes a chat id or a `telegram:<chat>[:<topic>]` thread id; `discord` and `teams` take the Chat SDK thread id `chat-post` takes, for example `discord:<guild>:<channel>`. These cards also get answer buttons for a simple request. Slack targets need a caller with `integration.slack.post` and the Chat SDK channels one with `integration.chat.post`: by default a lead agent (403 otherwise). Email is not supported yet and is skipped.",
       ),
   }),
   responses: {
@@ -471,12 +522,12 @@ const createRoute = route({
       }),
     },
     400: { description: "Validation error" },
-    403: { description: "Slack notifications require a lead agent" },
+    403: { description: "Caller may not post to a requested Slack or Chat SDK channel" },
   },
   auth: { apiKey: true },
   rbac: {
     ungated:
-      "agents raise approval requests for their task (session posture checks it); the Slack-notification branch gates integration.slack.post in the handler",
+      "agents raise approval requests for their task (session posture checks it); the notification branches gate integration.slack.post and integration.chat.post in the handler",
   },
 });
 
@@ -492,6 +543,7 @@ const getByIdRoute = route({
       description: "Approval request details",
       schema: z.object({ approvalRequest: ApprovalRequestSchema }),
     },
+    403: { description: "Caller may not see this request" },
     404: { description: "Not found" },
   },
   auth: { apiKey: true },
@@ -524,7 +576,10 @@ const respondRoute = route({
       schema: z.object({ approvalRequest: ApprovalRequestSchema }),
     },
     400: { description: "Validation error" },
-    403: { description: "Caller is an agent, or is not one of the request's approvers" },
+    403: {
+      description:
+        "Caller is an agent, may not see this request, or is not one of the request's approvers",
+    },
     404: { description: "Not found" },
     409: { description: "Already resolved, or this responder already answered" },
   },
@@ -550,7 +605,7 @@ const cancelRoute = route({
         runCancelled: z.boolean(),
       }),
     },
-    403: { description: "Caller may not cancel this request" },
+    403: { description: "Caller may not see or cancel this request" },
     404: { description: "Not found" },
     409: {
       description: "Already resolved with approved, rejected, or timeout, or its expiresAt passed",
@@ -566,7 +621,7 @@ const listRoute = route({
   pattern: ["api", "approval-requests"],
   summary: "List approval requests with optional filters",
   description:
-    "Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.",
+    "A person gets the requests that they may see: without a source task, from a session that they may read, or about them (they or their role are listed as approvers, they answered, or it was asked for them). Agents and the shared key with no picked person get all. Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.",
   tags: ["ApprovalRequests"],
   query: z.object({
     status: z.string().optional(),
@@ -778,6 +833,7 @@ export async function answerApprovalRequest(
         }
       }
 
+      // `responder` and `approved` stay first: `approvalVisibleTo` finds a vote by this text.
       const vote: ApprovalVote = {
         responder: responderId,
         approved: status === "approved",
@@ -915,6 +971,7 @@ export async function handleApprovalRequests(
       jsonError(res, responder.message, 403);
       return true;
     }
+    if (await refuseHiddenApproval(req, res, parsed.params.id)) return true;
     const result = await answerApprovalRequest({
       id: parsed.params.id,
       responder: responder.responder,
@@ -941,6 +998,7 @@ export async function handleApprovalRequests(
     const parsed = await cancelRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
+    if (await refuseHiddenApproval(req, res, parsed.params.id)) return true;
     const { principal, resolvedBy } = await approvalCallerPrincipal(req);
     const result = await cancelApprovalRequest({
       id: parsed.params.id,
@@ -970,10 +1028,18 @@ export async function handleApprovalRequests(
       jsonError(res, "Approval request not found", 404);
       return true;
     }
+    const actor = await resolveSessionActor(req, headerAgentId(req));
+    const needsScope = !(await visibleWithoutScope(actor, [request.id])).has(request.id);
+    if (needsScope && !readsAll(actor)) {
+      jsonError(res, SESSION_READ_DENIED, 403);
+      return true;
+    }
 
     const approvers = request.approvers as ApproversShape;
     let viewerCanRespond: boolean | undefined;
-    if (request.status === "pending" && approvers.roles?.length) {
+    if (request.status === "pending" && needsScope) {
+      viewerCanRespond = false;
+    } else if (request.status === "pending" && approvers.roles?.length) {
       const viewer = await approvalResponder(req);
       const roles = await approverRoleNames(viewer.ok ? viewer.responder : null, [request]);
       viewerCanRespond = viewer.ok && isListedApprover(approvers, viewer.responder, roles);
@@ -1002,10 +1068,10 @@ export async function handleApprovalRequests(
         return true;
       }
     }
-    if (parsed.body.notifications?.some((notification) => notification.channel === "telegram")) {
+    if (parsed.body.notifications?.some(({ channel }) => isChatApprovalChannel(channel))) {
       const { principal } = await approvalCallerPrincipal(req);
       if (!can({ principal, verb: "integration.chat.post", source: "http" }).allow) {
-        jsonError(res, TELEGRAM_NOTIFICATION_REFUSED, 403);
+        jsonError(res, CHAT_NOTIFICATION_REFUSED, 403);
         return true;
       }
     }
@@ -1075,9 +1141,12 @@ export async function handleApprovalRequests(
     const parsed = await listRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
+    const actor = await resolveSessionActor(req, headerAgentId(req));
+    const reader = readableByFor(actor);
     const filters = {
       status: parsed.query.status || undefined,
       workflowRunId: parsed.query.workflowRunId || undefined,
+      visibleTo: reader && (await approvalViewer(reader.userId)),
       limit: parsed.query.limit || undefined,
     };
     // Opt-in: API, MCP and script callers that don't ask keep the full rows.
@@ -1087,6 +1156,7 @@ export async function handleApprovalRequests(
         approvalRequests: await withApprovalProgress(
           await listApprovalRequestSummaries(filters),
           viewer.ok ? viewer.responder : null,
+          actor,
         ),
       });
       return true;
@@ -1107,8 +1177,8 @@ export async function handleApprovalRequests(
   return false;
 }
 
-const TELEGRAM_NOTIFICATION_REFUSED =
-  "Telegram notifications require lead privileges (integration.chat.post). Create the request without them, or ask the lead to post the link.";
+const CHAT_NOTIFICATION_REFUSED =
+  "Chat notifications require lead privileges (integration.chat.post). Create the request without them, or ask the lead to post the link.";
 
 const SLACK_NOTIFICATION_REFUSED =
   "Slack notifications require lead privileges (integration.slack.post). Create the request without them, or ask the lead to post the link.";
@@ -1120,9 +1190,7 @@ const SLACK_NOTIFICATION_REFUSED =
 async function approvalCallerPrincipal(
   req: IncomingMessage,
 ): Promise<{ principal: RbacPrincipal; resolvedBy: string | null }> {
-  const rawAgentId = req.headers["x-agent-id"];
-  const headerAgentId = Array.isArray(rawAgentId) ? rawAgentId[0] : rawAgentId;
-  const principal = await agentFirstPrincipal(req, headerAgentId);
+  const principal = await agentFirstPrincipal(req, headerAgentId(req));
   const resolvedBy =
     principal.kind === "user"
       ? principal.userId

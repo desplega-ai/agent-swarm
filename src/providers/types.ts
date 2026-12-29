@@ -246,7 +246,17 @@ export interface ProviderSessionConfig {
   taskMetadata?: Record<string, unknown>;
 }
 
-export type SteerDelivery = { mode: SteerMode; text: string };
+export type SteerDelivery = {
+  mode: SteerMode;
+  text: string;
+  /**
+   * For an adapter that holds a message before it delivers it. False: the task
+   * ended and the message became a follow-up, so the model must not get it. A
+   * claimed message reported `delivered: false` still becomes a follow-up. After
+   * a rejection the adapter can claim again.
+   */
+  claim?(mode: SteerMode): Promise<boolean>;
+};
 
 export type SteerDeliveryResult =
   | { delivered: true; mode: SteerMode }

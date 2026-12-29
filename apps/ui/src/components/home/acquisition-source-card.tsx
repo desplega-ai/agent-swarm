@@ -96,16 +96,14 @@ function AdminAcquisitionSourceCard() {
   return (
     <HomeWidget
       title="One quick question"
-      icon={<MessageCircleQuestion aria-hidden className="size-4 text-primary" />}
+      icon={<MessageCircleQuestion aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
       action={
         <Button variant="ghost" size="icon-sm" aria-label="Don't ask again" onClick={dismiss}>
           <X />
         </Button>
       }
       // AiAssistantFields carries its own note (AI_PROMPT_NOTE).
-      footer={
-        open === "ai_assistant" ? undefined : "One tap. Your answer goes to the Agent Swarm team."
-      }
+      footer={open === "ai_assistant" ? undefined : "Your answer goes to the Agent Swarm team."}
       bodyClassName="flex flex-col gap-3 px-4 py-3"
     >
       <p className="text-sm">How did you hear about Agent Swarm?</p>
@@ -143,7 +141,7 @@ function AdminAcquisitionSourceCard() {
               onChange={(event) => setDetail(event.target.value)}
             />
           </SettingsRow>
-          <Button type="submit" disabled={saving !== null}>
+          <Button type="submit" variant="outline" disabled={saving !== null}>
             Send
           </Button>
         </form>
@@ -162,7 +160,7 @@ function AdminAcquisitionSourceCard() {
             onPromptChange={setDetail}
             disabled={saving !== null}
           />
-          <Button type="submit" className="self-end" disabled={saving !== null}>
+          <Button type="submit" variant="outline" className="self-end" disabled={saving !== null}>
             Send
           </Button>
         </form>

@@ -10,7 +10,6 @@ import { HarnessIcon } from "@/components/shared/harness-icon";
 import { ModelCombobox } from "@/components/shared/model-combobox";
 import { REASONING_EFFORT_LABEL } from "@/components/shared/reasoning-effort-icon";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -151,8 +150,9 @@ export function ProfileDialog({
         <DialogHeader>
           <DialogTitle>{profile ? `Edit ${profile.name}` : "New model profile"}</DialogTitle>
           <DialogDescription>
-            A profile names a harness, a model and an effort. Changes apply to tasks claimed after
-            the save.
+            {profile
+              ? "Changes apply to tasks claimed after the save. The name and harness cannot change."
+              : "Tasks and agents can pick it by name."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -163,12 +163,7 @@ export function ProfileDialog({
           }}
         >
           <div className="grid gap-4 sm:grid-cols-2">
-            <SettingsRow
-              label="Name"
-              htmlFor="profile-name"
-              required={!profile}
-              helper={profile ? "Fixed after create." : undefined}
-            >
+            <SettingsRow label="Name" htmlFor="profile-name" required={!profile}>
               <Input
                 id="profile-name"
                 value={form.name}
@@ -179,11 +174,7 @@ export function ProfileDialog({
               />
               <FieldError fieldId="profile-name" message={shown(nameError)} />
             </SettingsRow>
-            <SettingsRow
-              label="Harness"
-              htmlFor="profile-harness"
-              helper={profile ? "Fixed after create." : undefined}
-            >
+            <SettingsRow label="Harness" htmlFor="profile-harness">
               <Select
                 value={form.harness}
                 onValueChange={(value) =>
@@ -216,9 +207,7 @@ export function ProfileDialog({
             htmlFor="profile-model"
             required
             helper={
-              form.customModel
-                ? "Not in the catalog: saved as a custom model id."
-                : "Type an id to use a model the catalog does not list."
+              form.customModel ? "Not in the catalog: saved as a custom model id." : undefined
             }
           >
             <ModelCombobox
@@ -234,9 +223,7 @@ export function ProfileDialog({
           <SettingsRow
             label="Reasoning effort"
             htmlFor="profile-effort"
-            helper={
-              effortLevels.length === 0 ? "No effort applies to this model." : "Auto: no override."
-            }
+            helper={effortLevels.length === 0 ? "No effort applies to this model." : undefined}
           >
             <Select
               value={form.effort || AUTO_EFFORT}
@@ -271,7 +258,7 @@ export function ProfileDialog({
           </SettingsRow>
           <SettingsRow
             label="Fallbacks"
-            helper="Profiles on the same harness a task hops to, in order, when a provider error ends it."
+            helper="Tried in order when a provider error ends a task. Same harness only."
           >
             {form.fallbacks.length > 0 ? (
               <ol className="divide-y divide-border-subtle rounded-md border border-border">
@@ -330,18 +317,11 @@ export function ProfileDialog({
             >
               <ul className="space-y-1">
                 {Object.entries(profile.credentials).map(([key, suffixes]) => (
-                  <li key={key} className="flex flex-wrap items-center gap-1">
-                    <span className="font-mono text-xs">{key}</span>
-                    {suffixes.map((suffix) => (
-                      <Badge
-                        key={suffix}
-                        variant="outline"
-                        size="tag"
-                        className="font-mono normal-case"
-                      >
-                        …{suffix}
-                      </Badge>
-                    ))}
+                  <li key={key} className="flex flex-wrap items-center gap-x-3 font-mono text-xs">
+                    <span>{key}</span>
+                    <span className="text-muted-foreground">
+                      {suffixes.map((suffix) => `…${suffix}`).join(", ")}
+                    </span>
                   </li>
                 ))}
               </ul>

@@ -67,6 +67,7 @@ const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query
 const { ScheduleDialog } = await import("./schedule-dialog");
 const { EditScheduleDialog } = await import("../../pages/schedules/[id]/page");
 const { ManagedNotice } = await import("../shared/managed-notice");
+const { TooltipProvider } = await import("../ui/tooltip");
 const { ManagedAssetError } = await import("../../api/client");
 const { MemoryRouter } = await import("react-router-dom");
 
@@ -109,13 +110,15 @@ async function mountDelayedSave(
   await act(async () =>
     root.render(
       <QueryClientProvider client={new QueryClient()}>
-        {render(
-          (open) => openChanges.push(open),
-          (data) => {
-            submitted.push(data);
-            return saved;
-          },
-        )}
+        <TooltipProvider>
+          {render(
+            (open) => openChanges.push(open),
+            (data) => {
+              submitted.push(data);
+              return saved;
+            },
+          )}
+        </TooltipProvider>
       </QueryClientProvider>,
     ),
   );
@@ -141,7 +144,7 @@ async function expectSaveHoldsDialog(dialog: Awaited<ReturnType<typeof mountDela
     form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
   expect(dialog.container.querySelector("fieldset")?.disabled).toBe(true);
-  // Radix triggers (Model Tier, Target Agent, Model) still open in a disabled fieldset.
+  // Radix triggers (Model tier, Agent, Model) still open in a disabled fieldset.
   expect(dialog.container.querySelector("fieldset")?.hasAttribute("inert")).toBe(true);
   await act(async () => dialog.button("Cancel")?.click());
   await act(async () => dialog.button("Dismiss")?.click());
@@ -185,7 +188,7 @@ test("Edit holds the dialog open until a delayed save lands", async () => {
     />
   ));
   // A save sends only changed fields, and a form without a change closes with no request.
-  await typeInto(dialog.container, "Cron Expression *", "0 3 * * *");
+  await typeInto(dialog.container, "Cron expression *", "0 3 * * *");
   // The page's own onSubmit closes Edit after the save; the dialog never closes itself.
   await expectSaveHoldsDialog(dialog);
   expect(dialog.openChanges).toEqual([]);
@@ -304,8 +307,8 @@ test("Edit of a managed schedule sends only the changed operator field", async (
   // The package fields show read-only: name, target script and its arguments.
   expect((field("Name *") as HTMLInputElement).readOnly).toBe(true);
   expect(field("Script").readOnly).toBe(true);
-  expect(field("Script Args (JSON)").readOnly).toBe(true);
-  await typeInto(dialog.container, "Cron Expression *", "15 7 * * *");
+  expect(field("Script args (JSON)").readOnly).toBe(true);
+  await typeInto(dialog.container, "Cron expression *", "15 7 * * *");
   await act(async () => {
     dialog.container
       .querySelector("form")

@@ -2051,3 +2051,111 @@ their verdicts and distinct-state counts from the #4404 / #4406 table above, inc
 `Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
 re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
 `test.failing`.
+
+## Sync with #4525, #4538, #4543, #4548 and #4557 (`main` @ `9b2c6eb06c`)
+
+#4543, #4548 and #4557 build a new inbox page. It reads failed workflow runs and pending approvals,
+and stores "Done" and "Later" in `inbox_item_state`. Its Retry button creates a new task through
+`POST /api/tasks`, without a workflow step, so it is not a `U2` user retry. #4557 also tells open
+inboxes to reload: `publishInboxChanged` runs after commit, sets a one-second timer and publishes an
+event without data. It is called where an approval is created, voted on or resolved, and from a new
+`task.*` and run-finished listener on the workflow event bus. That listener does not await and writes
+no row, so the resume listeners (`E1`, `E2`) see the same events in the same order.
+
+#4525 changes which channel messages count as unread and writes only `channel_read_state`. #4538
+changes who counts as trusted when `linkTaskVcs` writes its `links` row. The check runs inside the
+savepoint of the task INSERT transaction, which stays one atomic action. None of the five writes a
+run, a step or a task status, moves a guard or changes an ordering, so the `.tla` and `.cfg` files
+are unchanged. ACTIONS.md re-pins every `db.ts` line (+1 in `createTaskExtended`, +6 past
+`getUnreadMessages`, +7 past `createApprovalRequest`); the cited code is byte-identical.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run with BFS (the #4167 sync stopped it after 87 minutes). A random simulation of it, stopped after
+four minutes (`-simulate -depth 120`, 469,781 short traces, 5,359,017 states checked), found no
+violation. That is not a verdict. The same 13 workflow test files: 207 pass / 0 fail / 0
+`test.failing`.
+
+## Sync with #4570, #4588 and #4593 (`main` @ `39cf29cb61`)
+
+#4588 and #4593 list and search what left the inbox. In the workflow repository they add one read,
+`listSettledApprovals`, and no workflow guard uses it. #4588 also moves `rowToApprovalRequest` from
+`db.ts` to `db/approvals.ts` without a change, so the approval resume and the recovery sweep still
+read the same row, and changes which inbox writes publish the reload event.
+
+#4570 lets a worker give back a steering message it had already marked `delivered`. The message
+becomes a follow-up task in one transaction, as a rejected `pending` message already did. That task
+has a parent task but no `workflowRunId` or `workflowRunStepId`, so the bound-task reads (`XRun`,
+`P5i`, `H8`) never see it.
+
+One more PR in this range is close to the model but changes no cited file. #4556 lets the scheduler
+fire up to five due schedules at once, so two runs can start and walk at the same time. The model has
+one run, and the cooldown is still rechecked in the transaction that inserts the run, so `IStart` is
+unchanged.
+
+None of these PRs writes a run or a step, moves a guard or changes an ordering, so the `.tla` and
+`.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line (+6, and -45 past
+`upsertChannelActivityCursor`) and every `storage/workflows.ts` line (+15, and +34 past
+`listApprovals`); the cited code is byte-identical.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
+`test.failing`.
+
+## Sync with #4631 (`main` @ `4b6779fdb1`)
+
+#4631 shows a person only the approval requests that they may see. In the workflow repository it adds
+an optional filter to the approval list (`visibleTo`, `ids`), which no workflow guard uses. In the
+HTTP routes it adds an access check before a read, an answer or a cancel of one request.
+
+Answering or cancelling a request can move a run, so the check was read against `Cancel` and the
+approval resume. It never refuses the request of a workflow node: `human-in-the-loop` stores no source
+task, and a request without one is visible to everybody. The buttons of a chat card and the MCP
+cancel tool do not go through the check. Past it, the answer and the cancel write the same rows in the
+same transactions as before.
+
+It writes no run or step, moves no modelled guard and changes no ordering, so the `.tla` and `.cfg`
+files are unchanged. ACTIONS.md re-pins every `storage/workflows.ts` line (+14, and +43 past
+`approvalListTail`); the cited code is byte-identical. The cited `storage-sqlite/workflows.ts` lines
+do not move.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run, so it has no verdict this sync. The same 13 workflow test files: 207 pass / 0 fail / 0
+`test.failing`.
+
+## Sync with #4660, #4662, #4667 and #4672 (`main` @ `338cb4d3a4`)
+
+#4662 refuses to save a workflow whose step validator cannot run: a config that does not parse, or
+an executor that is not registered. The check runs before a run exists. A definition stored earlier,
+or seeded without the executor registry, still reaches the validator at run time and takes the exits
+the model already has (`XHalt`, `XCheckFails`, `CheckSettle`, `P6Retry`, `P7NoRetry`). A validation
+retry now stores the validator's error on the step instead of a fixed text; no guard reads that text.
+
+#4660 lets a worker poll skip the pending tasks of a requester over their daily budget and start the
+next one. The model holds a task as `run` from its insert until it ends, so this changes only when
+`TaskFinish` fires, and the model already lets that happen at any later point or never.
+
+#4667 makes the lazy expiry of a KV read delete the row only if it is still expired. No workflow guard
+reads the KV store. #4672, in the same range, runs inline script steps as the reduced user by default.
+It refuses an agent-authored run under the same condition as before (`XRefuse`).
+
+None of the four changes a run, step or task status write, a modelled guard or an ordering, so the
+`.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line (+1), `db/tasks/write.ts`
+line (+10), `validation.ts` line (-1 up to the `retry` result) and `script.ts` line (-1 / -2).
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 12` for `Probe-join-retry-sweep.cfg`). All 64 checked configs keep
+their verdicts and distinct-state counts from the #4404 / #4406 table above, including
+`Workflows.cfg` (`JoinWaitsForBranches` violated, CX20, 144,835 distinct states). `Long.cfg` was not
+re-run, so it has no verdict this sync. The same 13 workflow test files, with #4662's new case in
+`workflow-agent-task-retry`: 208 pass / 0 fail / 0 `test.failing`; `workflow-engine-v2`,
+`workflow-convergence`, `workflow-retry-validation` and `workflow-validation-port-routing`: 68 pass;
+#4672's `workflow-script-identity`: 22 pass / 3 skip.

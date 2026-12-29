@@ -72,10 +72,9 @@ function ScheduleRow({
           >
             {schedule.name}
           </div>
-          <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            <span className="truncate">
-              {cadenceWords(schedule)} · {agent} ·
-            </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+            <span>{cadenceWords(schedule)}</span>
+            <span className="max-w-full truncate">{agent}</span>
             <button
               type="button"
               aria-expanded={open}
@@ -127,18 +126,16 @@ function ScheduleRow({
         />
       </div>
       {open ? (
-        <div id={templateId} className="space-y-2 px-3.5 pb-3">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">Task template</span>
-            <span>read-only</span>
-            <span className="flex-1" />
-            <Link to={`/schedules/${schedule.id}`} className="hover:text-foreground">
-              Edit in Schedules
-            </Link>
-          </div>
-          <pre className="max-h-48 overflow-auto rounded-md border border-border-subtle bg-muted/40 p-2.5 font-mono text-xs whitespace-pre-wrap [scrollbar-gutter:stable]">
+        <div id={templateId} className="space-y-2 px-3.5 pt-1.5 pb-3">
+          <pre className="max-h-48 overflow-auto rounded-md bg-muted/40 p-2.5 font-mono text-xs whitespace-pre-wrap [scrollbar-gutter:stable]">
             {templateText(schedule)}
           </pre>
+          <Link
+            to={`/schedules/${schedule.id}`}
+            className="block w-fit text-xs text-muted-foreground hover:text-foreground"
+          >
+            Edit in Schedules
+          </Link>
         </div>
       ) : null}
     </li>
@@ -168,6 +165,7 @@ export function SchedulesWidget({
       )
     : schedules;
   const enabled = schedules.filter((schedule) => schedule.enabled).length;
+  const paused = schedules.length - enabled;
 
   return (
     <Widget
@@ -182,9 +180,8 @@ export function SchedulesWidget({
       }
       footer={
         <>
-          <span>
-            {enabled} enabled · {schedules.length - enabled} paused
-          </span>
+          <span>{enabled} enabled</span>
+          {paused > 0 ? <span>{paused} paused</span> : null}
           <span className="flex-1" />
           <Link to="/schedules" className="flex items-center gap-1 hover:text-foreground">
             Open in Schedules

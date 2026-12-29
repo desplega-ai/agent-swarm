@@ -1,7 +1,8 @@
 // A small client for one Comb presence room on the swarm realtime socket
 // (`/api/realtime?ticket=`). It joins the room, publishes this tab's presence,
-// and reports every `peers` frame. No CRDT: it never sends `update`, and the
-// server allows only join, leave, and presence in a Comb namespace.
+// and reports every `peers` frame. Without a room it only hears its channels.
+// No CRDT: it never sends `update`, and the server allows only join, leave,
+// and presence in a Comb namespace.
 //
 // Protocol (runbooks/realtime-rooms.md): ack every frame that carries a
 // `seq` (128 unacked frames close the socket), requests carry an integer `id`,
@@ -31,18 +32,19 @@ export interface PresenceSocket {
 export type PresenceStatus = "connecting" | "open" | "reconnecting" | "denied" | "closed";
 
 export interface PresenceClientOptions {
-  namespace: string;
+  /** The room to join. */
+  namespace?: string;
   /** A fresh one-shot ticket. An error with `status` 401 or 403 stops the client. */
   getTicket: () => Promise<string>;
   /** The socket URL for a ticket. */
   socketUrl: (ticket: string) => string;
   /** Every `peers` array the server sends (raw, parse each entry with `parsePeer`). */
-  onPeers: (peers: readonly unknown[]) => void;
+  onPeers?: (peers: readonly unknown[]) => void;
   onStatus?: (status: PresenceStatus) => void;
   createSocket?: (url: string) => PresenceSocket;
   /** Delay before retry `attempt` (1-based). Default: 1 s doubling to 15 s, plus jitter. */
   retryDelay?: (attempt: number) => number;
-  /** Channels to subscribe to on the same socket once the room is joined (again after a reconnect). */
+  /** Channels to subscribe to on the same socket, after the room (again after a reconnect). */
   channels?: readonly { namespace: string; name: string }[];
   /** Every `channel` frame of a subscribed channel. */
   onChannel?: (channel: { namespace: string; name: string }, data: unknown) => void;
@@ -101,7 +103,7 @@ export class PresenceClient {
     this.socket = null;
     this.joined = false;
     if (socket) this.closeSocket(socket, 1000, "Leaving");
-    this.options.onPeers([]);
+    this.options.onPeers?.([]);
     this.setStatus("closed");
   }
 
@@ -128,6 +130,14 @@ export class PresenceClient {
         }),
       );
     }
+    return id;
+  }
+
+  /** The id of the last request. */
+  private subscribe(): number {
+    let id = 0;
+    for (const { namespace, name } of this.options.channels ?? [])
+      id = this.request({ op: "subscribe", namespace, name });
     return id;
   }
 
@@ -158,7 +168,10 @@ export class PresenceClient {
     this.socket = socket;
     socket.onopen = () => {
       if (this.socket !== socket) return;
-      this.joinId = this.request({ op: "join", schemaVersion: 1 });
+      // Without a room, the answer to the last subscription is the one that counts.
+      this.joinId = this.options.namespace
+        ? this.request({ op: "join", schemaVersion: 1 })
+        : this.subscribe();
     };
     socket.onmessage = (event) => {
       if (this.socket === socket) this.onFrame(socket, event.data);
@@ -172,7 +185,7 @@ export class PresenceClient {
       const wasJoined = this.joined;
       this.joined = false;
       // Peers are unknown until the next join answers.
-      if (wasJoined) this.options.onPeers([]);
+      if (wasJoined) this.options.onPeers?.([]);
       if (!this.denied) this.retry();
     };
   }
@@ -194,11 +207,9 @@ export class PresenceClient {
         this.joined = true;
         this.attempt = 0;
         this.setStatus("open");
-        this.options.onPeers(Array.isArray(message.peers) ? message.peers : []);
+        this.options.onPeers?.(Array.isArray(message.peers) ? message.peers : []);
         if (this.latest !== undefined) this.request({ op: "presence", data: this.latest });
-        for (const channel of this.options.channels ?? []) {
-          this.request({ op: "subscribe", namespace: channel.namespace, name: channel.name });
-        }
+        if (this.options.namespace) this.subscribe();
         return;
       case "channel":
         if (typeof message.namespace === "string" && typeof message.name === "string") {
@@ -210,7 +221,7 @@ export class PresenceClient {
         return;
       case "presence":
         if (message.namespace === this.options.namespace && Array.isArray(message.peers)) {
-          this.options.onPeers(message.peers);
+          this.options.onPeers?.(message.peers);
         }
         return;
       case "error":

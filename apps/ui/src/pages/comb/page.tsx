@@ -52,7 +52,7 @@ export default function CombPage() {
         <EmptyState
           icon={FolderOpen}
           title="Files is off"
-          description="Files shows the swarm's agent-fs drive here. It turns on by itself once agent-fs is set up (AGENT_FS_API_URL). COMB_ENABLED=false in Settings, Configuration turns it off."
+          description="Files shows the swarm's agent-fs drive. It needs AGENT_FS_API_URL, and COMB_ENABLED must not be false."
           action={
             <>
               {canConfigure ? (

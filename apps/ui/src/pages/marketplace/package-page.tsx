@@ -15,13 +15,13 @@ import { ImageWithFallback } from "@/components/shared/image-with-fallback";
 import { MarkdownView } from "@/components/shared/markdown-view";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { assetHref } from "@/lib/managed-assets";
 import { MARKETPLACE_NAME } from "@/lib/marketplace-name";
+import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { ExampleFlow } from "./example-flow";
 import { HookList } from "./hook-list";
@@ -40,10 +40,10 @@ import { type PackageDetailData, usePackageContent } from "./package-content";
 import {
   AccessList,
   EnableSwitch,
+  IdentityLine,
   InstallDialog,
   NeedsList,
   NeverList,
-  OriginBadge,
   PublisherMark,
   StatusBadge,
   VerifiedMark,
@@ -55,8 +55,7 @@ import { SetupNote, usePackageSetup } from "./setup-note";
 import { UninstallButton } from "./uninstall-button";
 import { UpdatePanel } from "./update-panel";
 
-const SMALL_CAPS =
-  "font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground";
+const PANEL_HEADING = "mb-2.5 text-xs font-medium text-muted-foreground";
 
 /** The origin of an extension, as the telemetry catalog names it. */
 const TELEMETRY_SOURCES = {
@@ -74,16 +73,17 @@ function SettingsList({ pkg }: { pkg: MarketplacePackage }) {
             key={setting.key}
             className="flex flex-col gap-0.5 py-3 sm:flex-row sm:items-baseline sm:gap-4"
           >
-            <span className="font-mono text-xs sm:w-40 sm:shrink-0">
-              {setting.key}
-              {setting.required ? <span className="text-primary"> *</span> : null}
-            </span>
+            <span className="font-mono text-xs sm:w-40 sm:shrink-0">{setting.key}</span>
             <span className="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">
               {setting.hint}
             </span>
-            <span className="font-mono text-xs text-muted-foreground">
-              {setting.required ? "required" : setting.defaultValue}
-            </span>
+            {setting.required ? (
+              <span className="text-xs text-muted-foreground">Required</span>
+            ) : (
+              <span className="font-mono text-xs text-muted-foreground">
+                {setting.defaultValue}
+              </span>
+            )}
           </li>
         ))}
       </ul>
@@ -113,7 +113,6 @@ function facts(pkg: MarketplacePackage): [string, ReactNode][] {
     custom: ["Installed on this swarm only", "Manual"],
   }[pkg.origin];
   return [
-    ["Version", shownVersion(pkg)],
     ["Publisher", <PublisherMark key="publisher" pkg={pkg} check />],
     ["Source", source],
     ["Category", pkg.category],
@@ -193,13 +192,11 @@ function AccessPanel({
     <Card className="gap-0 overflow-hidden p-0 lg:sticky lg:top-[5.5rem] lg:h-[calc(100cqh-6.5rem)]">
       <div className="border-b border-border px-4 py-3">
         <h2 className="text-sm font-medium">What it may do</h2>
-        <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-          {pkg.installed
-            ? "Its swarm API permissions now."
-            : pkg.permissionsAfterInstall
-              ? "Its swarm API permissions."
-              : "The install grants these swarm API operations."}
-        </p>
+        {pkg.installed || pkg.permissionsAfterInstall ? null : (
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+            The install grants these permissions.
+          </p>
+        )}
       </div>
 
       {/* No second scrollbar next to the one of the page: the content fits in most windows. */}
@@ -208,16 +205,16 @@ function AccessPanel({
         {/* A legacy install acts as an agent with Lead rights: these limits do not hold for it. */}
         {pkg.installed?.legacy ? null : (
           <div className="border-t border-border pt-3">
-            <h3 className={cn(SMALL_CAPS, "mb-2.5")}>Limits</h3>
+            <h3 className={PANEL_HEADING}>Limits</h3>
             <NeverList hooks={hooks} />
           </div>
         )}
         <div className="border-t border-border pt-3">
-          <h3 className={cn(SMALL_CAPS, "mb-2.5")}>Needs</h3>
+          <h3 className={PANEL_HEADING}>Needs</h3>
           <NeedsList pkg={pkg} />
         </div>
         <div className="border-t border-border pt-3">
-          <h3 className={cn(SMALL_CAPS, "mb-2.5")}>Details</h3>
+          <h3 className={PANEL_HEADING}>Details</h3>
           <dl className="flex flex-col gap-2 text-sm">
             {facts(pkg).map(([label, value]) => (
               <div key={label} className="flex items-center justify-between gap-4">
@@ -276,6 +273,7 @@ function PackageDetail() {
   const [installOpen, setInstallOpen] = useState(false);
   const [failedCover, setFailedCover] = useState<string>();
   const mayInstall = useMayInstall(pkg);
+  const mayChange = useCan("extension.activate");
   const cover = useCoverLook(pkg);
   const detail = usePackageContent(pkg);
   const { content, grants } = detail;
@@ -338,7 +336,6 @@ function PackageDetail() {
     .map((app) => ({ ...app, href: assetHref("app", app.id) }))
     .filter((app) => canSeeHref(app.href));
   const { example } = pkg;
-  const Icon = pkg.icon;
   const enableWarning =
     pkg.enableWarning && !pkg.installed?.enabled ? (
       <AlertCallout tone="warning">{pkg.enableWarning}</AlertCallout>
@@ -365,20 +362,12 @@ function PackageDetail() {
           <div className="flex items-center gap-1.5">
             <h1 className="truncate text-base font-semibold leading-6">{pkg.title}</h1>
             <VerifiedMark pkg={pkg} className="size-4" />
-            <StatusBadge pkg={pkg} />
+            {/* The switch shows the state to a person who may use it. */}
+            {mayChange ? null : <StatusBadge pkg={pkg} />}
           </div>
-          <p className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-4 text-muted-foreground">
-            <span className="truncate">
-              {pkg.name} · {shownVersion(pkg)} · by
-            </span>
-            <PublisherMark pkg={pkg} />
-          </p>
-        </div>
-        <div className="hidden shrink-0 items-center gap-1.5 md:flex">
-          <OriginBadge pkg={pkg} />
-          <Badge variant="secondary" size="tag">
-            {pkg.category}
-          </Badge>
+          <div className="text-meta leading-4 text-muted-foreground">
+            <IdentityLine pkg={pkg} version={shownVersion(pkg)} />
+          </div>
         </div>
         {/* A phone has no side panel in view, so the header carries the action there. */}
         <div className="flex shrink-0 items-center gap-2 lg:hidden">
@@ -413,10 +402,9 @@ function PackageDetail() {
                 {pkg.highlights.map((highlight) => (
                   <div
                     key={highlight}
-                    className="flex max-w-full items-center gap-2.5 rounded-xl bg-white/90 px-4 py-2.5 text-sm text-black shadow-sm"
+                    className="max-w-full rounded-xl bg-white px-4 py-2.5 text-sm text-black shadow-sm"
                   >
-                    <Icon aria-hidden="true" className="size-4 shrink-0" />
-                    <span className="min-w-0">{highlight}</span>
+                    {highlight}
                   </div>
                 ))}
               </div>
@@ -438,8 +426,8 @@ function PackageDetail() {
                 <Button
                   key={app.id}
                   type="button"
-                  // While the extension is off, turning it on is the main action.
-                  variant={pkg.installed?.enabled ? "default" : "outline"}
+                  // While the extension is off or has an update, that is the main action.
+                  variant={pkg.installed?.enabled && !pkg.update ? "default" : "outline"}
                   asChild
                 >
                   <Link to={app.href}>

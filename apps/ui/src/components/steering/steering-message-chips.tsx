@@ -13,10 +13,10 @@
  *      feed, positioned by `createdAt`.
  *
  * Density is the constraint: every one of those lists is made of single-line
- * rows, so `<SteeringLine>` is single-line too: marker, one combined
- * `mode · status` chip, the body truncated inline, and whatever timestamp the
- * host list already renders. The full body is one click (or one hover) away,
- * never a permanently expanded block.
+ * rows, so `<SteeringLine>` is single-line too: marker, one status chip, the
+ * body truncated inline, and whatever timestamp the host list already renders.
+ * The full body is one click (or one hover) away, never a permanently expanded
+ * block.
  *
  * Status moves `pending → delivered → handled`, or terminates at `promoted`
  * (became a follow-up task) / `cancelled`. It updates off the 5s REST poll in
@@ -25,7 +25,7 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import type { SteeringMessage, SteeringStatus } from "@/api/types";
+import type { SteeringMessage, SteeringStatus, SteerMode } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn, formatSmartTime } from "@/lib/utils";
@@ -39,11 +39,26 @@ export const STEERING_STATUS_CLASS: Record<SteeringStatus, string> = {
   cancelled: "border-status-neutral/30 text-muted-foreground",
 };
 
+/** The status in words, the same in the chip and the receipt. */
+export const STEERING_STATUS_LABEL: Record<SteeringStatus, string> = {
+  pending: "Queued",
+  delivered: "Delivered",
+  handled: "Processed",
+  promoted: "Follow-up task",
+  cancelled: "Cancelled",
+};
+
+/** The mode in words, as the composer's toggle names it. */
+export const STEERING_MODE_LABEL: Record<SteerMode, string> = {
+  queue: "Queue",
+  steer: "Interrupt",
+};
+
 const STEERING_STATUS_HINT: Record<SteeringStatus, string> = {
-  pending: "Waiting for the worker to pick it up.",
-  delivered: "Handed to the harness. The agent hasn't acknowledged it yet.",
-  handled: "The agent acknowledged handling this message.",
-  promoted: "Couldn't be delivered live, so it became a follow-up task.",
+  pending: "Waiting for the agent to pick it up.",
+  delivered: "The agent has it, but has not confirmed it yet.",
+  handled: "The agent confirmed this message.",
+  promoted: "It could not reach the running task, so it became a follow-up task.",
   cancelled: "Cancelled before delivery.",
 };
 
@@ -68,7 +83,7 @@ export function steeringMessageTimestamp(message: SteeringMessage): string {
  */
 function statusTimestampLine(message: SteeringMessage): string {
   if (message.status === "handled" && message.handledAt) {
-    return `Handled ${formatSmartTime(message.handledAt)}`;
+    return `Processed ${formatSmartTime(message.handledAt)}`;
   }
   if ((message.status === "handled" || message.status === "delivered") && message.deliveredAt) {
     return `Delivered ${formatSmartTime(message.deliveredAt)}`;
@@ -91,15 +106,14 @@ export interface SteeringChipProps {
 }
 
 /**
- * One combined `queue · handled` chip. Two separate chips (mode + status) cost
- * horizontal room in these dense lists for no extra information, so they're
- * merged and the nuance moves into the tooltip: the status hint, the degrade
- * note when the harness downgraded the mode, the transition timestamp, and
- * (for `handled`) the agent's own note on how it incorporated the steering.
+ * The status chip. It names the mode only for an interrupt: a queued message is
+ * the default. The rest is in the tooltip: the status hint, the degrade note
+ * when the harness downgraded the mode, the transition timestamp, and (for
+ * `handled`) the agent's own note on how it incorporated the steering.
  */
 export function SteeringChip({ message, side = "top", className }: SteeringChipProps) {
-  const modeLabel = message.mode === "steer" ? "interrupt" : "queue";
-  const degraded = message.deliveredMode && message.deliveredMode !== message.mode;
+  const degraded = message.deliveredMode !== message.mode ? message.deliveredMode : undefined;
+  const status = STEERING_STATUS_LABEL[message.status];
   const note = message.status === "handled" ? message.handledNote?.trim() : undefined;
 
   return (
@@ -110,14 +124,16 @@ export function SteeringChip({ message, side = "top", className }: SteeringChipP
           size="tag"
           className={cn("shrink-0 cursor-help", STEERING_STATUS_CLASS[message.status], className)}
         >
-          {modeLabel} · {message.status}
+          {message.mode === "steer" ? `${STEERING_MODE_LABEL.steer}: ${status}` : status}
         </Badge>
       </TooltipTrigger>
       <TooltipContent side={side} className="max-w-xs">
         <span className="block">From {steeringSenderLabel(message)}</span>
         <span className="block">{STEERING_STATUS_HINT[message.status]}</span>
         {degraded ? (
-          <span className="block opacity-80">Delivered as {message.deliveredMode}.</span>
+          <span className="block opacity-80">
+            Delivered as {STEERING_MODE_LABEL[degraded].toLowerCase()}.
+          </span>
         ) : null}
         <span className="block opacity-80">{statusTimestampLine(message)}</span>
         {note ? <span className="mt-1 block italic">“{note}”</span> : null}

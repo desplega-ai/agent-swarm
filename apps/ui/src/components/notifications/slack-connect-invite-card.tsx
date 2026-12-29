@@ -1,13 +1,11 @@
-import { AlertTriangle, ExternalLink, MessagesSquare, Workflow } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { useState } from "react";
 import { useCompanyProfile } from "@/api/hooks/use-company-profile";
 import { useNotificationEvents } from "@/api/hooks/use-notification-events";
 import { useUiTelemetry } from "@/api/hooks/use-ui-telemetry";
 import type { ApprovalQuestion, InboxItemState, SlackConnectMoment } from "@/api/types";
-import { BorderBeam } from "@/components/shared/border-beam";
 import { QuestionFlow, type QuestionFlowValues } from "@/components/shared/question-flow";
 import { SetupCard } from "@/components/shared/setup-card";
-import { SetupChip } from "@/components/shared/setup-chip";
 import { StatusLine } from "@/components/shared/status-icon";
 import { Button } from "@/components/ui/button";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -37,15 +35,13 @@ const WORKING_ON_MAX = 500;
 /** Copy per moment. `default` uses the definition's own title and body. */
 const MOMENT_COPY: Record<
   Exclude<SlackConnectMoment, "default">,
-  { icon: ReactNode; title: string; body: string }
+  { title: string; body: string }
 > = {
   task_failed: {
-    icon: <AlertTriangle className="size-4" />,
     title: "A task failed. Want a hand?",
     body: "We email a Slack Connect invite to the address below, then look at the failure with you there.",
   },
   first_workflow: {
-    icon: <Workflow className="size-4" />,
     title: "Your first workflow ran",
     body: "We email a Slack Connect invite to the address below. Show us what you built there.",
   },
@@ -106,11 +102,7 @@ export function SlackConnectInviteCard({
   const status = request ? null : state?.status;
   if (status === "dismissed" || status === "done") {
     return (
-      <SetupCard
-        icon={<MessagesSquare className="size-4" />}
-        title={definition.title}
-        status={<SetupChip>{status === "dismissed" ? "Dismissed" : "Requested"}</SetupChip>}
-      >
+      <SetupCard title={definition.title}>
         <StatusLine tone="saved" className="text-xs text-muted-foreground">
           {status === "dismissed"
             ? "Dismissed. A later moment does not bring it back."
@@ -122,11 +114,7 @@ export function SlackConnectInviteCard({
 
   const copy =
     !moment || moment === "default"
-      ? {
-          icon: <MessagesSquare className="size-4" />,
-          title: definition.title,
-          body: definition.body,
-        }
+      ? { title: definition.title, body: definition.body }
       : MOMENT_COPY[moment];
   const emailLead = isFreemail(email)
     ? FREEMAIL_HINT
@@ -198,12 +186,10 @@ export function SlackConnectInviteCard({
   return (
     <SetupCard
       className="relative"
-      icon={copy.icon}
       title={copy.title}
       description={copy.body}
       bodyClassName="space-y-3"
     >
-      <BorderBeam className={request ? "rounded-xl opacity-0" : "rounded-xl"} />
       <QuestionFlow
         questions={requestQuestions}
         initialValues={initialRequest}
@@ -227,7 +213,7 @@ export function SlackConnectInviteCard({
               Requested. We invite {request?.email} within a business day.
             </StatusLine>
             <p className="text-xs text-muted-foreground">
-              Help us prepare (optional): two answers make the first reply useful.
+              Two optional questions, so we can prepare.
             </p>
             <QuestionFlow
               questions={PREPARE_QUESTIONS}

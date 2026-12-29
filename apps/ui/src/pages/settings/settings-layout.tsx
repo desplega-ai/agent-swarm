@@ -196,7 +196,7 @@ export function SettingsLayout() {
     <div className="flex flex-col flex-1 min-h-0 lg:flex-row lg:gap-6">
       {/* Mobile: a tab strip above the content (no select repeating the page name). */}
       {/* Settings tab strip hid 7 of 10 sections, add edge fade + chevrons */}
-      <OverflowCue className="lg:hidden shrink-0 mb-4">
+      <OverflowCue className="lg:hidden shrink-0 mb-1">
         <SectionTabs label="Settings" tabs={navItems} activePath={activeItem.path} />
       </OverflowCue>
 
@@ -205,9 +205,7 @@ export function SettingsLayout() {
       <AnimatedReveal open={!collapsed} axis="x" className="hidden lg:block shrink-0">
         <nav aria-label="Settings" className="flex flex-col gap-0.5 w-48">
           <div className="flex items-center justify-between px-3 pb-1">
-            <span className="text-[11px] font-mono uppercase tracking-[0.12em] text-muted-foreground">
-              Settings
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Settings</span>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -226,7 +224,7 @@ export function SettingsLayout() {
           {navItems.map((item, index) => (
             <Fragment key={item.path}>
               {item.advanced && !navItems[index - 1]?.advanced ? (
-                <span className="mt-3 px-3 pb-1 text-[11px] font-mono uppercase tracking-[0.12em] text-muted-foreground">
+                <span className="mt-3 px-3 pb-1 text-xs font-medium text-muted-foreground">
                   Advanced
                 </span>
               ) : null}
@@ -250,10 +248,11 @@ export function SettingsLayout() {
         </nav>
       </AnimatedReveal>
 
-      {/* Content area owns the scroll container. */}
+      {/* Content area owns the scroll container. Its top padding on small screens leaves room for
+          the header action, which `PageHeader` lifts by 12px there. */}
       <div
         className={cn(
-          "flex flex-col flex-1 min-h-0 overflow-y-auto relative",
+          "flex flex-col flex-1 min-h-0 overflow-y-auto relative max-lg:pt-3",
           collapsed && "lg:pl-10",
         )}
       >

@@ -120,10 +120,10 @@ export function HealthBadge({
       {compact ? null : <span className="hidden sm:inline">{label}</span>}
       {devMode ? (
         <span
-          className="rounded-sm border border-border px-1 font-mono text-[10px] uppercase leading-4 tracking-wide"
+          className="rounded-sm border border-border px-1 text-meta leading-4"
           title="Dev mode: UI version checks are bypassed"
         >
-          dev
+          Dev
         </span>
       ) : null}
     </button>

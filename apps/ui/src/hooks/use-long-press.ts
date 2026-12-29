@@ -5,6 +5,20 @@ const LONG_PRESS_MS = 480;
 /** A move this far ends the wait: the finger scrolls or swipes. */
 const MOVE_TOLERANCE_PX = 8;
 
+/** Eats the click that ends a long-press. A bar that came up under the finger must not get it. */
+function eatNextClick() {
+  const done = new AbortController();
+  const options = { capture: true, signal: done.signal };
+  const eat = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    done.abort();
+  };
+  document.addEventListener("click", eat, options);
+  // No click came: the next press is a new one.
+  document.addEventListener("pointerdown", () => done.abort(), options);
+}
+
 /**
  * A long-press on a touch row (SPEC R8.5): `onLongPress` runs after 480 ms
  * with no move, with a short buzz where the phone has one. The click that
@@ -14,7 +28,6 @@ const MOVE_TOLERANCE_PX = 8;
  */
 export function useLongPress(onLongPress: (() => void) | undefined) {
   const press = useRef<{ x: number; y: number; id: number; timer: number } | null>(null);
-  const fired = useRef(false);
 
   const cancel = () => {
     if (press.current) window.clearTimeout(press.current.timer);
@@ -30,11 +43,10 @@ export function useLongPress(onLongPress: (() => void) | undefined) {
   return {
     onPointerDown: (event: PointerEvent) => {
       cancel();
-      fired.current = false;
       if (!onLongPress || event.button !== 0) return;
       const timer = window.setTimeout(() => {
         press.current = null;
-        fired.current = true;
+        eatNextClick();
         navigator.vibrate?.(12);
         onLongPress();
       }, LONG_PRESS_MS);
@@ -50,13 +62,6 @@ export function useLongPress(onLongPress: (() => void) | undefined) {
     onPointerCancel: cancel,
     onContextMenu: (event: MouseEvent) => {
       if (onLongPress) event.preventDefault();
-    },
-    /** Eat the click that ends a long-press. */
-    onClickCapture: (event: MouseEvent) => {
-      if (!fired.current) return;
-      fired.current = false;
-      event.preventDefault();
-      event.stopPropagation();
     },
   };
 }

@@ -44,7 +44,7 @@ export function MessageTime({ at, focusable = true }: { at: string; focusable?: 
     <RelativeTime
       at={at}
       focusable={focusable}
-      className="shrink-0 font-mono text-meta tracking-wider whitespace-nowrap uppercase"
+      className="shrink-0 text-meta whitespace-nowrap tabular-nums"
     >
       {formatRelative(at)}
     </RelativeTime>

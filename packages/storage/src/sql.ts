@@ -117,6 +117,16 @@ export function sqlJoin(parts: readonly SqlQuery[], separator: SqlQuery): SqlQue
   return new SqlQuery(strings, values);
 }
 
+/** One page of a list that goes back in time: the rows after `before`, or the newest ones. */
+export type HistoryPage = { before: HistoryPlace | null; limit: number };
+/** The place of a row in `ORDER BY at DESC, id DESC`. The id keeps rows of one time in order. */
+export type HistoryPlace = { at: string; id: string };
+
+/** The condition of a `HistoryPage` on its two order columns. */
+export function sqlBefore(at: SqlQuery, id: SqlQuery, before: HistoryPlace | null): SqlQuery {
+  return before ? sql`(${at}, ${id}) < (${before.at}, ${before.id})` : sql`1 = 1`;
+}
+
 /** `WHERE a AND b`, or nothing when there is no condition. */
 export function sqlWhere(conditions: readonly SqlQuery[]): SqlQuery {
   const joined = sqlJoin(conditions, sql` AND `);

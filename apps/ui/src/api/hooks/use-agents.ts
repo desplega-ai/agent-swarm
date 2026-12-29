@@ -87,7 +87,7 @@ export function useUpdateAgentMaxTasks() {
       queryClient.invalidateQueries({ queryKey: ["agents"] });
       queryClient.invalidateQueries({ queryKey: ["agent"] });
       queryClient.invalidateQueries({ queryKey: ["configs"] });
-      toast.success("Logical task limit updated");
+      toast.success("Task limit updated");
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : "Failed to update the task limit");

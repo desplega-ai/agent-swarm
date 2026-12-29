@@ -1,5 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import {
   type BrowserContext,
@@ -56,19 +57,38 @@ interface WorkerFixtures {
   swarm: SwarmHandle;
 }
 
+const UNROUTE_TIMEOUT_MS = 5_000;
+
+async function raceTimeout(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      promise.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function unrouteContext(context: BrowserContext): Promise<void> {
   // Drop routes before coverage stops or context.close() disposes in-flight
   // route.fetch() responses, which otherwise reject with "Response has been
-  // disposed" and fail an already-green test.
+  // disposed" and fail an already-green test. Bound each unrouteAll() call so a
+  // wedged CDP setNetworkInterceptionPatterns during teardown cannot hit the
+  // 60 s test timeout.
   for (const openPage of context.pages()) {
     if (!openPage.isClosed()) {
-      await openPage.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+      await raceTimeout(openPage.unrouteAll({ behavior: "ignoreErrors" }), UNROUTE_TIMEOUT_MS);
     }
   }
-  await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+  await raceTimeout(context.unrouteAll({ behavior: "ignoreErrors" }), UNROUTE_TIMEOUT_MS);
 }
 
 const packageRoot = resolve(import.meta.dirname, "..");
+const tailwindFile = createRequire(import.meta.url).resolve("@tailwindcss/browser");
 
 function requireUiUrl(): string {
   const uiUrl = process.env.E2E_UI_URL;
@@ -180,6 +200,36 @@ function apiClient(apiUrl: string, apiKey: string): ApiFixture {
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
+  // Pages load Tailwind from jsDelivr (src/pages/page-head.ts), and the CDN can refuse a CI runner.
+  // Every context of this browser gets the installed package instead. The page still checks its
+  // integrity hash, so a version bump there needs the same bump in package.json here.
+  // Not a Playwright route: that one pauses every request, and a keepalive write is lost when the
+  // page reloads. This pauses the Tailwind URL only.
+  browser: [
+    async ({ browser }, use) => {
+      const body = await readFile(tailwindFile, "base64");
+      const cdp = await browser.newBrowserCDPSession();
+      cdp.on("Fetch.requestPaused", ({ requestId }) => {
+        cdp
+          .send("Fetch.fulfillRequest", {
+            requestId,
+            responseCode: 200,
+            responseHeaders: [
+              { name: "Access-Control-Allow-Origin", value: "*" },
+              { name: "Content-Type", value: "text/javascript; charset=utf-8" },
+            ],
+            body,
+          })
+          // The page can be gone by now.
+          .catch(() => undefined);
+      });
+      await cdp.send("Fetch.enable", {
+        patterns: [{ urlPattern: "https://cdn.jsdelivr.net/npm/@tailwindcss/browser@*" }],
+      });
+      await use(browser);
+    },
+    { scope: "worker" },
+  ],
   swarm: [
     async ({ browserName }, use, workerInfo) => {
       if (browserName !== "chromium") throw new Error(`Unsupported browser: ${browserName}`);
@@ -208,6 +258,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         ],
         {
           cwd: packageRoot,
+          // With TEST_PARALLEL_INDEX, which Playwright sets: the worker's own API port range.
+          env: { ...process.env, UI_E2E_WORKERS: String(workerInfo.config.workers) },
           stdio: ["pipe", "pipe", "pipe"],
         },
       );

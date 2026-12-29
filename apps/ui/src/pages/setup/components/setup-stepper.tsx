@@ -3,13 +3,13 @@ import {
   Bot,
   Brain,
   Check,
+  Cpu,
   Fingerprint,
   FolderOpen,
   Footprints,
   type LucideIcon,
   Plug,
   Send,
-  Sparkles,
   X,
 } from "lucide-react";
 import { LayoutGroup, motion, type Transition } from "motion/react";
@@ -33,7 +33,7 @@ const STEP_ICON: Record<OnboardingStepId, LucideIcon> = {
   connect: Plug,
   name: Fingerprint,
   source: Footprints,
-  ai: Sparkles,
+  ai: Cpu,
   agents: Bot,
   memory: Brain,
   integrations: Blocks,
@@ -138,7 +138,7 @@ function StepMarker({
           aria-label={`Step ${number}: ${label}, ${current ? `current, ${word.toLowerCase()}` : word.toLowerCase()}`}
           className={cn(
             // Slop = the phone marker pitch (28px; 36px from sm), so neighbours' hit areas meet but never overlap.
-            "hit-area relative isolate flex h-6 min-w-6 shrink-0 [--hit-size:28px] sm:[--hit-size:36px] items-center justify-center font-mono text-[11px] leading-none outline-none transition-colors",
+            "hit-area relative isolate flex h-6 min-w-6 shrink-0 [--hit-size:28px] sm:[--hit-size:36px] items-center justify-center leading-none outline-none transition-colors",
             "focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background",
             current
               ? cn(
@@ -159,7 +159,7 @@ function StepMarker({
               transition={SPRING}
               style={ROUND}
               aria-hidden="true"
-              className="absolute inset-0 -z-10 bg-primary shadow-xs ring-4 ring-primary/15"
+              className="absolute inset-0 -z-10 bg-primary"
             />
           ) : null}
           <motion.span layout="position" transition={SPRING} className="flex items-center">
@@ -171,7 +171,7 @@ function StepMarker({
               transition={SPRING}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1, transition: { duration: 0.2, delay: 0.05 } }}
-              className="hidden font-sans text-xs whitespace-nowrap sm:inline"
+              className="hidden text-xs whitespace-nowrap sm:inline"
             >
               {label}
             </motion.span>
@@ -183,7 +183,7 @@ function StepMarker({
         <span className="font-medium">
           {number}. {label}
         </span>
-        <span className="ml-1.5 opacity-70">{onSelect ? word : "Connect first"}</span>
+        <span className="ml-1.5">{onSelect ? word : "Connect first"}</span>
       </TooltipContent>
     </Tooltip>
   );

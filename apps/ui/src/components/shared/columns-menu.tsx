@@ -45,7 +45,7 @@ export function ColumnsMenu({
             <Settings2 className="h-3.5 w-3.5" />
             Columns
             {hiddenCount > 0 ? (
-              <span className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">
+              <span className="rounded bg-muted px-1 text-meta tabular-nums text-muted-foreground">
                 {hiddenCount} hidden
               </span>
             ) : null}
@@ -68,7 +68,7 @@ export function ColumnsMenu({
               >
                 {item.label}
                 {item.note ? (
-                  <span className="ml-auto text-[10px] text-muted-foreground">{item.note}</span>
+                  <span className="ml-auto text-meta text-muted-foreground">{item.note}</span>
                 ) : null}
               </DropdownMenuCheckboxItem>
             ))}

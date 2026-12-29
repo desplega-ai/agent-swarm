@@ -2,7 +2,6 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { WorkflowDefinition, WorkflowNode, WorkflowRunStep } from "@/api/types";
 import { ProgressRing } from "@/components/shared/task-status-icon";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { effectiveChildStatus } from "@/components/workflows/graph-utils";
 import { StepCard } from "@/components/workflows/step-card";
@@ -119,6 +118,12 @@ export function foreachFailurePolicy(
   return onNodeFailure === "continue" ? "collect-outcomes" : "fail-fast";
 }
 
+/** What the failure policy did, in plain words. Shown next to a group's failed count. */
+export const FAILURE_POLICY_TEXT: Record<ReturnType<typeof foreachFailurePolicy>, string> = {
+  "fail-fast": "stops at the first failure",
+  "collect-outcomes": "other items continue",
+};
+
 /** The fan-out's concurrency cap, or undefined when unbounded (the default). */
 export function foreachConcurrencyCap(node: WorkflowNode | undefined): number | undefined {
   const cap = node?.config.concurrency;
@@ -170,7 +175,8 @@ export function ForeachStepGroup({
         <button
           type="button"
           onClick={onToggleOpen}
-          className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+          aria-expanded={isOpen}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
           title={isOpen ? "Hide items" : "Show items"}
         >
           {isOpen ? (
@@ -184,31 +190,26 @@ export function ForeachStepGroup({
             label={`${summary.ok} of ${summary.total} items ok`}
             className="size-3.5"
           />
-          <Badge variant="outline" size="tag">
-            {summary.total} item{summary.total !== 1 ? "s" : ""}
-          </Badge>
-          <span>&middot; {summary.ok} ok</span>
-          {summary.failed > 0 && (
-            <span className="text-status-error-strong">&middot; {summary.failed} failed</span>
-          )}
-          {summary.queued > 0 && <span>&middot; {summary.queued} queued</span>}
+          <span>
+            {summary.ok} of {summary.total} item{summary.total !== 1 ? "s" : ""} ok
+          </span>
+          {summary.queued > 0 && <span>{summary.queued} queued</span>}
           {/* In flight against the cap; an unbounded fan-out (the default) has no cap to show. */}
           {cap !== undefined && summary.hasPending && (
             <span>
-              &middot; {summary.running} running / {cap}
+              {summary.running} running (limit {cap})
             </span>
           )}
-          <Badge
-            variant="outline"
-            size="tag"
-            title="What a failed or cancelled item does to the rest of the fan-out"
-          >
-            {policy}
-          </Badge>
+          {summary.failed > 0 && (
+            <span>
+              <span className="text-status-error-strong">{summary.failed} failed</span>,{" "}
+              {FAILURE_POLICY_TEXT[policy]}
+            </span>
+          )}
         </button>
 
         {isOpen && (
-          <div className="pl-3 border-l border-border/50 space-y-1.5">
+          <div className="pl-3 border-l space-y-1.5">
             {visibleItems.map(({ latest, earlier }) => (
               <StepCard
                 key={latest.id}

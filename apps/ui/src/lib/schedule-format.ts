@@ -52,5 +52,5 @@ export function scheduleCadence(data: ScheduledTask): string {
     return `${describeCron(data.cronExpression)} (${cronTimezone(data.timezone)})`;
   }
   if (data.intervalMs) return `every ${formatInterval(data.intervalMs)}`;
-  return "No cadence";
+  return "No times set";
 }

@@ -184,7 +184,7 @@ describe("AgentRuntimeSettings", () => {
 
     expect(html).toContain("Claude runtime settings are unavailable");
     expect(html).not.toContain("Claude transport");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Save/s);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Save runtime/s);
   });
 
   test("normalizes a legacy inline command so saving keeps its arguments", () => {
@@ -315,7 +315,9 @@ async function pickModel(container: HTMLElement, current: string, next: string) 
 }
 
 async function save(container: HTMLElement) {
-  await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Save"));
+  await click(
+    [...container.querySelectorAll("button")].find((b) => b.textContent === "Save runtime"),
+  );
 }
 
 describe("AgentRuntimeSettings Devin harness", () => {
@@ -663,7 +665,7 @@ describe("AgentRuntimeSettings Claude harness and transport merge", () => {
   }
 
   function saveButton(container: HTMLElement): HTMLButtonElement | undefined {
-    return [...container.querySelectorAll("button")].find((b) => b.textContent === "Save");
+    return [...container.querySelectorAll("button")].find((b) => b.textContent === "Save runtime");
   }
 
   function useDefaultButton(container: HTMLElement): HTMLButtonElement | undefined {

@@ -164,6 +164,10 @@ export const llmEmulateAi: Scenario = {
         stubArgs.includes("--model haiku"),
         `the title must come from claude -p --model haiku: ${stubArgs}`,
       );
+      expect(
+        stubArgs.includes("--strict-mcp-config"),
+        `the title must pass --strict-mcp-config to disable MCP servers: ${stubArgs}`,
+      );
       const openRouterTitleCalls = (await calls()).filter((call) =>
         JSON.stringify(call).includes(claudeMarker),
       );

@@ -2,6 +2,7 @@ import {
   AgentProfilesRepository,
   type Capabilities,
   type DbClient,
+  InboxRepository,
   LinksRepository,
   ObjectEventsRepository,
   type QueryReader,
@@ -100,6 +101,7 @@ export function createPostgresStorage(client: DbClient, options: PostgresStorage
       agentProfiles: new AgentProfilesRepository(executor),
       links: new LinksRepository(executor),
       objectEvents: new ObjectEventsRepository(executor),
+      inbox: new InboxRepository(executor),
     },
     transaction: <T>(fn: () => Promise<T>, opts?: TransactionOptions) =>
       client.transaction(() => fn(), opts),

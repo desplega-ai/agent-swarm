@@ -7,12 +7,11 @@ import {
   useOnboarding,
   useVisibleOnboardingSteps,
 } from "@/api/hooks/use-onboarding";
-import { SetupChip } from "@/components/shared/setup-chip";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
-import { STEP_STATUS_WORD, StepStatusGlyph, stepNumber } from "./step-status";
+import { STEP_STATUS_WORD, StepStatusGlyph } from "./step-status";
 import { useResumeSetup } from "./use-resume-setup";
 
 /** Header entry point while onboarding is open (minimized or not yet resumed). */
@@ -26,7 +25,7 @@ export function SetupPill() {
 
   if (!canSetup || !data || !isOnboardingOpen(data)) return null;
   const { state } = data;
-  // Pill, ring, and popover all count done steps ("Setup 3/7", "3 / 7 verified").
+  // The pill and its ring count done steps ("Setup 3/7").
   const done = onboardingDoneCount(state, steps);
   const resumeStep = onboardingResumeStep(state, steps);
   const total = steps.length;
@@ -39,9 +38,9 @@ export function SetupPill() {
           aria-label={`Setup: ${done} of ${total} steps done`}
           data-slot="button"
           className={cn(
-            "inline-flex h-8 shrink-0 items-center gap-2 rounded-full border border-primary/40 bg-card pr-3 pl-2 text-xs font-semibold whitespace-nowrap active:scale-[0.97] motion-reduce:active:scale-100",
+            "inline-flex h-8 shrink-0 items-center gap-2 rounded-full border border-border bg-card pr-3 pl-2 text-xs font-medium whitespace-nowrap active:scale-[0.97] motion-reduce:active:scale-100",
             "hover:bg-accent hover-linger transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-            "data-[state=open]:border-primary/60 data-[state=open]:bg-primary/10",
+            "data-[state=open]:bg-accent",
           )}
         >
           <ProgressRing value={done} total={total} />
@@ -51,12 +50,9 @@ export function SetupPill() {
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 overflow-hidden rounded-xl p-0">
-        <div className="flex items-center gap-2 border-b border-border-subtle bg-surface px-3.5 py-2.5">
-          <p className="flex-1 text-sm font-semibold">Finish setting up</p>
-          <SetupChip>
-            {done} / {total} verified
-          </SetupChip>
-        </div>
+        <p className="border-b border-border-subtle bg-surface px-3.5 py-2.5 text-sm font-semibold">
+          Finish setup
+        </p>
         <ul className="divide-y divide-border-subtle">
           {steps.map(({ id, label }) => {
             const status = state.steps[id].status;
@@ -77,7 +73,7 @@ export function SetupPill() {
                   >
                     {label}
                   </span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
+                  <span className="shrink-0 text-xs text-muted-foreground">
                     {STEP_STATUS_WORD[status]}
                   </span>
                 </button>
@@ -87,7 +83,7 @@ export function SetupPill() {
         </ul>
         <div className="flex items-center gap-2 border-t border-border-subtle bg-surface px-3.5 py-2.5">
           <p className="flex-1 text-xs text-muted-foreground">
-            Resume opens step {stepNumber(resumeStep, steps)}.
+            Next: {steps.find((step) => step.id === resumeStep)?.label}
           </p>
           <Button size="sm" disabled={isPending} onClick={() => void resume(resumeStep)}>
             Resume

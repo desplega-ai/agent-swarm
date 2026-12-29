@@ -18,6 +18,7 @@ import {
   recordFromRows,
   rowsFromRecord,
 } from "@/components/shared/key-value-editor";
+import { MetaItems } from "@/components/shared/meta-items";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -38,7 +39,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -115,7 +115,7 @@ function secretPatch(
   return { patch, error };
 }
 
-function SecretKeyChips({ controller }: { controller: RuntimeController }) {
+function SecretKeys({ controller }: { controller: RuntimeController }) {
   if (controller.secretConfigError) {
     return (
       <Badge
@@ -130,13 +130,10 @@ function SecretKeyChips({ controller }: { controller: RuntimeController }) {
   if (controller.secretConfigKeys.length === 0) {
     return <span className="text-xs text-muted-foreground">None</span>;
   }
+  const keys = controller.secretConfigKeys.join(", ");
   return (
-    <span className="flex flex-wrap gap-1">
-      {controller.secretConfigKeys.map((key) => (
-        <Badge key={key} variant="outline" size="tag" className="font-mono normal-case">
-          {key}
-        </Badge>
-      ))}
+    <span className="block truncate font-mono text-xs" title={keys}>
+      {keys}
     </span>
   );
 }
@@ -228,12 +225,9 @@ function ControllerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{controller ? `Edit ${controller.name}` : "New controller"}</DialogTitle>
-          <DialogDescription>
-            A controller provisions runtimes for the pools that place on it.
-          </DialogDescription>
         </DialogHeader>
         <form
           className="max-h-[65vh] space-y-4 overflow-y-auto pr-1"
@@ -398,7 +392,7 @@ function ControllerDialog({
             {onMintToken && placement === "remote" ? (
               <Button type="button" variant="outline" className="sm:mr-auto" onClick={onMintToken}>
                 <KeyRound className="h-4 w-4" />
-                Mint token
+                Create token
               </Button>
             ) : null}
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -437,9 +431,10 @@ function RuntimeControllersList() {
           p.data ? (
             <div className="leading-tight py-1">
               <div className="font-medium truncate">{p.data.name}</div>
-              <div className="text-xs text-muted-foreground truncate">
-                {RUNTIME_KIND_LABEL[p.data.kind]} · {placementLabel(p.data.placement)}
-              </div>
+              <MetaItems
+                className="flex-nowrap text-xs text-muted-foreground"
+                items={[RUNTIME_KIND_LABEL[p.data.kind], placementLabel(p.data.placement)]}
+              />
             </div>
           ) : null,
       },
@@ -474,7 +469,7 @@ function RuntimeControllersList() {
         width: 180,
         suppressSizeToFit: true,
         cellRenderer: (p: ICellRendererParams<RuntimeController>) =>
-          p.data ? <SecretKeyChips controller={p.data} /> : null,
+          p.data ? <SecretKeys controller={p.data} /> : null,
       },
       {
         headerName: "",
@@ -493,7 +488,7 @@ function RuntimeControllersList() {
                       size="icon"
                       variant="outline"
                       className="h-7 w-7"
-                      aria-label={`Mint token for ${p.data.name}`}
+                      aria-label={`Create a token for ${p.data.name}`}
                       onClick={(event) => {
                         event.stopPropagation();
                         setMinting(p.data ?? null);
@@ -502,7 +497,7 @@ function RuntimeControllersList() {
                       <KeyRound className="h-4 w-4" />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Mint token</TooltipContent>
+                  <TooltipContent>Create a token</TooltipContent>
                 </Tooltip>
               ) : null}
               <Tooltip>
@@ -545,8 +540,8 @@ function RuntimeControllersList() {
     <div className="flex flex-col flex-1 min-h-0 gap-6">
       <PageHeader
         title="Runtime controllers"
-        description="Controllers start and stop runtimes. Built-in controllers run inside the API."
-        action={newController}
+        description="A controller starts and stops the runtimes of its pools."
+        action={rows.length > 0 ? newController : undefined}
       />
       <RuntimePoolsTabs />
 

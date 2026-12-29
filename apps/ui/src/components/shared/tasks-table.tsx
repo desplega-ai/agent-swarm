@@ -301,7 +301,7 @@ function DepsCell({ value }: { value: string[] | undefined }) {
   return (
     <div className="flex items-center gap-1 text-muted-foreground">
       <GitBranch className="h-3 w-3 shrink-0" />
-      <span className="font-mono text-[10px]">{value.length}</span>
+      <span className="font-mono text-xs">{value.length}</span>
     </div>
   );
 }
@@ -317,9 +317,7 @@ function TagsCell({ value }: { value: string[] | undefined }) {
         </Badge>
       ))}
       {tags.length > 2 ? (
-        <span className="shrink-0 font-medium text-[9px] text-muted-foreground">
-          +{tags.length - 2}
-        </span>
+        <span className="shrink-0 text-xs text-muted-foreground">+{tags.length - 2}</span>
       ) : null}
     </div>
   );
@@ -581,7 +579,8 @@ export function TasksTable({
     // via `flex: 1`, and every other column locks at its declared width via
     // `suppressSizeToFit: true`. Net effect: on a wide table, only Description
     // grows; on a narrow one, only Description shrinks (down to its minWidth)
-    // and the others stay put (the grid scrolls horizontally instead).
+    // and the others stay put (the grid scrolls horizontally instead). The
+    // default columns of /tasks add up to 1116px, the table's width at 1440px.
     const fixed = { suppressSizeToFit: true } as const;
     const all: Array<ColDef<AgentTask> & { _id: TasksTableColumnId }> = [
       {
@@ -589,7 +588,7 @@ export function TasksTable({
         field: "task",
         headerName: "Description",
         flex: 1,
-        minWidth: 360,
+        minWidth: 240,
         // Sort / filter / quick-search on the same string the cell displays,
         // otherwise a titled row sorts by a prompt the user can't see.
         valueGetter: (p) => (p.data ? taskListTitle(p.data) : ""),
@@ -599,7 +598,7 @@ export function TasksTable({
         _id: "status",
         field: "status",
         headerName: "Status",
-        width: 130,
+        width: 126,
         ...fixed,
         cellRenderer: (p: { data?: AgentTask }) => (p.data ? <StatusCell task={p.data} /> : null),
       },
@@ -615,7 +614,7 @@ export function TasksTable({
         _id: "cost",
         field: "totalCostUsd",
         headerName: "Cost",
-        width: 105,
+        width: 88,
         ...fixed,
         cellClass: "ag-right-aligned-cell",
         headerClass: "ag-right-aligned-header",
@@ -626,7 +625,7 @@ export function TasksTable({
         field: "model",
         valueGetter: ({ data }) => (data ? taskDisplayModel(data) : undefined),
         headerName: "Model",
-        width: 200,
+        width: 160,
         ...fixed,
         cellRenderer: (p: { data?: AgentTask }) => (
           <ModelCell
@@ -640,7 +639,7 @@ export function TasksTable({
         _id: "agent",
         field: "agentId",
         headerName: "Agent",
-        width: 170,
+        width: 140,
         ...fixed,
         valueGetter: (params) => params.data?.agentId ?? "",
         cellRenderer: (p: { value: string }) => (
@@ -650,7 +649,7 @@ export function TasksTable({
       {
         _id: "user",
         headerName: "Requested by",
-        width: 180,
+        width: 130,
         ...fixed,
         // Sort by resolved display name (name → email → id) so the column
         // alphabetizes the way it reads, not by opaque user id.
@@ -667,7 +666,7 @@ export function TasksTable({
       {
         _id: "elapsed",
         headerName: "Elapsed",
-        width: 100,
+        width: 88,
         ...fixed,
         valueGetter: (params) => {
           const task = params.data;
@@ -686,7 +685,7 @@ export function TasksTable({
         _id: "created",
         field: "createdAt",
         headerName: "Created",
-        width: 130,
+        width: 144,
         ...fixed,
         valueFormatter: (params) => (params.value ? formatSmartTime(params.value) : "—"),
       },

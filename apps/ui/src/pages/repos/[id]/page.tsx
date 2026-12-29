@@ -1,13 +1,4 @@
-import {
-  ArrowLeft,
-  Check,
-  ExternalLink,
-  GitBranch,
-  Pencil,
-  ShieldCheck,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArrowLeft, ExternalLink, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Streamdown } from "streamdown";
@@ -15,6 +6,7 @@ import "streamdown/styles.css";
 import { useDeleteRepo, useRepo, useUpdateRepo } from "@/api/hooks/use-repos";
 import type { RepoGuidelines, SwarmRepo } from "@/api/types";
 import { useGitHubWebUrl } from "@/app/status-context";
+import { BrandLogo } from "@/components/shared/brand-logo";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,7 +18,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -38,7 +29,6 @@ import {
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -89,15 +79,14 @@ function RepoEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent aria-describedby={undefined}>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>Edit Repository</DialogTitle>
-            <DialogDescription>Update repository settings.</DialogDescription>
+            <DialogTitle>Edit repo</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="repo-url">Repository URL</Label>
+              <Label htmlFor="repo-url">Repo URL</Label>
               <Input
                 id="repo-url"
                 placeholder={`${githubOrigin(githubWebUrl)}/org/repo`}
@@ -117,7 +106,7 @@ function RepoEditDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="repo-clone-path">Clone Path</Label>
+              <Label htmlFor="repo-clone-path">Clone path</Label>
               <Input
                 id="repo-clone-path"
                 placeholder="/workspace/personal/repos/my-repo"
@@ -126,7 +115,7 @@ function RepoEditDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="repo-branch">Default Branch</Label>
+              <Label htmlFor="repo-branch">Default branch</Label>
               <Input
                 id="repo-branch"
                 placeholder="main"
@@ -155,9 +144,7 @@ function RepoEditDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" className="bg-primary hover:bg-primary/90">
-              Update
-            </Button>
+            <Button type="submit">Save</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -167,53 +154,27 @@ function RepoEditDialog({
 
 function GuidelinesSection({ guidelines }: { guidelines: RepoGuidelines }) {
   const sections = [
-    {
-      title: "PR Checks",
-      items: guidelines.prChecks,
-      icon: <ShieldCheck className="h-4 w-4 text-status-active-strong" />,
-    },
-    {
-      title: "Merge Checks",
-      items: guidelines.mergeChecks,
-      icon: <GitBranch className="h-4 w-4 text-status-success-strong" />,
-    },
-    {
-      title: "Review Guidelines",
-      items: guidelines.review,
-      icon: <Check className="h-4 w-4 text-status-paused-strong" />,
-    },
-  ];
+    { title: "PR checks", items: guidelines.prChecks },
+    { title: "Merge checks", items: guidelines.mergeChecks },
+    { title: "Review guidelines", items: guidelines.review },
+  ].filter((section) => section.items.length > 0);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <h2 className="text-lg font-semibold">Guidelines</h2>
-        <Badge
-          variant="outline"
-          size="tag"
-          className={
-            guidelines.allowMerge
-              ? "bg-status-success/15 text-status-success-strong border-status-success/30"
-              : "bg-status-error/15 text-status-error-strong border-status-error/30"
-          }
-        >
-          {guidelines.allowMerge ? "Merge allowed" : "Merge not allowed"}
-        </Badge>
-      </div>
+      <p className="text-sm">
+        {guidelines.allowMerge
+          ? "Agents can merge pull requests."
+          : "Agents cannot merge pull requests."}
+      </p>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {sections.map((section) => (
-          <Card key={section.title}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium flex items-center gap-2">
-                {section.icon}
-                {section.title}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {section.items.length === 0 ? (
-                <p className="text-sm text-muted-foreground">None configured</p>
-              ) : (
+      {sections.length > 0 ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {sections.map((section) => (
+            <Card key={section.title}>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-semibold">{section.title}</CardTitle>
+              </CardHeader>
+              <CardContent>
                 <ul className="space-y-2">
                   {section.items.map((item, i) => (
                     <li key={i} className="text-sm">
@@ -221,11 +182,11 @@ function GuidelinesSection({ guidelines }: { guidelines: RepoGuidelines }) {
                     </li>
                   ))}
                 </ul>
-              )}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -251,7 +212,7 @@ export default function RepoDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4 p-4">
+      <div className="space-y-4">
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -259,7 +220,7 @@ export default function RepoDetailPage() {
   }
 
   if (!repo) {
-    return <p className="text-muted-foreground">Repository not found.</p>;
+    return <p className="text-muted-foreground">Repo not found.</p>;
   }
 
   const provider = detectProvider(repo.url, githubWebUrl);
@@ -285,50 +246,21 @@ export default function RepoDetailPage() {
       <PageHeader
         className="shrink-0"
         title={
-          // Name as a wrapping h1, badges on their own wrapping row
-          <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            {provider ? <BrandLogo src={`/integration-logos/${provider}.svg`} /> : null}
             <h1 className="break-all text-base font-semibold leading-snug max-sm:line-clamp-2">
               {repo.name}
             </h1>
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {provider && (
-                <Badge variant="outline" size="tag">
-                  {provider}
-                </Badge>
-              )}
-              <Badge
-                variant="outline"
-                size="tag"
-                className={
-                  repo.autoClone
-                    ? "bg-status-success/15 text-status-success-strong border-status-success/30"
-                    : ""
-                }
-              >
-                {repo.autoClone ? "Auto-clone ON" : "Auto-clone OFF"}
-              </Badge>
-              <Badge
-                variant="outline"
-                size="tag"
-                className={
-                  repo.hooks.enabled
-                    ? "bg-status-success/15 text-status-success-strong border-status-success/30"
-                    : ""
-                }
-              >
-                {repo.hooks.enabled ? "Hooks ON" : "Hooks OFF"}
-              </Badge>
-            </div>
           </div>
         }
         action={
           <>
-            {/* Icon-only actions below sm so they never cover the badges */}
+            {/* Icon-only actions below sm so they never cover the name */}
             <Button
               size="sm"
               variant="outline"
               className="gap-1"
-              aria-label="Edit repository"
+              aria-label="Edit repo"
               onClick={() => setEditOpen(true)}
             >
               <Pencil className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Edit</span>
@@ -339,7 +271,7 @@ export default function RepoDetailPage() {
                   size="sm"
                   variant="destructive-outline"
                   className="gap-1"
-                  aria-label="Delete repository"
+                  aria-label="Delete repo"
                 >
                   <Trash2 className="h-3.5 w-3.5" />{" "}
                   <span className="hidden sm:inline">Delete</span>
@@ -347,10 +279,10 @@ export default function RepoDetailPage() {
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Delete Repository</AlertDialogTitle>
+                  <AlertDialogTitle>Delete this repo?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    Are you sure you want to delete <strong>{repo.name}</strong>? This action cannot
-                    be undone.
+                    This removes <strong>{repo.name}</strong> from the swarm. This action cannot be
+                    undone.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
@@ -370,12 +302,7 @@ export default function RepoDetailPage() {
           repo.guidelines ? (
             <GuidelinesSection guidelines={repo.guidelines} />
           ) : (
-            <Card>
-              <CardContent className="py-8 flex flex-col items-center text-muted-foreground">
-                <X className="h-6 w-6 mb-2 opacity-40" />
-                <p className="text-sm">No guidelines configured for this repository.</p>
-              </CardContent>
-            </Card>
+            <p className="text-sm text-muted-foreground">This repo has no guidelines.</p>
           )
         }
         rail={
@@ -394,32 +321,25 @@ export default function RepoDetailPage() {
                     className="inline-flex min-w-0 max-w-full items-center gap-1 align-bottom text-primary hover:underline"
                   >
                     <span className="truncate">{repo.url}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                    <ExternalLink className="h-3 w-3 shrink-0" />
                   </a>
                 }
               />
               <QuickStat
-                label="Clone Path"
+                label="Clone path"
                 className="grid-cols-[auto_minmax(0,1fr)]"
                 value={<span title={repo.clonePath}>{repo.clonePath}</span>}
                 mono
               />
               <QuickStat
-                label="Default Branch"
+                label="Default branch"
                 className="grid-cols-[auto_minmax(0,1fr)]"
-                value={
-                  <span
-                    className="inline-flex min-w-0 max-w-full items-center gap-1 align-bottom"
-                    title={repo.defaultBranch}
-                  >
-                    <GitBranch className="h-3 w-3 shrink-0" />{" "}
-                    <span className="truncate">{repo.defaultBranch}</span>
-                  </span>
-                }
+                value={<span title={repo.defaultBranch}>{repo.defaultBranch}</span>}
+                mono
               />
               <QuickStat label="Created" value={formatSmartTime(repo.createdAt)} />
-              <QuickStat label="Auto-clone" value={repo.autoClone ? "Enabled" : "Disabled"} />
-              <QuickStat label="Git Hooks" value={repo.hooks.enabled ? "Enabled" : "Disabled"} />
+              <QuickStat label="Auto-clone" value={repo.autoClone ? "On" : "Off"} />
+              <QuickStat label="Git hooks" value={repo.hooks.enabled ? "On" : "Off"} />
             </QuickStats>
           </DetailPageRail>
         }

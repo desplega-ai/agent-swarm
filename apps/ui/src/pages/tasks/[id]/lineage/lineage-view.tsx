@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import type { AgentTask } from "@/api/types";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
+import { MetaItems } from "@/components/shared/meta-items";
 import { ModelLabel } from "@/components/shared/model-logo";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { useExtensionCreator } from "@/components/shared/task-creator";
@@ -26,7 +27,7 @@ export interface LineageViewState {
   compact?: boolean;
 }
 
-/** On a phone each nested level costs 16 px, so only the first levels indent; deeper cards stay flush and carry a depth chip. */
+/** On a phone each nested level costs 16 px, so only the first levels indent; deeper cards stay flush and name their level. */
 const COMPACT_INDENT_LEVELS = 4;
 
 const LINE = "border-muted-foreground/30";
@@ -300,14 +301,15 @@ function LineageCard({
       ) : null}
 
       <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="font-mono tabular-nums">
-          {[cost, time].filter(Boolean).join(" · ") || `#${task.id.slice(0, 8)}`}
-        </span>
-        {depth !== undefined && depth >= COMPACT_INDENT_LEVELS ? (
-          <span className="rounded border border-border-subtle px-1 font-mono text-[10px]">
-            L{depth}
-          </span>
-        ) : null}
+        <MetaItems
+          className="font-mono tabular-nums"
+          items={[
+            cost,
+            time,
+            cost || time ? null : `#${task.id.slice(0, 8)}`,
+            depth !== undefined && depth >= COMPACT_INDENT_LEVELS ? `level ${depth}` : null,
+          ]}
+        />
         <span className="ml-auto flex items-center gap-1">
           <TaskLinks task={task} />
           {childCount > 0 ? (

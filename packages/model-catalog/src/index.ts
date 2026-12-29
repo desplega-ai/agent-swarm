@@ -28,6 +28,8 @@ export {
   modelFamilyKey,
   normalizeAntigravityModel,
   normalizeGrokModel,
+  VIBE_MODELS,
+  type VibeCatalogModel,
 } from "./harness-models.ts";
 export { type ModelsDevOverlay, mergeCatalog } from "./merge.ts";
 export { type AliasSourceModel, buildClaudeAliasMap, resolveClaudeAlias } from "./model-alias.ts";
@@ -78,6 +80,7 @@ export {
   type ReasoningModelFacts,
   reasoningLevelsFor,
   reasoningLevelsForModel,
+  vibeEffortLevels,
 } from "./reasoning.ts";
 export {
   type AliasChannel,

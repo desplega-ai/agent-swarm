@@ -94,9 +94,6 @@ export function LeadStatusLine({
       ) : (
         <StatusLine tone="busy">Waiting for the lead</StatusLine>
       )}
-      <span aria-hidden className="text-muted-foreground/50">
-        ·
-      </span>
       <Popover>
         <PopoverTrigger asChild>
           <button
@@ -122,7 +119,6 @@ export function LeadStatusLine({
           <AgentList agents={list} loading={loading} />
         </PopoverContent>
       </Popover>
-      {/* No separator dot before the link: it wraps to its own line on a phone. */}
       {readiness.state === "offline" ? (
         <span className="text-xs">
           <ExternalTextLink href="https://docs.agent-swarm.dev/docs/guides/deployment">
@@ -135,7 +131,7 @@ export function LeadStatusLine({
           replace
           className="inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
         >
-          Verify a key in step 3
+          Verify a key
           <ArrowRight aria-hidden className="size-3" />
         </Link>
       ) : null}
@@ -166,19 +162,19 @@ function RuntimeTip({
         >
           <HarnessIcon harness={harness} />
           {/* No mark for an unknown harness: a neutral glyph keeps the tooltip reachable. */}
-          <SquareTerminal aria-hidden className="hidden size-4 opacity-80 only:block" />
+          <SquareTerminal aria-hidden className="hidden size-4 text-muted-foreground only:block" />
         </span>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-80 text-left">
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          <dt className="opacity-60">Harness</dt>
+          <dt>Harness</dt>
           <dd>{label}</dd>
-          <dt className="opacity-60">Model</dt>
+          <dt>Model</dt>
           <dd className="min-w-0">
             {model.primary ? (
               <>
                 <ModelLabel model={model.primary} className="max-w-full font-medium" />
-                <div className="break-words font-mono text-[10px] opacity-70">{model.primary}</div>
+                <div className="break-words font-mono text-meta">{model.primary}</div>
               </>
             ) : modelLoading ? (
               "Loading…"
@@ -188,7 +184,7 @@ function RuntimeTip({
           </dd>
           {model.reasoningEffort ? (
             <>
-              <dt className="opacity-60">Effort</dt>
+              <dt>Effort</dt>
               <dd>{REASONING_EFFORT_LABEL[model.reasoningEffort]}</dd>
             </>
           ) : null}
@@ -245,9 +241,7 @@ function AgentList({ agents, loading }: { agents: Agent[]; loading: boolean }) {
                 modelLoading={configsQ.isPending}
               />
               {/* A long name wraps: the name is how the user tells the agents apart. */}
-              <span className="min-w-0 flex-1 break-words font-mono text-xs sm:min-w-20">
-                {agent.name}
-              </span>
+              <span className="min-w-0 flex-1 break-words text-sm sm:min-w-20">{agent.name}</span>
               {/* Gives way to a long status before the name does. */}
               <span className="hidden w-32 min-w-0 text-xs text-muted-foreground sm:flex">
                 {model.primary ? <ModelLabel model={model.primary} /> : null}
@@ -257,7 +251,7 @@ function AgentList({ agents, loading }: { agents: Agent[]; loading: boolean }) {
                 <AgentStatusBadge agent={agent} />
               </span>
               {/* Hidden on a phone: the name gets the room. */}
-              <span className="hidden w-14 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground sm:block">
+              <span className="hidden w-14 shrink-0 text-right font-mono text-meta tabular-nums text-muted-foreground sm:block">
                 {lastSeen(agent)}
               </span>
             </li>

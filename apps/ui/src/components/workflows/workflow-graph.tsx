@@ -100,17 +100,16 @@ export function WorkflowGraph({
           node.data = { ...node.data, selected: true };
         }
       }
-      // Highlight adjacent edges with animated marching-ants style
+      // The edges of the selected node take its colour.
       for (const edge of graph.edges) {
         if (edge.source === selectedParentNodeId || edge.target === selectedParentNodeId) {
-          edge.animated = true;
           edge.style = {
             ...edge.style,
-            stroke: "var(--color-amber-500)",
+            stroke: "var(--color-primary)",
             strokeWidth: 2,
           };
           if (edge.markerEnd && typeof edge.markerEnd === "object") {
-            edge.markerEnd = { ...edge.markerEnd, color: "var(--color-amber-500)" };
+            edge.markerEnd = { ...edge.markerEnd, color: "var(--color-primary)" };
           }
         }
       }

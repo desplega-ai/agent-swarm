@@ -3,6 +3,7 @@ import { useResolvedConfigs } from "@/api/hooks/use-config-api";
 import { useModelTiers } from "@/api/hooks/use-model-tiers";
 import { useModelsCatalog } from "@/api/hooks/use-models-catalog";
 import type { Agent } from "@/api/types";
+import { REASONING_EFFORT_LABEL } from "@/components/shared/reasoning-effort-icon";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -14,10 +15,10 @@ import {
 import { effortAllowed, taskEffortOptions } from "@/lib/task-effort";
 
 /**
- * The Reasoning Effort picker of the Create Task dialog. It offers the levels
+ * The reasoning effort picker of the Create task dialog. It offers the levels
  * the agent's harness accepts on the model the task will run (`taskEffortOptions`),
  * turns off for a harness with no effort control, and clears a chosen level the
- * agent or Model Tier change makes unsupported.
+ * agent or model tier change makes unsupported.
  */
 export function TaskEffortField({
   agent,
@@ -28,7 +29,7 @@ export function TaskEffortField({
 }: {
   /** The agent the task goes to. */
   agent: Pick<Agent, "id" | "harnessProvider" | "credStatus"> | undefined;
-  /** The Model Tier picked on the task, `""` for none. */
+  /** The model tier picked on the task, `""` for none. */
   tier: string;
   /** The chosen effort, `""` for the agent default. */
   value: string;
@@ -66,13 +67,13 @@ export function TaskEffortField({
   const unsupported = options.kind === "unsupported";
   return (
     <div className="space-y-2">
-      <Label>Reasoning Effort</Label>
+      <Label>Reasoning effort</Label>
       <Select
         value={kept}
         disabled={unsupported}
         onValueChange={(v) => onChange(v === "_none" ? "" : v)}
       >
-        <SelectTrigger aria-label="Reasoning Effort">
+        <SelectTrigger aria-label="Reasoning effort" className="w-full">
           <SelectValue placeholder="Agent default" />
         </SelectTrigger>
         <SelectContent>
@@ -80,7 +81,7 @@ export function TaskEffortField({
           {options.kind === "levels"
             ? options.levels.map((level) => (
                 <SelectItem key={level} value={level}>
-                  {level}
+                  {REASONING_EFFORT_LABEL[level]}
                 </SelectItem>
               ))
             : null}

@@ -38,7 +38,7 @@ export function CopyableField({
   const { copied, copy } = useCopyToClipboard();
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-muted-foreground uppercase tracking-wide">{label}</Label>
+      <Label className="text-xs text-muted-foreground">{label}</Label>
       <div className="flex items-center gap-2">
         <Input
           readOnly
@@ -69,7 +69,7 @@ export function SecretField({ label, value }: { label: string; value: string }) 
   const { copied, copy } = useCopyToClipboard();
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs text-muted-foreground uppercase tracking-wide">{label}</Label>
+      <Label className="text-xs text-muted-foreground">{label}</Label>
       <div className="flex items-center gap-2">
         <Input
           readOnly

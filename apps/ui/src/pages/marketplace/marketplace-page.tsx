@@ -143,7 +143,7 @@ function MarketplaceBrowse() {
       className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto lg:pr-2 [&>*]:shrink-0"
     >
       {/* Sticky: the search, the source filter and the view stay while the extensions scroll. */}
-      <div className="sticky top-0 z-20 -mx-1 flex flex-col gap-3 bg-background/95 px-1 py-3 backdrop-blur md:flex-row md:items-center">
+      <div className="sticky top-0 z-20 -mx-1 flex flex-col gap-3 bg-background px-1 py-3 md:flex-row md:items-center">
         <div className="flex min-w-0 items-center gap-3 md:flex-1">
           <SearchBox
             value={query}

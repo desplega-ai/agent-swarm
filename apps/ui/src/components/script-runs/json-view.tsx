@@ -15,7 +15,7 @@ interface JsonViewProps {
 
 /**
  * Readable, brace-free tree view of arbitrary JSON. Object keys are teal,
- * values type-colored; nested objects/arrays collapse behind a chevron with a
+ * values coloured by type; nested objects/arrays collapse behind a chevron with a
  * "N keys" hint. Long/multi-line strings preview with a `+N chars` toggle.
  */
 export function JsonView({
@@ -61,7 +61,7 @@ function StringValue({ value }: { value: string }) {
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
-          className="ml-1 rounded-sm px-1 text-[10px] text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground"
+          className="ml-1 rounded-sm px-1 text-meta text-muted-foreground transition-colors hover:bg-muted-foreground/15 hover:text-foreground"
         >
           {open ? "show less" : `+${overflow} chars`}
         </button>
@@ -75,15 +75,15 @@ function Primitive({ value }: { value: unknown }) {
   if (value === undefined) return <span className="text-muted-foreground italic">—</span>;
   if (typeof value === "string") return <StringValue value={value} />;
   if (typeof value === "number")
-    return <span className="text-status-active-strong">{String(value)}</span>;
+    return <span className="text-status-info-strong">{String(value)}</span>;
   if (typeof value === "boolean")
     return <span className="text-status-info-strong">{String(value)}</span>;
-  return <span className="text-foreground/80">{String(value)}</span>;
+  return <span className="text-foreground">{String(value)}</span>;
 }
 
 function KeyLabel({ nodeKey, fromArray }: { nodeKey: string | number; fromArray: boolean }) {
   if (fromArray) {
-    return <span className="mr-2 select-none text-muted-foreground/50">{nodeKey}</span>;
+    return <span className="mr-2 select-none text-muted-foreground">{nodeKey}</span>;
   }
   return <span className="text-action-notify">{nodeKey}</span>;
 }
@@ -192,7 +192,7 @@ function Branch({
             <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
           )}
           {keyNode}
-          <span className="text-[10px] text-muted-foreground/60">{summary}</span>
+          <span className="text-meta text-muted-foreground">{summary}</span>
         </button>
       </div>
       {open && !empty && children}

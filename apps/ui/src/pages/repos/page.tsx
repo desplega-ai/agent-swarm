@@ -1,5 +1,5 @@
 import type { ColDef, ICellRendererParams, RowClickedEvent } from "ag-grid-community";
-import { ExternalLink, FolderGit2, GitBranch, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { ExternalLink, FolderGit2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCreateRepo, useDeleteRepo, useRepos, useUpdateRepo } from "@/api/hooks/use-repos";
@@ -18,12 +18,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -61,6 +59,10 @@ function matchesRepoSearch(repo: SwarmRepo, search: string): boolean {
     .join(" ")
     .toLowerCase();
   return terms.every((term) => haystack.includes(term));
+}
+
+function OnOffCell({ value }: { value: boolean }) {
+  return value ? "On" : <span className="text-muted-foreground">Off</span>;
 }
 
 const emptyForm: RepoFormData = {
@@ -105,17 +107,14 @@ function RepoDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent aria-describedby={undefined}>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{editRepo ? "Edit Repository" : "Add Repository"}</DialogTitle>
-            <DialogDescription>
-              {editRepo ? "Update repository settings." : "Register a new repository."}
-            </DialogDescription>
+            <DialogTitle>{editRepo ? "Edit repo" : "Add repo"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="repo-url">Repository URL</Label>
+              <Label htmlFor="repo-url">Repo URL</Label>
               <Input
                 id="repo-url"
                 placeholder={`${githubOrigin(githubWebUrl)}/org/repo`}
@@ -146,7 +145,7 @@ function RepoDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="repo-clone-path">Clone Path</Label>
+              <Label htmlFor="repo-clone-path">Clone path</Label>
               <Input
                 id="repo-clone-path"
                 placeholder="/workspace/personal/repos/my-repo"
@@ -155,7 +154,7 @@ function RepoDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="repo-branch">Default Branch</Label>
+              <Label htmlFor="repo-branch">Default branch</Label>
               <Input
                 id="repo-branch"
                 placeholder="main"
@@ -184,9 +183,7 @@ function RepoDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" className="bg-primary hover:bg-primary/90">
-              {editRepo ? "Update" : "Add"}
-            </Button>
+            <Button type="submit">{editRepo ? "Save" : "Add repo"}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -241,7 +238,7 @@ export default function ReposPage() {
         headerName: "Name",
         width: 180,
         cellRenderer: (params: { value: string }) => (
-          <span className="font-semibold">{params.value}</span>
+          <span className="font-medium">{params.value}</span>
         ),
       },
       {
@@ -258,20 +255,25 @@ export default function ReposPage() {
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-1 text-primary hover:underline"
+              className="inline-flex min-w-0 items-center gap-1 text-primary hover:underline"
             >
-              <span className="truncate">{url}</span>
-              <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+              <span title={url} className="truncate">
+                {url}
+              </span>
+              <ExternalLink className="h-3 w-3 shrink-0" />
             </a>
           );
         },
       },
       {
         field: "clonePath",
-        headerName: "Clone Path",
-        width: 200,
+        headerName: "Clone path",
+        flex: 1,
+        minWidth: 200,
         cellRenderer: (params: { value: string }) => (
-          <span className="font-mono text-xs text-muted-foreground">{params.value || "—"}</span>
+          <span title={params.value} className="truncate font-mono text-xs text-muted-foreground">
+            {params.value || "—"}
+          </span>
         ),
       },
       {
@@ -279,45 +281,20 @@ export default function ReposPage() {
         headerName: "Branch",
         width: 120,
         cellRenderer: (params: { value: string }) => (
-          <span className="inline-flex items-center gap-1 text-sm">
-            <GitBranch className="h-3 w-3" />
-            {params.value}
-          </span>
+          <span className="font-mono text-xs">{params.value}</span>
         ),
       },
       {
         field: "autoClone",
-        headerName: "Auto-Clone",
-        width: 110,
-        cellRenderer: (params: { value: boolean }) => (
-          <Badge
-            variant="outline"
-            className={
-              params.value
-                ? "text-[9px] px-1.5 py-0 h-5 font-medium leading-none items-center bg-status-success/15 text-status-success-strong border-status-success/30"
-                : "text-[9px] px-1.5 py-0 h-5 font-medium leading-none items-center"
-            }
-          >
-            {params.value ? "ON" : "OFF"}
-          </Badge>
-        ),
+        headerName: "Auto-clone",
+        width: 128,
+        cellRenderer: OnOffCell,
       },
       {
-        headerName: "Hooks",
-        width: 100,
+        headerName: "Git hooks",
+        width: 118,
         valueGetter: (params) => params.data?.hooks.enabled ?? false,
-        cellRenderer: (params: { value: boolean }) => (
-          <Badge
-            variant="outline"
-            className={
-              params.value
-                ? "text-[9px] px-1.5 py-0 h-5 font-medium leading-none items-center bg-status-success/15 text-status-success-strong border-status-success/30"
-                : "text-[9px] px-1.5 py-0 h-5 font-medium leading-none items-center"
-            }
-          >
-            {params.value ? "ON" : "OFF"}
-          </Badge>
-        ),
+        cellRenderer: OnOffCell,
       },
       {
         headerName: "",
@@ -332,7 +309,7 @@ export default function ReposPage() {
               <Button
                 size="icon"
                 variant="outline"
-                className="h-7 w-7 border-border/60"
+                className="h-7 w-7"
                 onClick={(e) => {
                   e.stopPropagation();
                   handleEdit(repo);
@@ -378,13 +355,13 @@ export default function ReposPage() {
         <PageHeader title="Repos" />
         <EmptyState
           icon={FolderGit2}
-          title="No repositories registered"
-          description="Registered repos are cloned into agent workspaces automatically."
+          title="No repos yet"
+          description="Agents work in a clone of each repo you add."
           entity="repo"
           fullPage
           action={
             <Button onClick={handleAdd} size="sm" className="gap-1">
-              <Plus className="h-3.5 w-3.5" /> Add Repo
+              <Plus className="h-3.5 w-3.5" /> Add repo
             </Button>
           }
         />
@@ -425,7 +402,7 @@ export default function ReposPage() {
           </Button>
         ) : (
           <Button onClick={handleAdd} size="sm" className="ml-auto h-9 shrink-0 gap-1">
-            <Plus className="h-3.5 w-3.5" /> Add Repo
+            <Plus className="h-3.5 w-3.5" /> Add repo
           </Button>
         )}
       </div>
@@ -450,13 +427,9 @@ export default function ReposPage() {
                   repoSlug(repo.url).endsWith(`/${repo.name}`)
                     ? repoSlug(repo.url).split("/")[0]
                     : repoSlug(repo.url),
-                  <span key="branch" className="inline-flex min-w-0 items-center gap-1">
-                    <GitBranch className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{repo.defaultBranch}</span>
-                  </span>,
-                  [repo.autoClone && "auto-clone", repo.hooks.enabled && "hooks"]
-                    .filter(Boolean)
-                    .join(" + "),
+                  repo.defaultBranch,
+                  repo.autoClone && "Auto-clone",
+                  repo.hooks.enabled && "Git hooks",
                 ]}
               />
             ))}
@@ -468,7 +441,7 @@ export default function ReposPage() {
           quickFilterText={search}
           onRowClicked={onRowClicked}
           loading={isLoading}
-          emptyMessage="No repositories registered"
+          emptyMessage="No repos match your search"
           paginationQueryKey="repos"
         />
       )}
@@ -484,10 +457,10 @@ export default function ReposPage() {
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Repository</AlertDialogTitle>
+            <AlertDialogTitle>Delete this repo?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete <strong>{deleteTarget?.name}</strong>? This action
-              cannot be undone.
+              This removes <strong>{deleteTarget?.name}</strong> from the swarm. This action cannot
+              be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

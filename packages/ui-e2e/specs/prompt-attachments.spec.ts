@@ -104,8 +104,8 @@ test("prompt attachment links open viewers and keep downloads separate", async (
     );
   await page.goto(`/sessions/${task.id}`);
   const prompt = page.getByRole("region", { name: "Prompt attachments" });
-  await expect(prompt.getByText("Agent FS · 24.1 KB")).toBeVisible();
-  await expect(prompt.getByText("Agent FS · PDF")).toBeVisible();
+  await expect(prompt.getByText("Agent FS, 24.1 KB")).toBeVisible();
+  await expect(prompt.getByText("Agent FS, PDF")).toBeVisible();
   await expect(prompt.getByText("hol-scorecard.md")).toBeVisible();
 
   for (const [name, href] of [

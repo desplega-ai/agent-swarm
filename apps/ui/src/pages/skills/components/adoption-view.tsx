@@ -10,11 +10,9 @@ import type {
 } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
 import { harnessLabel } from "@/components/shared/harness-cell";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatPanel } from "@/components/ui/stat-panel";
-import { formatRelativeTime } from "@/lib/utils";
+import { formatSmartTime } from "@/lib/utils";
 import {
   compareIsoNullsLast,
   DailyUsageChart,
@@ -22,6 +20,7 @@ import {
   formatLocalDateTime,
   formatPercent,
   RankedCountCard,
+  SKILL_SCOPE_LABEL,
 } from "./usage-shared";
 
 const WINDOW_LABEL: Record<SkillUsageWindow, string> = {
@@ -32,24 +31,7 @@ const WINDOW_LABEL: Record<SkillUsageWindow, string> = {
 
 function LastUsedCell({ value }: { value: string | null | undefined }) {
   if (!value) return <span className="text-muted-foreground">Never</span>;
-  return <span title={formatLocalDateTime(value)}>{formatRelativeTime(value)}</span>;
-}
-
-function AdoptionBar({ used, installed }: { used: number; installed: number }) {
-  const pct = installed > 0 ? Math.min(100, (used / installed) * 100) : 0;
-  return (
-    <span className="flex w-full items-center gap-2">
-      <span className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-        <span
-          className="absolute inset-y-0 left-0 rounded-full bg-primary"
-          style={{ width: `${pct}%` }}
-        />
-      </span>
-      <span className="w-9 text-right font-mono text-xs tabular-nums">
-        {formatPercent(used, installed)}
-      </span>
-    </span>
-  );
+  return <span title={formatLocalDateTime(value)}>{formatSmartTime(value)}</span>;
 }
 
 export function AdoptionView({
@@ -71,48 +53,41 @@ export function AdoptionView({
         flex: 1,
         minWidth: 160,
         cellRenderer: (params: ICellRendererParams<SkillUsageAgentRow>) => (
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            {params.value}
-            {params.data?.isLead ? (
-              <Badge variant="outline" size="tag">
-                Lead
-              </Badge>
-            ) : null}
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-medium">{params.value}</span>
+            {params.data?.isLead ? <span className="text-muted-foreground">Lead</span> : null}
           </span>
         ),
       },
       {
         colId: "adoption",
-        headerName: "Installed used",
-        headerTooltip: "Installed skills this agent loaded in the window, out of all it has",
-        flex: 1,
-        minWidth: 170,
+        headerName: "Installed skills used",
+        width: 170,
         valueGetter: (params) =>
           params.data && params.data.installed > 0
             ? params.data.installedUsed / params.data.installed
             : 0,
         cellRenderer: (params: ICellRendererParams<SkillUsageAgentRow>) =>
           params.data ? (
-            <span className="flex h-full items-center gap-3">
-              <span className="w-16 shrink-0 font-mono text-xs tabular-nums">
-                {params.data.installedUsed} / {params.data.installed}
-              </span>
-              <AdoptionBar used={params.data.installedUsed} installed={params.data.installed} />
+            <span className="font-mono text-xs tabular-nums">
+              {params.data.installedUsed} of {params.data.installed}
             </span>
           ) : null,
       },
       {
         field: "skillsUsed",
         headerName: "Skills used",
-        headerTooltip: "Distinct skills loaded, including ones not installed (harness-native)",
+        headerTooltip: "Includes skills that come with the harness",
         width: 120,
         type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
       },
       {
         field: "invocations",
         headerName: "Loads",
         width: 100,
         type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
         sort: "desc",
         valueFormatter: (params) => formatCount(params.value ?? 0),
       },
@@ -136,11 +111,7 @@ export function AdoptionView({
         field: "scope",
         headerName: "Scope",
         width: 100,
-        cellRenderer: (params: ICellRendererParams<SkillUsageUnusedRow>) => (
-          <Badge variant="outline" size="tag">
-            {params.value}
-          </Badge>
-        ),
+        valueFormatter: (params) => SKILL_SCOPE_LABEL[params.value] ?? params.value ?? "",
       },
       {
         colId: "installedOn",
@@ -160,6 +131,7 @@ export function AdoptionView({
         headerName: "Loads ever",
         width: 110,
         type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
       },
       {
         field: "lastInvokedAt",
@@ -200,7 +172,7 @@ export function AdoptionView({
     );
   }
   if (!summary) {
-    return <p className="py-8 text-center text-sm text-muted-foreground">Usage unavailable.</p>;
+    return <p className="py-8 text-center text-sm text-muted-foreground">Could not load usage.</p>;
   }
 
   const { totals, taskAdoption } = summary;
@@ -215,7 +187,7 @@ export function AdoptionView({
     muted: !row.skillId,
     hint: row.skillId
       ? `${row.skillName}: ${formatCount(row.agents)} agent${row.agents === 1 ? "" : "s"}`
-      : `${row.skillName}: not a swarm-managed skill`,
+      : `${row.skillName}: comes with the harness, not the swarm`,
   }));
   const harnesses = summary.byHarness.map((row) => ({
     key: row.key,
@@ -231,13 +203,13 @@ export function AdoptionView({
           label="Skill loads"
           value={formatCount(totals.invocations)}
           detail={windowLabel}
-          info="Each skill counts at most once per runner session."
+          info="Each skill counts at most once per session."
         />
         <StatPanel
           label="Skills used"
           value={formatCount(totals.distinctSkills)}
           detail={`${formatCount(summary.unused.length)} installed and unused`}
-          info="Distinct skill names loaded, including harness-native skills the swarm does not manage."
+          info="Includes skills that come with the harness."
         />
         <StatPanel
           label="Tasks with a skill"
@@ -245,83 +217,77 @@ export function AdoptionView({
           detail={`${formatCount(taskAdoption.tasksWithSkill)} of ${formatCount(taskAdoption.tasks)} started tasks`}
           info={
             taskAdoption.since
-              ? `Started tasks created since ${formatLocalDateTime(taskAdoption.since)} that loaded at least one skill. Earlier tasks predate tracking.`
+              ? `Tasks since ${formatLocalDateTime(taskAdoption.since)}, when tracking began.`
               : "No skill loads recorded yet."
           }
         />
         <StatPanel
           label="Agents using skills"
           value={formatCount(activeAgents)}
-          detail={`of ${formatCount(summary.agents.length)} listed agents`}
-          info="Agents that loaded at least one skill in the window. Offline agents with no loads are left out."
+          detail={`of ${formatCount(summary.agents.length)} agents`}
+          info="Offline agents that loaded no skill are not counted."
         />
       </div>
 
       {summary.trackingSince === null ? (
         <p className="text-sm text-muted-foreground">
-          No skill loads recorded yet. Workers report a load each time a session reads a skill.
+          No skill loads recorded yet. A load is recorded each time a session reads a skill.
         </p>
       ) : null}
 
-      <DailyUsageChart
-        title="Skill loads per day"
-        daily={summary.daily}
-        since={summary.since ?? summary.trackingSince}
-        showSkills
-      />
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <RankedCountCard
-          title="Top skills"
-          nameLabel="Skill"
-          countLabel="Loads"
-          rows={topSkills}
-          emptyMessage="No skill loads in this window."
-        />
-        <RankedCountCard
-          title="By harness"
-          nameLabel="Harness"
-          countLabel="Loads"
-          rows={harnesses}
-          emptyMessage="No skill loads in this window."
-        />
-      </div>
-
-      <Card className="gap-3 py-5">
-        <CardHeader className="px-5">
-          <CardTitle>Adoption by agent</CardTitle>
-        </CardHeader>
-        <CardContent className="px-5">
-          <DataGrid
-            rowData={summary.agents}
-            columnDefs={agentColumns}
-            onRowClicked={onAgentClicked}
-            getRowId={(params) => params.data.agentId}
-            domLayout="autoHeight"
-            columnSizing="flex"
-            pagination={false}
-            emptyMessage="No agents"
+      {totals.invocations > 0 ? (
+        <>
+          <DailyUsageChart
+            title="Skill loads per day"
+            daily={summary.daily}
+            since={summary.since ?? summary.trackingSince}
+            showSkills
           />
-        </CardContent>
-      </Card>
 
-      <Card className="gap-3 py-5">
-        <CardHeader className="px-5">
-          <CardTitle>Installed, not used ({formatCount(summary.unused.length)})</CardTitle>
-        </CardHeader>
-        <CardContent className="px-5">
-          <DataGrid
-            rowData={summary.unused}
-            columnDefs={unusedColumns}
-            onRowClicked={onUnusedClicked}
-            getRowId={(params) => params.data.id}
-            domLayout="autoHeight"
-            columnSizing="flex"
-            paginationQueryKey="unusedSkills"
-            emptyMessage="Every installed skill was used in this window"
-          />
-        </CardContent>
-      </Card>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <RankedCountCard
+              title="Top skills"
+              nameLabel="Skill"
+              countLabel="Loads"
+              rows={topSkills}
+            />
+            <RankedCountCard
+              title="By harness"
+              nameLabel="Harness"
+              countLabel="Loads"
+              rows={harnesses}
+            />
+          </div>
+        </>
+      ) : null}
+
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-semibold">Adoption by agent</h2>
+        <DataGrid
+          rowData={summary.agents}
+          columnDefs={agentColumns}
+          onRowClicked={onAgentClicked}
+          getRowId={(params) => params.data.agentId}
+          domLayout="autoHeight"
+          columnSizing="flex"
+          pagination={false}
+          emptyMessage="No agents"
+        />
+      </section>
+
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-semibold">Installed and unused</h2>
+        <DataGrid
+          rowData={summary.unused}
+          columnDefs={unusedColumns}
+          onRowClicked={onUnusedClicked}
+          getRowId={(params) => params.data.id}
+          domLayout="autoHeight"
+          columnSizing="flex"
+          paginationQueryKey="unusedSkills"
+          emptyMessage="Every installed skill was used in this period"
+        />
+      </section>
     </div>
   );
 }

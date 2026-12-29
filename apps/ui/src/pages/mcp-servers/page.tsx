@@ -14,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -95,12 +94,12 @@ function AddMcpServerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        className="max-h-[85dvh] overflow-y-auto sm:max-w-lg"
+        aria-describedby={undefined}
+      >
         <DialogHeader className="pb-2">
-          <DialogTitle>Add MCP Server</DialogTitle>
-          <DialogDescription>
-            Register an MCP server so agents and script connections can use its tools.
-          </DialogDescription>
+          <DialogTitle>Add MCP server</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -164,7 +163,7 @@ function AddMcpServerDialog({
             Cancel
           </Button>
           <Button onClick={submit} disabled={!canSubmit || create.isPending}>
-            Save
+            Add server
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -172,59 +171,14 @@ function AddMcpServerDialog({
   );
 }
 
-/**
- * Transport / auth-method / scope chips. Each protocol type has no semantic
- * status meaning — they're visual differentiators. Mapped by closest hue match
- * to existing action / status tokens (pixel parity preserved):
- * - stdio (blue) → `action-default`
- * - http (purple) → `action-delegate-to-agent`
- * - sse (cyan) → `action-script`
- * - oauth (purple) → `action-delegate-to-agent`
- * - auto (sky) → `action-raw-llm`
- * - global (emerald) → `status-success`
- * - swarm (amber) → `status-active`
- */
+const MCP_AUTH_METHOD_LABEL: Record<McpServer["authMethod"], string> = {
+  static: "Static",
+  oauth: "OAuth",
+  auto: "Automatic",
+};
+
 function installedText(count: number): string {
   return count === 0 ? "Not installed" : `${count} ${count === 1 ? "agent" : "agents"}`;
-}
-
-function TransportBadge({ transport }: { transport: string }) {
-  const colors: Record<string, string> = {
-    stdio: "border-action-default/30 text-action-default",
-    http: "border-action-delegate-to-agent/30 text-action-delegate-to-agent",
-    sse: "border-action-script/30 text-action-script",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={`${colors[transport] || ""}`}>
-      {transport}
-    </Badge>
-  );
-}
-
-function AuthMethodBadge({ method }: { method: string }) {
-  const colors: Record<string, string> = {
-    static: "border-status-neutral/30 text-status-neutral-strong",
-    oauth: "border-action-delegate-to-agent/30 text-action-delegate-to-agent",
-    auto: "border-action-raw-llm/30 text-action-raw-llm",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={`${colors[method] || ""}`}>
-      {method}
-    </Badge>
-  );
-}
-
-function ScopeBadge({ scope }: { scope: string }) {
-  const colors: Record<string, string> = {
-    global: "border-status-success/30 text-status-success-strong",
-    swarm: "border-status-active/30 text-status-active-strong",
-    agent: "border-status-neutral/30 text-status-neutral-strong",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={`${colors[scope] || ""}`}>
-      {scope}
-    </Badge>
-  );
 }
 
 /**
@@ -286,27 +240,24 @@ export function McpServersPanel({
       {
         field: "transport",
         headerName: "Transport",
-        width: 100,
-        cellRenderer: (params: ICellRendererParams<McpServer>) =>
-          params.value ? <TransportBadge transport={params.value} /> : null,
+        width: 110,
       },
       {
         field: "isEnabled",
         headerName: "Status",
-        width: 90,
-        cellRenderer: (params: ICellRendererParams<McpServer>) => (
-          <Badge
-            variant="outline"
-            size="tag"
-            className={`${
-              params.value
-                ? "border-status-success/30 text-status-success-strong"
-                : "border-status-error/30 text-status-error-strong"
-            }`}
-          >
-            {params.value ? "Enabled" : "Disabled"}
-          </Badge>
-        ),
+        width: 100,
+        cellRenderer: (params: ICellRendererParams<McpServer>) =>
+          params.value ? (
+            <span className="text-muted-foreground">Enabled</span>
+          ) : (
+            <Badge
+              variant="outline"
+              size="tag"
+              className="border-status-error/30 text-status-error-strong"
+            >
+              Disabled
+            </Badge>
+          ),
       },
       {
         headerName: "Installed on",
@@ -325,15 +276,14 @@ export function McpServersPanel({
         field: "scope",
         headerName: "Scope",
         width: 100,
-        cellRenderer: (params: ICellRendererParams<McpServer>) =>
-          params.value ? <ScopeBadge scope={params.value} /> : null,
+        cellClass: "capitalize",
       },
       {
         field: "authMethod",
         headerName: "Auth",
-        width: 90,
-        cellRenderer: (params: ICellRendererParams<McpServer>) =>
-          params.value ? <AuthMethodBadge method={params.value} /> : null,
+        width: 110,
+        valueFormatter: (params) =>
+          params.value ? MCP_AUTH_METHOD_LABEL[params.value as McpServer["authMethod"]] : "",
       },
       {
         field: "description",

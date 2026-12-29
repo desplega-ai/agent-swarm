@@ -1,4 +1,3 @@
-import { ArrowRight, Gift } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,37 +17,25 @@ export default function FunStuffPage() {
 
   return (
     <div className="flex flex-col gap-4 sm:gap-6">
-      <PageHeader
-        title="Fun stuff"
-        description="Extras. Nothing here changes how the swarm runs."
-      />
+      <PageHeader title="Fun stuff" />
       {access === "loading" ? (
-        <Skeleton className="h-28 w-full max-w-xl rounded-xl" />
+        <Skeleton className="h-24 w-full rounded-xl" />
       ) : access === "allowed" ? (
-        <Card className="max-w-xl">
+        <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Gift className="size-4 text-muted-foreground" aria-hidden="true" />
-              Swarm Wrapped {year}
-            </CardTitle>
+            <CardTitle>Swarm Wrapped {year}</CardTitle>
             <CardDescription>
-              The year of your swarm as a story: the climb, the savings, the cast, and a receipt to
-              share.
+              What your swarm did this year, with a receipt to share.
             </CardDescription>
             <CardAction>
               <Button asChild size="sm">
-                <Link to={`/wrapped/${year}`}>
-                  Open
-                  <ArrowRight />
-                </Link>
+                <Link to={`/wrapped/${year}`}>Open Wrapped</Link>
               </Button>
             </CardAction>
           </CardHeader>
         </Card>
       ) : (
-        <div className="max-w-xl">
-          <AccessNote access={access} />
-        </div>
+        <AccessNote access={access} />
       )}
     </div>
   );

@@ -85,7 +85,7 @@ export function DiscardButton({
           "aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:active:scale-100",
         )}
       >
-        <Trash2 />
+        <Trash2 className="max-sm:hidden" />
         Discard
       </Button>
       <AlertDialogContent>
@@ -132,14 +132,14 @@ export function SubmitBar({
   error: string | null;
   onSubmit: () => void;
   onDiscard: () => void;
-  /** Replaces "Submit" / "Submit · reject" on the button and in its tooltip. */
+  /** Replaces "Submit answers" / "Submit and reject" on the button and in its tooltip. */
   label?: string;
   /** The footer of a host card: in flow, not fixed or sticky. */
   embedded?: boolean;
 }) {
   const blocked = progress.blockedReason;
   const pct = progress.total ? (progress.answered / progress.total) * 100 : 0;
-  const label = customLabel ?? (progress.rejects ? "Submit · reject" : "Submit");
+  const label = customLabel ?? (progress.rejects ? "Submit and reject" : "Submit answers");
   return (
     <motion.div
       initial={{ y: "100%", opacity: 0 }}
@@ -219,12 +219,13 @@ export function SubmitBar({
                 aria-keyshortcuts="Control+Enter Meta+Enter"
                 variant={progress.rejects ? "destructive" : "default"}
                 className={cn(
-                  "h-11 shrink-0 gap-2 px-5 sm:h-9",
+                  "h-11 shrink-0 gap-2 px-4 sm:h-9 sm:px-5",
                   customLabel && "ml-auto",
                   "aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:active:scale-100",
                 )}
               >
-                <Send />
+                {/* On a phone the progress text needs this width. */}
+                <Send className="max-sm:hidden" />
                 {label}
                 <span className="ml-0.5 hidden gap-0.5 [@media(hover:hover)_and_(pointer:fine)]:inline-flex">
                   <KeyHint tone="inverted">{MOD}</KeyHint>
@@ -232,9 +233,7 @@ export function SubmitBar({
                 </span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">
-              {blocked ?? `${customLabel ?? "Submit"} (${MOD}+Enter)`}
-            </TooltipContent>
+            <TooltipContent side="top">{blocked ?? `${label} (${MOD}+Enter)`}</TooltipContent>
           </Tooltip>
         </div>
       </div>

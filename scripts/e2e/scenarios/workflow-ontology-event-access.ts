@@ -30,6 +30,21 @@ const NOTIFY_DEFINITION = {
   ],
 };
 
+/** Fails, and its error repeats the title of the row that started the run. */
+const FAILING_DEFINITION = {
+  nodes: [
+    {
+      id: "f",
+      type: "script",
+      config: {
+        runtime: "bash",
+        script: 'echo "no route for $0" >&2; exit 1',
+        args: ["{{trigger.after.title}}"],
+      },
+    },
+  ],
+};
+
 function triggerDataOf(run: Record<string, unknown>): Record<string, unknown> {
   return asRecord(run.triggerData);
 }
@@ -41,7 +56,8 @@ function keysOf(value: Record<string, unknown>): string {
 /**
  * Row and task event triggers. Each save route judges the trigger against the workflow's
  * creator, and every run read gates on the record the run snapshots: a reader without
- * `app.use` gets 403 on the run and only the event envelope in run lists and trees.
+ * `app.use` gets 403 on the run and only the event envelope in run lists and trees. Their
+ * inbox says that the workflow failed, but not why.
  */
 export const workflowOntologyEventAccess: Scenario = {
   name: "workflow-ontology-event-access",
@@ -63,7 +79,7 @@ export const workflowOntologyEventAccess: Scenario = {
         return { id, apiKey: asString(asRecord(minted.json).plaintext, "user token") };
       };
       // A second admin keeps the last-admin guard out of the way of the demotion below.
-      await createPerson("Event spare admin");
+      const admin = await createPerson("Event spare admin");
       const person = await createPerson("Event person");
 
       const unpinnedTask = { type: "event", eventName: "swarm:task.updated" };
@@ -248,6 +264,64 @@ export const workflowOntologyEventAccess: Scenario = {
         keysOf(viewerTree) === ENVELOPE_KEYS.join(",") && viewerTree.appId === appId,
         `the viewer's run tree keeps only the envelope: ${keysOf(viewerTree)}`,
       );
+
+      // ── The inbox: an error can repeat the row, so it follows the same rule ──────────────
+      const failing = await api("POST", "/api/workflows", {
+        body: {
+          name: `event-access-fails-${ctx.nonce}`,
+          definition: FAILING_DEFINITION,
+          triggers: [rowTrigger(appId)],
+        },
+      });
+      expectStatus(failing, [201], "a workflow that fails on row creates");
+      const seed = `workflow:${asString(asRecord(failing.json).id, "failing workflow id")}`;
+      expectStatus(
+        await api("POST", `/api/apps/${appId}/models/issue/rows`, {
+          body: { values: { title } },
+        }),
+        [201],
+        "create a second row",
+      );
+      const inboxItem = async (apiKey: string) => {
+        const inbox = await api("GET", "/api/inbox", { apiKey });
+        expectStatus(inbox, [200], "read the inbox");
+        return asRecords(inbox.json, "items").find((item) => item.id === seed);
+      };
+      let item: Record<string, unknown> | undefined;
+      expect(
+        await pollUntil(
+          async () => {
+            item = await inboxItem(admin.apiKey);
+            return item !== undefined;
+          },
+          15_000,
+          250,
+        ),
+        "the failed workflow comes to the inbox",
+      );
+      expect(String(item?.why).includes(title), `an admin reads why: ${item?.why}`);
+      // A role with the Workflows page, but still without app.use.
+      const role = `event-access-${ctx.nonce}`;
+      expectStatus(
+        await api("POST", "/api/rbac/roles", {
+          body: { name: role, areas: { automations: "view" }, sections: ["workflows"] },
+        }),
+        [201],
+        "create a role with Workflows",
+      );
+      expectStatus(
+        await api("PUT", `/api/users/${person.id}/roles`, { body: { roles: [role] } }),
+        [200],
+        "give the person that role",
+      );
+      const hidden = await inboxItem(person.apiKey);
+      expect(hidden, "a person without app.use sees that the workflow failed");
+      expect(hidden.why === null, `a person without app.use reads no reason: ${hidden.why}`);
+      const story = await api("GET", `/api/inbox/items/${seed.replace(":", "/")}`, {
+        apiKey: person.apiKey,
+      });
+      expectStatus(story, [200], "a person without app.use opens the failed workflow");
+      expect(!story.text.includes(title), "the item does not carry the record");
     } finally {
       await stop();
     }

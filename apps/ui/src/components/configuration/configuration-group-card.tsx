@@ -29,16 +29,12 @@ export function ConfigurationGroupCard({
   entries,
   envPresence,
 }: ConfigurationGroupCardProps) {
-  const Icon = group.icon;
   const sendEvent = useUiTelemetry();
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Icon className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden="true" />
-          <span>{group.title}</span>
-        </CardTitle>
+        <CardTitle>{group.title}</CardTitle>
         <CardDescription>{group.description}</CardDescription>
       </CardHeader>
       <CardContent className="divide-y divide-border-subtle pt-0">

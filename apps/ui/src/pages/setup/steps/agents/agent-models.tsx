@@ -65,7 +65,7 @@ const MANAGED_BY: Record<string, string> = {
   vibe: "Managed by Mistral Vibe",
 };
 
-/** Every agent defaults to it (Taras, 2026-09-24). */
+/** Every agent defaults to it. */
 const RECOMMENDED: DialLevel = "optimal";
 
 const LEVEL_BLURB: Record<DialLevel, string> = {
@@ -190,7 +190,7 @@ function rowContext(harness: DialHarness | null, model: string, context: DialCon
     : context;
 }
 
-/** "High effort · $5.00 in, $25.00 out per 1M tokens" for a model. */
+/** "High effort, $5.00 in, $25.00 out per 1M tokens" for a model. */
 function modelDetails(
   harness: DialHarness,
   model: string,
@@ -204,7 +204,7 @@ function modelDetails(
       ? `${formatCost(price.input, { precision: 2, placeholder: "?" })} in, ${formatCost(price.output, { precision: 2, placeholder: "?" })} out per 1M tokens`
       : null,
   ].filter(Boolean);
-  return details.length > 0 ? details.join(" · ") : null;
+  return details.length > 0 ? details.join(", ") : null;
 }
 
 /** Pretty name, exact id, effort, and price of one model, for a tooltip. */
@@ -224,9 +224,9 @@ function ModelTip({
   return (
     <span className="flex flex-col gap-0.5">
       <ModelLabel model={model} className="font-medium" />
-      <span className="font-mono opacity-70">{model}</span>
-      {details ? <span className="opacity-70">{details}</span> : null}
-      {note ? <span className="opacity-70">{note}</span> : null}
+      <span className="font-mono">{model}</span>
+      {details ? <span>{details}</span> : null}
+      {note ? <span>{note}</span> : null}
     </span>
   );
 }
@@ -466,7 +466,7 @@ export function AgentModels({
       <SetupCard
         icon={<Bot className="size-4" />}
         title="No agents online yet"
-        description="Agents show here once they connect to the API. You can skip this step and pick models later in each agent's settings."
+        description="Agents show here once they connect to the API. You can pick models later in each agent's settings."
       />
     );
   }
@@ -746,11 +746,11 @@ function LevelTiles({
                   const setting = dialSetting(harness, level, context);
                   return (
                     <span key={harness} className="flex flex-col gap-0.5">
-                      <span className="opacity-70">{HARNESS_LABEL[harness] ?? harness}</span>
+                      <span>{HARNESS_LABEL[harness] ?? harness}</span>
                       {setting ? (
                         <ModelTip harness={harness} model={setting.model} effort={setting.effort} />
                       ) : (
-                        <span className="opacity-70">{noModelNote(context)}</span>
+                        <span>{noModelNote(context)}</span>
                       )}
                     </span>
                   );
@@ -799,7 +799,7 @@ function AgentModelRow({
         </span>
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-sm font-medium">{agent.name}</span>
-          <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <HarnessIcon harness={agent.harnessProvider} />
             {harnessLabel}
           </span>

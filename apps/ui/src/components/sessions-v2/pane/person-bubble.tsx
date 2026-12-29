@@ -104,23 +104,19 @@ export const PersonBubble = memo(function PersonBubble({
         </div>
         <div
           className={cn(
-            "flex max-w-full min-w-0 items-center gap-1.5 text-muted-foreground",
+            "flex max-w-full min-w-0 items-center gap-2.5 text-muted-foreground",
             mine && "justify-end",
           )}
         >
-          {mine ? null : (
-            <span className="min-w-0 truncate font-mono text-meta tracking-wider uppercase">
-              {name} ·
-            </span>
-          )}
+          {mine ? null : <span className="min-w-0 truncate text-xs font-medium">{name}</span>}
           {/* Mine: the hover actions sit left of the time, so the hidden buttons leave no gap at the bubble edge. */}
           {mine ? actions : null}
           <MessageTime at={task.createdAt} />
           {/* A draft waits for its files (`TaskComposer`); it starts once they are in. */}
-          {task.status === "draft" ? <span className="text-meta">· Uploading files…</span> : null}
+          {task.status === "draft" ? <span className="text-meta">Uploading files…</span> : null}
           {via ? (
             <span className="min-w-0 truncate text-meta" title={via}>
-              · {via}
+              {via}
             </span>
           ) : null}
           {mine ? null : actions}

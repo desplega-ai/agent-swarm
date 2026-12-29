@@ -5,6 +5,7 @@ import { canAccessUserNamespace, getUserGrant } from "../be/rbac-roles";
 import { getSessionRoot, sessionAccessForRoot } from "../be/session-shares";
 import { getStorage } from "../be/storage";
 import { getCombConfig } from "../comb/config";
+import { INBOX_CHANNEL, INBOX_NAMESPACE } from "../inbox/realtime";
 import { mcpOverflowAuthError } from "../kv-overflow";
 import { reservedNamespaceError } from "../kv-reserved-namespaces";
 import { can, isRbacEnabled } from "../rbac";
@@ -130,6 +131,16 @@ export async function authorizeRoomNamespace(
       return "Worker channels require the matching agent identity";
     }
     return null;
+  }
+
+  if (namespace === INBOX_NAMESPACE) {
+    if (name !== INBOX_CHANNEL || (access !== "subscribe" && access !== "unsubscribe")) {
+      return `The inbox channel only allows subscribe and unsubscribe to ${INBOX_CHANNEL}`;
+    }
+    const person = info.isOperator ? info.dashboardUserId : info.userId;
+    return person && !info.agentId && !info.pageId
+      ? null
+      : "The inbox channel requires a signed-in person";
   }
 
   if (namespace.startsWith("presence:comb:")) {

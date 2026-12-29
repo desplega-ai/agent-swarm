@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowLeft, Info, Plus, Save, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Plus, Save, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import {
   useUpdateRbacRole,
 } from "@/api/hooks/use-rbac-roles";
 import type { RbacArea, RbacRole } from "@/api/types";
+import { MetaItems } from "@/components/shared/meta-items";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { ChipButton } from "@/components/shared/suggestion-chips";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -24,7 +25,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DetailPageBody } from "@/components/ui/detail-page-layout";
@@ -76,18 +76,11 @@ function BackButton() {
 
 function VisibilityNote() {
   return (
-    <AlertCallout tone="neutral" icon={Info} role="note">
+    <p role="note" className="text-xs text-muted-foreground">
       Hiding a page does not block the API. The server enforces permissions. Some reads stay open to
       every signed-in person: the people directory, tasks with no owner, and agent data.
-    </AlertCallout>
+    </p>
   );
-}
-
-function roleSummary(role: RbacRole): string {
-  const permissions = role.grantsAll
-    ? "All permissions"
-    : `${role.verbs.length} permission${role.verbs.length === 1 ? "" : "s"}`;
-  return [peopleText(role.holders), pagesText(role), permissions].join(" · ");
 }
 
 function DeleteRole({ role }: { role: RbacRole }) {
@@ -296,18 +289,19 @@ function RoleEditor({ role, areas }: { role: RbacRole | null; areas: RbacArea[] 
     <PageHeader
       title={
         role ? (
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-            <Badge variant="outline" size="tag">
-              {role.isBuiltin ? "Built-in" : "Custom"}
-            </Badge>
-            <span className="text-xs text-muted-foreground">{roleSummary(role)}</span>
-            {dirty ? <span className="text-xs font-medium">Unsaved changes</span> : null}
-          </span>
+          <MetaItems
+            className="text-xs text-muted-foreground"
+            items={[
+              role.isBuiltin && "Built-in, read only",
+              peopleText(role.holders),
+              pagesText(role),
+              dirty && <span className="font-medium text-foreground">Unsaved changes</span>,
+            ]}
+          />
         ) : (
           "New role"
         )
       }
-      description={role ? undefined : "Start from a preset, then set a level per area."}
       action={
         <div className="flex items-center gap-2">
           {/* Icon-only actions below sm, labels from sm up */}

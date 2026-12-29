@@ -127,7 +127,7 @@ function WaitRow({
 
 /**
  * A live deferral (no resumed child yet): one pulsing line,
- * "● Waiting on Fast Coder · ~12m left". A click opens the reply as usual:
+ * "● Waiting on Fast Coder, ~12m left". A click opens the reply as usual:
  * its work and its full text.
  */
 export function DeferralLine({
@@ -199,7 +199,7 @@ function ResumedWaitRow({
 /**
  * Resolved wait(s) folded inside the next answer's "Worked for" step list:
  * one wait renders "Waited 4m on Fast Coder (16:28 → 16:32)", several collapse
- * to "Waited 3 times · 11m total". Clicking expands to the old deferral text.
+ * to "Waited 3 times, 11m total". Clicking expands to the old deferral text.
  */
 export function ResumedWaits({
   waits,
@@ -230,7 +230,7 @@ export function ResumedWaits({
 
 /**
  * Two or more live waiting parts in a row as one line: "Waited 3 times (Lead,
- * Picateclas) · latest by 17:50". It opens one `DeferralLine` per wait.
+ * Picateclas), latest by 17:50". It opens one `DeferralLine` per wait.
  */
 export function DeferralGroup({
   parts,
@@ -249,7 +249,7 @@ export function DeferralGroup({
   const names = [...new Set(texts.flatMap((text) => (text.who ? [text.who] : [])))];
   const latest = texts.at(-1)?.by;
   const label = `Waited ${parts.length} times${names.length ? ` (${names.join(", ")})` : ""}${
-    latest ? ` · latest by ${latest}` : ""
+    latest ? `, latest by ${latest}` : ""
   }`;
   return (
     <WaitRow label={label} onToggle={onToggle}>

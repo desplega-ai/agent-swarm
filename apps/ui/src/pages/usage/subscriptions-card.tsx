@@ -6,11 +6,11 @@ import { useApiKeyStatuses, useSubscriptionPlans } from "@/api/hooks/use-api-key
 import type { ApiKeyStatus, UsageSummaryByCredentialRow } from "@/api/types";
 import { KeyQuotaDetails, PACE_TONE, QuotaBar } from "@/components/providers/key-quota-details";
 import { HarnessIcon } from "@/components/shared/harness-icon";
+import { MetaItems } from "@/components/shared/meta-items";
 import { PlanPicker } from "@/components/shared/plan-picker";
 import { ProviderIcon } from "@/components/shared/provider-icon";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMinuteClock } from "@/hooks/use-minute-clock";
@@ -64,6 +64,15 @@ function savedPercent(saved: number, apiValue: number): string {
   return `${apiValue > 0 ? Math.round((saved / apiValue) * 100) : 0}%`;
 }
 
+/** A label and its amount, for the fact lines. */
+function LabelledAmount({ label, amount }: { label: string; amount: number }) {
+  return (
+    <>
+      {label} <span className="font-mono tabular-nums text-foreground">{formatUsd(amount)}</span>
+    </>
+  );
+}
+
 /** A saving in green, a loss (plans cost more) in red with a minus sign. */
 function SavedAmount({ saved, className }: { saved: number; className?: string }) {
   return (
@@ -87,7 +96,7 @@ function Suffix({ suffix }: { suffix: string | null }) {
 /**
  * What the subscription runs would cost at API prices, minus what their
  * plans cost over the same days. Only credentials with a known plan count.
- * Each subscription is a card with its current provider limits, grouped by
+ * Each subscription is a row with its current provider limits, grouped by
  * provider. Pay-as-you-go spend is listed below for the full picture. Both
  * lists start folded so the chart stays on the first screen.
  */
@@ -116,7 +125,10 @@ export function SubscriptionsCard({
   // The headline needs the plan prices: without them every plan reads unknown.
   if (catalogLoading) {
     return (
-      <Card className="gap-5 py-5" aria-busy="true">
+      <Card className="gap-3 py-5" aria-busy="true">
+        <CardHeader className="px-5">
+          <CardTitle>Subscriptions vs API</CardTitle>
+        </CardHeader>
         <CardContent className="space-y-3 px-5">
           <Skeleton className="h-8 w-56" />
           <Skeleton className="h-4 w-80 max-w-full" />
@@ -127,25 +139,21 @@ export function SubscriptionsCard({
   }
 
   return (
-    <Card className="gap-5 py-5">
-      <CardContent className="relative space-y-4 px-5">
-        <h2 className="absolute top-0 right-5 hidden text-xs font-normal text-muted-foreground sm:block">
-          Subscriptions vs API
-        </h2>
+    <Card className="gap-3 py-5">
+      <CardHeader className="px-5">
+        <CardTitle>Subscriptions vs API</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4 px-5">
         {lines.length === 0 ? (
-          <p className="text-sm text-muted-foreground sm:pr-36">
-            No attributed subscription runs in this window.
-          </p>
+          <p className="text-sm text-muted-foreground">No subscription runs in this range.</p>
         ) : !catalog ? (
-          <p className="text-sm text-muted-foreground sm:pr-36">
+          <p className="text-sm text-muted-foreground">
             Plan prices did not load, so savings are unknown.
           </p>
         ) : counted.length === 0 ? (
-          <p className="text-sm sm:pr-36">
-            Pick a plan for each subscription to see what it saves.
-          </p>
+          <p className="text-sm">Pick a plan for each subscription to see what it saves.</p>
         ) : (
-          <div className="space-y-1.5 sm:pr-36">
+          <div className="space-y-1.5">
             <p className="flex flex-wrap items-baseline gap-x-3 text-2xl font-semibold">
               <span>
                 Saved <SavedAmount saved={saved} />
@@ -156,24 +164,27 @@ export function SubscriptionsCard({
                   saved >= 0 ? "text-status-success-strong" : "text-status-error-strong",
                 )}
               >
-                {saved >= 0 ? `${savedPercent(saved, apiValue)} saved` : "plans cost more"}
+                {saved >= 0
+                  ? `${savedPercent(saved, apiValue)} of the API value`
+                  : "plans cost more"}
               </span>
             </p>
-            <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
-              API value
-              <span className="font-mono tabular-nums text-foreground">{formatUsd(apiValue)}</span>
-              <span aria-hidden>·</span>
-              plans
-              <span className="font-mono tabular-nums text-foreground">{formatUsd(plansCost)}</span>
+            <div className="flex items-center gap-x-1.5 text-sm text-muted-foreground">
+              <MetaItems
+                items={[
+                  <LabelledAmount key="api" label="API value" amount={apiValue} />,
+                  <LabelledAmount key="plans" label="Plans" amount={plansCost} />,
+                ]}
+              />
               <ExplainTip
                 label="How savings are counted"
-                content={`API value of the subscription runs minus their plans at list price (checked ${formatDay(catalog.checkedAt, true)}), prorated per day from each credential's first session in the window.`}
+                content={`What the subscription runs would cost at API prices, minus the list price of their plans (checked ${formatDay(catalog.checkedAt, true)}). A plan is prorated per day from the first session of its credential in this range.`}
               />
-            </p>
+            </div>
             {missing > 0 || filtered ? (
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
                 {missing > 0 ? (
-                  <NoteBadge
+                  <Note
                     label={`${missing} without a plan`}
                     tip={
                       missing === 1
@@ -183,9 +194,9 @@ export function SubscriptionsCard({
                   />
                 ) : null}
                 {filtered ? (
-                  <NoteBadge
+                  <Note
                     label="Filter on"
-                    tip="API values count only the filtered runs, but plan costs are for the whole credential."
+                    tip="The API value counts only the filtered runs, but the plan cost is for the whole subscription."
                   />
                 ) : null}
               </div>
@@ -212,9 +223,7 @@ export function SubscriptionsCard({
                   className="flex items-baseline justify-between gap-4 py-2 text-sm"
                 >
                   <span className="min-w-0 truncate">
-                    {row.keyType === null
-                      ? "No recorded credential"
-                      : (row.name ?? PAY_AS_YOU_GO_LABELS[row.keyType] ?? row.keyType)}{" "}
+                    {row.name ?? PAY_AS_YOU_GO_LABELS[row.keyType ?? ""] ?? row.keyType}{" "}
                     <Suffix suffix={row.keySuffix} />
                   </span>
                   <span className="font-mono tabular-nums text-muted-foreground">
@@ -226,24 +235,26 @@ export function SubscriptionsCard({
           </FoldedList>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {unattributed.length > 0 ? (
-            <span className="inline-flex items-center gap-1.5">
-              Unattributed
-              <span className="font-mono tabular-nums text-foreground">
-                {formatUsd(unattributed.reduce((sum, row) => sum + row.costUsd, 0))}
-              </span>
-              · {formatCount(unattributedSessions)}
-              {unattributedSessions === 1 ? " session" : " sessions"}
-              <ExplainTip
-                label="About unattributed spend"
-                content="These sessions reported no credential, so their billing type is unknown."
+            <div className="flex items-center gap-1.5">
+              <MetaItems
+                items={[
+                  <LabelledAmount
+                    key="cost"
+                    label="Unknown credential"
+                    amount={unattributed.reduce((sum, row) => sum + row.costUsd, 0)}
+                  />,
+                  `${formatCount(unattributedSessions)} ${unattributedSessions === 1 ? "session" : "sessions"}`,
+                ]}
               />
-            </span>
-          ) : (
-            <span />
-          )}
-          <Link to="/integrations/ai" className="text-primary hover:underline">
+              <ExplainTip
+                label="About spend with an unknown credential"
+                content="These sessions reported no credential, so they can be subscription or pay-as-you-go."
+              />
+            </div>
+          ) : null}
+          <Link to="/integrations/ai" className="ml-auto text-primary hover:underline">
             Rename credentials
           </Link>
         </div>
@@ -262,7 +273,7 @@ function ExplainTip({ label, content }: { label: string; content: string }) {
       <PopoverTrigger
         type="button"
         aria-label={label}
-        className="inline-flex shrink-0 cursor-help items-center rounded-sm text-muted-foreground/70 outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+        className="inline-flex shrink-0 cursor-help items-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
       >
         <Info aria-hidden className="size-3" />
       </PopoverTrigger>
@@ -278,12 +289,12 @@ function ExplainTip({ label, content }: { label: string; content: string }) {
 }
 
 /** A short muted note whose explanation opens from its info icon. */
-function NoteBadge({ label, tip }: { label: string; tip: string }) {
+function Note({ label, tip }: { label: string; tip: string }) {
   return (
-    <Badge variant="outline" className="gap-1 font-normal text-muted-foreground">
+    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
       {label}
       <ExplainTip label={`About ${label}`} content={tip} />
-    </Badge>
+    </span>
   );
 }
 
@@ -334,7 +345,7 @@ function FoldedList({
   );
 }
 
-/** Subscription cards under a header per provider, providers in a fixed order. */
+/** Subscription rows under a header per provider, providers in a fixed order. */
 function SubscriptionGroups({ lines }: { lines: SubscriptionLine[] }) {
   // Quota windows come from the key status rows, the same source as the AI providers page.
   const { data: statuses } = useApiKeyStatuses();
@@ -361,9 +372,9 @@ function SubscriptionGroups({ lines }: { lines: SubscriptionLine[] }) {
               {group.lines.length}
             </span>
           </h3>
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border-subtle">
             {group.lines.map((line) => (
-              <SubscriptionCard
+              <SubscriptionItem
                 key={line.key}
                 line={line}
                 typeLabel={group.provider.label}
@@ -380,7 +391,7 @@ function SubscriptionGroups({ lines }: { lines: SubscriptionLine[] }) {
   );
 }
 
-function SubscriptionCard({
+function SubscriptionItem({
   line,
   typeLabel,
   statuses,
@@ -395,7 +406,7 @@ function SubscriptionCard({
   const label = row.name ?? `${typeLabel} ...${row.keySuffix ?? ""}`;
   const windows = currentQuotaWindows(statuses, nowMs);
   return (
-    <li className="space-y-3 rounded-lg border border-border-subtle bg-card p-3 @xl:p-4">
+    <li className="space-y-3 py-3">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">
@@ -405,14 +416,13 @@ function SubscriptionCard({
               </>
             )}
           </p>
-          <p className="truncate text-xs text-muted-foreground">
-            {row.name ? (
-              <>
-                <Suffix suffix={row.keySuffix} /> ·{" "}
-              </>
-            ) : null}
-            {formatCount(row.sessions)} {row.sessions === 1 ? "session" : "sessions"}
-          </p>
+          <MetaItems
+            className="text-xs text-muted-foreground"
+            items={[
+              row.name && row.keySuffix ? <Suffix key="suffix" suffix={row.keySuffix} /> : null,
+              `${formatCount(row.sessions)} ${row.sessions === 1 ? "session" : "sessions"}`,
+            ]}
+          />
         </div>
         <PlanPicker
           credential={row}
@@ -432,7 +442,7 @@ function SubscriptionCard({
               <p className="font-mono text-2xl font-semibold tabular-nums">
                 {formatUsd(row.costUsd)}
               </p>
-              <p className="text-xs text-muted-foreground">API value · no plan, not counted</p>
+              <p className="text-xs text-muted-foreground">API value. Pick a plan to count it.</p>
             </>
           ) : (
             <>
@@ -444,19 +454,16 @@ function SubscriptionCard({
                     saved >= 0 ? "text-status-success-strong" : "text-status-error-strong",
                   )}
                 >
-                  {saved >= 0 ? `saved · ${savedPercent(saved, row.costUsd)}` : "plan costs more"}
+                  {saved >= 0 ? `saved (${savedPercent(saved, row.costUsd)})` : "plan costs more"}
                 </span>
               </p>
-              <p className="text-xs text-muted-foreground">
-                API value{" "}
-                <span className="font-mono tabular-nums text-foreground">
-                  {formatUsd(row.costUsd)}
-                </span>{" "}
-                · plan{" "}
-                <span className="font-mono tabular-nums text-foreground">
-                  {formatUsd(planCost ?? 0)}
-                </span>
-              </p>
+              <MetaItems
+                className="text-xs text-muted-foreground"
+                items={[
+                  <LabelledAmount key="api" label="API value" amount={row.costUsd} />,
+                  <LabelledAmount key="plan" label="Plan" amount={planCost ?? 0} />,
+                ]}
+              />
             </>
           )}
         </div>
@@ -504,7 +511,7 @@ function WindowMeter({ window, nowMs }: { window: QuotaWindow; nowMs: number }) 
   const pace = quotaPace(window, nowMs);
   return (
     <span className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-xs @xl:grid-cols-[minmax(0,8rem)_minmax(0,1fr)_15rem]">
-      <span className="flex min-w-0 items-center gap-1 text-left text-foreground/70">
+      <span className="flex min-w-0 items-center gap-1 text-left text-muted-foreground">
         <span className="truncate" title={label}>
           {label}
         </span>
@@ -526,7 +533,7 @@ function WindowMeter({ window, nowMs }: { window: QuotaWindow; nowMs: number }) 
         </span>
         {window.resetsAtMs !== null ? (
           <span
-            className="inline-flex items-center gap-1 text-foreground/70"
+            className="inline-flex items-center gap-1 text-muted-foreground"
             title={`Resets ${resetLabel(window.resetsAtMs)}`}
           >
             <RotateCcw aria-hidden className="size-3" />

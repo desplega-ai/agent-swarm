@@ -235,9 +235,7 @@ export function MediaIconField({ value, onSave, uploadPrefix, fallback }: MediaI
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
-              {saving
-                ? "Saving…"
-                : "An https image. Saves on Enter. The glyph shows if it cannot load."}
+              {saving ? "Saving…" : "An https image. Press Enter to save."}
             </p>
           )}
         </div>

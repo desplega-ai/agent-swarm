@@ -1,6 +1,5 @@
 import {
   Check,
-  Cloud,
   RotateCw,
   Server,
   SlidersHorizontal,
@@ -187,9 +186,8 @@ const PRESETS: Preset[] = [
   },
 ];
 
-/** The amber state of a selected outline button (preset, model, reuse). */
-const SELECTED =
-  "border-primary/60 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary";
+/** The amber outline of a selected outline button (preset, model, reuse). */
+const SELECTED = "border-primary/60 bg-primary/5 hover:bg-primary/10";
 
 function errorHint(errorClass: OnboardingErrorClass | undefined, dims: number): string {
   switch (errorClass) {
@@ -200,7 +198,7 @@ function errorHint(errorClass: OnboardingErrorClass | undefined, dims: number): 
     case "endpoint":
       return "The endpoint path was not found. Check the base URL.";
     case "dimension":
-      return `The endpoint returned vectors of the wrong size. Memory stores ${dims} dims.`;
+      return `The endpoint returned vectors of the wrong size. Memory needs ${dims} dimensions.`;
     case "network":
     case "timeout":
       return "Could not reach the endpoint.";
@@ -668,7 +666,7 @@ export function EmbeddingsSetup({
               ? { tone: "done", label: "Memory works" }
               : { tone: "none", label: "" };
 
-  const inUseMark = <SetupChip tone="done">In use</SetupChip>;
+  const inUseMark = <SetupChip>In use</SetupChip>;
 
   const urlRow = (
     <SettingsRow
@@ -726,7 +724,7 @@ export function EmbeddingsSetup({
             <ProbeResult probing={testingExisting} outcome={currentShown} dimensions={dimensions} />
           </>
         ) : configured ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-2">
             <span className="text-sm">Memory is already set up on the server.</span>
             <Button
               type="button"
@@ -894,7 +892,7 @@ export function EmbeddingsSetup({
                       "Continue tests this key, then saves it."
                     ) : undefined
                   ) : (
-                    "Paste the key, or type it and leave the field, to test and save it."
+                    "The key is tested and saved when you leave the field."
                   )
                 }
               >
@@ -1000,18 +998,9 @@ function SetupSummary({
   onChange?: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border-subtle bg-surface p-3">
-      <span
-        aria-hidden="true"
-        className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-card text-muted-foreground"
-      >
-        {local ? <Server className="size-4" /> : <Cloud className="size-4" />}
-      </span>
+    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/40 p-3">
       <div className="min-w-0 flex-1 basis-56 space-y-1">
-        <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-          {title}
-          <SetupChip>{local ? "Local" : "Hosted"}</SetupChip>
-        </p>
+        <p className="text-sm font-medium">{title}</p>
         <p className="text-xs text-muted-foreground">
           <Tooltip>
             <TooltipTrigger asChild>
@@ -1133,7 +1122,7 @@ function ProbeResult({
         <StatusLine tone="done">
           Memory works.{" "}
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {result.dimensions ?? dimensions} dims, {result.latencyMs} ms
+            {result.dimensions ?? dimensions} dimensions, {result.latencyMs} ms
           </span>
         </StatusLine>
       </FadeIn>

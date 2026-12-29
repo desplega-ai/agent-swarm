@@ -1354,7 +1354,7 @@ const cardGridProps = z.object({
    * renders a placeholder tile.
    */
   imageKey: z.string().optional(),
-  /** Secondary metadata rendered under the title (e.g. created date, author), joined inline with `·`. */
+  /** Secondary metadata rendered under the title (e.g. created date, author), side by side on one line. */
   fields: z.array(cardGridFieldSchema).optional(),
   /** Same responsive shorthand as `Grid.columns` (default `{ base: 1, sm: 2, md: 3 }`). */
   columns: gridColumnsSchema.optional(),

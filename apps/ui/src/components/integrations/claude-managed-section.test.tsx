@@ -21,10 +21,9 @@ mock.module("@/api/hooks/use-integrations-meta", () => ({
 }));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/lib/integrations-catalog", () => require("../../lib/integrations-catalog"));
-mock.module("@/lib/integrations-status", () => require("../../lib/integrations-status"));
 mock.module("@/hooks/use-copy-to-clipboard", () => require("../../hooks/use-copy-to-clipboard"));
 mock.module("@/components/shared/oauth-section", () => require("../shared/oauth-section"));
-mock.module("@/components/ui/alert", () => require("../ui/alert"));
+mock.module("@/components/shared/meta-items", () => require("../shared/meta-items"));
 mock.module("@/components/ui/badge", () => require("../ui/badge"));
 mock.module("@/components/ui/button", () => require("../ui/button"));
 

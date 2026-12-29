@@ -147,10 +147,10 @@ export function StepFilesBody({ onboarding, act, setContinueBlocker }: StepProps
       ) : !email ? (
         <AlertCallout tone="info" icon={AlertCircle}>
           <p>
-            Add your email in step 1 to create your files account.{" "}
             <Link to={setupStepHref("connect")} replace className="underline underline-offset-2">
-              Go to step 1
-            </Link>
+              Add your email in step 1
+            </Link>{" "}
+            to create your files account.
           </p>
         </AlertCallout>
       ) : outcome?.kind === "unsupported" ? (
@@ -191,7 +191,6 @@ export function StepFilesBody({ onboarding, act, setContinueBlocker }: StepProps
         <SetupCard
           icon={<FolderOpen className="size-5" />}
           title="Creating your files account…"
-          description="This takes a few seconds."
           status={<StatusIcon tone="busy" label="Creating your files account" />}
         />
       )}

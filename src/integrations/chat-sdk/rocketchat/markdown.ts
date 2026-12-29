@@ -41,6 +41,17 @@ const INLINE_PAIRS = {
   "~": /(?:^|[^\p{L}\p{N}])~(?=\S).*?\S~(?![\p{L}\p{N}])/mu,
   "`": /(?:^|[^\p{L}\p{N}])`(?=\S).*?\S`(?![\p{L}\p{N}])/mu,
 } as const;
+// Inline code and URLs of incoming text. Markers in them are literal. A URL ends
+// before trailing punctuation, so a marker that closes formatting is not part of it.
+const LITERAL_SPAN =
+  /(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)|\b(?:https?:\/\/|www\.)[^\s<>]*[^\s<>*_~?!.,:;'")\]]/g;
+// Incoming *bold* and ~strike~, on one line. Like in Rocket.Chat, a marker inside a
+// word or next to a space on its inner side is literal.
+const FORMATTED_SPANS = [
+  /(?<![\p{L}\p{N}*])\*(?![\s*])[^\n*]+(?<!\s)\*(?![\p{L}\p{N}*])/gu,
+  /(?<![\p{L}\p{N}~])~(?![\s~])[^\n~]+(?<!\s)~(?![\p{L}\p{N}~])/gu,
+];
+const MARKER_IN_WORD = /(?<=[\p{L}\p{N}])[*~](?=[\p{L}\p{N}])/gu;
 const BLOCK_START = /(^|\n)(?:([>*-])|(\d+)\.)(?= )/g;
 
 // Surrounding markers belong to formatting nodes, so they only bound the text.
@@ -201,10 +212,26 @@ export class RocketChatFormatConverter extends BaseFormatConverter {
    * Careful not to convert _italic_ (which is the same in both formats).
    */
   private fromRocketChatFormat(text: string): string {
-    // Convert *bold* to **bold** (single * not preceded/followed by *, no newlines)
-    let result = text.replace(/(?<!\*)\*(?!\*)([^\n*]+?)(?<!\*)\*(?!\*)/g, "**$1**");
-    // Convert ~strike~ to ~~strike~~ (single ~ not preceded/followed by ~, no newlines)
-    result = result.replace(/(?<!~)~(?!~)([^\n~]+?)(?<!~)~(?!~)/g, "~~$1~~");
-    return result;
+    // Same length as `text`, so an index found in `masked` is valid in `text`.
+    const masked = text.replace(LITERAL_SPAN, (span) => span.replace(/[^\n]/g, "."));
+    const edits = new Map<number, string>();
+    for (const pair of FORMATTED_SPANS) {
+      for (const match of masked.matchAll(pair)) {
+        const marker = match[0].charAt(0);
+        edits.set(match.index, marker.repeat(2));
+        edits.set(match.index + match[0].length - 1, marker.repeat(2));
+      }
+    }
+    // Standard markdown would format a pair of these.
+    for (const match of masked.matchAll(MARKER_IN_WORD)) {
+      edits.set(match.index, `\\${match[0]}`);
+    }
+    let result = "";
+    let copied = 0;
+    for (const [index, replacement] of [...edits].sort(([a], [b]) => a - b)) {
+      result += text.slice(copied, index) + replacement;
+      copied = index + 1;
+    }
+    return result + text.slice(copied);
   }
 }

@@ -85,9 +85,18 @@ export function ActivityMark({ activity }: { activity: Activity }) {
 }
 
 /** A title with the search words marked (search results), else the plain title. */
-export function MatchedTitle({ title, words }: { title: string; words?: readonly string[] }) {
+export function MatchedTitle({
+  title,
+  words,
+  patternOf,
+}: {
+  title: string;
+  words?: readonly string[];
+  /** Where a word can match. */
+  patternOf?: (word: string) => string;
+}) {
   if (!words?.length) return title;
-  return splitMatches(title, words).map((piece, i) =>
+  return splitMatches(title, words, patternOf).map((piece, i) =>
     piece.match ? (
       <mark key={i} className="rounded-xs bg-primary/25 text-inherit">
         {piece.text}
@@ -204,7 +213,7 @@ function SessionCard({
             Unread
           </Badge>
         ) : null}
-        <span className="font-mono tabular-nums">
+        <span className="tabular-nums">
           {session.chainTaskCount} {session.chainTaskCount === 1 ? "task" : "tasks"}
         </span>
         <span>
@@ -335,8 +344,6 @@ function SessionRowView({
             // under the parent's label.
             level > 0 && SESSION_ROW_INDENT,
             "data-[open=true]:bg-accent data-[open=true]:[--avatar-ring:var(--color-accent)]",
-            // The open session's marker sits inside the row (UX review R9).
-            "data-[open=true]:after:absolute data-[open=true]:after:inset-y-1.5 data-[open=true]:after:left-0 data-[open=true]:after:w-0.5 data-[open=true]:after:rounded-full data-[open=true]:after:bg-primary",
             selected && "bg-primary/10 hover:bg-primary/15",
             isDragging && "opacity-50",
           )}

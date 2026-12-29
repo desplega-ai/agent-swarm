@@ -9,13 +9,21 @@ import { cn } from "@/lib/utils";
 import type { SetupFieldSpec } from "./catalog";
 import type { ConfigForm } from "./use-config-form";
 
-/** Human label, the config key in mono (to match the docs), and the hint as a tooltip. */
-export function fieldLabel(spec: Pick<SetupFieldSpec, "key" | "label" | "hint">): ReactNode {
+/** Human label. The tooltip has the hint and the config key (to match the docs). */
+function fieldLabel(spec: Pick<SetupFieldSpec, "key" | "label" | "hint">): ReactNode {
   return (
     <>
       <span>{spec.label}</span>
-      <code className="font-mono text-[10px] font-normal text-muted-foreground">{spec.key}</code>
-      {spec.hint ? <InfoTip content={spec.hint} /> : null}
+      <InfoTip
+        content={
+          <span className="flex flex-col gap-1">
+            {spec.hint ? <span>{spec.hint}</span> : null}
+            <span>
+              Saved as <code className="font-mono">{spec.key}</code>.
+            </span>
+          </span>
+        }
+      />
     </>
   );
 }

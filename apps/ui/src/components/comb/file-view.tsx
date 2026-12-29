@@ -144,7 +144,7 @@ function FileBody({ file, stat }: { file: DrivePath; stat: StatResult }) {
         readOnly={readOnly}
         onReadOnly={markReadOnly}
         viewerParams={VIEWER_PARAMS}
-        // step-9 "Send to swarm" and step-10 "Review changes (vX → vY)" on each thread.
+        // step-9 "Send to swarm" and step-10 "Review changes (vX to vY)" on each thread.
         threadActions={(thread) => (
           <>
             <SendThreadButton file={file} thread={thread} />

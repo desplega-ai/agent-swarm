@@ -936,17 +936,17 @@ async function sendDownload(res: ServerResponse, attachment: TaskAttachment): Pr
   }
   try {
     const response = await provider.download(scopeFromAttachment(attachment));
+    const bytes = Buffer.from(await response.arrayBuffer());
     const headers: Record<string, string> = {
       "Content-Type":
         response.headers.get("content-type") ?? attachment.mimeType ?? "application/octet-stream",
       "Content-Disposition": attachmentContentDisposition(attachment.name),
+      "Content-Length": String(bytes.length),
     };
-    const length = response.headers.get("content-length") ?? attachment.sizeBytes?.toString();
-    if (length) headers["Content-Length"] = length;
     const etag = response.headers.get("etag");
     if (etag) headers.ETag = etag;
     res.writeHead(200, headers);
-    res.end(Buffer.from(await response.arrayBuffer()));
+    res.end(bytes);
   } catch (error) {
     return sendProviderError(res, error);
   }

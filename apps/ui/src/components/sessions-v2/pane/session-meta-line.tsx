@@ -83,7 +83,7 @@ export function SessionMetaLine({
 }) {
   const { status, tasks, cost, handoffRows } = useSessionMeta(detail);
   const workers = useMemo(() => sessionWorkers(detail).map((worker) => worker.id), [detail]);
-  const handoffs = `Handoffs · ${showHandoffs ? "On" : "Off"}`;
+  const handoffs = `Handoffs: ${showHandoffs ? "On" : "Off"}`;
 
   return (
     <div className="flex min-w-0 shrink items-center gap-2.5 text-xs whitespace-nowrap text-muted-foreground">
@@ -98,7 +98,7 @@ export function SessionMetaLine({
             <SessionAgents agentIds={workers} />
           </span>
         ) : null}
-        <span className="shrink-0 font-mono tabular-nums @max-[37.5rem]/pane:hidden">{tasks}</span>
+        <span className="shrink-0 tabular-nums @max-[37.5rem]/pane:hidden">{tasks}</span>
         {cost ? (
           <span className="shrink-0 font-mono tabular-nums @max-[55rem]/pane:hidden">{cost}</span>
         ) : null}
@@ -115,7 +115,7 @@ export function SessionMetaLine({
               aria-pressed={showHandoffs}
               aria-label={handoffs}
               onClick={() => onShowHandoffs(!showHandoffs)}
-              className="h-6 shrink-0 gap-1 px-1 font-mono text-meta tracking-wider text-muted-foreground uppercase hover:text-foreground aria-pressed:text-foreground"
+              className="h-6 shrink-0 gap-1 px-1 text-xs text-muted-foreground hover:text-foreground aria-pressed:text-foreground"
             >
               {/* One glyph in both states: the state is in aria-pressed and the text (UX review R9). */}
               <ListTree className="size-3" />

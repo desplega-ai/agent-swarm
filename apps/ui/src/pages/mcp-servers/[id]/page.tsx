@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { useDeleteMcpServer, useMcpServer, useUpdateMcpServer } from "@/api/hooks";
+import { MetaItems } from "@/components/shared/meta-items";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,36 +34,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { formatRelativeTime } from "@/lib/utils";
 import { McpOAuthPanel } from "./mcp-oauth-panel";
-
-/**
- * See `mcp-servers/page.tsx` for token-mapping rationale (transport/scope
- * have no semantic status meaning — mapped by closest hue).
- */
-function TransportBadge({ transport }: { transport: string }) {
-  const colors: Record<string, string> = {
-    stdio: "border-action-default/30 text-action-default",
-    http: "border-action-delegate-to-agent/30 text-action-delegate-to-agent",
-    sse: "border-action-script/30 text-action-script",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={`${colors[transport] || ""}`}>
-      {transport}
-    </Badge>
-  );
-}
-
-function ScopeBadge({ scope }: { scope: string }) {
-  const colors: Record<string, string> = {
-    global: "border-status-success/30 text-status-success-strong",
-    swarm: "border-status-active/30 text-status-active-strong",
-    agent: "border-status-neutral/30 text-status-neutral-strong",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={`${colors[scope] || ""}`}>
-      {scope}
-    </Badge>
-  );
-}
 
 export default function McpServerDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -99,9 +70,12 @@ export default function McpServerDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4" aria-busy="true">
         <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-64 w-full" />
+        <DetailPageBody
+          main={<Skeleton className="h-64 w-full" />}
+          rail={<Skeleton className="h-32 w-full" />}
+        />
       </div>
     );
   }
@@ -130,38 +104,26 @@ export default function McpServerDetailPage() {
         onClick={() => navigate("/integrations/tools?tab=mcp")}
         className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground w-fit"
       >
-        <ArrowLeft className="h-4 w-4" /> Back to MCP Servers
+        <ArrowLeft className="h-4 w-4" /> Back to MCP servers
       </button>
 
       <PageHeader
         className="shrink-0"
+        /* The breadcrumb shows the server name, so only an exception shows here. */
         title={
-          /* Server name lives in the breadcrumb — badges only here. */
-          <div className="flex items-center gap-3">
-            <TransportBadge transport={server.transport} />
-            <ScopeBadge scope={server.scope} />
-            {server.authMethod === "oauth" && (
-              <Badge
-                variant="outline"
-                size="tag"
-                className="border-action-delegate-to-agent/30 text-action-delegate-to-agent"
-              >
-                OAuth
-              </Badge>
-            )}
+          server.isEnabled ? (
+            server.name
+          ) : (
             <Badge
               variant="outline"
               size="tag"
-              className={`${
-                server.isEnabled
-                  ? "border-status-success/30 text-status-success-strong"
-                  : "border-status-error/30 text-status-error-strong"
-              }`}
+              className="border-status-error/30 text-status-error-strong"
             >
-              {server.isEnabled ? "Enabled" : "Disabled"}
+              Disabled
             </Badge>
-          </div>
+          )
         }
+        description={server.description}
         action={
           <>
             <Button variant="outline" size="sm" onClick={handleToggleEnabled}>
@@ -183,17 +145,15 @@ export default function McpServerDetailPage() {
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleDelete}>Delete</AlertDialogAction>
+                  <AlertDialogAction variant="destructive" onClick={handleDelete}>
+                    Delete
+                  </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
           </>
         }
       />
-
-      {server.description && (
-        <p className="text-sm text-muted-foreground shrink-0">{server.description}</p>
-      )}
 
       <DetailPageBody
         className="flex-1 min-h-0"
@@ -209,19 +169,16 @@ export default function McpServerDetailPage() {
             </TabsList>
 
             <TabsContent value="config" className="mt-4 overflow-y-auto space-y-4">
-              {/* Transport Configuration */}
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-sm">Transport Configuration</CardTitle>
+                  <CardTitle className="text-sm">Transport</CardTitle>
                 </CardHeader>
                 <CardContent className="grid grid-cols-2 gap-4 text-sm">
-                  <InfoRow label="Transport">
-                    <p className="uppercase">{server.transport}</p>
-                  </InfoRow>
+                  <InfoRow label="Type">{server.transport}</InfoRow>
                   {server.transport === "stdio" && (
                     <>
                       <InfoRow label="Command">
-                        <p className="font-mono text-xs">{server.command || "(not set)"}</p>
+                        <p className="font-mono text-xs">{server.command || "Not set"}</p>
                       </InfoRow>
                       {server.args && (
                         <InfoRow label="Arguments" className="col-span-2">
@@ -233,7 +190,7 @@ export default function McpServerDetailPage() {
                   {(server.transport === "http" || server.transport === "sse") && (
                     <>
                       <InfoRow label="URL" className="col-span-2">
-                        <p className="font-mono text-xs break-all">{server.url || "(not set)"}</p>
+                        <p className="font-mono text-xs break-all">{server.url || "Not set"}</p>
                       </InfoRow>
                       {server.headers && (
                         <InfoRow label="Headers" className="col-span-2">
@@ -247,41 +204,20 @@ export default function McpServerDetailPage() {
                 </CardContent>
               </Card>
 
-              {/* Secret References */}
               {(envKeys.length > 0 || headerKeys.length > 0) && (
                 <Card>
                   <CardHeader>
-                    <CardTitle className="text-sm">Secret References</CardTitle>
+                    <CardTitle className="text-sm">Secrets</CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-4 text-sm">
                     {envKeys.length > 0 && (
-                      <InfoRow label="Environment Config Keys">
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {envKeys.map((key) => (
-                            <Badge
-                              key={key}
-                              variant="outline"
-                              className="text-[9px] px-1.5 py-0 h-5 font-medium leading-none items-center font-mono"
-                            >
-                              {key}
-                            </Badge>
-                          ))}
-                        </div>
+                      <InfoRow label="Environment config keys">
+                        <MetaItems className="font-mono text-xs" items={envKeys} />
                       </InfoRow>
                     )}
                     {headerKeys.length > 0 && (
-                      <InfoRow label="Header Config Keys">
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {headerKeys.map((key) => (
-                            <Badge
-                              key={key}
-                              variant="outline"
-                              className="text-[9px] px-1.5 py-0 h-5 font-medium leading-none items-center font-mono"
-                            >
-                              {key}
-                            </Badge>
-                          ))}
-                        </div>
+                      <InfoRow label="Header config keys">
+                        <MetaItems className="font-mono text-xs" items={headerKeys} />
                       </InfoRow>
                     )}
                   </CardContent>
@@ -299,18 +235,14 @@ export default function McpServerDetailPage() {
             <QuickStats>
               <QuickStat label="ID" value={server.id} mono />
               <QuickStat label="Version" value={server.version} />
-              <QuickStat
-                label="Transport"
-                value={<span className="uppercase">{server.transport}</span>}
-              />
               <QuickStat label="Scope" value={<span className="capitalize">{server.scope}</span>} />
               <QuickStat label="Created" value={formatRelativeTime(server.createdAt)} />
-              <QuickStat label="Last Updated" value={formatRelativeTime(server.lastUpdatedAt)} />
+              <QuickStat label="Updated" value={formatRelativeTime(server.lastUpdatedAt)} />
             </QuickStats>
 
             {server.ownerAgentId && (
               <Relationships>
-                <Relationship label="Owner Agent" to={`/agents/${server.ownerAgentId}`}>
+                <Relationship label="Owner agent" to={`/agents/${server.ownerAgentId}`}>
                   <span className="font-mono">{server.ownerAgentId.slice(0, 8)}…</span>
                 </Relationship>
               </Relationships>

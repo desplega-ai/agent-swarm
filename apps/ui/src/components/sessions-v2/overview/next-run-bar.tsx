@@ -20,16 +20,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { useCurrentUser } from "@/contexts/current-user-context";
-import { cadenceWords, formatNextRun, nextRunSchedule } from "@/lib/use-case-overview";
+import { formatNextRun, nextRunSchedule } from "@/lib/use-case-overview";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { shortAgo } from "../sidebar/session-row";
-import {
-  BlockedHint,
-  PAUSED_RUN_REASON,
-  useAgentNames,
-  useRunNow,
-  useToggleSchedule,
-} from "./run-now";
+import { BlockedHint, PAUSED_RUN_REASON, useRunNow, useToggleSchedule } from "./run-now";
 
 /** "2h ago", "just now", "Oct 26". */
 export function agoWords(iso: string, now: number): string {
@@ -65,7 +59,6 @@ export function NextRunBar({
 }) {
   const next = nextRunSchedule(schedules);
   const lastRun = useLastRun(groupKey);
-  const agentName = useAgentNames();
   const runNow = useRunNow();
   const toggle = useToggleSchedule();
   if (!next) return null;
@@ -90,11 +83,8 @@ export function NextRunBar({
           <span className="text-sm font-medium text-muted-foreground">Paused</span>
         )}
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-2 border-border-subtle max-sm:basis-full sm:border-l sm:pl-4">
-        <span className="max-w-[60%] shrink-0 truncate text-sm font-semibold">{next.name}</span>
-        <span className="min-w-0 truncate text-xs text-muted-foreground">
-          {cadenceWords(next)} · {agentName(next.targetAgentId)}
-        </span>
+      <div className="flex min-w-0 flex-1 items-center gap-3 border-border-subtle max-sm:basis-full sm:border-l sm:pl-4">
+        <span className="truncate text-sm font-semibold">{next.name}</span>
       </div>
       <div className="flex shrink-0 items-center gap-3 max-sm:w-full max-sm:justify-between">
         {lastRun ? (

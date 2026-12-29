@@ -17,7 +17,6 @@ import {
   FileChartColumn,
   Send,
   Siren,
-  Sparkles,
   Split,
   Terminal,
   X,
@@ -66,8 +65,7 @@ export interface ExampleEdgeData extends Record<string, unknown> {
   label?: string;
 }
 
-const MICRO_LABEL =
-  "font-mono text-[10px] font-bold uppercase tracking-[0.07em] text-muted-foreground";
+const NODE_LABEL = "text-meta font-medium text-muted-foreground";
 
 /** Hidden handles let edges connect flush against card borders without visible dots. */
 const HIDDEN_HANDLE = "pointer-events-none !size-1 !min-h-0 !min-w-0 !border-0 opacity-0";
@@ -88,7 +86,7 @@ function DetailLine({ text, className }: { text?: string; className?: string }) 
   return (
     <p
       className={cn(
-        "mt-1.5 border-t border-border/70 pt-1 font-mono text-[10px] leading-4 text-muted-foreground",
+        "mt-1.5 border-t border-border/70 pt-1 text-meta leading-4 text-muted-foreground",
         className,
       )}
     >
@@ -113,7 +111,7 @@ function MetricChip({ metric }: { metric: ExampleMetric }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium whitespace-nowrap",
+        "inline-flex items-center gap-1.5 rounded-md bg-surface px-1.5 py-0.5 text-meta font-medium tabular-nums whitespace-nowrap",
         text,
       )}
     >
@@ -134,11 +132,9 @@ export function EventNode({ data }: NodeProps) {
         {handles(direction, hasTarget, hasSource)}
         <div className="flex items-center gap-1.5 px-0.5">
           <BrandLogo src="/integration-logos/slack.svg" className="size-3 text-muted-foreground" />
-          <span className={cn(MICRO_LABEL, "whitespace-nowrap")}>{spec.header}</span>
+          <span className={cn(NODE_LABEL, "whitespace-nowrap")}>{spec.header}</span>
           {spec.meta ? (
-            <span className="truncate font-mono text-[10px] text-muted-foreground/75">
-              · {spec.meta}
-            </span>
+            <span className="ml-1 truncate text-meta text-muted-foreground">{spec.meta}</span>
           ) : null}
         </div>
         <div className="rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 shadow-xs">
@@ -167,7 +163,7 @@ export function EventNode({ data }: NodeProps) {
             {spec.header}
           </span>
           {spec.meta ? (
-            <span className="ml-auto shrink-0 pl-2 text-[10px] text-muted-foreground">
+            <span className="ml-auto shrink-0 pl-2 text-meta text-muted-foreground">
               {spec.meta}
             </span>
           ) : null}
@@ -190,14 +186,14 @@ export function EventNode({ data }: NodeProps) {
       >
         {handles(direction, hasTarget, hasSource)}
         <div className="flex items-center gap-2.5">
-          <div className="flex shrink-0 flex-col items-center justify-center rounded-md border border-border bg-muted/60 px-2 py-1.5 text-center">
-            <Clock aria-hidden="true" className="size-3.5 text-primary" />
-            <span className="mt-0.5 font-mono text-[10px] font-bold leading-none text-foreground">
+          <div className="flex shrink-0 flex-col items-center justify-center rounded-md bg-muted px-2 py-1.5 text-center">
+            <Clock aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            <span className="mt-0.5 font-mono text-meta font-medium leading-none text-foreground tabular-nums">
               {spec.meta ?? "UTC"}
             </span>
           </div>
           <div className="min-w-0">
-            <p className={MICRO_LABEL}>{spec.header}</p>
+            <p className={NODE_LABEL}>{spec.header}</p>
             <p className="mt-0.5 text-[12px] leading-4 text-foreground">{spec.body}</p>
           </div>
         </div>
@@ -221,7 +217,7 @@ export function EventNode({ data }: NodeProps) {
             {spec.header}
           </span>
           {spec.meta ? (
-            <span className="ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
+            <span className="ml-auto shrink-0 pl-2 text-meta text-muted-foreground">
               {spec.meta}
             </span>
           ) : null}
@@ -240,12 +236,6 @@ export function EventNode({ data }: NodeProps) {
   }
 
   // Task card
-  const taskRail =
-    spec.taskState === "failed"
-      ? "border-l-status-error"
-      : spec.taskState === "completed"
-        ? "border-l-status-success"
-        : "border-l-status-active";
   const TaskIcon =
     spec.taskState === "failed"
       ? CircleX
@@ -262,24 +252,21 @@ export function EventNode({ data }: NodeProps) {
   return (
     <div
       className={cn(
-        "relative rounded-lg border border-border border-l-[3px] bg-card px-2.5 py-2 shadow-xs",
-        taskRail,
+        "relative rounded-lg border border-border bg-card px-2.5 py-2 shadow-xs",
         widthClass,
       )}
     >
       {handles(direction, hasTarget, hasSource)}
       <div className="flex items-center gap-1.5">
         <TaskIcon aria-hidden="true" className={cn("size-3.5 shrink-0", taskIconTone)} />
-        <span className={cn(MICRO_LABEL, "whitespace-nowrap")}>{spec.header}</span>
+        <span className={cn(NODE_LABEL, "whitespace-nowrap")}>{spec.header}</span>
         {spec.origin === "slack" ? (
           <BrandLogo
             src="/integration-logos/slack.svg"
             className="ml-auto size-3 shrink-0 text-muted-foreground"
           />
         ) : spec.meta ? (
-          <span className="ml-auto shrink-0 pl-2 font-mono text-[10px] text-muted-foreground">
-            {spec.meta}
-          </span>
+          <span className="ml-auto shrink-0 pl-2 text-meta text-muted-foreground">{spec.meta}</span>
         ) : null}
       </div>
       <p className="mt-1 text-[13px] font-medium leading-5 text-foreground">{spec.body}</p>
@@ -304,9 +291,7 @@ export function PackageNode({ data }: NodeProps) {
       <PackageIcon pkg={pkg} size="md" />
       <div className="min-w-0 max-w-full">
         <p className="line-clamp-2 text-xs font-semibold leading-4 text-foreground">{pkg.title}</p>
-        <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-muted-foreground">
-          {spec.verb}
-        </p>
+        <p className="mt-0.5 text-meta text-muted-foreground">{spec.verb}</p>
         <DetailLine text={detail} className="text-center" />
       </div>
     </div>
@@ -328,12 +313,12 @@ export function ResultNode({ data }: NodeProps) {
       >
         {handles(direction, hasTarget, hasSource)}
         <div className="flex items-center gap-1.5">
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-error/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-status-error-strong">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-error/15 px-2 py-0.5 text-meta font-medium text-status-error-strong">
             <Ban aria-hidden="true" className="size-2.5" />
             {spec.badge}
           </span>
           {spec.preview ? (
-            <span className="truncate font-mono text-[11px] text-muted-foreground/70 line-through">
+            <span className="truncate text-meta text-muted-foreground line-through">
               {spec.preview}
             </span>
           ) : null}
@@ -354,7 +339,7 @@ export function ResultNode({ data }: NodeProps) {
       >
         {handles(direction, hasTarget, hasSource)}
         <div className="flex items-center gap-1.5">
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-success/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-status-success-strong">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-success/15 px-2 py-0.5 text-meta font-medium text-status-success-strong">
             <Check aria-hidden="true" className="size-2.5" strokeWidth={2.5} />
             {spec.badge}
           </span>
@@ -363,7 +348,7 @@ export function ResultNode({ data }: NodeProps) {
           <p className="mt-1 truncate text-xs text-muted-foreground">{spec.preview}</p>
         ) : null}
         {spec.diff ? (
-          <div className="mt-1 inline-flex max-w-full items-center rounded-md border border-status-success/35 bg-status-success/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-status-success-strong">
+          <div className="mt-1 inline-flex max-w-full items-center rounded-md bg-status-success/10 px-1.5 py-0.5 font-mono text-meta font-medium text-status-success-strong">
             <span className="truncate">{spec.diff}</span>
           </div>
         ) : null}
@@ -387,11 +372,9 @@ export function ResultNode({ data }: NodeProps) {
             aria-hidden="true"
             className="size-3.5 shrink-0 text-status-info-strong"
           />
-          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.07em] text-status-info-strong">
-            {spec.badge}
-          </span>
+          <span className="text-meta font-medium text-status-info-strong">{spec.badge}</span>
           {spec.tag === "Slack" ? (
-            <span className="ml-auto inline-flex shrink-0 items-center gap-1 pl-2 font-mono text-[10px] text-muted-foreground">
+            <span className="ml-auto inline-flex shrink-0 items-center gap-1 pl-2 text-meta text-muted-foreground">
               <BrandLogo src="/integration-logos/slack.svg" className="size-2.5" />
               Slack
             </span>
@@ -420,14 +403,12 @@ export function ResultNode({ data }: NodeProps) {
       >
         {handles(direction, hasTarget, hasSource)}
         <div className="flex items-center gap-1.5">
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-status-active/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-status-active-strong">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-status-active/20 px-1.5 py-0.5 text-meta font-medium text-status-active-strong">
             <Siren aria-hidden="true" className="size-3" />
             {spec.badge}
           </span>
           {spec.tag ? (
-            <span className="shrink-0 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              {spec.tag}
-            </span>
+            <span className="shrink-0 text-meta text-muted-foreground">{spec.tag}</span>
           ) : null}
         </div>
         <p className="mt-1.5 text-[12px] leading-4 text-foreground">{spec.body}</p>
@@ -450,12 +431,8 @@ export function ResultNode({ data }: NodeProps) {
             src="/integration-logos/slack.svg"
             className="size-3 shrink-0 text-status-info-strong"
           />
-          <span className="truncate font-mono text-[11px] font-semibold text-foreground">
-            {spec.badge}
-          </span>
-          <span className="ml-auto shrink-0 pl-2 font-mono text-[10px] uppercase tracking-[0.06em] text-status-info-strong">
-            Posted
-          </span>
+          <span className="truncate text-meta font-medium text-foreground">{spec.badge}</span>
+          <span className="ml-auto shrink-0 pl-2 text-meta text-status-info-strong">Posted</span>
         </div>
         <p className="mt-1.5 text-[12px] leading-4 text-foreground">{spec.body}</p>
         <DetailLine text={detail} />
@@ -477,11 +454,9 @@ export function ResultNode({ data }: NodeProps) {
             src="/integration-logos/github.svg"
             className="size-3.5 shrink-0 text-foreground"
           />
-          <span className="truncate font-mono text-[11px] font-semibold text-foreground">
-            {spec.badge}
-          </span>
+          <span className="truncate text-meta font-medium text-foreground">{spec.badge}</span>
           {spec.tag ? (
-            <span className="ml-auto shrink-0 rounded-full bg-status-info/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-status-info-strong">
+            <span className="ml-auto shrink-0 rounded-full bg-status-info/15 px-1.5 py-0.5 text-meta font-medium text-status-info-strong">
               {spec.tag}
             </span>
           ) : null}
@@ -502,14 +477,12 @@ export function ResultNode({ data }: NodeProps) {
       >
         {handles(direction, hasTarget, hasSource)}
         <div className="flex items-center gap-1.5">
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-info/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-status-info-strong">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-status-info/15 px-2 py-0.5 text-meta font-medium text-status-info-strong">
             <Split aria-hidden="true" className="size-2.5" />
             {spec.badge}
           </span>
           {spec.tag ? (
-            <span className="truncate font-mono text-[11px] font-semibold text-foreground">
-              {spec.tag}
-            </span>
+            <span className="truncate text-meta font-medium text-foreground">{spec.tag}</span>
           ) : null}
         </div>
         <p className="mt-1.5 text-[12px] leading-4 text-foreground">{spec.body}</p>
@@ -519,7 +492,7 @@ export function ResultNode({ data }: NodeProps) {
   }
 
   // Generic created item card
-  const FallbackIcon = spec.tone === "done" ? Sparkles : Send;
+  const FallbackIcon = spec.tone === "done" ? Check : Send;
   const borderClass =
     spec.tone === "allowed" ? "border-status-success/45" : "border-status-info/40";
   const accentClass =
@@ -536,15 +509,9 @@ export function ResultNode({ data }: NodeProps) {
       {handles(direction, hasTarget, hasSource)}
       <div className="flex items-center gap-1.5">
         <FallbackIcon aria-hidden="true" className={cn("size-3.5 shrink-0", accentClass)} />
-        <span
-          className={cn("font-mono text-[10px] font-bold uppercase tracking-[0.07em]", accentClass)}
-        >
-          {spec.badge}
-        </span>
+        <span className={cn("text-meta font-medium", accentClass)}>{spec.badge}</span>
         {spec.tag ? (
-          <span className="ml-auto shrink-0 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-            {spec.tag}
-          </span>
+          <span className="ml-auto shrink-0 pl-2 text-meta text-muted-foreground">{spec.tag}</span>
         ) : null}
       </div>
       <p className="mt-1.5 text-[12px] leading-4 text-foreground">{spec.body}</p>
@@ -594,7 +561,7 @@ export function ExampleEdge({
             }}
           >
             {isBlocked && label ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-status-error/60 bg-card px-1.5 py-0.5 font-mono text-[9px] font-semibold text-status-error-strong shadow-xs">
+              <span className="inline-flex items-center gap-1 rounded-full border border-status-error/60 bg-card px-1.5 py-0.5 text-meta font-medium text-status-error-strong shadow-xs">
                 <X className="size-2.5" strokeWidth={2.5} />
                 {label}
               </span>
@@ -603,7 +570,7 @@ export function ExampleEdge({
                 <X className="size-3" strokeWidth={2.5} />
               </span>
             ) : isAllowed && label ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-status-success/60 bg-card px-1.5 py-0.5 font-mono text-[9px] font-semibold text-status-success-strong shadow-xs">
+              <span className="inline-flex items-center gap-1 rounded-full border border-status-success/60 bg-card px-1.5 py-0.5 text-meta font-medium text-status-success-strong shadow-xs">
                 <Check className="size-2.5" strokeWidth={2.75} />
                 {label}
               </span>
@@ -612,7 +579,7 @@ export function ExampleEdge({
                 <Check className="size-2.5" strokeWidth={2.75} />
               </span>
             ) : (
-              <span className="rounded-full border border-border bg-card px-1.5 py-0.5 font-mono text-[9px] font-medium text-muted-foreground shadow-xs">
+              <span className="rounded-full border border-border bg-card px-1.5 py-0.5 text-meta font-medium text-muted-foreground shadow-xs">
                 {label}
               </span>
             )}

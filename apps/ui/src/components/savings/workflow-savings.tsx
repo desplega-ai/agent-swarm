@@ -1,5 +1,5 @@
 import { PiggyBank } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   useJobSavings,
@@ -15,6 +15,7 @@ import type {
   SavingsTotals,
 } from "@/api/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { InfoTip } from "@/components/ui/info-tip";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatPanel } from "@/components/ui/stat-panel";
@@ -27,6 +28,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { cn } from "@/lib/utils";
 import { formatCount, formatUsd } from "@/pages/usage/usage-format";
 import { SavingsDailyChart } from "./savings-daily-chart";
 
@@ -51,15 +54,17 @@ export function calibrationNote(
     timeZone: "UTC",
   });
   const source =
-    data.calibrationSource === "deployment" ? "this swarm's own sessions" : "shipped curve";
-  return `Modelled at ${TIER_MODEL[data.tier]} (${data.tier}), calibrated ${day} (${source}).`;
+    data.calibrationSource === "deployment" ? "this swarm's own sessions" : "default session data";
+  return `Priced for agents on ${TIER_MODEL[data.tier]} (${data.tier}), from ${source} of ${day}.`;
 }
 
 const isScript = (row: SavingsJobRow) => row.kind !== "workflow";
 
-/** How a script row is priced, as shown on the script page. */
-export function scriptKindLabel(row: SavingsJobRow): string {
-  return row.kind === "script-scheduled" ? "scheduled" : "called by agents (priced as extra turns)";
+/** What a run of a script row is priced as. */
+function scriptPricing(row: SavingsJobRow): string {
+  return row.kind === "script-scheduled"
+    ? "a separate agent task"
+    : "extra turns of the calling agent";
 }
 
 /**
@@ -90,19 +95,19 @@ export function SavingsHeaderAmount({
           <span className="font-mono font-semibold tabular-nums text-status-success-strong">
             {formatUsd(row.savingUsd.p50)}
           </span>
-          <span className="text-muted-foreground">saved ({data.window.days}d)</span>
+          <span className="text-muted-foreground">saved in {data.window.days} days</span>
         </button>
       </TooltipTrigger>
       <TooltipContent side="bottom" align="start" className="max-w-xs whitespace-normal">
-        80% range {formatUsd(row.savingUsd.p10)} to {formatUsd(row.savingUsd.p90)}.{" "}
-        {isScript(row) ? `Priced as ${scriptKindLabel(row)}. ` : ""}
+        Likely {formatUsd(row.savingUsd.p10)} to {formatUsd(row.savingUsd.p90)}.{" "}
+        {isScript(row) ? `Each run is priced as ${scriptPricing(row)}. ` : ""}
         {calibrationNote(data)} Click for details.
       </TooltipContent>
     </Tooltip>
   );
 }
 
-export function DetailRow({ label, children }: { label: string; children: ReactNode }) {
+export function DetailRow({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-border/60 py-1.5 last:border-0">
       <dt className="text-muted-foreground">{label}</dt>
@@ -113,54 +118,44 @@ export function DetailRow({ label, children }: { label: string; children: ReactN
 
 function SavingsKpis({ row, note, days }: { row: SavingsJobRow; note: string; days: number }) {
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div
+      className={cn("grid grid-cols-1 gap-3 sm:grid-cols-2", !isScript(row) && "xl:grid-cols-4")}
+    >
       <StatPanel
-        label={`Saved (${days}d)`}
+        label={`Saved in ${days} days`}
         value={<span className="font-mono tabular-nums">{formatUsd(row.savingUsd.p50)}</span>}
-        detail={`${formatUsd(row.savingUsd.p10)} to ${formatUsd(row.savingUsd.p90)}`}
-        info={`What these runs would have cost as agent tasks, minus their estimated cost. The range is the 80% band. ${note}`}
+        detail={`Likely ${formatUsd(row.savingUsd.p10)} to ${formatUsd(row.savingUsd.p90)}`}
+        info={`What these runs would have cost as agent tasks, minus what they cost. ${note}`}
       />
       <StatPanel
-        label="Agent-hours saved"
+        label="Agent hours saved"
         value={<span className="font-mono tabular-nums">{formatHours(row.hoursSaved.p50)}</span>}
-        detail={`${formatHours(row.hoursSaved.p10)} to ${formatHours(row.hoursSaved.p90)}`}
+        detail={`Likely ${formatHours(row.hoursSaved.p10)} to ${formatHours(row.hoursSaved.p90)}`}
         info={
           isScript(row)
-            ? `Agent-active hours the same work would have taken. A script run keeps no agent active, so nothing is subtracted. ${note}`
-            : `Agent-active hours the same work would have taken, minus the time it took. ${note}`
+            ? "The hours an agent would have worked to do the same."
+            : "The hours an agent would have worked to do the same, minus the time the runs took."
         }
       />
       <StatPanel
-        label="Substituted runs"
+        label="Runs counted"
         value={
           <span className="font-mono tabular-nums">
             {formatCount(row.substitutedRuns)} of {formatCount(row.runs)}
           </span>
         }
-        detail={row.capApplied ? "Capped at 24 a day" : undefined}
+        detail={row.capApplied ? "Limited to 24 a day" : undefined}
         info={
           isScript(row)
-            ? "Runs an agent would have had to do. Runs count at most 24 a day unless they created an agent task; API runs count only when they did."
-            : "Runs an agent would have had to do. Skipped and cancelled runs do not count, and scheduled runs count at most 24 a day unless they started an agent task or a workflow."
+            ? "Runs an agent would have had to do. At most 24 a day count, unless they created an agent task. API runs count only when they created one."
+            : "Runs an agent would have had to do. Skipped and cancelled runs do not count. Scheduled runs count at most 24 a day, unless they started an agent task or a workflow."
         }
       />
-      {isScript(row) ? (
+      {isScript(row) ? null : (
         <StatPanel
-          label="Priced as"
-          value={row.kind === "script-scheduled" ? "Scheduled" : "Called by agents"}
-          detail={
-            row.kind === "script-scheduled"
-              ? "Standalone agent task per run"
-              : "Priced as extra turns"
-          }
-          info="A script a schedule targets is priced as a standalone agent task with a lead review. Any other script is priced as the extra turns the calling agent would spend doing its work, with no new session and no review."
-        />
-      ) : (
-        <StatPanel
-          label="Measured spend"
+          label="Recorded cost"
           value={<span className="font-mono tabular-nums">{formatUsd(row.measuredUsd)}</span>}
-          detail={`${row.estimatedLlmUsd > 0 ? `+ ${formatUsd(row.estimatedLlmUsd)} est. LLM · ` : ""}Est. ${formatUsd(row.actualUsd)} for substituted runs vs ${formatUsd(row.agentOnlyUsd.p50)} agent-only`}
-          info="What all the window's runs cost: agent tasks they started, their reviews, recorded LLM cost. LLM calls with no recorded cost are estimated from tokens and output size and shown apart. The saving subtracts both, scaled to the substituted share of runs, from the agent-only cost."
+          info="The cost of all runs: the agent tasks they started, the reviews and the LLM calls."
         />
       )}
     </div>
@@ -171,21 +166,14 @@ function WorkflowMethod() {
   return (
     <>
       <p>
-        Each counted run is priced as an agent session whose length grows with the run's
-        deterministic operations, plus a lead review. Agent tasks the workflow started count at
-        their cost on both sides. The saving is that agent-only cost minus the runs' cost.
+        Each counted run is priced as an agent session that does the same work, plus a review by the
+        lead. The more operations a run has, the longer that session. Agent tasks the workflow
+        started count at their cost on both sides.
       </p>
       <p>
-        The runs' cost in the saving is an estimate: the spend scaled by substituted runs over all
-        runs, as if spend were spread evenly. Measured spend is the unscaled total of recorded
-        costs; LLM calls with no recorded cost are estimated from tokens and output size and listed
-        apart.
-      </p>
-      <p>
-        Own runs covers this workflow's runs and the agent tasks they caused, including tasks below
-        them and tasks its scripts created. With components adds the workflow runs and nested script
-        runs below it, each priced as on its own row. Scheduled runs count at most 24 a day unless
-        they started an agent task or a workflow.
+        The saving is that price minus the cost of the counted runs. Their cost is an estimate: the
+        cost of all runs, scaled to the counted share. LLM calls with no recorded cost are estimated
+        from their tokens.
       </p>
     </>
   );
@@ -196,23 +184,20 @@ function ScriptMethod({ row }: { row: SavingsJobRow }) {
     <>
       <p>
         {row.kind === "script-scheduled"
-          ? "A schedule targets this script, so each counted run is priced as a standalone agent session whose length grows with the script's awaited operations, plus a lead review."
-          : "No schedule targets this script, so each counted run is priced as the extra turns the calling agent would spend doing the script's awaited operations itself: no new session and no review."}
+          ? "A schedule runs this script, so each counted run is priced as a separate agent task with a review by the lead. The more operations a run has, the longer that task."
+          : "Agents call this script, so each counted run is priced as the extra turns the agent would need to do the same operations itself."}
       </p>
       <p>
-        Scripts record no LLM spend, so the runs' cost counts as $0 and the saving is the agent-only
-        cost. LLM calls made inside the script are not counted.
-      </p>
-      <p>
-        Runs count at most 24 a day unless they created an agent task; API runs count only when they
-        did. Runs are keyed by script name, so a global and an agent-scoped script with this name
-        share one row.
+        Scripts record no LLM cost, so a run counts as $0. LLM calls made inside the script are not
+        included. A global script and an agent script with the same name share one saving.
       </p>
     </>
   );
 }
 
 type SavingsScope = "own" | "components";
+/** The search param that holds the scope; left out for "own". */
+const SCOPE_PARAM = "savings";
 
 const LINK_LABEL: Record<SavingsComponent["linkKind"], string> = {
   "sub-workflow": "Sub-workflow",
@@ -228,42 +213,30 @@ const formatRuns = (runs: number) =>
 function ComponentsKpis({
   own,
   totals,
-  components,
   note,
   days,
 }: {
   own: SavingsJobRow;
   totals: SavingsTotals;
-  components: SavingsComponent[];
   note: string;
   days: number;
 }) {
-  const priced = components.filter((c) => !c.inOwnRow);
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <StatPanel
-        label={`Saved with components (${days}d)`}
+        label={`Saved in ${days} days`}
         value={<span className="font-mono tabular-nums">{formatUsd(totals.savingUsd.p50)}</span>}
-        detail={`${formatUsd(totals.savingUsd.p10)} to ${formatUsd(totals.savingUsd.p90)}`}
-        info={`Own runs plus every workflow run and nested script run below them, each priced as on its own row. Already counted on each component's own row, so it never adds to a list or the fleet total. ${note}`}
+        detail={`Likely ${formatUsd(totals.savingUsd.p10)} to ${formatUsd(totals.savingUsd.p90)}`}
+        info={`This workflow's runs plus the workflow and script runs they started. Those count on their own pages too, so do not add this up with them. ${note}`}
       />
       <StatPanel
-        label="Agent-hours saved"
+        label="Agent hours saved"
         value={<span className="font-mono tabular-nums">{formatHours(totals.hoursSaved.p50)}</span>}
-        detail={`${formatHours(totals.hoursSaved.p10)} to ${formatHours(totals.hoursSaved.p90)}`}
-        info={`Own runs plus components. ${note}`}
+        detail={`Likely ${formatHours(totals.hoursSaved.p10)} to ${formatHours(totals.hoursSaved.p90)}`}
       />
       <StatPanel
-        label="Own runs"
+        label="Saved by its own runs"
         value={<span className="font-mono tabular-nums">{formatUsd(own.savingUsd.p50)}</span>}
-        detail={`+ ${formatUsd(totals.savingUsd.p50 - own.savingUsd.p50)} from components`}
-        info="The saving of this workflow's own runs, as in the header and the workflows list."
-      />
-      <StatPanel
-        label="Components"
-        value={<span className="font-mono tabular-nums">{formatCount(priced.length)}</span>}
-        detail={`${formatRuns(priced.reduce((s, c) => s + c.runs, 0))} runs below this workflow`}
-        info="Workflows and scripts this workflow's runs started, directly or further down."
       />
     </div>
   );
@@ -274,21 +247,18 @@ function ComponentsCard({ components }: { components: SavingsComponent[] }) {
     <Card className="gap-2 py-4">
       <CardHeader className="px-5">
         <CardTitle>Components</CardTitle>
-        <p className="text-xs text-muted-foreground">
-          Already counted on each component's own row.
-        </p>
       </CardHeader>
       <CardContent className="px-5">
         {components.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No workflow runs, scripts or tasks below this workflow's runs in the window.
+            These runs started no other workflow, script or task.
           </p>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Component</TableHead>
-                <TableHead>How</TableHead>
+                <TableHead>How it ran</TableHead>
                 <TableHead className="text-right">Runs</TableHead>
                 <TableHead className="text-right">Saved</TableHead>
                 <TableHead className="text-right">Cost</TableHead>
@@ -313,14 +283,15 @@ function ComponentsCard({ components }: { components: SavingsComponent[] }) {
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {LINK_LABEL[c.linkKind]}
-                    {c.depth > 1 ? ` (level ${c.depth})` : ""}
                   </TableCell>
                   <TableCell className="text-right font-mono tabular-nums">
                     {formatRuns(c.runs)}
                   </TableCell>
                   <TableCell className="text-right font-mono tabular-nums">
                     {c.inOwnRow ? (
-                      <span className="text-xs text-muted-foreground">in own runs</span>
+                      <span className="font-sans text-xs text-muted-foreground">
+                        In its own runs
+                      </span>
                     ) : (
                       formatUsd(c.savingUsd.p50)
                     )}
@@ -347,15 +318,23 @@ export function SavingsTab({ target }: { target: SavingsTarget }) {
   const { data, isLoading, isError } = useJobSavings(target);
   const row = data?.valid ? data.rows[0] : undefined;
   const daily = useJobSavingsDaily(target, !!row);
-  const [scope, setScope] = useState<SavingsScope>("own");
+  const { searchParams, setParam } = useUrlSearchState();
   const workflowId = "workflowId" in target ? target.workflowId : undefined;
+  const scope: SavingsScope =
+    workflowId && readStringParam(searchParams, SCOPE_PARAM) === "components"
+      ? "components"
+      : "own";
   const tree = useWorkflowSavingsComponents(
     workflowId ?? "",
     !!workflowId && !!row && scope === "components",
   );
   if (isLoading) return <Skeleton className="h-64 w-full" />;
   if (isError || !data) {
-    return <p className="text-sm text-muted-foreground">Could not load the saving. Try again.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        Could not load the savings. Reload the page to try again.
+      </p>
+    );
   }
   const days = data.window.days;
   if (!row) {
@@ -363,10 +342,10 @@ export function SavingsTab({ target }: { target: SavingsTarget }) {
       <Card className="py-8">
         <CardContent className="flex flex-col items-center gap-2 text-center">
           <PiggyBank className="size-6 text-muted-foreground" />
-          <p className="text-sm font-medium">No saving to show</p>
+          <p className="text-sm font-medium">No savings yet</p>
           <p className="max-w-md text-xs text-muted-foreground">
             {data.reason === "not-computed"
-              ? `Not computed yet: the savings rollup is still filling the last ${days} days.`
+              ? `The savings of the last ${days} days are still being computed. They update every hour.`
               : `This ${"scriptName" in target ? "script" : "workflow"} has no runs in the last ${days} days.`}
           </p>
         </CardContent>
@@ -384,18 +363,17 @@ export function SavingsTab({ target }: { target: SavingsTarget }) {
           size="sm"
           className="self-start"
           value={scope}
-          onValueChange={setScope}
+          onValueChange={(next) => setParam(SCOPE_PARAM, next, { defaultValue: "own" })}
           options={[
             {
               value: "own",
               label: "Own runs",
-              tooltip: "This workflow's runs, as in the header and the workflows list.",
+              tooltip: "This workflow's runs and the agent tasks they started.",
             },
             {
               value: "components",
               label: "With components",
-              tooltip:
-                "Plus the workflow runs and script runs below them. Already counted on each component's own row.",
+              tooltip: "Plus the workflows and scripts these runs started.",
             },
           ]}
         />
@@ -404,15 +382,11 @@ export function SavingsTab({ target }: { target: SavingsTarget }) {
         tree.isLoading ? (
           <Skeleton className="h-28 w-full" />
         ) : withComponents ? (
-          <ComponentsKpis
-            own={row}
-            totals={withComponents}
-            components={components}
-            note={note}
-            days={days}
-          />
+          <ComponentsKpis own={row} totals={withComponents} note={note} days={days} />
         ) : (
-          <p className="text-sm text-muted-foreground">Could not load the components. Try again.</p>
+          <p className="text-sm text-muted-foreground">
+            Could not load the components. Reload the page to try again.
+          </p>
         )
       ) : (
         <SavingsKpis row={row} note={note} days={days} />
@@ -430,38 +404,47 @@ export function SavingsTab({ target }: { target: SavingsTarget }) {
           </CardHeader>
           <CardContent className="px-5">
             <dl className="text-sm">
-              <DetailRow label="Runs">{formatCount(row.runs)}</DetailRow>
-              <DetailRow label="Substituted runs">{formatCount(row.substitutedRuns)}</DetailRow>
-              <DetailRow label="Effect runs above the cap">{formatCount(row.effectRuns)}</DetailRow>
-              <DetailRow label="Hourly cap">
-                {row.capApplied ? "Applied (24 a day)" : "Not reached"}
-              </DetailRow>
-              <DetailRow label="Ops per run">{row.opsPerRun.toFixed(1)}</DetailRow>
-              <DetailRow label="Agent-only cost per run">
+              {row.effectRuns > 0 ? (
+                <DetailRow
+                  label={
+                    <span className="inline-flex items-center gap-1">
+                      Runs with an effect
+                      <InfoTip content="Runs that started an agent task or a workflow. They count even above 24 a day." />
+                    </span>
+                  }
+                >
+                  {formatCount(row.effectRuns)}
+                </DetailRow>
+              ) : null}
+              <DetailRow label="Operations per run">{row.opsPerRun.toFixed(1)}</DetailRow>
+              <DetailRow label="Cost per run with an agent (est.)">
                 {formatUsd(row.agentOnlyUsdPerRun)}
               </DetailRow>
-              {isScript(row) ? (
-                <DetailRow label="Priced as">{scriptKindLabel(row)}</DetailRow>
-              ) : (
-                <>
-                  <DetailRow label="Measured spend">{formatUsd(row.measuredUsd)}</DetailRow>
-                  {row.estimatedLlmUsd > 0 ? (
-                    <DetailRow label="LLM spend (est.)">{formatUsd(row.estimatedLlmUsd)}</DetailRow>
-                  ) : null}
-                  <DetailRow label="Substituted-run cost (est.)">
-                    {formatUsd(row.actualUsd)}
-                  </DetailRow>
-                </>
-              )}
-              <DetailRow label="Agent-only cost (est.)">
+              <DetailRow label="Cost of the counted runs with an agent (est.)">
                 {formatUsd(row.agentOnlyUsd.p50)}
               </DetailRow>
+              {isScript(row) ? (
+                <DetailRow label="Each run is priced as">
+                  <span className="font-sans">{scriptPricing(row)}</span>
+                </DetailRow>
+              ) : (
+                <>
+                  <DetailRow label="Cost of the counted runs (est.)">
+                    {formatUsd(row.actualUsd)}
+                  </DetailRow>
+                  {row.estimatedLlmUsd > 0 ? (
+                    <DetailRow label="LLM calls with no recorded cost (est.)">
+                      {formatUsd(row.estimatedLlmUsd)}
+                    </DetailRow>
+                  ) : null}
+                </>
+              )}
             </dl>
           </CardContent>
         </Card>
         <Card className="gap-2 py-4">
           <CardHeader className="px-5">
-            <CardTitle>Method</CardTitle>
+            <CardTitle>How it is computed</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 px-5 text-xs leading-relaxed text-muted-foreground">
             {isScript(row) ? <ScriptMethod row={row} /> : <WorkflowMethod />}

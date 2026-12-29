@@ -161,7 +161,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
       if (!parsed.success) throw new Error(`invalid args: ${parsed.error.message}`);
       // Like the script, an empty model or source means "all".
       const { appId, model, source } = parsed.data;
-      // Keep the sandbox's deadline so a long sync releases the serial poller. Like a
+      // Keep the sandbox's deadline so a long sync releases its fire slot. Like a
       // killed sandbox, this does not stop the sync: it finishes in the background.
       let timer: ReturnType<typeof setTimeout> | undefined;
       const deadline = new Promise<never>((_, reject) => {
@@ -223,8 +223,9 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
         },
         extension,
         { sourceScriptRunId: record.id },
-        // No wait for a run slot: the poller is serial, so a wait would hold every due
-        // schedule. A fire past the limit is refused, and the next occurrence fires again.
+        // No wait for a run slot: a wait would hold one of the few fire slots
+        // (MAX_CONCURRENT_FIRES). A fire past the limit is refused, and the next occurrence
+        // fires again.
         "schedule",
       );
     } else {
@@ -518,7 +519,7 @@ export class ScheduleFireBlockedError extends Error {
   }
 }
 
-/** Per-handler budget: the poller is serial, so a slow veto delays every later due schedule. */
+/** Per-handler budget: a slow veto holds one of the few fire slots (MAX_CONCURRENT_FIRES). */
 const SCHEDULE_FIRE_HOOK_TIMEOUT_MS = 2_000;
 
 type FireVerdict = {
@@ -744,6 +745,33 @@ async function updateClaimedSchedule(claimed: ScheduledTask, updates: UpdateSche
   });
 }
 
+/**
+ * How many due schedules fire at once. A fire lasts as long as its target: a workflow walks
+ * its script nodes inside it, for minutes. Half of the Postgres pool (POSTGRES_POOL_MAX, 10),
+ * so fires leave connections for requests, and below the 8 script runs one extension may hold.
+ * shortcut: 5 slow fires at once still hold the rest, give workflows their own slots if that shows.
+ */
+const MAX_CONCURRENT_FIRES = 5;
+
+/** Running fires by schedule id. A restarted scheduler still sees the fires of the stopped one. */
+const runningFires = new Map<string, Promise<void>>();
+
+/**
+ * Fire a due schedule without waiting for its target; waits only for a free slot.
+ * A schedule whose earlier fire still runs stays due, and a later poll fires it.
+ */
+async function startFire(schedule: ScheduledTask, extraTags: string[], signal: AbortSignal) {
+  if (runningFires.has(schedule.id)) return;
+  while (runningFires.size >= MAX_CONCURRENT_FIRES) await Promise.race(runningFires.values());
+  if (signal.aborted) return;
+  runningFires.set(
+    schedule.id,
+    executeSchedule(schedule, extraTags, signal)
+      .catch((err) => console.error(`[Scheduler] Error executing "${schedule.name}":`, err))
+      .finally(() => runningFires.delete(schedule.id)),
+  );
+}
+
 /** Recover ONE catch-up occurrence per schedule, using the poller's same claim. */
 async function recoverMissedSchedules(signal: AbortSignal): Promise<void> {
   const now = Date.now();
@@ -757,7 +785,7 @@ async function recoverMissedSchedules(signal: AbortSignal): Promise<void> {
       `[Scheduler] Recovering missed schedule "${schedule.name}" ` +
         `(was due ${Math.round(missedBy / 1000)}s ago)`,
     );
-    await executeSchedule(schedule, ["recovered"], signal);
+    await startFire(schedule, ["recovered"], signal);
   }
 }
 
@@ -987,7 +1015,7 @@ export function startScheduler(
   executorRegistry = registry;
   console.log(`[Scheduler] Starting with ${intervalMs}ms polling interval`);
 
-  // Both success and failure resume polling, but only after recovery settles.
+  // Both success and failure resume polling, but only after recovery has started its fires.
   // A stopped run cannot install a timer even if another run starts in the meantime.
   void initDeferredTaskWaits()
     .then(() => (signal.aborted ? undefined : recoverMissedSchedules(signal)))
@@ -1037,11 +1065,7 @@ async function processSchedules(signal: AbortSignal): Promise<void> {
 
     for (const schedule of dueSchedules) {
       if (signal.aborted) return;
-      try {
-        await executeSchedule(schedule, [], signal);
-      } catch (err) {
-        console.error(`[Scheduler] Error executing "${schedule.name}":`, err);
-      }
+      await startFire(schedule, [], signal);
     }
 
     // After dispatch, so a slow or failing reap never delays a due schedule.

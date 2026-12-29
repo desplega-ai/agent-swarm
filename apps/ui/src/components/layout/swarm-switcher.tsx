@@ -46,7 +46,7 @@ export function SwarmSwitcher() {
     health?.version ? `v${health.version}` : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 
   if (connectionLocked) {
     return (

@@ -19,7 +19,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -63,11 +62,7 @@ function kebabCase(value: string): string {
 }
 
 function PaneLabel({ children }: { children: ReactNode }) {
-  return (
-    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-      {children}
-    </span>
-  );
+  return <span className="text-xs font-medium text-muted-foreground">{children}</span>;
 }
 
 function InlineError({ error }: { error?: unknown }) {
@@ -187,7 +182,7 @@ function OutputPanel({
             <pre
               className={cn(
                 "min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-3 text-xs leading-relaxed",
-                failed ? "border-status-error/50" : "border-status-success/50",
+                failed && "border-status-error/50",
               )}
             >
               {resultNodes}
@@ -214,14 +209,14 @@ function OutputPanel({
                 </pre>
               </div>
             ) : null}
-            <div className="flex h-6 items-center justify-between rounded-md border bg-muted/20 px-2">
+            <div className="flex h-6 items-center justify-between">
               <PaneLabel>Duration</PaneLabel>
-              <span className="font-mono text-xs">{result.durationMs ?? 0} ms</span>
+              <span className="font-mono text-xs tabular-nums">{result.durationMs ?? 0} ms</span>
             </div>
           </>
         ) : (
           <div className="flex flex-1 items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-            Run a script to see its result.
+            Run the script to see its result
           </div>
         )}
       </div>
@@ -365,8 +360,8 @@ export function PlaygroundPanel({ defaultAgentId }: { defaultAgentId?: string })
   };
 
   return (
-    <Card className="rounded-lg py-4">
-      <CardContent className="flex flex-col gap-4 px-4">
+    <>
+      <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           <Select value={selectedScriptId} onValueChange={handleSelectScript}>
             <SelectTrigger className="w-56" aria-label="Load a saved script">
@@ -383,7 +378,7 @@ export function PlaygroundPanel({ defaultAgentId }: { defaultAgentId?: string })
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <Label className="inline-flex items-center gap-1.5">
               Run as
-              <InfoTip content="Scripts execute under this agent's identity (X-Agent-ID) — its scope determines which connections and credentials resolve." />
+              <InfoTip content="The script can use only the connections and credentials that this agent can use." />
             </Label>
             <Select value={agentId} onValueChange={selectAgent}>
               <SelectTrigger
@@ -446,7 +441,7 @@ export function PlaygroundPanel({ defaultAgentId }: { defaultAgentId?: string })
           </div>
           <OutputPanel result={run.data} isPending={run.isPending} />
         </div>
-      </CardContent>
+      </div>
 
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogContent className="flex h-[85vh] w-[90vw] flex-col gap-3 p-4 sm:max-w-[90vw]">
@@ -461,12 +456,9 @@ export function PlaygroundPanel({ defaultAgentId }: { defaultAgentId?: string })
       </Dialog>
 
       <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
           <DialogHeader>
-            <DialogTitle>Save as swarm script</DialogTitle>
-            <DialogDescription>
-              Saves the current editor source as a reusable swarm script.
-            </DialogDescription>
+            <DialogTitle>Save as script</DialogTitle>
           </DialogHeader>
           <Input
             ref={saveNameRef}
@@ -503,7 +495,7 @@ export function PlaygroundPanel({ defaultAgentId }: { defaultAgentId?: string })
               disabled={upsert.isPending}
               status={upsert.isPending ? "loading" : "idle"}
             >
-              Save
+              Save script
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -537,6 +529,6 @@ export function PlaygroundPanel({ defaultAgentId }: { defaultAgentId?: string })
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
+    </>
   );
 }

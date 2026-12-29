@@ -93,7 +93,7 @@ export const JOIN_COPY = {
   invalid: "This invite link is used or expired. Ask the admin for a new one.",
   managed:
     "This dashboard is managed by its deployment. Open the invite in the dashboard of that swarm.",
-  missing: "This invite link is incomplete. Open the full link from your invite.",
+  missing: "Open the full link from your invite.",
 } as const;
 
 /** Where to land after joining. Comb on: Comb, which mints this browser its own files key. */

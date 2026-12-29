@@ -72,6 +72,12 @@ export interface AcpTargetProfile {
   command(config: ProviderSessionConfig): string[];
   env(config: ProviderSessionConfig): Record<string, string>;
   configuredOptions(config: ProviderSessionConfig): Record<string, string | boolean>;
+  /**
+   * The config option `configuredOptions` puts the reasoning effort in. It is
+   * sent only when the agent lists the level for the current model, and the
+   * result reports the level the agent confirmed.
+   */
+  readonly reasoningEffortOption?: string;
   writeSystemPromptArtifact(config: ProviderSessionConfig): Promise<void>;
   /** Removes what writeSystemPromptArtifact wrote. Called once the session ends or fails to start. */
   cleanupSystemPromptArtifact?(config: ProviderSessionConfig): Promise<void>;
@@ -142,6 +148,9 @@ const BASE_ENV_KEYS = [
   // worktree node_modules hardlink instead of copying (Dockerfile.worker).
   "BUN_INSTALL_CACHE_DIR",
   "NODE_PATH",
+  // The task's trace, for the harness and the shell commands it runs.
+  "TRACEPARENT",
+  "TRACESTATE",
   // Which task a file on agent-fs comes from (set per task in runner.ts).
   "AGENT_FS_SOURCE",
 ] as const;
@@ -438,7 +447,7 @@ const copilotTargetProfile: AcpTargetProfile = {
   },
 };
 
-/** Qwen Code's `--auth-type` choices (0.31.0). `qwen-oauth` and `qwen-subscription` need an interactive sign-in, so they are left out. */
+/** Qwen Code's `--auth-type` choices (0.34.0). `qwen-oauth` and `qwen-subscription` need an interactive sign-in, so they are left out. */
 const QWEN_AUTH_TYPES = ["openai", "openai-responses", "anthropic", "gemini", "vertex-ai"] as const;
 
 // Qwen Code is a Gemini CLI fork: QWEN_SYSTEM_MD replaces its built-in prompt
@@ -818,12 +827,17 @@ export const vibeTargetProfile: AcpTargetProfile = {
     return env;
   },
   configuredOptions(config) {
+    const model = config.model.trim();
+    const effort = applyReasoningEffort("vibe", model, config.reasoningEffort);
     // `auto-approve` runs tools without a permission round trip, like grok's --always-approve.
+    // `thinking` goes after `model`: each model has its own levels, and picking one resets it.
     return {
       mode: "auto-approve",
-      ...(config.model.trim() ? { model: config.model.trim() } : {}),
+      ...(model ? { model } : {}),
+      ...(effort.kind === "vibe-effort" ? { thinking: effort.reasoningEffort } : {}),
     };
   },
+  reasoningEffortOption: "thinking",
   // The vibe adapter writes the system prompt to $VIBE_HOME/AGENTS.md.
   async writeSystemPromptArtifact() {},
   updateCost: vibeUpdateCost,

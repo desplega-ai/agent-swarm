@@ -18,6 +18,7 @@ import {
   usePatchExtension,
 } from "@/api/hooks/use-extensions";
 import type {
+  Extension,
   ExtensionIdentityMode,
   ExtensionLiveAsset,
   ExtensionLiveAssetKind,
@@ -26,10 +27,10 @@ import type {
   ExtensionStatus,
   ExtensionVersion,
 } from "@/api/types";
-import { Spinner } from "@/components/kibo-ui/spinner";
 import { ScriptSourceEditor } from "@/components/scripts/script-source-editor";
 import { CollapsibleDescription } from "@/components/shared/collapsible-description";
 import { DataGrid } from "@/components/shared/data-grid";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -55,6 +56,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { assetHref } from "@/lib/managed-assets";
@@ -72,6 +74,18 @@ export function statusBadgeVariant(
   if (status === "enabled") return "default";
   if (status === "error" || status === "auto-disabled") return "destructive";
   return "outline";
+}
+
+/** "v1 active, v2 not active yet, 3 failures in a row": only what applies. */
+function sheetSummary(extension: Extension): string {
+  const failures = extension.consecutiveFailures;
+  return [
+    `v${extension.activeVersion} active`,
+    extension.version === extension.activeVersion ? null : `v${extension.version} not active yet`,
+    failures > 0 ? `${failures} failure${failures === 1 ? "" : "s"} in a row` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** Bundle paths Monaco should render as TypeScript; anything else shows as plain text. */
@@ -181,6 +195,8 @@ function VersionsGrid({
   );
 }
 
+const FAILED_RUN_ACTIONS: string[] = ["error", "timeout", "load-error"];
+
 /** Tail of the extension run log. */
 function RunLogGrid({ runs }: { runs: ExtensionRun[] }) {
   const columnDefs = useMemo<ColDef<ExtensionRun>[]>(
@@ -209,20 +225,13 @@ function RunLogGrid({ runs }: { runs: ExtensionRun[] }) {
         width: 140,
         suppressSizeToFit: true,
         cellRenderer: (p: ICellRendererParams<ExtensionRun>) =>
-          p.data ? (
-            <Badge
-              variant={
-                p.data.action === "error" ||
-                p.data.action === "timeout" ||
-                p.data.action === "load-error"
-                  ? "destructive"
-                  : "outline"
-              }
-              size="tag"
-            >
+          p.data && FAILED_RUN_ACTIONS.includes(p.data.action) ? (
+            <Badge variant="destructive" size="tag">
               {p.data.action}
             </Badge>
-          ) : null,
+          ) : (
+            <span className="text-xs text-muted-foreground">{p.data?.action}</span>
+          ),
       },
       {
         headerName: "Duration",
@@ -333,7 +342,7 @@ function BundleFiles({
           height={viewerHeight}
         />
       ) : (
-        <pre className="max-h-[70dvh] overflow-auto rounded-md border bg-card p-3 font-mono text-xs whitespace-pre-wrap">
+        <pre className="max-h-[70dvh] overflow-auto rounded-md bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">
           {source}
         </pre>
       )}
@@ -355,7 +364,7 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
   ) {
     return (
       <p className="text-sm text-muted-foreground">
-        Hooks only: this extension declares no scripts, schedules, skills, or workflows.
+        This extension adds no scripts, schedules, skills or workflows.
       </p>
     );
   }
@@ -363,14 +372,19 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
     <div className="flex flex-col gap-4">
       {scripts.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Scripts
-          </h4>
+          <h4 className="text-xs font-medium text-muted-foreground">Scripts</h4>
           <ul className="flex flex-col gap-1.5">
             {scripts.map((script) => (
               <li key={script.name} className="text-sm">
-                <span className="font-mono">{script.name}</span>
-                <span className="font-mono text-xs text-muted-foreground"> · {script.file}</span>
+                <MetaItems
+                  className="font-mono"
+                  items={[
+                    script.name,
+                    <span key="file" className="text-xs text-muted-foreground">
+                      {script.file}
+                    </span>,
+                  ]}
+                />
                 <div className="text-xs text-muted-foreground">{script.description}</div>
               </li>
             ))}
@@ -379,27 +393,32 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
       )}
       {schedules.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Schedules
-          </h4>
+          <h4 className="text-xs font-medium text-muted-foreground">Schedules</h4>
           <ul className="flex flex-col gap-1.5">
             {schedules.map((schedule) => {
               const cadence = schedule.cronExpression
                 ? describeCron(schedule.cronExpression)
                 : schedule.intervalMs
                   ? `Every ${formatInterval(schedule.intervalMs)}`
-                  : "No cadence";
+                  : "No times set";
               return (
                 <li key={schedule.name} className="text-sm">
                   <span className="font-mono">{schedule.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {" "}
-                    · runs <span className="font-mono">{schedule.script}</span> · {cadence}
-                    {schedule.cronExpression && (
-                      <code className="ml-1 font-mono">({schedule.cronExpression})</code>
-                    )}
-                    {schedule.timezone ? ` · ${schedule.timezone}` : ""}
-                  </span>
+                  <MetaItems
+                    className="text-xs text-muted-foreground"
+                    items={[
+                      <span key="script">
+                        Runs <span className="font-mono">{schedule.script}</span>
+                      </span>,
+                      cadence,
+                      schedule.cronExpression && (
+                        <code key="cron" className="font-mono">
+                          {schedule.cronExpression}
+                        </code>
+                      ),
+                      schedule.timezone,
+                    ]}
+                  />
                   {schedule.description && (
                     <div className="text-xs text-muted-foreground">{schedule.description}</div>
                   )}
@@ -409,23 +428,24 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
           </ul>
         </div>
       )}
-      {(skills.length > 0 || workflows.length > 0) && (
+      {skills.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Skills &amp; workflows
-          </h4>
-          <div className="flex flex-wrap gap-1.5">
+          <h4 className="text-xs font-medium text-muted-foreground">Skills</h4>
+          <ul className="flex flex-col gap-1.5 font-mono text-sm">
             {skills.map(({ dir }) => (
-              <Badge key={`skill:${dir}`} variant="outline" size="tag">
-                skill · {dir.split("/").pop()}
-              </Badge>
+              <li key={dir}>{dir.split("/").pop()}</li>
             ))}
+          </ul>
+        </div>
+      )}
+      {workflows.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <h4 className="text-xs font-medium text-muted-foreground">Workflows</h4>
+          <ul className="flex flex-col gap-1.5 font-mono text-sm">
             {workflows.map(({ file }) => (
-              <Badge key={`workflow:${file}`} variant="outline" size="tag">
-                workflow · {file}
-              </Badge>
+              <li key={file}>{file}</li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
     </div>
@@ -469,7 +489,7 @@ function LiveAssets({ assets }: { assets: ExtensionLiveAsset[] }) {
         if (ofKind.length === 0) return null;
         return (
           <div key={kind} className="flex flex-col gap-1.5">
-            <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <h4 className="text-xs font-medium text-muted-foreground">
               {ASSET_KIND_HEADING[kind]}
             </h4>
             <ul className="flex flex-col gap-1.5">
@@ -494,9 +514,7 @@ function LiveAssets({ assets }: { assets: ExtensionLiveAsset[] }) {
                       <span className="min-w-0 truncate font-mono">{asset.name}</span>
                     )}
                     {asset.state === "managed" ? (
-                      <Badge variant="outline" size="tag">
-                        managed
-                      </Badge>
+                      <span className="text-xs text-muted-foreground">Managed</span>
                     ) : (
                       <Badge
                         variant="secondary"
@@ -589,8 +607,10 @@ export function ExtensionDetail({
 
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner className="size-3.5" /> Loading extension…
+      <div className="flex flex-col gap-6" aria-busy="true">
+        <Skeleton className="h-64 rounded-xl" />
+        <Skeleton className="h-32 rounded-xl" />
+        <Skeleton className="h-48 rounded-xl" />
       </div>
     );
   }
@@ -795,22 +815,20 @@ export function ExtensionDetail({
             <InfoRow label="Runtime">
               <span className="font-mono text-xs">{manifest.runtime}</span>
             </InfoRow>
-            <InfoRow label="Hooks asset">
+            <InfoRow label="Hooks file">
               <span className="font-mono text-xs break-all">{manifest.assets.hooks ?? "None"}</span>
             </InfoRow>
-            <InfoRow label="Author">{manifest.author || "—"}</InfoRow>
+            <InfoRow label="Author">{manifest.author || "Not set"}</InfoRow>
           </div>
           {/* Description clamped to 2 lines with "Show more" */}
-          <InfoRow label="Description">
-            {manifest.description ? (
+          {manifest.description && (
+            <InfoRow label="Description">
               <CollapsibleDescription
                 text={manifest.description}
                 collapsedClassName="line-clamp-2"
               />
-            ) : (
-              "—"
-            )}
-          </InfoRow>
+            </InfoRow>
+          )}
           {manifest.homepage && (
             <InfoRow label="Homepage">
               <a
@@ -825,11 +843,11 @@ export function ExtensionDetail({
           )}
           <BundleFiles files={files} hooksPath={manifest.assets.hooks} typeDefs={typeDefs} />
           <p className="text-xs text-muted-foreground">
-            Read-only. Extensions install from the{" "}
+            To get a newer version, reinstall it from the{" "}
             <Link to="/settings/extensions/new" className="underline underline-offset-2">
               extension catalog
             </Link>
-            ; reinstall from there to pick up a newer version.
+            .
           </p>
         </CardContent>
       </Card>
@@ -864,7 +882,7 @@ export function ExtensionDetail({
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-1.5">
               <Label htmlFor="ext-config">Config (JSON)</Label>
-              <InfoTip content="Stored values are scrubbed on read, so secrets show as placeholders. The server validates the config against the extension schema on enable." />
+              <InfoTip content="Stored secrets show as placeholders. The server checks the config when you enable the extension." />
             </div>
             <Textarea
               id="ext-config"
@@ -947,12 +965,13 @@ export function ExtensionDetail({
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              variant="destructive"
               onClick={() => {
                 setConfirmDelete(false);
                 handleDelete();
               }}
             >
-              Delete
+              Delete extension
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1037,7 +1056,7 @@ export function ExtensionDetailSheet({
         <SheetHeader className="border-b border-border px-4 py-3 pr-12 sm:px-6 sm:py-4 sm:pr-12">
           <SheetTitle className="flex min-w-0 items-center gap-2">
             <span className="truncate font-mono">{extension?.name ?? "Extension"}</span>
-            {extension && (
+            {extension && extension.status !== "enabled" && (
               <Badge variant={statusBadgeVariant(extension.status)} size="tag">
                 {extension.status}
               </Badge>
@@ -1046,9 +1065,7 @@ export function ExtensionDetailSheet({
           {/* Actions share the description row, so the name keeps the full title line */}
           <div className="flex min-w-0 items-center gap-2">
             <SheetDescription className="min-w-0 flex-1">
-              {extension
-                ? `Active v${extension.activeVersion} of ${extension.version} · ${extension.consecutiveFailures} consecutive failures`
-                : "Installed extension"}
+              {extension ? sheetSummary(extension) : "Installed extension"}
             </SheetDescription>
             <div ref={setActionsSlot} className="shrink-0" />
           </div>

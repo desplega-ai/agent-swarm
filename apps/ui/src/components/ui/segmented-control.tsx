@@ -33,7 +33,7 @@ export interface SegmentedControlProps<T extends string> {
 }
 
 /**
- * A row of mutually exclusive options (radio group semantics). An amber pill
+ * A row of mutually exclusive options (radio group semantics). A neutral pill
  * sits behind the selected option and slides to a new one on a spring
  * (transform only; reduced motion drops the slide). Arrow keys, Home, and
  * End move the selection like native radios. On an unavailable option they
@@ -138,9 +138,7 @@ export function SegmentedControl<T extends string>({
               "relative isolate inline-flex h-full min-w-0 items-center justify-center gap-1.5 rounded-[5px] font-medium whitespace-nowrap outline-none transition-colors hover-linger",
               "focus-visible:ring-2 focus-visible:ring-ring/60 [&_svg]:size-3.5 [&_svg]:shrink-0",
               size === "sm" ? "px-2 text-xs" : "px-3 text-xs",
-              checked
-                ? "text-primary-foreground"
-                : "text-muted-foreground enabled:hover:text-foreground",
+              checked ? "text-foreground" : "text-muted-foreground enabled:hover:text-foreground",
               unavailable && "cursor-not-allowed opacity-50 enabled:hover:text-muted-foreground",
             )}
           >
@@ -151,7 +149,7 @@ export function SegmentedControl<T extends string>({
                 // Motion corrects the radius under layout scale only when it is a style.
                 style={{ borderRadius: 5 }}
                 aria-hidden="true"
-                className="absolute inset-0 -z-10 bg-primary shadow-xs"
+                className="absolute inset-0 -z-10 bg-background shadow-xs ring-1 ring-border dark:bg-accent"
               />
             ) : null}
             {option.label}

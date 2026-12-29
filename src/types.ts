@@ -914,8 +914,10 @@ export const PROVIDER_STEER_CAPABILITIES: Record<ProviderName, SteerMode[]> = {
   // `agy --input-format stream-json --output-format stream-json` queues a
   // follow-up user turn on stdin after the running turn emits `result`.
   antigravity: ["queue"],
-  // vibe-acp runs one `session/prompt` turn; no steer surface is measured.
-  vibe: [],
+  // vibe-acp refuses a second `session/prompt` mid-turn, so a message rides a
+  // post_llm / post_agent hook `deny`, which discards the pending response
+  // (vibe-acp 3.2.9 probe, 2026-12-24).
+  vibe: ["steer"],
 };
 
 export type DevinProviderMeta = {
@@ -1637,6 +1639,8 @@ export type IdentityEventType = z.infer<typeof IdentityEventTypeSchema>;
 //   - notification       — dashboard notification-center items (see
 //                           apps/ui/src/lib/notifications/definitions.ts);
 //                           itemId is the notification definition's key
+//   - workflow_run       — a failed run that is the newest of its workflow
+//   - workflow           : a workflow whose questions the user muted (`dismissed`)
 //
 // Statuses:
 //   - open      — visible in inbox
@@ -1650,6 +1654,8 @@ export const InboxItemTypeSchema = z.enum([
   "to_read",
   "to_start_template",
   "notification",
+  "workflow_run",
+  "workflow",
 ]);
 export type InboxItemType = z.infer<typeof InboxItemTypeSchema>;
 

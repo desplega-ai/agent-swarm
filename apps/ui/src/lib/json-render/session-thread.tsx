@@ -335,7 +335,7 @@ export function SessionThreadComponent({ props }: { props: SessionThreadProps })
     const loaded = detailRef.current;
     if (!loaded) throw new Error("The conversation is still loading.");
     if (loaded.chain.length === 0 || !parentTaskId) {
-      throw new Error("Conversation not found — sending is disabled.");
+      throw new Error("Conversation not found. You cannot send messages.");
     }
     const pendingTaskId = await dispatch(message, parentTaskId, files);
     if (pendingTaskId) await waitForTask(pendingTaskId);
@@ -351,14 +351,14 @@ export function SessionThreadComponent({ props }: { props: SessionThreadProps })
           ? "Pick an identity to chat."
           : !list.data
             ? list.isError
-              ? "Your sessions could not be loaded — sending is disabled."
+              ? "Your sessions could not be loaded. You cannot send messages."
               : "Loading the conversation…"
             : rootTaskId && !detail
               ? loadFailed
-                ? "The conversation could not be loaded — sending is disabled."
+                ? "The conversation could not be loaded. You cannot send messages."
                 : "Loading the conversation…"
               : rootTaskId && detail && detail.chain.length === 0
-                ? "Conversation not found — sending is disabled."
+                ? "Conversation not found. You cannot send messages."
                 : null;
 
   if (!gate.supported) {

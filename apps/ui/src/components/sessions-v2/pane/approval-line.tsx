@@ -76,7 +76,7 @@ export function ApprovalLine({
     if (wasPending.current && !pending) void refetch();
     wasPending.current = pending;
   }, [pending, refetch]);
-  const answer = useApprovalAnswer(approval.id);
+  const answer = useApprovalAnswer();
   const whoami = useWhoami(true);
   const canRespond = useCan("approval.respond");
   /** This tab's answer was recorded but the approvers policy needs more. */
@@ -104,7 +104,7 @@ export function ApprovalLine({
   const quorum = request ? quorumLabel(request.approvalProgress) : null;
 
   const submit = async (values: QuestionFlowValues) => {
-    if ((await answer(values)).status === "pending") setRecorded(true);
+    if ((await answer(approval.id, values)).status === "pending") setRecorded(true);
   };
 
   let meta: string | null = null;
@@ -180,9 +180,9 @@ export function ApprovalLine({
         <span className="text-sm font-medium wrap-anywhere text-foreground">
           {request?.title ?? approval.title}
         </span>
-        <span className="text-xs text-muted-foreground">
+        <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           <span className={shown.text}>{shown.title}</span>
-          {meta ? ` · ${meta}` : null}
+          {meta ? <span>{meta}</span> : null}
         </span>
       </span>
     </>

@@ -24,7 +24,7 @@ mock.module("@/lib/session-groups", () => require("../../lib/session-groups"));
 mock.module("@/lib/task-title", () => require("../../lib/task-title"));
 mock.module("@/components/shared/task-status-icon", () => require("../shared/task-status-icon"));
 mock.module("@/components/ui/button", () => require("../ui/button"));
-mock.module("@/components/ui/badge", () => require("../ui/badge"));
+mock.module("@/components/shared/meta-items", () => require("../shared/meta-items"));
 mock.module("@/components/ui/skeleton", () => require("../ui/skeleton"));
 mock.module("@/api/hooks/use-agents", () => ({ useAgents: () => ({}) }));
 mock.module("@/api/hooks/use-sessions", () => ({ useSessions: () => ({}) }));
@@ -41,6 +41,7 @@ mock.module("@/api/hooks/use-tasks", () => ({
 mock.module("@/contexts/current-user-context", () => ({ useCurrentUser: () => ({}) }));
 mock.module("@/hooks/use-needs-you", () => ({ useNeedsYou: () => ({}) }));
 mock.module("@/hooks/use-minute-clock", () => ({ useMinuteClock: () => 0 }));
+mock.module("@/hooks/use-url-search-state", () => require("../../hooks/use-url-search-state"));
 
 const { NeedsYouView } = await import("./needs-you");
 const { needsYouCount, needsYouItems } = await import("../../lib/needs-you");

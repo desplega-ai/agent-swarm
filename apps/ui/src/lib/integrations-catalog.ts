@@ -31,6 +31,8 @@ export interface IntegrationField {
   writeOnly?: boolean;
   placeholder?: string;
   helpText?: string;
+  /** A warning about access, cost or data loss: shown on the page, not in the tooltip. */
+  helpOnPage?: true;
   /** Options for `type: "select"`. */
   options?: { value: string; label: string }[];
   /** Collapsed under "Advanced" by default. */
@@ -536,6 +538,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
           '{"telegram":{"botToken":{"$config":"CHAT_SDK_TELEGRAM_BOT_TOKEN"},"secretToken":{"$config":"CHAT_SDK_TELEGRAM_SECRET_TOKEN"},"mode":"webhook"}}',
         helpText:
           'One entry per adapter (telegram, slack, discord, teams). Reference secrets as {"$config": "KEY"}, where KEY is a global swarm_config row. Saving replaces the whole object.',
+        helpOnPage: true,
       },
     ],
   },
@@ -855,6 +858,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
         isSecret: true,
         helpText:
           "High-entropy token embedded in the registered webhook URL (Atlassian doesn't HMAC-sign 3LO webhooks). Generate with `openssl rand -hex 32`.",
+        helpOnPage: true,
         affectsRestart: true,
       },
       {
@@ -1253,6 +1257,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
         writeOnly: true,
         helpText:
           "Optional. Overrides the auto-detected key. Only the API server reads it: it is never exported to agents or scripts.",
+        helpOnPage: true,
       },
       {
         key: "TRANSCRIPTION_BASE_URL",
@@ -1481,6 +1486,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
             placeholder: "1",
             helpText:
               "Optional. Requests a 1-hour prompt cache TTL instead of the 5-minute default; Claude Code docs note the longer TTL is billed at a higher rate.",
+            helpOnPage: true,
             affectsRestart: true,
           },
         ],

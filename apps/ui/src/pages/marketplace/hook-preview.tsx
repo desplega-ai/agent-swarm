@@ -1,6 +1,7 @@
-import { Ban, Eye, Pencil, Zap } from "lucide-react";
+import { Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import { CodeViewer } from "@/components/shared/code-viewer";
+import { MetaItems } from "@/components/shared/meta-items";
 import {
   ResponsiveOverlay,
   ResponsiveOverlayContent,
@@ -14,81 +15,63 @@ import { type HookDecisionTone, hookExample } from "./hook-examples";
 import type { MarketplacePackage } from "./marketplace-data";
 import { type PackageHook, UNKNOWN_HOOK_EVENT } from "./package-content";
 
-const SMALL_CAPS =
-  "font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground";
-
-type CapabilityTone = "block" | "change" | "observe";
+const LABEL = "text-xs font-medium text-muted-foreground";
 
 interface HookEventInfo {
   /** When the hook runs, in plain words. */
   when: string;
   can: string;
-  capabilities: CapabilityTone[];
 }
-
-const BOTH: CapabilityTone[] = ["block", "change"];
 
 /** What the server lets a hook do on each event (`SwarmEventMap` and its dispatch sites). */
 const HOOK_EVENTS: Record<string, HookEventInfo> = {
   "pre.slack.route": {
     when: "When a Slack message is routed",
     can: "Can block the message or change the agent",
-    capabilities: BOTH,
   },
   "pre.chat.route": {
     when: "When a chat message is routed",
     can: "Can block the message or change its route",
-    capabilities: BOTH,
   },
   "pre.task.create": {
     when: "Before a task is created",
     can: "Can block or change it",
-    capabilities: BOTH,
   },
   "pre.task.followUp": {
     when: "Before a follow-up task is created",
     can: "Can block or change it",
-    capabilities: BOTH,
   },
   "pre.task.steer": {
     when: "Before a message steers a running task",
     can: "Can block or change it",
-    capabilities: BOTH,
   },
   "pre.tool.call": {
     when: "Before an agent calls a tool",
     can: "Can block the call or change its arguments",
-    capabilities: BOTH,
   },
   "pre.heartbeat.remediate": {
     when: "Before the heartbeat repairs a stalled task",
     can: "Can block or change the repair",
-    capabilities: BOTH,
   },
   "pre.schedule.fire": {
     when: "Before a schedule fires",
     can: "Can block it, cannot change it",
-    capabilities: ["block"],
   },
   "pre.memory.write": {
     when: "Before a memory is written",
     can: "Can block it, cannot change it",
-    capabilities: ["block"],
   },
   "pre.credential.select": {
     when: "When a credential is selected for an agent",
     can: "Can remove candidates, cannot block",
-    capabilities: ["change"],
   },
   "post.task.completed": {
     when: "After a task completes",
     can: "Cannot block",
-    capabilities: ["observe"],
   },
   "post.task.failed": {
     when: "After a task fails",
     can: "Cannot block",
-    capabilities: ["observe"],
   },
 };
 
@@ -98,23 +81,16 @@ export function hookEventInfo(event: string): HookEventInfo {
     return {
       when: "Hook code",
       can: "This dashboard cannot read its events from the code",
-      capabilities: [],
     };
   }
   return (
     (Object.hasOwn(HOOK_EVENTS, event) ? HOOK_EVENTS[event] : undefined) ??
     (event.startsWith("post.")
-      ? { when: event, can: "Cannot block", capabilities: ["observe"] }
+      ? { when: event, can: "Cannot block" }
       : // A `pre` event that this dashboard does not know: it claims nothing about it.
-        { when: event, can: "Runs before the event", capabilities: [] })
+        { when: event, can: "Runs before the event" })
   );
 }
-
-const CAPABILITY_LABELS: Record<CapabilityTone, string> = {
-  block: "Can block",
-  change: "Can change",
-  observe: "Observe only",
-};
 
 /** Quiet 32 px square icon tile for a hook row and preview header. */
 export function HookKindTile({ className }: { className?: string }) {
@@ -128,23 +104,6 @@ export function HookKindTile({ className }: { className?: string }) {
     >
       <Zap strokeWidth={1.75} />
     </span>
-  );
-}
-
-function CapabilityBadge({ tone }: { tone: CapabilityTone }) {
-  const Icon = tone === "block" ? Ban : tone === "change" ? Pencil : Eye;
-  const toneClass =
-    tone === "block"
-      ? "border-status-error/40 bg-status-error/10 text-status-error-strong"
-      : tone === "change"
-        ? "border-status-active/45 bg-status-active/15 text-status-active-strong"
-        : "border-border bg-muted text-muted-foreground";
-
-  return (
-    <Badge variant="outline" size="tag" className={toneClass}>
-      <Icon aria-hidden="true" />
-      {CAPABILITY_LABELS[tone]}
-    </Badge>
   );
 }
 
@@ -177,7 +136,7 @@ function ExampleCodeBlock({
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
-        <span className={SMALL_CAPS}>{title}</span>
+        <span className={LABEL}>{title}</span>
         {badge}
       </div>
       <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground">
@@ -211,7 +170,9 @@ function HookPreviewBody({
           <HookKindTile className="mt-0.5" />
           <div className="min-w-0 flex-1">
             <DialogTitle className="text-base leading-6">{info.when}</DialogTitle>
-            <DialogDescription className="text-xs leading-5">Hook · {pkg.title}</DialogDescription>
+            <DialogDescription className="text-xs leading-5">
+              <MetaItems items={["Hook", pkg.title]} />
+            </DialogDescription>
           </div>
         </div>
       </DialogHeader>
@@ -222,39 +183,20 @@ function HookPreviewBody({
           !touch && "px-6 pb-6",
         )}
       >
-        <div className="flex shrink-0 flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-          <div className="flex flex-col gap-2 p-4">
-            <span className={SMALL_CAPS}>When it runs</span>
-            <div className="flex flex-wrap items-center gap-2">
-              {known ? (
-                <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-semibold text-foreground">
-                  {hook.event}
-                </code>
-              ) : null}
-              {info.capabilities.map((tone) => (
-                <CapabilityBadge key={tone} tone={tone} />
-              ))}
-            </div>
-            <p className="text-xs leading-5 text-muted-foreground">
-              {info.when}. {info.can}.
-            </p>
+        <div className="flex shrink-0 flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {known ? (
+              <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs">{hook.event}</code>
+            ) : null}
+            <span className="text-muted-foreground">{info.can}</span>
           </div>
-          {summary ? (
-            <div className="flex flex-col gap-1.5 p-4">
-              <span className={SMALL_CAPS}>What this hook does</span>
-              <p className="text-sm leading-6 text-foreground/90">{summary}</p>
-            </div>
-          ) : null}
+          {summary ? <p className="text-sm leading-6">{summary}</p> : null}
         </div>
 
         {/* The example first: the code of a hook can be hundreds of lines. */}
         {example ? (
           <div className="flex shrink-0 flex-col gap-3">
-            <ExampleCodeBlock
-              title="Example input"
-              badge={<span className="font-mono text-[10px] text-muted-foreground">event</span>}
-              code={example.exampleInput}
-            />
+            <ExampleCodeBlock title="Example input" code={example.exampleInput} />
             <ExampleCodeBlock
               title="Example decision"
               badge={<DecisionBadge label={example.decisionLabel} tone={example.decisionTone} />}

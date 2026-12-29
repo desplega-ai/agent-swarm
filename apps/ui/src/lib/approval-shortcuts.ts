@@ -36,16 +36,27 @@ export interface ShortcutContext {
 /** The slice of an open overlay (an Element) that `overlayBlocks` reads. */
 export interface OverlayElement {
   contains(node: unknown): boolean;
+  getAttribute(name: string): string | null;
 }
 
 /**
  * Whether the open overlays (`document.querySelectorAll(OPEN_OVERLAY)`) own
  * the keyboard. An overlay that contains `root` does not: the flow sits
- * inside that dialog or popover. Without a root (the Approvals pages), any
- * open overlay blocks.
+ * inside that dialog or popover. Next to a root, a dialog that says it is not
+ * modal (the feedback card) owns only the keys pressed in it. Without a root
+ * (the Approvals pages), any open overlay blocks.
  */
-export function overlayBlocks(overlays: readonly OverlayElement[], root?: unknown): boolean {
-  return overlays.some((overlay) => !root || !overlay.contains(root));
+export function overlayBlocks(
+  overlays: readonly OverlayElement[],
+  root?: unknown,
+  /** Where the key was pressed. */
+  target?: unknown,
+): boolean {
+  return overlays.some((overlay) => {
+    if (!root) return true;
+    if (overlay.contains(root)) return false;
+    return overlay.getAttribute("aria-modal") !== "false" || overlay.contains(target);
+  });
 }
 
 function closest(target: unknown, selector: string): boolean {

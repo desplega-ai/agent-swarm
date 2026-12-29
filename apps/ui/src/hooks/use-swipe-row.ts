@@ -56,7 +56,8 @@ function swipeOffset(dx: number, width: number): number {
  * - Left: the row slides out (200 ms, swift), its slot closes (150 ms,
  *   snappy), then `onSwipe` takes it out of the list. Reduced motion: no
  *   slide, the row fades out.
- * - Right: the row snaps back and `onSwipe` runs.
+ * - Right: the row snaps back and `onSwipe` runs. The same at the left when the
+ *   row does not leave (`leaves` is false: its action asks first).
  *
  * The click that ends a swipe is eaten. A gesture stops when `enabled`
  * turns off mid-way (a long-press started a selection), and `cancel()`
@@ -64,9 +65,11 @@ function swipeOffset(dx: number, width: number): number {
  */
 export function useSwipeRow({
   enabled,
+  leaves = true,
   onSwipe,
 }: {
   enabled: boolean;
+  leaves?: boolean;
   onSwipe: (side: SwipeSide) => void;
 }) {
   const [offset, setOffset] = useState(0);
@@ -149,7 +152,7 @@ export function useSwipeRow({
       return;
     }
     const side: SwipeSide = offset < 0 ? "left" : "right";
-    if (side === "right") {
+    if (side === "right" || !leaves) {
       snapBack();
       onSwipe(side);
       return;

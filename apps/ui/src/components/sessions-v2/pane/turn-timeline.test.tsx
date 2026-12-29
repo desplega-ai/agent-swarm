@@ -228,7 +228,7 @@ test("live deferral renders pulsing line; resumed and multiple waits fold into t
   expect(liveHtml).toContain('data-slot="deferral-line"');
   expect(liveHtml).toContain('data-slot="live-dot"');
   expect(liveHtml).toContain("motion-safe:animate-pulse");
-  expect(liveHtml).toContain("Waiting on Fast Coder · ~12m left");
+  expect(liveHtml).toContain("Waiting on Fast Coder, ~12m left");
   expect(liveHtml).not.toContain('data-slot="resumed-wait"');
 
   // Positive control: wake-up ran -> standalone line disappears, resumed wait folds into next answer.
@@ -259,7 +259,7 @@ test("live deferral renders pulsing line; resumed and multiple waits fold into t
   expect(resumedHtml).toContain("Waiting on Fast Coder — or today at 17:09 at the latest");
   expect(resumedHtml).toContain("Resumed answer");
 
-  // Multiple waits in one answer collapse into one "Waited N times · Xm total" step.
+  // Multiple waits in one answer collapse into one "Waited N times, Xm total" step.
   const w1 = task("m1", {
     source: "ui",
     createdAt: "2026-12-09T14:28:00.000Z",
@@ -306,7 +306,7 @@ test("live deferral renders pulsing line; resumed and multiple waits fold into t
     />,
   );
   expect(multiHtml).not.toContain('data-slot="deferral-line"');
-  expect(multiHtml).toContain("Waited 3 times · 11m total");
+  expect(multiHtml).toContain("Waited 3 times, 11m total");
   expect(multiHtml).toContain("Waited 2m on Picateclas");
   expect(multiHtml).toContain("Waited 4m on Reviewer");
   expect(multiHtml).toContain("Waited 5m on Picateclas");
@@ -340,7 +340,7 @@ test("worker-assigned UI deferral stops pulsing when deferred child finishes and
   );
   expect(liveHtml).toContain('data-slot="deferral-line"');
   expect(liveHtml).toContain('data-slot="live-dot"');
-  expect(liveHtml).toContain("Waiting on CI · ~15m left");
+  expect(liveHtml).toContain("Waiting on CI, ~15m left");
 
   // After worker deferred child completes: parent no longer pulses Waiting; worker step stays and carries the wait.
   const wake = task("w-wake", {
@@ -423,8 +423,8 @@ test("grouped live deferrals preserve historical waits inside a re-deferred wake
   );
   // Both Reviewer and Builder render inside DeferralGroup.
   expect(html).toContain("Waited 2 times (Reviewer, Builder)");
-  expect(html).toContain("Waiting on Reviewer · ~10m left");
-  expect(html).toContain("Waiting on Builder · ~20m left");
+  expect(html).toContain("Waiting on Reviewer, ~10m left");
+  expect(html).toContain("Waiting on Builder, ~20m left");
   // Fast Coder's historical wait survives grouping and renders inside Builder's reply/Worked-for waits.
   const waitLabel = `Waited 4m on Fast Coder (${localClockTime(rootDeferredAt)} → ${localClockTime(wakeCreatedAt)})`;
   expect(html).toContain('data-slot="resumed-wait"');
@@ -470,7 +470,7 @@ test("a PR wait shows its event icon and links the wait's repo, live and resumed
   expect(liveHtml).not.toContain("github.com/fork/widget");
   // The link sits beside the toggle, never inside it, so its click does not open the line.
   expect(liveHtml).toMatch(
-    /<button[^>]*aria-label="Waiting on CI on widget PR #7 · ~1[12]m left"[^>]*><\/button>/,
+    /<button[^>]*aria-label="Waiting on CI on widget PR #7, ~1[12]m left"[^>]*><\/button>/,
   );
 
   const wake = task("r1", {

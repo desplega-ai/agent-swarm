@@ -61,12 +61,7 @@ export function AutomationParamsFields({
 
   return (
     <section className="space-y-3" aria-label="Automation parameters">
-      <div className="space-y-1">
-        <h2 className="text-sm font-medium">Required parameters</h2>
-        <p className="text-xs text-muted-foreground">
-          Set these values before this automation can run.
-        </p>
-      </div>
+      <h2 className="text-sm font-semibold">Required parameters</h2>
       <div className="space-y-3">
         {requiredParams.map((param) => (
           <div key={param} className="space-y-1.5">

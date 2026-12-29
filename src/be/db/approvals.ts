@@ -1,7 +1,10 @@
-import type { ApprovalListFilter } from "@desplega/storage";
+import type { ApprovalListFilter, ApprovalViewer, HistoryPage } from "@desplega/storage";
+import { publishInboxChanged } from "../../inbox/realtime";
 import { type ScrubbedText, scrubObject, scrubSecrets } from "../../utils/secret-scrubber";
+import { isChatApprovalChannel } from "../../workflows/approval-inline";
 import { normalizeDate, normalizeDateRequired } from "../date-utils";
 import { breaksJsonValidity } from "../scrub-json";
+import { openSealedJson } from "../sealed-json";
 import { getStorage } from "../storage";
 
 /**
@@ -19,9 +22,74 @@ export interface ApprovalVote {
   via?: { channel: string; platformUserId: string };
 }
 
+export interface ApprovalRequest {
+  id: string;
+  title: string;
+  questions: unknown[];
+  workflowRunId: string | null;
+  workflowRunStepId: string | null;
+  sourceTaskId: string | null;
+  approvers: unknown;
+  status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
+  responses: unknown | null;
+  approvals: ApprovalVote[] | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  resolutionReason: string | null;
+  timeoutSeconds: number | null;
+  expiresAt: string | null;
+  notificationChannels: unknown[] | null;
+  createdByAgentId?: string | null;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+type ApprovalRequestRow = NonNullable<
+  Awaited<ReturnType<ReturnType<typeof getStorage>["repos"]["workflows"]["findApprovalById"]>>
+>;
+
+export function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
+  return {
+    id: row.id,
+    title: row.title,
+    questions: JSON.parse(row.questions),
+    workflowRunId: row.workflowRunId,
+    workflowRunStepId: row.workflowRunStepId,
+    sourceTaskId: row.sourceTaskId,
+    approvers: JSON.parse(row.approvers),
+    status: row.status as ApprovalRequest["status"],
+    // Sealed at rest: workflow recovery and HITL resume read the exact answer.
+    responses: row.responses ? openSealedJson(row.responses) : null,
+    approvals: row.approvals ? JSON.parse(row.approvals) : null,
+    resolvedBy: row.resolvedBy,
+    resolvedAt: normalizeDate(row.resolvedAt),
+    resolutionReason: row.resolutionReason,
+    timeoutSeconds: row.timeoutSeconds,
+    expiresAt: normalizeDate(row.expiresAt),
+    notificationChannels: row.notificationChannels ? JSON.parse(row.notificationChannels) : null,
+    createdByAgentId: row.createdByAgentId ?? null,
+    createdBy: row.created_by ?? undefined,
+    createdAt: normalizeDateRequired(row.createdAt),
+    updatedAt: normalizeDateRequired(row.updatedAt),
+  };
+}
+
+/** Requests that waited and do not any more, the last one that ended first. */
+export async function listSettledApprovalRequests(
+  page: HistoryPage,
+  words?: string[],
+): Promise<ApprovalRequest[]> {
+  const rows = await getStorage().repos.workflows.listSettledApprovals(page, words);
+  return rows.map(rowToApprovalRequest);
+}
+
 export interface ApprovalRequestListFilters {
   status?: string;
   workflowRunId?: string;
+  ids?: string[];
+  /** Only what this person may see (`approvalViewer`). Omitted: all requests. */
+  visibleTo?: ApprovalViewer;
   limit?: number;
 }
 
@@ -30,6 +98,8 @@ export function approvalListFilter(filters?: ApprovalRequestListFilters): Approv
   return {
     status: filters?.status || undefined,
     workflowRunId: filters?.workflowRunId || undefined,
+    ids: filters?.ids,
+    visibleTo: filters?.visibleTo,
     limit: filters?.limit ?? 100,
   };
 }
@@ -99,11 +169,13 @@ export async function getPendingApprovalVoteState(
  * is no longer pending.
  */
 export async function recordApprovalVotes(id: string, approvals: ApprovalVote[]): Promise<boolean> {
-  return getStorage().repos.workflows.recordApprovalVotes(
+  const recorded = await getStorage().repos.workflows.recordApprovalVotes(
     id,
     scrubApprovalVotesJson(approvals),
     new Date().toISOString(),
   );
+  if (recorded) publishInboxChanged();
+  return recorded;
 }
 
 /**
@@ -170,13 +242,14 @@ export async function listUndeliveredCancelledApprovalRequestIds(
 }
 
 /**
- * Every terminal transition passes through here: once it commits, edit each
- * request's Slack and Telegram cards to show the outcome. Fire and forget; a Slack failure
+ * Every terminal transition passes through here: once it commits, tell the open inboxes, and edit
+ * each request's Slack and Chat SDK cards to show the outcome. Fire and forget; a Slack failure
  * never touches the resolution.
  */
 export function scheduleApprovalCardUpdates(
   approvals: Array<{ id: string; notificationChannels: unknown[] | null }>,
 ): void {
+  if (approvals.length > 0) publishInboxChanged();
   const posted = approvals.filter((approval) =>
     (
       approval.notificationChannels as Array<{
@@ -185,7 +258,8 @@ export function scheduleApprovalCardUpdates(
         messageId?: string;
       }> | null
     )?.some(
-      (n) => (n.channel === "slack" && n.messageTs) || (n.channel === "telegram" && n.messageId),
+      (n) =>
+        (n.channel === "slack" && n.messageTs) || (isChatApprovalChannel(n.channel) && n.messageId),
     ),
   );
   if (posted.length === 0) return;
@@ -194,7 +268,7 @@ export function scheduleApprovalCardUpdates(
       .then(({ updateResolvedApprovalCards }) => updateResolvedApprovalCards(posted))
       .catch((err) =>
         console.error(
-          "[HITL] Slack card update not run:",
+          "[HITL] Approval card update not run:",
           scrubSecrets(err instanceof Error ? err.message : String(err)),
         ),
       ),

@@ -22,7 +22,7 @@ export function ExternalTextLink({ href, children }: { href: string; children: R
 export function StepLine({ n, children }: { n: number; children: ReactNode }) {
   return (
     <div className="flex items-start gap-2 text-sm">
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-full border font-mono text-[10px] text-muted-foreground">
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-full border font-mono text-meta text-muted-foreground">
         {n}
       </span>
       <span className="pt-px">{children}</span>

@@ -14,7 +14,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { StatusLine } from "@/components/shared/status-icon";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { InfoTip } from "@/components/ui/info-tip";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import {
   Select,
@@ -37,6 +37,7 @@ type DateRange = "7d" | "30d" | "90d" | "all";
 
 /** Server-side sentinel selecting spend with no human requester. */
 const UNATTRIBUTED = "unattributed";
+const UNATTRIBUTED_LABEL = "No requester";
 
 const DAYS_MAP: Record<DateRange, number | null> = { "7d": 7, "30d": 30, "90d": 90, all: null };
 const DATE_RANGES = new Set<string>(["7d", "30d", "90d", "all"]);
@@ -50,6 +51,8 @@ const RANGE_OPTIONS: readonly SegmentedControlOption<DateRange>[] = [
 
 /** Spend changes slowly: poll once a minute and keep old numbers up while a filter loads. */
 const USAGE_QUERY: UsageQueryOptions = { refetchInterval: 60_000, keepPreviousData: true };
+
+const NUMBER_CELL = "ag-right-aligned-cell font-mono tabular-nums";
 
 function coerceDateRange(value: string): DateRange {
   return DATE_RANGES.has(value) ? (value as DateRange) : "30d";
@@ -154,7 +157,7 @@ export function UsageContent() {
         key: u.userId ?? UNATTRIBUTED,
         name: u.userId
           ? (userMap.get(u.userId) ?? `${u.userId.slice(0, 8)}...`)
-          : "Unattributed (autonomous)",
+          : UNATTRIBUTED_LABEL,
         href: u.userId ? `/people/${u.userId}` : undefined,
         costUsd: u.costUsd,
         count: u.tasks,
@@ -163,10 +166,9 @@ export function UsageContent() {
     [summary, userMap],
   );
 
-  // Four metrics, side by side, never summed into one score. Sorted
-  // alphabetically by name, NOT by any metric column: a default sort on raw
-  // task count would silently endorse the most easily gamed column as "the"
-  // ranking.
+  // Side by side, never summed into one score. Sorted alphabetically by name,
+  // NOT by any metric column: a default sort on raw task count would silently
+  // endorse the most easily gamed column as "the" ranking.
   const attributionData = useMemo(() => {
     if (!attributionRows) return [];
     return attributionRows
@@ -187,35 +189,48 @@ export function UsageContent() {
       { field: "name", headerName: "Person", flex: 1, minWidth: 110 },
       {
         field: "problemsInitiated",
-        headerName: "Problems initiated",
-        flex: 1.3,
-        minWidth: 150,
+        headerName: "Requested",
+        flex: 1,
+        minWidth: 110,
+        type: "numericColumn",
+        cellClass: NUMBER_CELL,
       },
       {
         field: "problemsShipped",
-        headerName: "Problems shipped",
-        flex: 1.3,
-        minWidth: 150,
+        headerName: "Shipped",
+        flex: 1,
+        minWidth: 110,
+        type: "numericColumn",
+        cellClass: NUMBER_CELL,
         valueFormatter: ({ data, value }) => {
           if (!data || !data.problemsInitiated) return String(value ?? 0);
           return `${value ?? 0} (${(((value ?? 0) / data.problemsInitiated) * 100).toFixed(0)}%)`;
         },
       },
       {
-        headerName: "Reach",
-        flex: 2,
-        minWidth: 210,
-        valueGetter: ({ data }) =>
-          data
-            ? `${data.agentsReached} agents · ${data.reposReached} repos · ${data.surfacesReached} surfaces`
-            : "",
+        field: "agentsReached",
+        headerName: "Agents",
+        flex: 1,
+        minWidth: 90,
+        type: "numericColumn",
+        cellClass: NUMBER_CELL,
       },
       {
-        headerName: "First-pass yield",
-        flex: 1.3,
-        minWidth: 150,
-        valueGetter: () => "not yet computed",
-        sortable: false,
+        field: "reposReached",
+        headerName: "Repos",
+        flex: 1,
+        minWidth: 90,
+        type: "numericColumn",
+        cellClass: NUMBER_CELL,
+      },
+      {
+        field: "surfacesReached",
+        headerName: "Sources",
+        headerTooltip: "The places the tasks came from, such as Slack or the dashboard",
+        flex: 1,
+        minWidth: 90,
+        type: "numericColumn",
+        cellClass: NUMBER_CELL,
       },
     ],
     [],
@@ -253,12 +268,12 @@ export function UsageContent() {
           </SelectContent>
         </Select>
         <Select value={userFilter} onValueChange={setUserFilter}>
-          <SelectTrigger aria-label="User" className="min-w-0 flex-1 sm:w-[220px] sm:flex-none">
-            <SelectValue placeholder="User" />
+          <SelectTrigger aria-label="Person" className="min-w-0 flex-1 sm:w-[220px] sm:flex-none">
+            <SelectValue placeholder="Person" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All users</SelectItem>
-            <SelectItem value={UNATTRIBUTED}>Unattributed (autonomous)</SelectItem>
+            <SelectItem value="all">All people</SelectItem>
+            <SelectItem value={UNATTRIBUTED}>{UNATTRIBUTED_LABEL}</SelectItem>
             {users?.map((u) => (
               <SelectItem key={u.id} value={u.id}>
                 {u.name}
@@ -283,8 +298,8 @@ export function UsageContent() {
     body = (
       <EmptyState
         icon={BarChart3}
-        title="No usage in this window"
-        description="No sessions ran in this range. Pick a longer range or clear the filters."
+        title="No sessions in this range"
+        description="Pick a longer range or clear the filters."
       />
     );
   } else {
@@ -321,8 +336,8 @@ export function UsageContent() {
             ) : null}
             {userRows.length > 0 ? (
               <RankedSpendCard
-                title="By user"
-                nameLabel="User"
+                title="By person"
+                nameLabel="Person"
                 rows={userRows}
                 countLabel="Tasks"
               />
@@ -331,60 +346,53 @@ export function UsageContent() {
         ) : null}
 
         {showAttributionByPerson && attributionData.length > 0 ? (
-          <Card className="min-w-0 gap-4 py-5">
-            <CardHeader className="px-5">
-              <CardTitle>By person</CardTitle>
-              <CardDescription>
-                Shown side by side on purpose. Do not rank people by one column. Problems initiated
-                is the easiest number to game.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-5">
-              {isMobile ? (
-                // Phones stack each person: name, then the four
-                // numbers in a 2x2 grid, so all four stay side by side instead of clipping.
-                <MobileList
-                  label="Attribution by person"
-                  emptyMessage="No attributed work"
-                  className="flex-none overflow-hidden"
-                >
-                  {attributionData.map((row) => (
-                    <MobileListRow
-                      key={row.userId}
-                      title={row.name}
-                      titleLines={1}
-                      extras={
-                        <dl className="grid w-full grid-cols-2 gap-x-4 gap-y-2 text-xs">
-                          <PersonFact label="Initiated" value={row.problemsInitiated} />
-                          <PersonFact
-                            label="Shipped"
-                            value={
-                              row.problemsInitiated
-                                ? `${row.problemsShipped} (${((row.problemsShipped / row.problemsInitiated) * 100).toFixed(0)}%)`
-                                : row.problemsShipped
-                            }
-                          />
-                          <PersonFact
-                            label="Reach"
-                            value={`${row.agentsReached} agents · ${row.reposReached} repos · ${row.surfacesReached} surfaces`}
-                          />
-                          <PersonFact label="First-pass yield" value="not yet computed" muted />
-                        </dl>
-                      }
-                    />
-                  ))}
-                </MobileList>
-              ) : (
-                <DataGrid
-                  rowData={attributionData}
-                  columnDefs={attributionColumns}
-                  domLayout="autoHeight"
-                  columnSizing="flex"
-                  pagination={false}
-                />
-              )}
-            </CardContent>
-          </Card>
+          <section className="min-w-0 space-y-3">
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold">
+              Tasks people asked for
+              <InfoTip content="Shipped tasks ended with a pull request or a page. Do not rank people by one column: the number of requested tasks is easy to inflate." />
+            </h2>
+            {isMobile ? (
+              // Phones stack each person: name, then the numbers in a grid,
+              // so they stay side by side instead of clipping.
+              <MobileList
+                label="Tasks people asked for"
+                emptyMessage="No tasks"
+                className="flex-none overflow-hidden"
+              >
+                {attributionData.map((row) => (
+                  <MobileListRow
+                    key={row.userId}
+                    title={row.name}
+                    titleLines={1}
+                    extras={
+                      <dl className="grid w-full grid-cols-3 gap-x-4 gap-y-2 text-xs">
+                        <PersonFact label="Requested" value={row.problemsInitiated} />
+                        <PersonFact
+                          label="Shipped"
+                          value={
+                            row.problemsInitiated
+                              ? `${row.problemsShipped} (${((row.problemsShipped / row.problemsInitiated) * 100).toFixed(0)}%)`
+                              : row.problemsShipped
+                          }
+                        />
+                        <PersonFact label="Agents" value={row.agentsReached} />
+                        <PersonFact label="Repos" value={row.reposReached} />
+                        <PersonFact label="Sources" value={row.surfacesReached} />
+                      </dl>
+                    }
+                  />
+                ))}
+              </MobileList>
+            ) : (
+              <DataGrid
+                rowData={attributionData}
+                columnDefs={attributionColumns}
+                domLayout="autoHeight"
+                columnSizing="flex"
+                pagination={false}
+              />
+            )}
+          </section>
         ) : null}
       </div>
     );
@@ -400,13 +408,11 @@ export function UsageContent() {
   );
 }
 
-function PersonFact({ label, value, muted }: { label: string; value: ReactNode; muted?: boolean }) {
+function PersonFact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</dt>
-      <dd className={cn("font-mono tabular-nums", muted && "font-sans text-muted-foreground")}>
-        {value}
-      </dd>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="font-mono tabular-nums">{value}</dd>
     </div>
   );
 }

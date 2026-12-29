@@ -50,7 +50,7 @@ export function SubagentStatus({ run }: { run: SubagentRun }) {
   return (
     <span
       className={cn(
-        "shrink-0 font-mono text-[10px]",
+        "shrink-0 font-mono text-meta",
         run.status === "running" && "text-status-active-strong",
         completed && "text-status-success-strong",
         run.status === "failed" && "text-status-error-strong",
@@ -71,10 +71,8 @@ export function SubagentDetailField({
 }) {
   return (
     <div className="grid min-w-0 gap-1 sm:grid-cols-[72px_minmax(0,1fr)] sm:gap-4">
-      <dt className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-muted-foreground">
-        {label}
-      </dt>
-      <dd className="m-0 whitespace-pre-wrap break-words text-[11.5px] leading-[1.6] text-foreground/85">
+      <dt className="text-[11px] text-muted-foreground">{label}</dt>
+      <dd className="m-0 whitespace-pre-wrap break-words text-[11.5px] leading-[1.6] text-foreground">
         {children}
       </dd>
     </div>
@@ -116,7 +114,7 @@ function AgentLabel({
       <SubagentDot run={run} />
       <span className="min-w-0">
         <span className="block truncate text-xs font-medium">{run.label}</span>
-        <span className="block truncate font-mono text-[9.5px] text-muted-foreground">
+        <span className="block truncate font-mono text-meta text-muted-foreground">
           {run.agentType}
         </span>
       </span>
@@ -171,15 +169,13 @@ function TimelineLane({
             width: `${clampedWidth}%`,
           }}
         >
-          <span className="truncate font-mono text-[9px] font-bold">
-            {formatDuration(duration)}
-          </span>
+          <span className="truncate font-mono text-meta font-bold">{formatDuration(duration)}</span>
           {run.status === "running" && (
             <span className="ml-auto size-1.5 shrink-0 rounded-full bg-status-active" />
           )}
         </span>
       </span>
-      <span className="text-right font-mono text-[9.5px] tabular-nums text-muted-foreground">
+      <span className="text-right font-mono text-meta tabular-nums text-muted-foreground">
         {formatClock(run.finishedAt)}
       </span>
     </button>
@@ -214,8 +210,8 @@ export function SubagentWaterfall({ runs }: { runs: SubagentRun[] }) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-3">
-      <div className="flex items-center border-b border-border/60 py-2 text-[10px] text-muted-foreground">
-        <span className="font-mono uppercase tracking-[0.1em]">Agent waterfall</span>
+      <div className="flex items-center border-b border-border/60 py-2 text-meta text-muted-foreground">
+        <span className="font-medium">Agent waterfall</span>
         <span className="ml-3 font-mono">{formatDuration(windowMs)} live window</span>
         <span className="ml-auto font-mono">
           {runs.filter((run) => run.status === "running").length} running
@@ -224,7 +220,7 @@ export function SubagentWaterfall({ runs }: { runs: SubagentRun[] }) {
 
       <div className="flex min-w-0 border-b border-border/60">
         <div className="w-[146px] shrink-0 sm:w-[190px]">
-          <div className="flex h-8 items-center border-b border-border/40 font-mono text-[9px] uppercase tracking-[0.08em] text-muted-foreground">
+          <div className="flex h-8 items-center border-b border-border/40 text-[11px] text-muted-foreground">
             Agent
           </div>
           {runs.map((run) => (
@@ -239,7 +235,7 @@ export function SubagentWaterfall({ runs }: { runs: SubagentRun[] }) {
 
         <div className="min-w-0 flex-1 overflow-x-auto">
           <div className="min-w-[620px]">
-            <div className="grid h-8 grid-cols-[minmax(0,1fr)_84px] items-center gap-4 border-b border-border/40 pr-6 font-mono text-[9px] uppercase tracking-[0.08em] text-muted-foreground">
+            <div className="grid h-8 grid-cols-[minmax(0,1fr)_84px] items-center gap-4 border-b border-border/40 pr-6 text-[11px] text-muted-foreground">
               <span className="relative grid grid-cols-3 tabular-nums">
                 <span>0s</span>
                 <span className="text-center">{formatDuration(windowMs / 2)}</span>
@@ -267,12 +263,12 @@ export function SubagentWaterfall({ runs }: { runs: SubagentRun[] }) {
           <SubagentDot run={selected} />
           <div className="min-w-0">
             <h3 className="truncate text-xs font-medium">{selected.label}</h3>
-            <p className="mt-0.5 truncate font-mono text-[9.5px] text-muted-foreground">
+            <p className="mt-0.5 truncate font-mono text-meta text-muted-foreground">
               {selected.agentType}
             </p>
             <p className="mt-2 flex flex-wrap items-center gap-2">
               <SubagentStatus run={selected} />
-              <span className="font-mono text-[9.5px] text-muted-foreground">
+              <span className="font-mono text-meta text-muted-foreground">
                 {formatClock(selected.startedAt)} → {formatClock(selected.finishedAt)}
               </span>
             </p>

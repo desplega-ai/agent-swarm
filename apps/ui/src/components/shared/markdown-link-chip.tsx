@@ -20,12 +20,14 @@ import {
 import { type MouseEvent, type ReactNode, useMemo } from "react";
 import { defaultRehypePlugins, type ExtraProps, type StreamdownProps } from "streamdown";
 import { api } from "@/api/client";
+import { approvalRequestKey } from "@/api/hooks/use-approval-requests";
 import type { AgentTask, ScriptRunWithJournal, VcsLinkState } from "@/api/types";
 import { useOptionalStatusContext } from "@/app/status-context";
 import { FileKindIcon } from "@/components/comb/file-icon";
 import { useLinkPreviewClick } from "@/components/link-preview/link-preview-state";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
+import { useOptionalCurrentUser } from "@/contexts/current-user-context";
 import { useCombLinks } from "@/hooks/use-comb-links";
 import { useVcsLinkState } from "@/hooks/use-vcs-link-state";
 import { appTitle } from "@/lib/app-title";
@@ -36,13 +38,11 @@ import {
   scheduleChipStatus,
   taskChipStatus,
 } from "@/lib/chip-status";
-import { shortId } from "@/lib/short-id";
 import { VCS_CI_LOOKS, VCS_STATE_LOOKS, WaitMark } from "@/lib/status-marks";
 import {
-  DASHBOARD_ROUTES,
   type DashboardRoute,
   type ExternalProvider,
-  githubLabel,
+  linkLabel,
   parseSwarmLink,
   type SwarmLink,
   type SwarmLinkOrigins,
@@ -78,7 +78,7 @@ const ROUTE_ICONS: Record<DashboardRoute, LucideIcon> = {
 
 interface Entity {
   /** The entity's own hook's query key, so the chip shares its cache entry. */
-  key: (id: string) => readonly unknown[];
+  key: (id: string, viewerId: string | undefined) => readonly unknown[];
   /** Null: read the cache only. */
   fetch: ((id: string) => Promise<unknown>) | null;
   name: (data: unknown) => string | undefined;
@@ -88,7 +88,7 @@ interface Entity {
 }
 
 function entity<T>(
-  key: (id: string) => readonly unknown[],
+  key: Entity["key"],
   fetch: ((id: string) => Promise<T>) | null,
   name: (data: T) => string | undefined,
   status?: (data: T) => ChipStatus | undefined,
@@ -157,7 +157,7 @@ const ENTITIES: Partial<Record<DashboardRoute, Entity>> = {
     () => true,
   ),
   "approval-requests": entity(
-    byId("approval-request"),
+    approvalRequestKey,
     (id) => api.fetchApprovalRequest(id),
     (data) => data.approvalRequest.title,
     (data) => approvalChipStatus(data.approvalRequest),
@@ -180,9 +180,10 @@ export const LIVE_STATUS_POLL_MS = 30_000;
 function useLinkLook(link: SwarmLink | null): { name?: string; status?: ChipStatus } {
   const entry = link?.type === "dashboard" ? ENTITIES[link.route] : undefined;
   const id = link?.type === "dashboard" ? link.id : "";
+  const viewerId = useOptionalCurrentUser()?.user?.id;
   const fetchEntity = entry?.fetch;
   const { data } = useQuery({
-    queryKey: entry ? entry.key(id) : ["swarm-link", id],
+    queryKey: entry ? entry.key(id, viewerId) : ["swarm-link", id],
     queryFn: fetchEntity ? () => fetchEntity(id) : skipToken,
     select: (value: unknown) =>
       entry && value
@@ -351,8 +352,8 @@ export function SwarmLinkView({
   const combTo = useCombLinks()(link.type === "file" ? link.href : null);
   // On the task and session pages a file or page link opens the preview panel.
   const previewClick = useLinkPreviewClick(link.href, useSwarmLinkOrigins());
+  const label = name ?? linkLabel(link);
   let icon: ReactNode;
-  let label: ReactNode;
   let marks: { icon: ReactNode; dot: ReactNode } = { icon: null, dot: null };
   let to: string | null = null;
   const iconClass = "size-3.5 shrink-0 self-center text-muted-foreground";
@@ -369,11 +370,9 @@ export function SwarmLinkView({
     ) : (
       <Icon aria-hidden className={iconClass} />
     );
-    label = name ?? `${DASHBOARD_ROUTES[link.route]} ${shortId(link.id)}`;
     to = link.path;
   } else if (link.type === "file") {
     icon = <FileKindIcon name={link.name} isFolder={link.folder} className={iconClass} />;
-    label = link.name;
     to = combTo;
   } else if (link.type === "github" || link.type === "external") {
     icon = (
@@ -382,14 +381,12 @@ export function SwarmLinkView({
         className={iconClass}
       />
     );
-    label = link.type === "github" ? githubLabel(link) : link.label;
     marks = vcsStateMarks({
       state: vcsState,
       noun: link.type === "external" && link.provider === "gitlab" ? "MR" : "PR",
     });
   } else {
     icon = <Link2 aria-hidden className={iconClass} />;
-    label = link.name ?? "Shared file";
   }
   const chip = (
     <InAppOrExternalLink

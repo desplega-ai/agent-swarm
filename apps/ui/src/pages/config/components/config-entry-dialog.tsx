@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -72,13 +71,10 @@ export function ConfigEntryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl" aria-describedby={undefined}>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{editEntry ? "Edit Config Entry" : "Add Config Entry"}</DialogTitle>
-            <DialogDescription>
-              {editEntry ? "Update configuration entry." : "Add a new configuration entry."}
-            </DialogDescription>
+            <DialogTitle>{editEntry ? "Edit entry" : "Add entry"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
@@ -176,7 +172,7 @@ export function ConfigEntryDialog({
               {form.isSecret ? (
                 <SecretInput
                   id="config-value"
-                  placeholder="config value"
+                  placeholder="Value"
                   value={form.value}
                   onChange={(value) => setForm({ ...form, value })}
                   autoComplete="new-password"
@@ -194,7 +190,7 @@ export function ConfigEntryDialog({
               ) : (
                 <Input
                   id="config-value"
-                  placeholder="config value"
+                  placeholder="Value"
                   value={form.value}
                   onChange={(e) => {
                     const value = e.target.value;
@@ -210,15 +206,13 @@ export function ConfigEntryDialog({
                 />
               )}
               {jsonEditor && !form.isSecret && (
-                <p className="text-xs text-muted-foreground">
-                  JSON value. Saved compacted on one line, whichever view you edit in.
-                </p>
+                <p className="text-xs text-muted-foreground">JSON is saved on one line.</p>
               )}
             </div>
             <div className="space-y-2">
               <Label>Description (optional)</Label>
               <Input
-                placeholder="What this config does"
+                placeholder="What this value is for"
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
               />
@@ -254,9 +248,7 @@ export function ConfigEntryDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" className="bg-primary hover:bg-primary/90">
-              {editEntry ? "Update" : "Add"}
-            </Button>
+            <Button type="submit">{editEntry ? "Save entry" : "Add entry"}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

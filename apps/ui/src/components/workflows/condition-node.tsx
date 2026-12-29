@@ -1,8 +1,9 @@
 import type { NodeProps } from "@xyflow/react";
-import { Code2, Filter, type LucideIcon, ShieldCheck, Sparkles } from "lucide-react";
+import { Code2, Cpu, Filter, type LucideIcon, ShieldCheck } from "lucide-react";
 import { WorkflowNodeShell } from "@/components/shared/workflow-node-shell";
 import type { FlowNodeData } from "./graph-utils";
 import { statusBorderColor } from "./node-styles";
+import { nodeTypeLabel } from "./node-summary";
 
 type NodeStyle = {
   border: string;
@@ -41,7 +42,7 @@ const nodeStyleMap: Record<string, NodeStyle> = {
     bg: "bg-action-raw-llm/10",
     text: "text-action-raw-llm",
     handle: "!bg-action-raw-llm",
-    icon: Sparkles,
+    icon: Cpu,
   },
 };
 
@@ -62,7 +63,7 @@ export function ConditionNode({ data }: NodeProps) {
     <WorkflowNodeShell
       icon={style.icon}
       label={d.label}
-      nodeType={d.nodeType}
+      nodeType={nodeTypeLabel(d.nodeType)}
       borderClass={borderClass}
       iconBgClass={style.bg}
       iconClass={style.text}

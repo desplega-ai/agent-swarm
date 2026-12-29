@@ -1,7 +1,17 @@
 import { epochMs, jsonText, likeAsciiCi, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { EMPTY, type SqlQuery, sql, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  EMPTY,
+  type HistoryPage,
+  type SqlQuery,
+  sql,
+  sqlBefore,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 import type { AutomationPreflightRowText } from "./schedules";
+import { caseForms, readableSessionRowSql } from "./tasks";
 
 /**
  * Domain: workflows (`workflows`, `workflow_versions`, `workflow_runs`,
@@ -362,8 +372,22 @@ export type PendingApprovalSummaryRow = {
   waitMsMax: number | string | null;
 };
 
-/** `listApprovals` filters. Newest first. */
-export type ApprovalListFilter = { status?: string; workflowRunId?: string; limit: number };
+/** The person who reads approvals. A guest has no `userId`, so no request is about them. */
+export type ApprovalViewer = {
+  userId: string | null;
+  email: string | null;
+  roles: readonly string[];
+};
+
+/** `listApprovals` filters. Newest first. Without `visibleTo`, every request counts. */
+export type ApprovalListFilter = {
+  status?: string;
+  workflowRunId?: string;
+  /** Never empty. */
+  ids?: readonly string[];
+  visibleTo?: ApprovalViewer;
+  limit: number;
+};
 
 export type StuckApprovalRunRow = {
   runId: string;
@@ -725,6 +749,11 @@ export interface WorkflowsRepository {
   setApprovalNotificationChannels(id: string, channels: string, now: string): Promise<void>;
   /** Newest `createdAt` first, ties in insertion order. */
   listApprovals(filter: ApprovalListFilter): Promise<ApprovalRequestRow[]>;
+  /**
+   * Requests that waited and do not any more, the last one that ended first. With `words`, only
+   * those with each word somewhere in the title or in the first question.
+   */
+  listSettledApprovals(page: HistoryPage, words?: readonly string[]): Promise<ApprovalRequestRow[]>;
   /** `listApprovals` projected to summary rows, same order. */
   listApprovalSummaries(filter: ApprovalListFilter): Promise<ApprovalRequestSummaryRow[]>;
   /**
@@ -1642,10 +1671,39 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
        WHERE id = ${id}`);
   }
 
+  /** The entries of one approver list of `approval_requests`, as rows with a text `value`. */
+  protected abstract approverEntries(list: "users" | "roles"): SqlQuery;
+
+  /** The request has no session, is about this person, or is of a session that they may read. */
+  private approvalVisibleTo({ userId, email, roles }: ApprovalViewer): SqlQuery {
+    // No task, or one that does not exist: the walk finds no root for that, and its fallback is
+    // slow. Not as NOT EXISTS: for that, PostgreSQL may read every task.
+    const reasons = [
+      sql`(SELECT src.id FROM agent_tasks src WHERE src.id = approval_requests."sourceTaskId") IS NULL`,
+    ];
+    if (userId) {
+      const isListed = (list: "users" | "roles", condition: SqlQuery) =>
+        sql`EXISTS (SELECT 1 FROM ${this.approverEntries(list)} WHERE ${condition})`;
+      // The start of an `ApprovalVote`. As text: an answer can hold characters that jsonb refuses.
+      const vote = `%{"responder":${JSON.stringify(userId)},"approved":%`;
+      reasons.push(
+        sql`"resolvedBy" = ${userId}`,
+        sql`created_by = ${userId}`,
+        sql`${likeAsciiCi(sql`approvals`, sql`${vote}`)}`,
+        isListed("users", sql`value = ${userId} OR lower(value) = lower(${email})`),
+        roles.length > 0 ? isListed("roles", sql`value IN (${sqlList(roles)})`) : EMPTY,
+      );
+    }
+    reasons.push(readableSessionRowSql(userId, sql`approval_requests."sourceTaskId"`));
+    return sql`(${sqlJoin(reasons, sql` OR `)})`;
+  }
+
   protected approvalListTail(f: ApprovalListFilter): SqlQuery {
     const conditions: SqlQuery[] = [];
+    if (f.ids) conditions.push(sql`id IN (${sqlList(f.ids)})`);
     if (f.status) conditions.push(sql`status = ${f.status}`);
     if (f.workflowRunId) conditions.push(sql`"workflowRunId" = ${f.workflowRunId}`);
+    if (f.visibleTo) conditions.push(this.approvalVisibleTo(f.visibleTo));
     return sql`${sqlWhere(conditions)} ORDER BY "createdAt" DESC NULLS LAST, ${this.insertionOrder()} ASC LIMIT ${f.limit}`;
   }
 
@@ -1653,6 +1711,25 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.query<ApprovalRequestRow>(
       sql`SELECT * FROM approval_requests${this.approvalListTail(f)}`,
     );
+  }
+
+  listSettledApprovals(
+    { before, limit }: HistoryPage,
+    words: readonly string[] = [],
+  ): Promise<ApprovalRequestRow[]> {
+    const found = words.map((word) => {
+      const isIn = (text: SqlQuery) =>
+        caseForms(word).map((form) => sql`${likeAsciiCi(text, sql`${`%${form}%`}`)}`);
+      const forms = [...isIn(sql`title`), ...isIn(sql`(questions -> 0 ->> 'label')`)];
+      return sql`(${sqlJoin(forms, sql` OR `)})`;
+    });
+    // A request of a run that had ended already is cancelled from its start: it never waited.
+    return this.db.query<ApprovalRequestRow>(sql`
+      SELECT * FROM approval_requests
+       WHERE status <> 'pending' AND "resolvedAt" IS NOT NULL
+         AND ("resolvedBy" IS NOT NULL OR "resolvedAt" > "createdAt")
+         AND ${sqlJoin([sqlBefore(sql`"resolvedAt"`, sql`id`, before), ...found], sql` AND `)}
+       ORDER BY "resolvedAt" DESC, id DESC LIMIT ${limit}`);
   }
 
   abstract listApprovalSummaries(filter: ApprovalListFilter): Promise<ApprovalRequestSummaryRow[]>;

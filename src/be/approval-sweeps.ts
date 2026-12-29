@@ -9,6 +9,10 @@ import {
 import { getStorage } from "./storage";
 
 export const DEFAULT_APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS = 7;
+/** The start of the reason when the sweep cancels a request. The history of the inbox reads it. */
+export const AUTO_CANCELLED = "Auto-cancelled by the approval sweep";
+/** A thousand years. Far more days give no valid date. */
+const MAX_AUTO_CANCELLATION_DAYS = 365_000;
 
 // Days a pending approval request with no explicit expiresAt may wait before
 // the heartbeat sweep cancels it. 0 turns auto-cancellation off.
@@ -20,7 +24,7 @@ export const DEFAULT_APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS = 7;
 export function approvalRequestAutoCancellationDays(): number {
   const raw = process.env.APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS;
   if (raw != null && /^\d+$/.test(raw.trim())) {
-    return Number.parseInt(raw.trim(), 10);
+    return Math.min(Number.parseInt(raw.trim(), 10), MAX_AUTO_CANCELLATION_DAYS);
   }
   return DEFAULT_APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS;
 }
@@ -39,7 +43,7 @@ export async function autoCancelStaleApprovalRequests(
 
   const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString();
   const stale = await getStaleApprovalRequests({ cutoff });
-  const reason = `Auto-cancelled by the approval sweep after ${days} days with no response`;
+  const reason = `${AUTO_CANCELLED} after ${days} days with no response`;
 
   // Each request and its live run cancel in 1 transaction. A failed row
   // rolls back alone and the next tick retries it.

@@ -102,6 +102,17 @@ describe("reasoningLevelsFor", () => {
     expect(reasoningLevelsFor("codex", "m", budget)).toEqual(["low", "high"]);
   });
 
+  test("vibe takes each model's own levels; an id Vibe does not list takes none", () => {
+    expect(reasoningLevelsForModel("vibe", "mistral-large-4-0", null)).toEqual([
+      "low",
+      "medium",
+      "high",
+    ]);
+    expect(reasoningLevelsForModel("vibe", "mistral-medium-latest", null)).toEqual(["off", "high"]);
+    expect(reasoningLevelsForModel("vibe", "zai-glm-5-3", null)).toEqual(["low", "high", "max"]);
+    expect(reasoningLevelsForModel("vibe", "devstral-2", null)).toEqual([]);
+  });
+
   test("codex naming rules fill gaps the catalog leaves", () => {
     expect(reasoningLevelsFor("codex", "gpt-5.1-codex", effort("low", "high", "xhigh"))).toEqual([
       "low",

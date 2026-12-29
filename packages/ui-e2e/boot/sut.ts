@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { startSut, stopSut } from "../../../scripts/e2e/sut.ts";
+import { startSut, stopSut, usePortSlice } from "../../../scripts/e2e/sut.ts";
 import { seed } from "./seed";
 
 function parseExtraEnv(args: string[]): Record<string, string> {
@@ -25,6 +25,12 @@ function parseExtraEnv(args: string[]): Record<string, string> {
 async function main(): Promise<void> {
   const keep = Boolean(process.env.E2E_KEEP);
   const extraEnv = parseExtraEnv(Bun.argv.slice(2));
+  // The workers boot side by side, and an API binds its port seconds after the pick. On a shared
+  // range two workers can pick one port: the second then seeds the first one's API and gets a 401.
+  usePortSlice(
+    Number(process.env.TEST_PARALLEL_INDEX ?? 0) + 1,
+    Number(process.env.UI_E2E_WORKERS ?? 1),
+  );
   // SWARM_DEV_MODE bypasses the dashboard's version gates (`useFeatureGate`), so the
   // suite drives surfaces that need a newer API than package.json, such as sessions v2.
   // Remove it when package.json reaches SESSIONS_V2_MIN_VERSION

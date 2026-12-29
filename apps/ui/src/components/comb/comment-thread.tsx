@@ -274,7 +274,7 @@ function Reply({
           className="flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
         >
           <Send className="size-3.5 shrink-0" aria-hidden />
-          Sent to the swarm · task <span className="font-mono text-xs">{taskId.slice(0, 8)}</span>
+          Sent to the swarm in task <span className="font-mono text-xs">{taskId.slice(0, 8)}</span>
         </Link>
       ) : (
         <CommentBody body={reply.body} mentions={reply.mentions} />
@@ -447,7 +447,10 @@ export function CommentThread({
               onClick={activate}
               aria-label={fileLevel ? "Select this file comment" : `Show ${lines} in the file`}
               title={fileLevel ? "Comment on the whole file" : "Show in the file"}
-              className="shrink-0 rounded-sm font-mono text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+              className={cn(
+                "shrink-0 rounded-sm text-meta text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+                !fileLevel && "font-mono",
+              )}
             >
               {fileLevel ? "File" : lines}
             </button>

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { UsageSummaryTotals } from "@/api/types";
 import { StatPanel } from "@/components/ui/stat-panel";
 import { cn, formatCompactNumber } from "@/lib/utils";
-import { formatCount, formatRunTime, formatUsd } from "./usage-format";
+import { formatCount, formatUsd } from "./usage-format";
 
 function KpiValue({ children }: { children: ReactNode }) {
   return <span className="font-mono text-xl tabular-nums">{children}</span>;
@@ -37,7 +37,7 @@ export function UsageKpis({ totals }: { totals: UsageSummaryTotals }) {
       <StatPanel
         label="Sessions"
         value={<KpiValue>{formatCount(totals.totalSessions)}</KpiValue>}
-        detail={`${formatUsd(totals.avgCostPerSession)} per session, ${formatRunTime(totals.totalDurationMs)} run time`}
+        detail={`${formatUsd(totals.avgCostPerSession)} per session`}
       />
       <StatPanel
         label="Tokens"
@@ -46,7 +46,7 @@ export function UsageKpis({ totals }: { totals: UsageSummaryTotals }) {
             {formatCompactNumber(totals.totalInputTokens + totals.totalOutputTokens)}
           </KpiValue>
         }
-        detail={`${formatCompactNumber(totals.totalCacheReadTokens)} cache read`}
+        detail={`Plus ${formatCompactNumber(totals.totalCacheReadTokens)} read from cache`}
       />
       {attributedPct !== null ? (
         <StatPanel
@@ -54,12 +54,9 @@ export function UsageKpis({ totals }: { totals: UsageSummaryTotals }) {
           value={<KpiValue>{`${attributedPct.toFixed(1)}%`}</KpiValue>}
           detail={`${formatUsd(totals.attributedCostUsd ?? 0)} of ${formatUsd(totals.attributableCostUsd ?? 0)}`}
           info={
-            `Share of spend on tasks with a named human requester, out of spend that could ` +
-            `plausibly carry one. Excludes ${formatCompactNumber(totals.excludedTaskCount ?? 0)} ` +
-            `heartbeat / boot-triage / scheduled tasks and their self-maintenance follow-ups ` +
-            `(these have no human requester by construction, so counting them against ` +
-            `coverage would misrepresent it). The remainder of the denominator is still ` +
-            `unattributed autonomous or unmatched work.`
+            `The share of spend on tasks a known person asked for. ` +
+            `${formatCompactNumber(totals.excludedTaskCount ?? 0)} heartbeat, startup and ` +
+            `scheduled tasks are left out, because no person asks for them.`
           }
         />
       ) : null}

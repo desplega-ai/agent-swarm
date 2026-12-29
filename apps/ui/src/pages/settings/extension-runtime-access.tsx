@@ -1,4 +1,4 @@
-import { KeyRound, ShieldAlert } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useChangeExtensionRuntimeGrants } from "@/api/hooks/use-extensions";
@@ -58,24 +58,11 @@ function OperationStatus({
   /** False when the version runs as the legacy agent: a missing grant is no problem there. */
   applies: boolean;
 }) {
-  if (granted && used)
+  if (granted || !applies) {
     return (
-      <Badge variant="outline" size="tag">
-        granted
-      </Badge>
-    );
-  if (granted) {
-    return (
-      <Badge variant="outline" size="tag" className="text-muted-foreground">
-        granted, not used
-      </Badge>
-    );
-  }
-  if (!applies) {
-    return (
-      <Badge variant="outline" size="tag" className="text-muted-foreground">
-        Not needed yet
-      </Badge>
+      <span className="shrink-0 text-xs text-muted-foreground">
+        {granted ? (used ? "Granted" : "Granted, not used") : "Not needed yet"}
+      </span>
     );
   }
   return (
@@ -155,7 +142,7 @@ function VersionGrants({
 
   return (
     <div className="flex flex-col gap-2" data-testid={`runtime-grants-v${ops.version}`}>
-      <ul className="flex flex-col divide-y divide-border rounded-md border">
+      <ul className="flex flex-col divide-y divide-border-subtle">
         {rows.map((operation) => {
           const used = ops.used.includes(operation);
           const granted = ops.granted.includes(operation);
@@ -164,7 +151,7 @@ function VersionGrants({
             <li
               key={operation}
               data-testid="runtime-operation"
-              className="flex min-w-0 items-center gap-3 px-3 py-2"
+              className="flex min-w-0 items-center gap-3 py-2"
             >
               {editable ? (
                 <Checkbox
@@ -189,7 +176,7 @@ function VersionGrants({
           <li
             key={operation}
             data-testid="runtime-operation"
-            className="flex min-w-0 items-center gap-3 px-3 py-2"
+            className="flex min-w-0 items-center gap-3 py-2"
           >
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate font-mono text-xs">{operation}</span>
@@ -292,12 +279,9 @@ export function RuntimeAccessCard({
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         <div className="flex flex-col gap-1" data-testid="extension-identity">
-          <div className="flex items-center gap-2">
-            <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
-            <span className="text-sm font-medium">
-              {principal ? "Runs as itself" : "Runs as a legacy agent"}
-            </span>
-          </div>
+          <p className="text-sm font-medium">
+            {principal ? "Runs as itself" : "Runs as a legacy agent"}
+          </p>
           <p className="text-xs text-muted-foreground">
             {principal ? (
               "Its hooks and scripts act as the extension. They can call only the operations granted to the active version, and their own state."
@@ -325,9 +309,7 @@ export function RuntimeAccessCard({
 
         {active && (
           <section className="flex flex-col gap-2">
-            <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Active v{active.version}
-            </h4>
+            <h4 className="text-xs font-medium text-muted-foreground">Active v{active.version}</h4>
             {!activeApplies && <p className="text-xs text-muted-foreground">{legacyNote}</p>}
             <VersionGrants
               key={`${active.version}:${active.contentHash}`}
@@ -343,7 +325,7 @@ export function RuntimeAccessCard({
         {staged && (
           <section className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <h4 className="text-xs font-medium text-muted-foreground">
                 Staged v{staged.version}, not active yet
               </h4>
               {onActivate && canActivate && (

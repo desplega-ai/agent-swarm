@@ -15,7 +15,7 @@ import {
   useMayInstall,
 } from "./marketplace-data";
 import { packageHref, usePackageLinkState } from "./marketplace-nav";
-import { OriginBadge, PublisherMark, StatusBadge, VerifiedMark } from "./package-parts";
+import { PublisherMark, StatusBadge, VerifiedMark } from "./package-parts";
 import { Cover, PackageIcon, useCoverLook } from "./package-visuals";
 
 interface BrowseProps {
@@ -28,12 +28,18 @@ interface BrowseProps {
   onInstall: (pkg: MarketplacePackage) => void;
 }
 
-/** "Hooks, 1 script · By Agent Swarm", with the logo of the publisher. */
+/** The underline shows before hover that the row or the card opens the extension. */
+const TITLE_LINK =
+  "underline decoration-muted-foreground/40 underline-offset-4 group-hover:decoration-foreground";
+
+/** What the extension adds, then its publisher with the logo. */
 function MetaLine({ pkg, className }: { pkg: MarketplacePackage; className?: string }) {
   return (
-    <p className={cn("flex min-w-0 items-center gap-1", className)}>
-      <span className="truncate">{pkg.kinds.join(", ") || "No items"} · By</span>
-      <PublisherMark pkg={pkg} />
+    <p className={cn("flex min-w-0 items-center gap-3", className)}>
+      <span className="truncate">{pkg.kinds.join(", ") || "No items"}</span>
+      <span className="flex shrink-0 items-center gap-1">
+        By <PublisherMark pkg={pkg} />
+      </span>
     </p>
   );
 }
@@ -93,9 +99,6 @@ export function FeaturedBanner({
       {pkg ? (
         <div className="grid flex-1 items-center gap-5 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,12rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] md:gap-8 md:px-8 md:pt-7 md:pb-5">
           <div className="flex min-w-0 flex-col items-start gap-3">
-            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-65">
-              Featured
-            </span>
             <div className="flex items-center gap-3">
               <PackageIcon
                 pkg={pkg}
@@ -105,9 +108,7 @@ export function FeaturedBanner({
               <h2 className="text-2xl font-semibold leading-8">{pkg.title}</h2>
             </div>
             {/* Two lines always, so that the banner keeps one height from extension to extension. */}
-            <p className="line-clamp-2 min-h-12 max-w-xl text-sm leading-6 opacity-85">
-              {pkg.description}
-            </p>
+            <p className="line-clamp-2 min-h-12 max-w-xl text-sm leading-6">{pkg.description}</p>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               {mayInstall ? (
                 <InstallButton
@@ -258,15 +259,17 @@ function ListRow({
             <Link
               to={packageHref(pkg.name)}
               state={linkState}
-              className="truncate text-sm font-medium leading-5 outline-none after:absolute after:inset-0 group-hover:underline"
+              className={cn(
+                "truncate text-sm font-medium leading-5 outline-none after:absolute after:inset-0",
+                TITLE_LINK,
+              )}
             >
               {pkg.title}
             </Link>
             <VerifiedMark pkg={pkg} />
-            {pkg.installed ? null : <OriginBadge pkg={pkg} />}
           </div>
           <p className="line-clamp-2 text-sm leading-5 text-muted-foreground">{pkg.description}</p>
-          <MetaLine pkg={pkg} className="mt-0.5 text-xs leading-5 text-muted-foreground/80" />
+          <MetaLine pkg={pkg} className="mt-0.5 text-xs leading-5 text-muted-foreground" />
         </div>
         <div className="relative z-10 shrink-0 self-center">
           {pkg.installed ? (
@@ -323,18 +326,13 @@ function GridCard({
   const card = (
     <Card
       interactive
-      className="relative gap-0 overflow-hidden p-0"
+      className="group relative gap-0 overflow-hidden p-0"
       onMouseEnter={() => setActive(true)}
       onMouseLeave={() => setActive(false)}
       onFocus={() => setActive(true)}
       onBlur={() => setActive(false)}
     >
       <Cover pkg={pkg} active={active} />
-      {pkg.installed ? null : (
-        <span className="pointer-events-none absolute top-2 right-2 rounded-md bg-background">
-          <OriginBadge pkg={pkg} />
-        </span>
-      )}
       <div className="flex flex-1 items-start gap-3 p-3">
         <PackageIcon pkg={pkg} size="sm" className="mt-0.5" />
         <div className="min-w-0 flex-1">
@@ -343,7 +341,10 @@ function GridCard({
               <Link
                 to={packageHref(pkg.name)}
                 state={linkState}
-                className="outline-none after:absolute after:inset-0 after:rounded-[inherit]"
+                className={cn(
+                  "outline-none after:absolute after:inset-0 after:rounded-[inherit]",
+                  TITLE_LINK,
+                )}
               >
                 {pkg.title}
               </Link>
@@ -351,7 +352,7 @@ function GridCard({
             <VerifiedMark pkg={pkg} />
           </div>
           <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">{pkg.description}</p>
-          <MetaLine pkg={pkg} className="mt-0.5 text-xs leading-5 text-muted-foreground/80" />
+          <MetaLine pkg={pkg} className="mt-0.5 text-xs leading-5 text-muted-foreground" />
         </div>
       </div>
       <div className="flex min-h-11 items-center justify-between gap-2 border-t border-border px-3 py-2">

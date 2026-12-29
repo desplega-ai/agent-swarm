@@ -163,7 +163,7 @@ const BUSINESS_TOOLS: BusinessTool[] = [
     group: "business",
     id: "more",
     name: "Any other tool",
-    purpose: "CRM, docs, support, payments: connect them from Connections.",
+    purpose: "CRM, docs, support, and payments.",
     docsUrl: CONNECTIONS_DOCS,
   },
 ];

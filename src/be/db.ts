@@ -54,6 +54,7 @@ import { type AttributionWindow, SKILL_SLIM_COLUMNS } from "@desplega/storage";
 import pkg from "../../package.json";
 import { defaultAssetKey, normalizeAssetKey } from "../assets/key";
 import { sessionSourceKey, sessionThreadGroupKey } from "../assets/source-key";
+import { publishInboxChanged } from "../inbox/realtime";
 import {
   generateDefaultClaudeMd,
   generateDefaultIdentityMd,
@@ -254,9 +255,11 @@ import {
   rowToAgent,
 } from "./db/agents";
 import {
+  type ApprovalRequest,
   type ApprovalRequestListFilters,
   type ApprovalVote,
   approvalListFilter,
+  rowToApprovalRequest,
   scheduleApprovalCardUpdates,
   scrubApprovalVotesJson,
 } from "./db/approvals";
@@ -288,9 +291,9 @@ import {
   countSessionRoots,
   listSessionPageRows,
   type SessionFilters,
-  type SessionReadState,
   type SessionRowFields,
   sessionPageFields,
+  UNREAD_CURSOR,
 } from "./db/session-tree";
 import { searchSkillRowsRanked } from "./db/skill-search";
 import { rowToSlackMessage } from "./db/slack-messages";
@@ -415,11 +418,13 @@ export {
 } from "./db/agents";
 export { recordKeySeatMismatch, recordKeyValidation } from "./db/api-keys";
 export {
+  type ApprovalRequest,
   type ApprovalRequestSummary,
   type ApprovalVote,
   getPendingApprovalsForTasks,
   getPendingApprovalVoteState,
   listApprovalRequestSummaries,
+  listSettledApprovalRequests,
   recordApprovalVotes,
 } from "./db/approvals";
 export {
@@ -556,6 +561,7 @@ export {
   markWorkflowStepTaskSuperseded,
   overwriteTerminalTaskResultText,
   pauseTask,
+  readyPendingTasksForAgent,
   recordTaskProviderIfUnset,
   resetOrphanedInProgressTasksForAgent,
   resumeTask,
@@ -1632,8 +1638,9 @@ export async function markSteeringHandled(
 export async function markSteeringPromoted(
   id: string,
   promotedTaskId: string,
+  from: "pending" | "delivered" = "pending",
 ): Promise<SteeringMessage | null> {
-  const row = await getStorage().repos.tasks.markSteeringPromoted(id, promotedTaskId);
+  const row = await getStorage().repos.tasks.markSteeringPromoted(id, promotedTaskId, from);
   return row ? await getSteeringMessageById(id) : null;
 }
 
@@ -7505,57 +7512,6 @@ export async function upsertChannelActivityCursor(
 // Approval Requests
 // ============================================================================
 
-export interface ApprovalRequest {
-  id: string;
-  title: string;
-  questions: unknown[];
-  workflowRunId: string | null;
-  workflowRunStepId: string | null;
-  sourceTaskId: string | null;
-  approvers: unknown;
-  status: "pending" | "approved" | "rejected" | "timeout" | "cancelled";
-  responses: unknown | null;
-  approvals: ApprovalVote[] | null;
-  resolvedBy: string | null;
-  resolvedAt: string | null;
-  resolutionReason: string | null;
-  timeoutSeconds: number | null;
-  expiresAt: string | null;
-  notificationChannels: unknown[] | null;
-  createdByAgentId?: string | null;
-  createdBy?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-type ApprovalRequestRow = NonNullable<Awaited<ReturnType<WorkflowsRepo["findApprovalById"]>>>;
-
-function rowToApprovalRequest(row: ApprovalRequestRow): ApprovalRequest {
-  return {
-    id: row.id,
-    title: row.title,
-    questions: JSON.parse(row.questions),
-    workflowRunId: row.workflowRunId,
-    workflowRunStepId: row.workflowRunStepId,
-    sourceTaskId: row.sourceTaskId,
-    approvers: JSON.parse(row.approvers),
-    status: row.status as ApprovalRequest["status"],
-    // Sealed at rest: workflow recovery and HITL resume read the exact answer.
-    responses: row.responses ? openSealedJson(row.responses) : null,
-    approvals: row.approvals ? JSON.parse(row.approvals) : null,
-    resolvedBy: row.resolvedBy,
-    resolvedAt: normalizeDate(row.resolvedAt),
-    resolutionReason: row.resolutionReason,
-    timeoutSeconds: row.timeoutSeconds,
-    expiresAt: normalizeDate(row.expiresAt),
-    notificationChannels: row.notificationChannels ? JSON.parse(row.notificationChannels) : null,
-    createdByAgentId: row.createdByAgentId ?? null,
-    createdBy: row.created_by ?? undefined,
-    createdAt: normalizeDateRequired(row.createdAt),
-    updatedAt: normalizeDateRequired(row.updatedAt),
-  };
-}
-
 export async function createApprovalRequest(data: {
   id: string;
   title: string;
@@ -7628,6 +7584,7 @@ export async function createApprovalRequest(data: {
 
   const created = rowToApprovalRequest(row!);
   getStorage().afterCommit(() => recordHitlCreated(created));
+  publishInboxChanged();
   return created;
 }
 
@@ -9727,6 +9684,7 @@ export async function listInboxState(opts: {
   userId: string;
   status?: InboxItemStatus;
   itemType?: InboxItemType;
+  itemIds?: readonly string[];
 }): Promise<InboxItemState[]> {
   const rows = await getStorage().repos.messaging.listInboxItemStates(opts);
   return rows.map(rowToInboxItemState);
@@ -9772,6 +9730,9 @@ export async function upsertInboxState(opts: {
     opts.lastReadAt !== undefined,
   );
   if (!row) throw new Error("Failed to upsert inbox state");
+  // Done, Later and back again. Somebody who reads a session moves nothing. Unread brings it back.
+  const isRead = opts.lastReadAt !== undefined && opts.lastReadAt !== UNREAD_CURSOR;
+  if (!opts.readAt && !isRead) publishInboxChanged();
   return rowToInboxItemState(row);
 }
 
@@ -9981,17 +9942,7 @@ export async function listRecentSessions(
 export async function listRecentSessions(
   opts: ListRecentSessionsOpts = {},
 ): Promise<SessionListItem[] | SessionListItemSummary[]> {
-  const rootRows = await listSessionPageRows<
-    AgentTaskRow & {
-      __chainCount: number;
-      __lastActivityAt: string;
-      __latestStatus: AgentTaskStatus;
-      __readState: SessionReadState | null;
-      __snoozeUntil: string | null;
-      __needsYou: number;
-      __threadRoots: number;
-    }
-  >(opts);
+  const rootRows = await listSessionPageRows(opts);
   const fields = await sessionPageFields(
     rootRows.map((row) => ({
       id: row.id,
@@ -10510,8 +10461,10 @@ export async function getKv(namespace: string, key: string): Promise<KvEntry | n
   const kv = getStorage().repos.kv;
   const row = (await kv.findEntry(namespace, key)) as KvRow | null;
   if (!row) return null;
-  if (row.expires_at !== null && row.expires_at <= Date.now()) {
-    await kv.deleteEntry(namespace, key);
+  const now = Date.now();
+  if (row.expires_at !== null && row.expires_at <= now) {
+    // A writer may have refreshed the key since findEntry read it.
+    await kv.deleteExpiredEntry(namespace, key, now);
     return null;
   }
   return decodeKvRow(row);

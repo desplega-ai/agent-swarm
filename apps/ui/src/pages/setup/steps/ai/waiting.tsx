@@ -58,9 +58,9 @@ export function WaitingPanel({
     <output className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <StatusLine tone="busy">Waiting for a worker to check this key</StatusLine>
       <InfoTip content={`${NEW_KEY_TIP} ${CHANGED_KEY_TIP}`} />
-      <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+      <span className="text-xs tabular-nums text-muted-foreground">
         {rollup.workers > 0
-          ? `${rollup.verifiedWorkers}/${rollup.workers} ${harnessLabel} agents`
+          ? `${rollup.verifiedWorkers} of ${rollup.workers} ${harnessLabel} agents`
           : `No ${harnessLabel} agents yet`}
       </span>
     </output>

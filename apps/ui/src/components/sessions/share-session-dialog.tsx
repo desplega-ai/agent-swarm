@@ -154,7 +154,7 @@ function PersonAvatar({ id, name }: { id: string; name: string }) {
   return (
     <Avatar size="sm" aria-hidden>
       <AvatarFallback
-        className="font-mono text-[10px] font-semibold"
+        className="text-[10px] font-semibold"
         style={{ backgroundColor: peerColorVar(peerColor(id)), color: PEER_FOREGROUND_VAR }}
       >
         {userInitials(name)}

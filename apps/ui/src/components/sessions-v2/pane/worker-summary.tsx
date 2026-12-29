@@ -1,5 +1,4 @@
 import { ChevronDown } from "lucide-react";
-import { Fragment } from "react";
 import { AgentAvatarStack } from "@/components/sessions/session-meta";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { formatSpan } from "@/lib/format-duration-ms";
@@ -16,7 +15,7 @@ const ICON = {
   cancelled: "cancelled",
 } as const;
 
-/** The steps by the state of their last try, then the retries: "4 done · 1 running". */
+/** The steps by the state of their last try, then the retries: "4 done", "1 running". */
 function stateCounts(steps: WorkerStep[], summary: Summary) {
   let done = 0;
   let running = 0;
@@ -40,8 +39,8 @@ function stateCounts(steps: WorkerStep[], summary: Summary) {
 
 /**
  * The head of a part's worker steps when there are two or more (SPEC R8.3):
- * the worker avatars, "2 workers · 5 steps" (or the one worker's name), the
- * steps by state ("4 done · 1 running", a red "1 failed"), and the time. While
+ * the worker avatars, "2 workers, 5 steps" (or the one worker's name), the
+ * steps by state ("4 done", "1 running", a red "1 failed"), and the time. While
  * work runs, the time counts from the start of the open work. It opens the
  * step rows below.
  */
@@ -65,7 +64,7 @@ export function WorkerSummaryLine({
   const ids = summary.agentIds;
   const subject = ids.length === 1 ? nameOf(ids[0] ?? null) : plural(ids.length, "worker");
   const title =
-    steps.length === ids.length ? subject : `${subject} · ${plural(steps.length, "step")}`;
+    steps.length === ids.length ? subject : `${subject}, ${plural(steps.length, "step")}`;
   return (
     <button
       type="button"
@@ -88,12 +87,11 @@ export function WorkerSummaryLine({
         <span className="truncate text-data font-semibold text-foreground">{title}</span>
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <TaskStatusIcon variant={ICON[summary.state]} className="size-3" />
-          <span className="min-w-0 truncate">
-            {stateCounts(steps, summary).map((count, index) => (
-              <Fragment key={count.key}>
-                {index > 0 ? " · " : null}
-                <span className={count.className}>{count.text}</span>
-              </Fragment>
+          <span className="flex min-w-0 gap-2.5 overflow-hidden whitespace-nowrap">
+            {stateCounts(steps, summary).map((count) => (
+              <span key={count.key} className={count.className}>
+                {count.text}
+              </span>
             ))}
           </span>
         </span>

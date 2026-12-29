@@ -50,7 +50,7 @@ export function ModelPickSelect({
             {profiles.map((profile) => (
               <SelectItem key={profile.name} value={`profile:${profile.name}`}>
                 {profile.name}
-                <span className="text-muted-foreground"> · {profile.harness}</span>
+                <span className="ml-1 text-muted-foreground">{profile.harness}</span>
               </SelectItem>
             ))}
           </SelectGroup>

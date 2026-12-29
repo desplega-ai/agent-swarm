@@ -11,15 +11,9 @@ export function packageCoverSrc(name: string): string | undefined {
   return Object.hasOwn(PACKAGE_LISTINGS, name) ? `/marketplace/covers/${name}.webp` : undefined;
 }
 
-/** The two colors of an icon: its background (the edge) and its object (the center). */
-export interface IconAccent {
-  edge: string;
-  center: string;
-}
-
 const STORE_PREFIX = "marketplace-icon-colors:";
 const SIZE = 16;
-const pending = new Map<string, Promise<IconAccent | null>>();
+const pending = new Map<string, Promise<string | null>>();
 
 /** The mean color of an area by alpha, or `null` when the area is fully transparent. */
 function mean(data: Uint8ClampedArray, inArea: (x: number, y: number) => boolean): string | null {
@@ -40,14 +34,13 @@ function mean(data: Uint8ClampedArray, inArea: (x: number, y: number) => boolean
 }
 
 /**
- * The colors of an icon. `edge` is the mean of its outer pixels: the background. `center` is
- * the mean of its middle half: the object. The mean of the full image is not used, because an
- * amber object on a blue background gives a gray.
+ * The background color of an icon: the mean of its outer pixels. The mean of the full image is
+ * not used, because an amber object on a blue background gives a gray.
  */
-function sample(src: string): Promise<IconAccent | null> {
+function sample(src: string): Promise<string | null> {
   const running = pending.get(src);
   if (running) return running;
-  const next = new Promise<IconAccent | null>((resolve) => {
+  const next = new Promise<string | null>((resolve) => {
     const image = new Image();
     // A registry icon is on another host: without CORS the canvas refuses to give its pixels.
     image.crossOrigin = "anonymous";
@@ -61,11 +54,7 @@ function sample(src: string): Promise<IconAccent | null> {
       context.drawImage(image, 0, 0, SIZE, SIZE);
       const { data } = context.getImageData(0, 0, SIZE, SIZE);
       const last = SIZE - 1;
-      const from = SIZE / 4;
-      const to = SIZE - from;
-      const edge = mean(data, (x, y) => x === 0 || x === last || y === 0 || y === last);
-      const center = mean(data, (x, y) => x >= from && x < to && y >= from && y < to);
-      resolve(edge && center ? { edge, center } : null);
+      resolve(mean(data, (x, y) => x === 0 || x === last || y === 0 || y === last));
     };
     image.onerror = () => resolve(null);
     image.src = src;
@@ -74,7 +63,7 @@ function sample(src: string): Promise<IconAccent | null> {
   return next;
 }
 
-/** True when a color of an `IconAccent` is light, so that text on it must be dark. */
+/** True when the color of an icon is light, so that text on it must be dark. */
 export function isLightColor(color: string): boolean {
   const [red = 0, green = 0, blue = 0] = (color.match(/\d+/g) ?? []).map(Number);
   const linear = (value: number) => {
@@ -84,31 +73,31 @@ export function isLightColor(color: string): boolean {
   return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue) > 0.35;
 }
 
-function stored(src: string): IconAccent | null {
-  const [edge, center] = (localStorage.getItem(STORE_PREFIX + src) ?? "").split("|");
-  return edge && center ? { edge, center } : null;
+function stored(src: string): string | null {
+  // An older dashboard stored a second color after a `|`.
+  return localStorage.getItem(STORE_PREFIX + src)?.split("|")[0] || null;
 }
 
 /**
- * The colors of an icon, or `null` while they are unknown or when the icon has no file. The
- * last result for a file is kept in the browser, so a banner has its colors at first paint.
+ * The background color of an icon, or `null` while it is unknown or when the icon has no file. The
+ * last result for a file is kept in the browser, so a banner has its color at first paint.
  */
-export function useIconAccent(src: string | undefined): IconAccent | null {
-  const [accent, setAccent] = useState<{ src: string; colors: IconAccent | null } | null>(null);
+export function useIconColor(src: string | undefined): string | null {
+  const [sampled, setSampled] = useState<{ src: string; color: string | null } | null>(null);
   useEffect(() => {
     if (!src) return;
     let live = true;
-    void sample(src).then((colors) => {
+    void sample(src).then((color) => {
       if (!live) return;
-      if (colors) localStorage.setItem(STORE_PREFIX + src, `${colors.edge}|${colors.center}`);
+      if (color) localStorage.setItem(STORE_PREFIX + src, color);
       else localStorage.removeItem(STORE_PREFIX + src);
-      setAccent({ src, colors });
+      setSampled({ src, color });
     });
     return () => {
       live = false;
     };
   }, [src]);
   if (!src) return null;
-  if (accent?.src === src) return accent.colors;
+  if (sampled?.src === src) return sampled.color;
   return stored(src);
 }

@@ -57,7 +57,7 @@ services:
 
   agent-fs:
     container_name: so-agent-fs
-    image: ghcr.io/desplega-ai/agent-fs:0.18.58
+    image: ghcr.io/desplega-ai/agent-fs:0.18.65
     platform: linux/amd64
     depends_on:
       minio-init:
@@ -113,7 +113,7 @@ services:
     environment:
       # Test matrix: keep these swarms out of production telemetry.
       - ANONYMIZED_TELEMETRY=false
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - SCRIPTS_ONLY_MCP=${SCRIPTS_ONLY_MCP:-}
       # Experiment runs are test traffic: keep them out of install metrics and
       # new-org alerts. A source-built image has no .git, so it would report
@@ -163,7 +163,7 @@ services:
       - HARNESS_PROVIDER=${MATRIX_PROVIDER:-claude}
       - MODEL_OVERRIDE=${MATRIX_MODEL:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - SCRIPTS_ONLY_MCP=${SCRIPTS_ONLY_MCP:-}
       - AGENT_ID=7a1e0000-0000-4000-8000-000000000001
       - DESPLEGA_TELEMETRY_ENV=test
@@ -202,7 +202,7 @@ services:
       - HARNESS_PROVIDER=${MATRIX_PROVIDER:-claude}
       - MODEL_OVERRIDE=${MATRIX_MODEL:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - SCRIPTS_ONLY_MCP=${SCRIPTS_ONLY_MCP:-}
       - AGENT_ID=7a1e0000-0000-4000-8000-000000000002
       - DESPLEGA_TELEMETRY_ENV=test
@@ -242,7 +242,7 @@ services:
       - HARNESS_PROVIDER=${MATRIX_PROVIDER:-claude}
       - MODEL_OVERRIDE=${MATRIX_MODEL:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - SCRIPTS_ONLY_MCP=${SCRIPTS_ONLY_MCP:-}
       - AGENT_ID=7a1e0000-0000-4000-8000-000000000003
       - DESPLEGA_TELEMETRY_ENV=test

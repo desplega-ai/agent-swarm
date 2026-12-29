@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ApprovalRequestSummary } from "@/api/types";
+import { MetaItems } from "@/components/shared/meta-items";
 import {
   KeyHint,
   useFinePointer,
@@ -17,9 +18,9 @@ import { cn, formatSmartTime } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
 const SOURCE_LABEL = { workflow: "Workflow", agent: "Agent", manual: "Manual" } as const;
-/** Desktop columns: request · status · questions · source · resolved by (or approvals so far) · created. */
+/** Desktop columns: request, status, questions, source, resolved by (or approvals so far), created, chevron. */
 const COLUMNS =
-  "@4xl:grid @4xl:grid-cols-[minmax(0,1fr)_120px_96px_90px_140px_110px] @4xl:items-center @4xl:gap-4";
+  "@4xl:grid @4xl:grid-cols-[minmax(0,1fr)_120px_96px_90px_140px_110px_16px] @4xl:items-center @4xl:gap-4";
 
 function questionCount(request: ApprovalRequestSummary) {
   const count = request.questionCount ?? 0;
@@ -51,20 +52,12 @@ function Row({
         onFocus={onFocus}
         aria-current={highlighted ? "true" : undefined}
         className={cn(
-          "group relative flex min-h-11 flex-col gap-1.5 px-4 py-3 outline-none transition-colors @4xl:py-2.5",
+          "flex min-h-11 flex-col gap-1.5 px-4 py-3 outline-none transition-colors @4xl:py-2.5",
           COLUMNS,
           "hover:bg-accent/40 focus-visible:bg-accent/50",
           highlighted && "bg-accent/50",
         )}
       >
-        {/* Amber rail: "pending" reads before the words do. */}
-        <span
-          aria-hidden
-          className={cn(
-            "absolute inset-y-2 left-0 w-0.5 rounded-full transition-colors",
-            pending ? "bg-primary" : highlighted ? "bg-border" : "bg-transparent",
-          )}
-        />
         <span className="flex min-w-0 items-center gap-2">
           <span
             title={request.title}
@@ -72,34 +65,27 @@ function Row({
           >
             {request.title}
           </span>
-          <ChevronRight className="size-4 shrink-0 text-muted-foreground @4xl:hidden" />
+          <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground @4xl:hidden" />
         </span>
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground @4xl:contents">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground @4xl:contents">
           <span className="@4xl:flex">
             <StatusBadge status={request.status} />
           </span>
           <span>{questionCount(request)}</span>
-          <span aria-hidden className="@4xl:hidden">
-            ·
-          </span>
           <span>{SOURCE_LABEL[approvalRequestSource(request)]}</span>
           {quorum ? (
-            <>
-              <span aria-hidden className="@4xl:hidden">
-                ·
-              </span>
-              <span className="truncate font-medium text-foreground tabular-nums">{quorum}</span>
-            </>
+            <span className="truncate font-medium text-foreground tabular-nums">{quorum}</span>
           ) : (
             <span className="hidden truncate @4xl:block" title={request.resolvedBy ?? undefined}>
               {resolverName ?? "—"}
             </span>
           )}
-          <span aria-hidden className="@4xl:hidden">
-            ·
-          </span>
           <span className="@4xl:text-right">{formatSmartTime(request.createdAt)}</span>
         </span>
+        <ChevronRight
+          aria-hidden
+          className="hidden size-4 shrink-0 text-muted-foreground @4xl:block"
+        />
       </Link>
     </li>
   );
@@ -151,9 +137,14 @@ export function RequestList({
   if (loading) {
     return (
       <div className="flex flex-col gap-2">
-        {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-14 rounded-lg" />
-        ))}
+        <Skeleton className="h-4 w-32" />
+        <div className="divide-y divide-border-subtle rounded-xl border border-border bg-card">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="px-4 py-3">
+              <Skeleton className="h-5" />
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -169,16 +160,24 @@ export function RequestList({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>
-          {pendingCount > 0 ? (
-            <span className="font-medium text-foreground">{pendingCount} pending · </span>
-          ) : null}
-          {rows.length} total
-        </span>
+        <MetaItems
+          className="tabular-nums"
+          items={[
+            pendingCount > 0 && (
+              <span className="font-medium text-foreground">{pendingCount} pending</span>
+            ),
+            `${rows.length} total`,
+          ]}
+        />
         {finePointer ? (
-          <span className="hidden items-center gap-1 [@media(hover:hover)_and_(pointer:fine)]:inline-flex">
-            <KeyHint>J</KeyHint>
-            <KeyHint>K</KeyHint> move · <KeyHint>↵</KeyHint> open
+          <span className="hidden items-center gap-3 [@media(hover:hover)_and_(pointer:fine)]:inline-flex">
+            <span className="inline-flex items-center gap-1">
+              <KeyHint>J</KeyHint>
+              <KeyHint>K</KeyHint> move
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <KeyHint>↵</KeyHint> open
+            </span>
           </span>
         ) : null}
       </div>
@@ -186,7 +185,7 @@ export function RequestList({
         <div
           aria-hidden
           className={cn(
-            "sticky top-0 z-10 hidden border-b border-border bg-card/95 px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground backdrop-blur",
+            "sticky top-0 z-10 hidden border-b border-border bg-card/95 px-4 py-2 text-xs font-medium text-muted-foreground backdrop-blur",
             COLUMNS,
           )}
         >

@@ -77,15 +77,6 @@ async function runCodexSessionRunnerInner(): Promise<void> {
     process.exit(1);
   }
 
-  // Forward the parent's captured OTel TRACEPARENT (and friends) into the
-  // session config's env so the spawned Codex CLI nests its spans under our
-  // worker.session trace. We deliberately do NOT call
-  // `buildOtelTraceparentEnv` from inside this subprocess — its tracer has
-  // no active span, so it would emit nothing.
-  if (input.parentOtelEnv && Object.keys(input.parentOtelEnv).length > 0) {
-    input.config.env = { ...(input.config.env ?? {}), ...input.parentOtelEnv };
-  }
-
   let session: Awaited<ReturnType<typeof createInProcessCodexSession>>;
   try {
     if (input.modelCatalog) setRuntimeModelCatalog(input.modelCatalog);

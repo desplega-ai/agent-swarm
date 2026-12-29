@@ -42,6 +42,7 @@ for (const path of [
   "components/shared/copy-icon-button",
   "components/shared/harness-icon",
   "components/shared/key-status-pill",
+  "components/shared/meta-items",
   "components/shared/plan-picker",
   "components/shared/provider-icon",
   "components/shared/secret-input",

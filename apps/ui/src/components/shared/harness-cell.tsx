@@ -31,9 +31,9 @@ const HEALTH_DOT: Record<CredHealth, string> = {
 const HEALTH_LABEL: Record<CredHealth, string> = {
   verified: "Verified",
   configured: "Live test failed",
-  untested: "Presence ok, untested",
+  untested: "Not tested yet",
   blocked: "Missing credentials",
-  unreported: "Unreported",
+  unreported: "Not reported",
 };
 
 function formatRelative(ms: number): string {
@@ -82,11 +82,8 @@ export function HarnessCell({
           <HarnessIcon harness={String(harnessProvider)} />
           <span className="font-medium">{label}</span>
           {transport === "sdk" ? (
-            <span
-              data-testid="harness-transport-chip"
-              className="rounded border border-border px-1 text-[9px] font-medium uppercase leading-4 text-muted-foreground"
-            >
-              sdk
+            <span data-testid="harness-transport-chip" className="text-xs text-muted-foreground">
+              SDK
             </span>
           ) : null}
           <span
@@ -140,24 +137,22 @@ function CredBreakdown({
       {transport ? (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 opacity-90">
           <dt className="opacity-60">Transport</dt>
-          <dd className="font-mono">
-            {transport === "sdk" ? "sdk · Claude Agent SDK" : "cli · Claude Code CLI"}
-          </dd>
+          <dd>{transport === "sdk" ? "Claude Agent SDK" : "Claude Code CLI"}</dd>
         </dl>
       ) : null}
 
       {!credStatus ? (
         <p className="opacity-80">
-          Worker hasn't reported credential state yet, or `CRED_CHECK_DISABLE=1` is set.
+          The worker has not reported its credentials, or CRED_CHECK_DISABLE=1 is set.
         </p>
       ) : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 opacity-90">
-          <dt className="opacity-60">Presence</dt>
+          <dt className="opacity-60">Credentials</dt>
           <dd>{credStatus.ready ? "ready" : "not ready"}</dd>
 
           {credStatus.satisfiedBy ? (
             <>
-              <dt className="opacity-60">Satisfied by</dt>
+              <dt className="opacity-60">Found in</dt>
               <dd>{credStatus.satisfiedBy}</dd>
             </>
           ) : null}
@@ -166,9 +161,8 @@ function CredBreakdown({
             <>
               <dt className="opacity-60">Live test</dt>
               <dd>
-                {credStatus.liveTest.ok ? "passed" : "failed"} · {credStatus.liveTest.latency_ms}ms
-                {" · "}
-                {formatRelative(credStatus.liveTest.testedAt)}
+                {credStatus.liveTest.ok ? "passed" : "failed"} in {credStatus.liveTest.latency_ms}
+                ms, {formatRelative(credStatus.liveTest.testedAt)}
               </dd>
               {credStatus.liveTest.error ? (
                 <>
@@ -189,7 +183,7 @@ function CredBreakdown({
               <dt className="opacity-60">Latest model</dt>
               <dd className="break-words font-mono">
                 {credStatus.latestModel.model}
-                {credStatus.latestModel.source ? ` · ${credStatus.latestModel.source}` : ""}
+                {credStatus.latestModel.source ? ` (${credStatus.latestModel.source})` : ""}
               </dd>
             </>
           ) : null}
@@ -221,7 +215,7 @@ function CredBreakdown({
           <dt className="opacity-60">Reported</dt>
           <dd>
             {formatRelative(credStatus.reportedAt)}
-            {credStatus.reportKind ? ` · ${credStatus.reportKind}` : ""}
+            {credStatus.reportKind ? ` (${credStatus.reportKind})` : ""}
           </dd>
         </dl>
       )}

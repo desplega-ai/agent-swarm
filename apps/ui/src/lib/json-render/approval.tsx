@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ExternalLink } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
+  approvalRequestKey,
   useLiveApprovalRequest,
   useRespondToApprovalRequest,
 } from "@/api/hooks/use-approval-requests";
@@ -114,7 +115,7 @@ function ApprovalRequestCard({ requestId, props }: { requestId: string; props: A
     try {
       const result = await respond.mutateAsync({ id: request.id, responses: values });
       // Swap in the server's view right away: no wait for the next poll.
-      queryClient.setQueryData(["approval-request", request.id], result);
+      queryClient.setQueryData(approvalRequestKey(request.id, viewer?.id), result);
       draft.clear();
       if (result.approvalRequest.status === "pending") setRecorded(true);
     } catch (error) {
@@ -160,6 +161,7 @@ function ApprovalRequestCard({ requestId, props }: { requestId: string; props: A
   } else {
     body = (
       <QuestionFlow
+        beam
         questions={request.questions}
         initialValues={draft.initial}
         onChange={draft.save}

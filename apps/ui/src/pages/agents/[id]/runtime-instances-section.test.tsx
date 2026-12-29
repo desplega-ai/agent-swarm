@@ -7,6 +7,9 @@ mock.module("@/lib/utils", () => require("../../../lib/utils"));
 mock.module("@/lib/relative-time", () => require("../../../lib/relative-time"));
 mock.module("@/lib/runtime-instances", () => require("../../../lib/runtime-instances"));
 mock.module("@/components/ui/tooltip", () => require("../../../components/ui/tooltip"));
+mock.module("@/components/shared/meta-items", () =>
+  require("../../../components/shared/meta-items"),
+);
 mock.module("@/components/ui/badge", () => require("../../../components/ui/badge"));
 mock.module("@/components/ui/button", () => require("../../../components/ui/button"));
 mock.module("@/components/ui/card", () => require("../../../components/ui/card"));

@@ -4,12 +4,12 @@ import {
   CalendarClock,
   Cog,
   LayoutDashboard,
+  ListTodo,
   type LucideIcon,
   Mail,
   MessageCircle,
   Plug,
   ScanEye,
-  Sparkles,
   Workflow,
 } from "lucide-react";
 import { motion, type TargetAndTransition, useReducedMotion } from "motion/react";
@@ -186,7 +186,7 @@ export function SourceMark({
 }) {
   const logo = source ? SOURCE_LOGO[source] : undefined;
   if (logo) return <BrandLogo src={logo} className={cn("size-4", className)} />;
-  const Icon = (source && SOURCE_GLYPH[source]) || Sparkles;
+  const Icon = (source && SOURCE_GLYPH[source]) || ListTodo;
   return <Icon aria-hidden="true" className={cn("size-4 shrink-0", className)} />;
 }
 
@@ -288,13 +288,10 @@ export function FactChips({
   );
 }
 
-/** A small mono heading over a block of rows ("Longest sessions"). */
+/** A small heading over a block of rows ("Longest sessions"). */
 export function RowsHeading({ delay, children }: { delay: number; children: ReactNode }) {
   return (
-    <Reveal
-      delay={delay}
-      className="mb-2.5 font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground"
-    >
+    <Reveal delay={delay} className="mb-2.5 text-xs font-medium text-muted-foreground">
       {children}
     </Reveal>
   );

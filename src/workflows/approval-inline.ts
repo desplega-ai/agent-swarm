@@ -4,6 +4,14 @@
  * same choices and stores the same response the dashboard would.
  */
 
+/** Approval notification channels posted through a Chat SDK adapter of the same name. */
+export const CHAT_APPROVAL_CHANNELS = ["telegram", "discord", "teams"] as const;
+export type ChatApprovalChannel = (typeof CHAT_APPROVAL_CHANNELS)[number];
+
+export function isChatApprovalChannel(channel: unknown): channel is ChatApprovalChannel {
+  return (CHAT_APPROVAL_CHANNELS as readonly unknown[]).includes(channel);
+}
+
 export interface ApprovalQuestionLike {
   id?: string;
   type?: string;

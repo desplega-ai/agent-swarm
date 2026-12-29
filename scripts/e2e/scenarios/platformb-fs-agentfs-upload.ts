@@ -16,7 +16,9 @@ type SeenUpload = { path: string; message: string | null; encoding: string | nul
  * Task uploads through the agent-fs provider, against a local stand-in for agent-fs. The
  * version message carries the file name and travels in a request header, so a name beyond
  * Latin-1 (a macOS screenshot name has a narrow no-break space before "AM") must go
- * percent-encoded with the flag agent-fs reads, and a plain name must go as it is.
+ * percent-encoded with the flag agent-fs reads, and a plain name must go as it is. agent-fs
+ * streams a large file without a Content-Length, so a download must not promise the recorded
+ * upload size: the file can have been rewritten on the drive since.
  */
 export const platformbFsAgentFsUpload: Scenario = {
   name: "platformb-fs-agentfs-upload",
@@ -29,6 +31,7 @@ export const platformbFsAgentFsUpload: Scenario = {
     const driveId = crypto.randomUUID();
     const bootstrapKey = `af_${crypto.randomUUID().replaceAll("-", "").repeat(2)}`;
     const uploads: SeenUpload[] = [];
+    const rewritten = `a longer version, written on the drive after the upload ${ctx.nonce}`;
     const upstream = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -47,6 +50,15 @@ export const platformbFsAgentFsUpload: Scenario = {
             contentHash: `e2e-hash-${uploads.length}`,
             deduped: false,
           });
+        }
+        if (request.method === "GET" && path.endsWith("/raw")) {
+          // An async body, so Bun sends it chunked: a body of known size gets a Content-Length.
+          return new Response(
+            (async function* () {
+              await Bun.sleep(1);
+              yield rewritten;
+            })(),
+          );
         }
         return Response.json({ error: "NOT_FOUND", message: "not found" }, { status: 404 });
       },
@@ -114,6 +126,11 @@ export const platformbFsAgentFsUpload: Scenario = {
         plain?.message === `Upload ${plainName} for task ${taskId}` && plain.encoding === null,
         `A plain version message was changed: ${JSON.stringify(plain)}`,
       );
+
+      // --- a streamed download has the size of its bytes, not the size recorded at upload
+      const raw = await ctx.api("GET", `${base}/${asString(asRecord(response.json).id, "id")}/raw`);
+      expectStatus(raw, [200], "download an attachment that agent-fs streams");
+      expect(raw.text === rewritten, `The streamed download was cut: ${JSON.stringify(raw.text)}`);
 
       // --- a name beyond Latin-1: the narrow no-break space of a macOS screenshot name
       const wideName = `Screenshot ${ctx.nonce} at 9.41.07 AM.png`;

@@ -45,6 +45,18 @@ async function answerCredential(page: Page, id: string, kind: Kind, registeredAt
   });
 }
 
+/**
+ * Loads the agent page and waits for its credential read. The chip needs that read, and a cold
+ * load on a busy runner can take longer than the 5 s of one assertion.
+ */
+async function loadWithCredential(page: Page, id: string, load: () => Promise<unknown>) {
+  const answered = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/agents/${id}?include=credential`),
+  );
+  await load();
+  await answered;
+}
+
 test.describe("worker token @local", () => {
   let worker: { id: string; name: string };
 
@@ -238,7 +250,7 @@ test.describe("worker token @local", () => {
   }) => {
     const dialog = page.getByRole("dialog");
     await answerCredential(page, worker.id, "runtime_token", new Date().toISOString());
-    await page.goto(`/agents/${worker.id}`);
+    await loadWithCredential(page, worker.id, () => page.goto(`/agents/${worker.id}`));
     await expect(chip(page)).toHaveText("Pool token");
     await chip(page).click();
     await expect(dialog).toContainText("The pool creates and replaces its token.");
@@ -246,7 +258,7 @@ test.describe("worker token @local", () => {
 
     await page.unrouteAll({ behavior: "wait" });
     await answerCredential(page, worker.id, "unknown", null);
-    await page.reload();
+    await loadWithCredential(page, worker.id, () => page.reload());
     await expect(chip(page)).toHaveText("Unknown until restart");
     await chip(page).click();
     await expect(dialog).toContainText("Not recorded");

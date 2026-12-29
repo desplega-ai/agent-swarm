@@ -265,6 +265,12 @@ export const platformExternalTools: Scenario = {
             400,
           );
         }
+        if (String(text.body).includes("unsupported-type")) {
+          return jsonResponse(
+            { error: { code: 131051, message: "Unsupported message type" } },
+            400,
+          );
+        }
         if (String(text.body).includes("explode"))
           return jsonResponse({ error: { message: "upstream exploded" } }, 500);
         return jsonResponse({
@@ -331,6 +337,20 @@ export const platformExternalTools: Scenario = {
         expired.data.sessionWindowExpired === true,
         "the tool flags the expired session window",
       );
+      const unsupported = await callTool(worker, "send-whatsapp-message", {
+        phoneNumberId,
+        to: "34600000001",
+        body: "unsupported-type",
+      });
+      expectToolError(
+        unsupported,
+        "send an unsupported message type",
+        "Kapso send failed: Unsupported message type",
+      );
+      expect(
+        unsupported.data.sessionWindowExpired === false,
+        "error 131051 is not flagged as a session-window expiry",
+      );
       const exploded = await callTool(worker, "send-whatsapp-message", {
         phoneNumberId,
         to: "34600000001",
@@ -360,7 +380,7 @@ export const platformExternalTools: Scenario = {
           kapsoBefore,
         "refused Kapso registrations persist nothing",
       );
-      expect(kapso.requests.length === 4, "refused Kapso registrations make no upstream call");
+      expect(kapso.requests.length === 5, "refused Kapso registrations make no upstream call");
 
       // ── AgentMail inbox mappings ───────────────────────────────────────────
       const inboxId = `inb_${ctx.nonce}`;

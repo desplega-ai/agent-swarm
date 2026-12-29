@@ -1,4 +1,4 @@
-import { ExternalLink, Info, MoreHorizontal, Plug } from "lucide-react";
+import { ArrowLeft, ExternalLink, MoreHorizontal, Plug } from "lucide-react";
 import { type ComponentType, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -116,7 +116,10 @@ export default function IntegrationDetailPage() {
           description={`No integration matches "${id ?? ""}".`}
           action={
             <Button asChild size="sm" variant="outline">
-              <Link to="/integrations/tools">← Back to Connect</Link>
+              <Link to="/integrations/tools">
+                <ArrowLeft />
+                Back to Tools
+              </Link>
             </Button>
           }
         />
@@ -250,8 +253,8 @@ function IntegrationDetailInner({
       const reload = await reloadConfig.mutateAsync();
       const summary =
         reload.integrationsReinitialized.length > 0
-          ? `Applied live to: ${reload.integrationsReinitialized.join(", ")}`
-          : "Applied live (no integration re-init needed)";
+          ? `Applied to ${reload.integrationsReinitialized.join(", ")}`
+          : "Settings applied";
       toast.success(summary);
     } catch {
       // reload hook surfaces its own error toast
@@ -333,8 +336,8 @@ function IntegrationDetailInner({
       {isReplaced ? null : allFields.length === 0 ? (
         <EmptyState
           icon={Plug}
-          title="No configurable fields"
-          description="This integration has no key/value fields. See the docs for the required setup steps."
+          title="Nothing to set here"
+          description="The docs have the setup steps."
         />
       ) : hasConfigGroups ? (
         <ConfigGroupSections
@@ -348,18 +351,14 @@ function IntegrationDetailInner({
       ) : (
         <div className="space-y-6">
           {isGithub && (
-            <p className="flex items-start gap-2 text-xs text-muted-foreground">
-              <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                PAT mode is the default. For GitHub App mode (recommended in production), open{" "}
-                <em>Advanced</em>.
-              </span>
+            <p className="text-xs text-muted-foreground">
+              A personal access token is the default. For a GitHub App (recommended in production),
+              open Advanced.
             </p>
           )}
 
           {requiredFields.length > 0 && (
             <FieldGroup
-              title="Required"
               fields={requiredFields}
               state={state}
               configs={configs}
@@ -370,20 +369,18 @@ function IntegrationDetailInner({
           )}
 
           {advancedFields.length > 0 && (
-            <details className="border border-border rounded-md">
-              <summary className="cursor-pointer px-4 py-2 text-sm font-medium select-none">
-                Advanced ({advancedFields.length})
+            <details>
+              <summary className="cursor-pointer text-sm font-semibold select-none">
+                Advanced
               </summary>
-              <div className="px-4 pb-4 pt-2">
+              <div className="pt-4">
                 <FieldGroup
-                  title=""
                   fields={advancedFields}
                   state={state}
                   configs={configs}
                   envPresence={envPresence}
                   onUpdate={updateField}
                   onClearField={handleClearField}
-                  bare
                 />
               </div>
             </details>
@@ -403,7 +400,10 @@ function IntegrationDetailInner({
       {/* Header */}
       <div className="flex flex-col gap-2">
         <Button asChild size="sm" variant="ghost" className="self-start text-muted-foreground">
-          <Link to={connectPageHref(def)}>← All {connectPageTitle(def.category)}</Link>
+          <Link to={connectPageHref(def)}>
+            <ArrowLeft />
+            All {connectPageTitle(def.category)}
+          </Link>
         </Button>
         <PageHeader
           title={
@@ -448,15 +448,15 @@ function IntegrationDetailInner({
             {/* Action bar, hidden when a special flow replaces the generic form. */}
             {/* Below lg the bar moves under the form and sticks to the bottom; Disable and Reset go into a "…" menu. */}
             {!isReplaced && (
-              <div className="flex flex-wrap items-center gap-2 border border-border rounded-md p-3 bg-muted/20 max-lg:order-last max-lg:sticky max-lg:bottom-0 max-lg:z-10 max-lg:flex-nowrap max-lg:bg-background/95 max-lg:backdrop-blur max-lg:shadow-sm max-lg:p-2">
+              <div className="flex flex-wrap items-center gap-2 max-lg:order-last max-lg:sticky max-lg:bottom-0 max-lg:z-10 max-lg:flex-nowrap max-lg:border-t max-lg:border-border max-lg:bg-background max-lg:py-2">
                 <Button
                   onClick={handleSave}
                   disabled={!hasDirty || upsertBatch.isPending}
-                  className="bg-primary hover:bg-primary/90 max-lg:flex-1"
+                  className="max-lg:flex-1"
                   size="sm"
                 >
                   {upsertBatch.isPending
-                    ? "Saving..."
+                    ? "Saving…"
                     : hasDirty
                       ? `Save ${dirtyEntries.length} change${dirtyEntries.length === 1 ? "" : "s"}`
                       : "Save changes"}
@@ -565,15 +565,15 @@ function IntegrationDetailInner({
           <AlertDialogHeader>
             <AlertDialogTitle>Reset {def.name} integration?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes every dashboard-managed configuration key for this integration
-              {def.disableKey ? ` (including ${def.disableKey})` : ""}. You'll be able to
-              reconfigure them from scratch. API-managed write-only credentials are preserved.
+              This deletes every value saved here for {def.name}
+              {def.disableKey ? ` (including ${def.disableKey})` : ""}. You can enter them again
+              later. Credentials set on the API server stay.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={handleReset}>
-              Reset
+              Reset integration
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -583,14 +583,13 @@ function IntegrationDetailInner({
 }
 
 interface FieldGroupProps {
-  title: string;
+  title?: string;
   fields: IntegrationField[];
   state: DirtyState;
   configs: SwarmConfig[];
   envPresence: EnvPresenceMap;
   onUpdate: (key: string, patch: Partial<DirtyField>) => void;
   onClearField: (key: string) => void;
-  bare?: boolean;
 }
 
 interface ConfigGroupSectionsProps {
@@ -636,7 +635,8 @@ function ConfigGroupSections({
               {group.docsUrl && (
                 <Button asChild size="sm" variant="outline" className="gap-1 shrink-0">
                   <a href={group.docsUrl} target="_blank" rel="noreferrer">
-                    Docs <ExternalLink className="h-3 w-3" />
+                    Docs
+                    <ExternalLink aria-hidden />
                   </a>
                 </Button>
               )}
@@ -667,20 +667,18 @@ function ConfigGroupSections({
             )}
 
             {advancedFields.length > 0 && (
-              <details className="rounded-md border border-border bg-background/60">
-                <summary className="cursor-pointer px-4 py-2 text-sm font-medium select-none">
-                  Advanced ({advancedFields.length})
+              <details>
+                <summary className="cursor-pointer text-xs font-medium text-muted-foreground select-none">
+                  Advanced
                 </summary>
-                <div className="px-4 pb-4 pt-2">
+                <div className="pt-3">
                   <FieldGroup
-                    title=""
                     fields={advancedFields}
                     state={state}
                     configs={configs}
                     envPresence={envPresence}
                     onUpdate={onUpdate}
                     onClearField={onClearField}
-                    bare
                   />
                 </div>
               </details>
@@ -700,7 +698,6 @@ function FieldGroup({
   envPresence,
   onUpdate,
   onClearField,
-  bare,
 }: FieldGroupProps) {
   const poolLists = usePoolKeysSupport() !== "legacy";
   const content = (
@@ -734,15 +731,11 @@ function FieldGroup({
     </div>
   );
 
-  if (bare) return content;
+  if (!title) return content;
 
   return (
     <section className="space-y-3">
-      {title && (
-        <h2 className="text-sm font-semibold uppercase text-muted-foreground tracking-wide">
-          {title}
-        </h2>
-      )}
+      <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
       {content}
     </section>
   );

@@ -37,7 +37,7 @@ export function FileSubtitle({ file }: { file: DrivePath }) {
   const stat = useFileStat(file);
   return (
     // A fixed height: the "Updated to vN" chip does not move the page.
-    <p className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+    <p className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
       {stat ? <FileFacts file={file} stat={stat} /> : null}
     </p>
   );
@@ -48,11 +48,9 @@ function FileFacts({ file, stat }: { file: DrivePath; stat: StatResult }) {
   const author = authorLabel(stat.author);
   return (
     <>
-      <span className="after:ml-1.5 after:content-['·']">v{stat.currentVersion}</span>
+      <span className="font-mono tabular-nums">v{stat.currentVersion}</span>
       {/* Phones keep the version and the time. */}
-      {author ? (
-        <span className="hidden after:ml-1.5 after:content-['·'] sm:inline">{author}</span>
-      ) : null}
+      {author ? <span className="hidden sm:inline">{author}</span> : null}
       <time dateTime={stat.modifiedAt} title={stat.modifiedAt}>
         {formatRelative(stat.modifiedAt)}
       </time>

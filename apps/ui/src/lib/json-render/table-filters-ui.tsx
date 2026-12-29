@@ -362,7 +362,7 @@ export function PhoneFilterButton({
           <ListFilter className="size-3.5" aria-hidden />
           Filters
           {activeCount > 0 ? (
-            <span className="rounded-full bg-primary px-1.5 text-[11px] font-medium tabular-nums text-primary-foreground">
+            <span className="rounded-full bg-muted px-1.5 font-mono text-meta tabular-nums text-foreground">
               {activeCount}
             </span>
           ) : null}

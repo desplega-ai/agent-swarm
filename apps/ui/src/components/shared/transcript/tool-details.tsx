@@ -81,7 +81,7 @@ function DetailBlock({
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className="flex min-h-6 items-center gap-2 text-meta">
-        <span className="font-mono tracking-wider uppercase">{label}</span>
+        <span className="font-medium">{label}</span>
         {meta}
         {text ? <MessageCopyButton text={text} label={`Copy ${label.toLowerCase()}`} /> : null}
       </div>

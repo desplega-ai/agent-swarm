@@ -31,7 +31,7 @@ import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state
 import { savedRuntimeByAgent } from "@/lib/agent-saved-runtime";
 import { getAgentModelDisplay, getAgentModelPresentation } from "@/lib/agents-list-model-display";
 import { agentSearchText, matchesSearchTerms } from "@/lib/list-search";
-import { formatSmartTime } from "@/lib/utils";
+import { cn, formatSmartTime } from "@/lib/utils";
 
 export default function AgentsPage() {
   const navigate = useNavigate();
@@ -111,7 +111,7 @@ export default function AgentsPage() {
         width: 250,
         minWidth: 180,
         cellRenderer: (params: { value: string; data: AgentWithTasks | undefined }) => (
-          <span className="flex items-center gap-2 font-semibold">
+          <span className="flex items-center gap-2 font-medium">
             <AgentAvatar
               agentId={params.data?.id}
               agentName={params.data?.name ?? params.value}
@@ -147,7 +147,7 @@ export default function AgentsPage() {
       {
         field: "status",
         headerName: "Status",
-        width: 120,
+        width: 170,
         cellRenderer: (params: { data: AgentWithTasks | undefined }) =>
           params.data ? <AgentStatusBadge agent={params.data} /> : null,
       },
@@ -161,8 +161,8 @@ export default function AgentsPage() {
           if (!agent) return "";
           const max = agent.capacity?.max ?? agent.maxTasks ?? null;
           const current = agent.capacity?.current ?? null;
-          if (max == null && current == null) return "–";
-          return `${current ?? "–"}/${max ?? "∞"}`;
+          if (max == null && current == null) return "";
+          return `${current ?? 0} of ${max ?? "∞"}`;
         },
         cellRenderer: (params: { data: AgentWithTasks | undefined }) => {
           const agent = params.data;
@@ -174,12 +174,13 @@ export default function AgentsPage() {
             return <span className="text-muted-foreground">—</span>;
           }
           return (
-            <span className="inline-flex items-baseline gap-1 tabular-nums">
-              <span className={atCapacity ? "text-status-error-strong" : "text-muted-foreground"}>
-                {current ?? "–"}
-              </span>
-              <span className="text-muted-foreground/60">/</span>
-              <span className="font-medium text-foreground">{max ?? "∞"}</span>
+            <span
+              className={cn(
+                "font-mono tabular-nums",
+                atCapacity ? "text-status-error-strong" : "text-foreground",
+              )}
+            >
+              {current ?? 0} of {max ?? "∞"}
             </span>
           );
         },
@@ -187,7 +188,7 @@ export default function AgentsPage() {
       ...(modelColumnGate.supported ? [modelColumn] : []),
       {
         field: "lastUpdatedAt",
-        headerName: "Last Updated",
+        headerName: "Last updated",
         flex: 1,
         minWidth: 150,
         valueFormatter: (params) => (params.value ? formatSmartTime(params.value) : ""),
@@ -246,7 +247,7 @@ export default function AgentsPage() {
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
+            <SelectItem value="all">All statuses</SelectItem>
             <SelectItem value="idle">Idle</SelectItem>
             <SelectItem value="busy">Busy</SelectItem>
             <SelectItem value="offline">Offline</SelectItem>
@@ -271,7 +272,6 @@ export default function AgentsPage() {
               <MobileListRow
                 key={agent.id}
                 to={`/agents/${agent.id}`}
-                live={agent.status === "busy"}
                 leading={<AgentAvatar agentId={agent.id} agentName={agent.name} size="sm" />}
                 title={agent.name}
                 status={<AgentStatusBadge agent={agent} />}

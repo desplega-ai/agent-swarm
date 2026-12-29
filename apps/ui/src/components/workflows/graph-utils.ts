@@ -137,13 +137,12 @@ export function toReactFlowGraph(
       target: edge.target,
       targetHandle: "input",
       label: edge.sourcePort !== "default" ? edge.sourcePort : undefined,
-      animated: bothCompleted,
-      style: bothCompleted ? { stroke: "var(--color-emerald-500)" } : undefined,
+      style: bothCompleted ? { stroke: "var(--color-status-success)" } : undefined,
       markerEnd: {
         type: MarkerType.ArrowClosed,
         width: 18,
         height: 18,
-        color: bothCompleted ? "var(--color-emerald-500)" : "currentColor",
+        color: bothCompleted ? "var(--color-status-success)" : "currentColor",
       },
     };
   });

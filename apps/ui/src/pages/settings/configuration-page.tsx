@@ -66,7 +66,8 @@ export default function ConfigurationPage() {
             (e) =>
               e.key.toLowerCase().includes(q) ||
               e.label.toLowerCase().includes(q) ||
-              e.description.toLowerCase().includes(q),
+              e.description.toLowerCase().includes(q) ||
+              e.help?.toLowerCase().includes(q),
           )
         : group.entries;
       if (entries.length > 0) result.push({ group, entries });
@@ -95,7 +96,7 @@ export default function ConfigurationPage() {
       onSuccess: (result) => {
         const count = result.configsLoaded;
         if (count === 0) {
-          toast.success("Config reloaded — no stored values to apply");
+          toast.success("Config reloaded. No saved values to apply.");
           return;
         }
         toast.success("Config reloaded", {
@@ -105,7 +106,7 @@ export default function ConfigurationPage() {
           description: (
             <div className="space-y-1 text-popover-foreground">
               <p className="text-xs">
-                Re-applied {count} value{count === 1 ? "" : "s"} to the environment.
+                {count} saved value{count === 1 ? "" : "s"} applied.
               </p>
               {result.keysUpdated.length > 0 && (
                 <p className="font-mono text-[11px] leading-relaxed break-all">
@@ -121,24 +122,7 @@ export default function ConfigurationPage() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-6">
-      {/* Description wrapped to 5 lines beside Reload on mobile, header is desktop-only */}
-      <PageHeader
-        className="hidden sm:flex"
-        title="Configuration"
-        description="Tune swarm-wide behaviour — steering, memory, heartbeat, harness, integrations, and branding — without hand-editing .env."
-        action={
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={handleReload}
-            disabled={reloadConfig.isPending}
-          >
-            <RefreshCw className={cn("h-4 w-4", reloadConfig.isPending && "animate-spin")} />
-            Reload config
-          </Button>
-        }
-      />
+      <PageHeader title="Configuration" />
 
       {error && (
         <Alert variant="destructive">
@@ -148,7 +132,6 @@ export default function ConfigurationPage() {
         </Alert>
       )}
 
-      {/* On mobile, Reload sits beside the search as an icon button */}
       <div className="flex items-center gap-2">
         <div className="relative max-w-sm w-full">
           <Search
@@ -157,24 +140,13 @@ export default function ConfigurationPage() {
           />
           <Input
             type="search"
-            placeholder="Search settings..."
+            placeholder="Search settings…"
             value={search}
             onChange={(e) => setParam("search", e.target.value)}
             className="pl-8"
             aria-label="Search configuration settings"
           />
         </div>
-        <Button
-          type="button"
-          size="icon"
-          variant="outline"
-          className="sm:hidden shrink-0"
-          onClick={handleReload}
-          disabled={reloadConfig.isPending}
-          aria-label="Reload config"
-        >
-          <RefreshCw className={cn("h-4 w-4", reloadConfig.isPending && "animate-spin")} />
-        </Button>
         {!searching && visibleGroups.length > 1 ? (
           <Button
             type="button"
@@ -188,6 +160,18 @@ export default function ConfigurationPage() {
             {allOpen ? "Collapse all" : "Expand all"}
           </Button>
         ) : null}
+        {/* Icon only on a phone, so the search keeps its width. */}
+        <Button
+          type="button"
+          variant="outline"
+          className={cn("shrink-0", (searching || visibleGroups.length < 2) && "ml-auto")}
+          onClick={handleReload}
+          disabled={reloadConfig.isPending}
+          aria-label="Reload config"
+        >
+          <RefreshCw className={cn("h-4 w-4", reloadConfig.isPending && "animate-spin")} />
+          <span className="max-sm:hidden">Reload config</span>
+        </Button>
       </div>
 
       {visibleGroups.length === 0 ? (
@@ -225,36 +209,21 @@ export default function ConfigurationPage() {
                 )}
               </div>
             ) : (
-              <CollapsedGroup
-                key={group.id}
-                group={group}
-                count={entries.length}
-                onOpen={() => toggle(group.id)}
-              />
+              <CollapsedGroup key={group.id} group={group} onOpen={() => toggle(group.id)} />
             ),
           )}
         </div>
       )}
 
       <p className="text-xs text-muted-foreground pb-2">
-        Values saved here are stored in the swarm config and take precedence over environment
-        variables, at boot and on reload. Settings marked Restart required need a server restart.
+        A saved value replaces the environment variable of the same name.
       </p>
     </div>
   );
 }
 
 // Configuration is 70 phone screens, a collapsed group is one compact row
-function CollapsedGroup({
-  group,
-  count,
-  onOpen,
-}: {
-  group: ConfigCatalogGroup;
-  count: number;
-  onOpen: () => void;
-}) {
-  const Icon = group.icon;
+function CollapsedGroup({ group, onOpen }: { group: ConfigCatalogGroup; onOpen: () => void }) {
   return (
     <Card className="py-0 gap-0 transition-colors hover:border-primary/40">
       <button
@@ -263,16 +232,7 @@ function CollapsedGroup({
         aria-expanded={false}
         className="flex w-full items-center gap-3 px-4 py-3 text-left sm:px-6 sm:py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 rounded-xl"
       >
-        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 truncate font-semibold leading-tight">{group.title}</span>
-            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-              {count} setting{count === 1 ? "" : "s"}
-            </span>
-          </span>
-          <span className="truncate text-sm text-muted-foreground">{group.description}</span>
-        </span>
+        <span className="min-w-0 flex-1 truncate font-semibold leading-tight">{group.title}</span>
         <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       </button>
     </Card>

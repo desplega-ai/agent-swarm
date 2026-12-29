@@ -228,7 +228,6 @@ export function UploadList() {
     >
       <header className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
         <h2 className="flex items-center gap-2 text-sm font-medium">
-          <Upload className="size-4 text-muted-foreground" aria-hidden />
           Uploads
           <span className="text-muted-foreground tabular-nums">
             {finished} of {items.length}

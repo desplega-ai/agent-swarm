@@ -136,7 +136,7 @@ export function FormFileField({
                   <FileKindIcon name={file.name} isFolder={false} />
                   <span className="min-w-0 flex-1 truncate">{file.name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {formatBytes(file.size)} · uploads on submit
+                    {formatBytes(file.size)}, uploads on submit
                   </span>
                   <Button
                     type="button"

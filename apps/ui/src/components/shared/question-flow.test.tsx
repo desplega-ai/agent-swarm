@@ -24,6 +24,7 @@ afterAll(async () => {
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/lib/approval-format", () => require("../../lib/approval-format"));
 mock.module("@/lib/approval-shortcuts", () => require("../../lib/approval-shortcuts"));
+mock.module("@/lib/plain-text", () => require("../../lib/plain-text"));
 mock.module("@/components/kibo-ui/spinner", () => require("../../components/kibo-ui/spinner"));
 mock.module("@/components/ui/spinner", () => require("../../components/ui/spinner"));
 mock.module("@/components/ui/alert-dialog", () => require("../../components/ui/alert-dialog"));
@@ -31,16 +32,23 @@ mock.module("@/components/ui/button", () => require("../../components/ui/button"
 mock.module("@/components/ui/tooltip", () => require("../../components/ui/tooltip"));
 mock.module("@/components/ui/dialog", () => require("../../components/ui/dialog"));
 mock.module("@/components/ui/kbd", () => require("../../components/ui/kbd"));
-mock.module("@/components/ui/tabs", () => require("../../components/ui/tabs"));
 mock.module("@/components/shared/fade-in", () => require("./fade-in"));
 mock.module("@/components/shared/questions/keyboard", () => require("./questions/keyboard"));
 // SubmitBar is the real one: these tests cover what QuestionFlow hands it.
 mock.module("@/components/shared/questions/submit-bar", () => require("./questions/submit-bar"));
 // The cards are out of scope here (and pull in markdown rendering).
 mock.module("@/components/shared/questions/question-card", () => ({
-  QuestionCard: forwardRef<HTMLElement, { children?: ReactNode }>(({ children }, ref) => (
-    <section ref={ref}>{children}</section>
-  )),
+  QuestionCard: forwardRef<HTMLElement, { children?: ReactNode; beam: boolean }>(
+    ({ children, beam }, ref) => (
+      <section ref={ref} data-beam={beam}>
+        {children}
+      </section>
+    ),
+  ),
+}));
+mock.module("@/components/shared/questions/question-line", () => ({
+  QuestionLine: () => null,
+  QuestionText: () => null,
 }));
 mock.module("@/components/shared/questions/option-pickers", () =>
   require("./questions/option-pickers"),
@@ -61,6 +69,7 @@ async function mount(props: {
   questions: ApprovalQuestion[];
   initialValues?: Record<string, unknown>;
   submitLabel?: string;
+  beam?: boolean;
   onSubmit?: () => Promise<void>;
   onChange?: (values: Record<string, unknown>) => void;
   embedded?: boolean;
@@ -75,6 +84,7 @@ async function mount(props: {
           questions={props.questions}
           initialValues={props.initialValues}
           submitLabel={props.submitLabel}
+          beam={props.beam}
           embedded={props.embedded}
           onSubmit={props.onSubmit ?? (async () => {})}
           onChange={props.onChange}
@@ -94,6 +104,37 @@ async function mount(props: {
   };
   return { container, submitButton, unmount };
 }
+
+describe("QuestionFlow without a bar from the page", () => {
+  test("draws its own count and button", async () => {
+    const view = await mount({ questions: [approvalQuestion], embedded: true });
+    expect(view.container.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(view.container.textContent).toContain("0of 1 answered");
+    expect(view.submitButton()?.textContent).toContain("Submit");
+    await view.unmount();
+  });
+});
+
+describe("QuestionFlow moving border", () => {
+  const beams = async (beam?: boolean) => {
+    const view = await mount({
+      questions: [textQuestion, approvalQuestion, { ...approvalQuestion, id: "ship" }],
+      initialValues: { email: "demo@example.com" },
+      beam,
+    });
+    const marks = [...view.container.querySelectorAll("section")].map((card) => card.dataset.beam);
+    await view.unmount();
+    return marks;
+  };
+
+  test("marks only the first open question", async () => {
+    expect(await beams(true)).toEqual(["false", "true", "false"]);
+  });
+
+  test("stays off on an optional form", async () => {
+    expect(await beams()).toEqual(["false", "false", "false"]);
+  });
+});
 
 describe("QuestionFlow submit label", () => {
   test("a click on the labelled button submits the flow", async () => {

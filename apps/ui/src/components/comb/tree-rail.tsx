@@ -324,7 +324,7 @@ export function TreeRail({
                 role="none"
                 className={cn(
                   "group/row hover-linger relative flex items-center rounded-md pr-1 transition-colors hover:bg-accent/50",
-                  selected && "bg-accent font-medium text-foreground",
+                  selected && "bg-accent text-foreground",
                 )}
                 style={{ paddingLeft: indent(row.level) }}
               >

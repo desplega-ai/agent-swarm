@@ -233,8 +233,8 @@ describe("scrubJsonValue JSON-validity guard", () => {
       expect(parsed.note).toBe("guard-context");
       expect(parsed.key).toBe(`[REDACTED:${secret.name}]`);
       expect(out).not.toContain(secret.value);
-      // One whole-string call, then one per leaf string.
-      expect(spy.mock.calls.length).toBeGreaterThan(1);
+      // The whole-string pass did break the JSON, so `out` came from the fallback.
+      expect(spy.mock.results[0]?.value).toStartWith('{"note":"""');
     } finally {
       spy.mockRestore();
     }

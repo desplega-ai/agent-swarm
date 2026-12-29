@@ -551,8 +551,9 @@ export function QuestionField({
             />
           )}
           {showKeys ? (
-            <span className="hidden items-center gap-1 text-[11px] text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:flex">
-              <KeyHint>Esc</KeyHint> leaves the field · <KeyHint>{MOD}</KeyHint>
+            <span className="hidden items-center gap-1 text-meta text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:flex">
+              <KeyHint>Esc</KeyHint> leaves the field
+              <KeyHint className="ml-2">{MOD}</KeyHint>
               <KeyHint>↵</KeyHint> submits
             </span>
           ) : null}

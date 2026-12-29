@@ -1,6 +1,6 @@
 import type { ColDef, ICellRendererParams } from "ag-grid-community";
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAgents } from "@/api/hooks/use-agents";
 import {
@@ -24,6 +24,8 @@ import type {
   PricingTokenClass,
 } from "@/api/types";
 import { DataGrid, HIDE_WHEN_COMPACT } from "@/components/shared/data-grid";
+import { harnessLabel } from "@/components/shared/harness-cell";
+import { HarnessIcon } from "@/components/shared/harness-icon";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import {
   AlertDialog,
@@ -35,7 +37,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -92,7 +93,7 @@ function SpendBar({ spend, budget }: { spend: number; budget: number | null }) {
   if (!budget || budget <= 0) {
     return (
       <div className="flex w-full items-baseline gap-2 text-xs">
-        <span className="font-mono">{formatUsd(spend)}</span>
+        <span className="font-mono tabular-nums">{formatUsd(spend)}</span>
         <span className="text-muted-foreground">No limit</span>
       </div>
     );
@@ -102,12 +103,12 @@ function SpendBar({ spend, budget }: { spend: number; budget: number | null }) {
   return (
     <div className="w-full space-y-1">
       <div className="flex justify-between gap-2 text-xs">
-        <span className="font-mono">
-          {formatUsd(spend)} / {formatUsd(budget)}
+        <span className="font-mono tabular-nums">
+          {formatUsd(spend)} of {formatUsd(budget)}
         </span>
         <span
           className={cn(
-            "font-medium",
+            "font-mono tabular-nums",
             ratio >= 1 ? "text-status-error-strong" : "text-muted-foreground",
           )}
         >
@@ -148,6 +149,7 @@ function BudgetDialog({
     initialDailyBudgetUsd != null ? String(initialDailyBudgetUsd) : "",
   );
   const upsert = useUpsertBudget();
+  const inputId = useId();
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -172,14 +174,15 @@ function BudgetDialog({
             </DialogTitle>
             <DialogDescription>
               {scope === "global"
-                ? "Maximum total daily spend across all agents."
-                : `Maximum daily spend for ${scopeLabel}.`}
+                ? "The most that all agents together can spend in a day."
+                : `The most that ${scopeLabel} can spend in a day.`}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label>Daily budget (USD) *</Label>
+              <Label htmlFor={inputId}>Daily budget (USD) *</Label>
               <Input
+                id={inputId}
                 type="number"
                 step="0.01"
                 min={0}
@@ -190,7 +193,7 @@ function BudgetDialog({
                 autoFocus
               />
               <p className="text-xs text-muted-foreground">
-                Set to 0 to block all new tasks for this scope.
+                Set to 0 to block all new tasks{scope === "global" ? "" : ` for ${scopeLabel}`}.
               </p>
             </div>
           </div>
@@ -199,7 +202,7 @@ function BudgetDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={upsert.isPending}>
-              {upsert.isPending ? "Saving..." : "Save"}
+              {upsert.isPending ? "Saving..." : "Save budget"}
             </Button>
           </DialogFooter>
         </form>
@@ -210,8 +213,24 @@ function BudgetDialog({
 
 // ─── pricing add dialog ───────────────────────────────────────────────────────
 
+const NO_PRICES = "No prices set. The swarm uses the cost that each harness reports.";
 const PRICING_PROVIDERS: PricingProvider[] = ["claude", "codex", "pi"];
 const PRICING_TOKEN_CLASSES: PricingTokenClass[] = ["input", "cached_input", "output"];
+
+/** "cached_input" as "Cached input". */
+function tokenTypeLabel(tokenClass: string): string {
+  const words = tokenClass.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function PricingProviderName({ provider }: { provider: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <HarnessIcon harness={provider} className="size-3.5" />
+      {harnessLabel(provider)}
+    </span>
+  );
+}
 
 function AddPricingDialog({
   open,
@@ -226,6 +245,7 @@ function AddPricingDialog({
   const [pricePerMillionUsd, setPricePerMillionUsd] = useState("");
   const insert = useInsertPricing();
   const [error, setError] = useState<string | null>(null);
+  const formId = useId();
   const { data: modelsCatalog } = useModelsCatalog();
   // Suggestions only: any id still works, including one the catalog lacks.
   const modelSuggestions = useMemo(
@@ -246,7 +266,7 @@ function AddPricingDialog({
           setPricePerMillionUsd("");
           onOpenChange(false);
         },
-        onError: (err) => setError(err instanceof Error ? err.message : "Failed to insert"),
+        onError: (err) => setError(err instanceof Error ? err.message : "Could not add the price."),
       },
     );
   }
@@ -256,42 +276,41 @@ function AddPricingDialog({
       <DialogContent className="max-w-md">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>Add pricing row</DialogTitle>
+            <DialogTitle>Add price</DialogTitle>
             <DialogDescription>
-              Pricing is append-only — adding a new row supersedes the previous active row from now
-              forward.
+              The new price replaces the current one from now on. Earlier prices stay in the list.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Provider *</Label>
+                <Label htmlFor={`${formId}-provider`}>Harness *</Label>
                 <Select value={provider} onValueChange={(v) => setProvider(v as PricingProvider)}>
-                  <SelectTrigger>
+                  <SelectTrigger id={`${formId}-provider`} className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {PRICING_PROVIDERS.map((p) => (
                       <SelectItem key={p} value={p}>
-                        {p}
+                        <PricingProviderName provider={p} />
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>Token class *</Label>
+                <Label htmlFor={`${formId}-tokens`}>Token type *</Label>
                 <Select
                   value={tokenClass}
                   onValueChange={(v) => setTokenClass(v as PricingTokenClass)}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id={`${formId}-tokens`} className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {PRICING_TOKEN_CLASSES.map((c) => (
                       <SelectItem key={c} value={c}>
-                        {c}
+                        {tokenTypeLabel(c)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -299,10 +318,11 @@ function AddPricingDialog({
               </div>
             </div>
             <div className="space-y-2">
-              <Label>Model *</Label>
+              <Label htmlFor={`${formId}-model`}>Model *</Label>
               <Input
+                id={`${formId}-model`}
                 list="pricing-model-suggestions"
-                placeholder="Type or pick a catalog model ID"
+                placeholder="Pick a model or type its ID"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
                 required
@@ -315,18 +335,19 @@ function AddPricingDialog({
                     label={[
                       option.label,
                       option.cost
-                        ? `${formatCost(option.cost.input, { precision: 2, placeholder: "?" })} in / ${formatCost(option.cost.output, { precision: 2, placeholder: "?" })} out per 1M`
+                        ? `${formatCost(option.cost.input, { precision: 2, placeholder: "?" })} in and ${formatCost(option.cost.output, { precision: 2, placeholder: "?" })} out per 1M`
                         : null,
                     ]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(", ")}
                   />
                 ))}
               </datalist>
             </div>
             <div className="space-y-2">
-              <Label>Price per 1M tokens (USD) *</Label>
+              <Label htmlFor={`${formId}-price`}>Price per 1M tokens (USD) *</Label>
               <Input
+                id={`${formId}-price`}
                 type="number"
                 step="0.000001"
                 min={0}
@@ -343,7 +364,7 @@ function AddPricingDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={insert.isPending}>
-              {insert.isPending ? "Adding..." : "Add row"}
+              {insert.isPending ? "Adding..." : "Add price"}
             </Button>
           </DialogFooter>
         </form>
@@ -354,26 +375,31 @@ function AddPricingDialog({
 
 // ─── refusals row utilities ──────────────────────────────────────────────────
 
-function refusalCauseBadge(cause: BudgetRefusalNotification["cause"]) {
-  if (cause === "global") {
-    return (
-      <Badge
-        variant="outline"
-        size="tag"
-        className="border-status-error/30 text-status-error-strong"
-      >
-        GLOBAL
-      </Badge>
-    );
-  }
+/** The budget that blocked the task. The server also sends "user", which the client type lacks. */
+function refusedBy(cause: string | undefined): string {
+  if (cause === "global") return "Global budget";
+  if (cause === "agent") return "Agent budget";
+  return cause === "user" ? "Person's budget" : (cause ?? "");
+}
+
+/** A titled block. No card: the grid inside draws its own border. */
+function Section({
+  title,
+  action,
+  children,
+}: {
+  title: ReactNode;
+  action?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <Badge
-      variant="outline"
-      size="tag"
-      className="border-status-active/30 text-status-active-strong"
-    >
-      AGENT
-    </Badge>
+    <section className="space-y-3">
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -391,7 +417,7 @@ export default function BudgetsPage() {
     startDate: today,
     groupBy: "agent",
   });
-  const { data: refusals, isLoading: loadingRefusals } = useBudgetRefusals(50);
+  const { data: refusals } = useBudgetRefusals(50);
   const { data: pricing, isLoading: loadingPricing } = usePricing();
   const { data: logs } = useLogs(200);
 
@@ -496,7 +522,8 @@ export default function BudgetsPage() {
           return (
             <Link
               to={`/agents/${row.agent.id}`}
-              className="font-medium hover:underline"
+              title={row.agent.name}
+              className="line-clamp-2 whitespace-normal break-words font-medium leading-tight hover:underline"
               onClick={(e) => e.stopPropagation()}
             >
               {row.agent.name}
@@ -506,7 +533,7 @@ export default function BudgetsPage() {
         },
       },
       {
-        headerName: "Daily spend / budget",
+        headerName: "Spent today",
         flex: 2,
         minWidth: 130,
         cellRenderer: (params: ICellRendererParams<(typeof agentRows)[number]>) => {
@@ -520,7 +547,7 @@ export default function BudgetsPage() {
         },
       },
       {
-        headerName: "Updated",
+        headerName: "Budget changed",
         context: HIDE_WHEN_COMPACT,
         width: 160,
         cellRenderer: (params: ICellRendererParams<(typeof agentRows)[number]>) => {
@@ -535,7 +562,7 @@ export default function BudgetsPage() {
       },
       {
         headerName: "Actions",
-        width: 80,
+        width: 100,
         pinned: "right",
         cellRenderer: (params: ICellRendererParams<(typeof agentRows)[number]>) => {
           const row = params.data;
@@ -607,12 +634,9 @@ export default function BudgetsPage() {
       },
       {
         field: "cause",
-        headerName: "Cause",
-        width: 110,
-        cellRenderer: (params: ICellRendererParams<BudgetRefusalNotification>) =>
-          params.value
-            ? refusalCauseBadge(params.value as BudgetRefusalNotification["cause"])
-            : null,
+        headerName: "Blocked by",
+        width: 140,
+        valueFormatter: (params) => refusedBy(params.value),
       },
       {
         headerName: "Agent",
@@ -636,28 +660,24 @@ export default function BudgetsPage() {
         },
       },
       {
-        headerName: "Spend / budget",
+        headerName: "Spent that day",
         flex: 1,
-        minWidth: 200,
+        minWidth: 180,
         cellRenderer: (params: ICellRendererParams<BudgetRefusalNotification>) => {
           const r = params.data;
           if (!r) return null;
-          if (r.cause === "global") {
-            return (
-              <span className="font-mono text-xs">
-                {formatUsd(r.globalSpendUsd ?? 0)} / {formatUsd(r.globalBudgetUsd ?? 0)}
-              </span>
-            );
-          }
+          const spend = r.cause === "global" ? r.globalSpendUsd : r.agentSpendUsd;
+          const budget = r.cause === "global" ? r.globalBudgetUsd : r.agentBudgetUsd;
+          if (budget == null) return <span className="text-muted-foreground">—</span>;
           return (
-            <span className="font-mono text-xs">
-              {formatUsd(r.agentSpendUsd ?? 0)} / {formatUsd(r.agentBudgetUsd ?? 0)}
+            <span className="font-mono text-xs tabular-nums">
+              {formatUsd(spend ?? 0)} of {formatUsd(budget)}
             </span>
           );
         },
       },
       {
-        headerName: "Parent task",
+        headerName: "Task",
         flex: 1,
         minWidth: 140,
         cellRenderer: (params: ICellRendererParams<BudgetRefusalNotification>) => {
@@ -675,7 +695,7 @@ export default function BudgetsPage() {
         },
       },
       {
-        headerName: "Follow-up",
+        headerName: "Follow-up task",
         flex: 1,
         minWidth: 140,
         cellRenderer: (params: ICellRendererParams<BudgetRefusalNotification>) => {
@@ -692,14 +712,6 @@ export default function BudgetsPage() {
           );
         },
       },
-      {
-        field: "date",
-        headerName: "Reset day",
-        width: 120,
-        cellRenderer: (params: ICellRendererParams<BudgetRefusalNotification>) => (
-          <span className="font-mono text-xs text-muted-foreground">{params.value}</span>
-        ),
-      },
     ],
     [agentMap],
   );
@@ -708,16 +720,13 @@ export default function BudgetsPage() {
     () => [
       {
         field: "provider",
-        headerName: "Provider",
-        // Provider / Effective from hide when compact; Model
+        headerName: "Harness",
+        // Harness and In use from hide when compact; Model
         // middle-truncates so the unique suffix shows; delete pinned right.
         context: HIDE_WHEN_COMPACT,
-        width: 100,
-        cellRenderer: (params: ICellRendererParams<PricingRow>) => (
-          <Badge variant="outline" size="tag">
-            {params.value}
-          </Badge>
-        ),
+        width: 120,
+        cellRenderer: (params: ICellRendererParams<PricingRow>) =>
+          params.value ? <PricingProviderName provider={params.value} /> : null,
       },
       {
         field: "model",
@@ -734,35 +743,29 @@ export default function BudgetsPage() {
       },
       {
         field: "tokenClass",
-        headerName: "Token class",
+        headerName: "Token type",
         width: 130,
-        cellRenderer: (params: ICellRendererParams<PricingRow>) => (
-          <Badge
-            variant="outline"
-            size="tag"
-            className="border-status-info/30 text-status-info-strong"
-          >
-            {params.value}
-          </Badge>
-        ),
+        valueFormatter: (params) => tokenTypeLabel(params.value ?? ""),
       },
       {
         field: "pricePerMillionUsd",
-        headerName: "$ / 1M tokens",
-        width: 140,
+        headerName: "Price per 1M tokens",
+        width: 170,
         cellRenderer: (params: ICellRendererParams<PricingRow>) => (
-          <span className="font-mono text-xs">
+          <span className="font-mono text-xs tabular-nums">
             {formatCost(params.value, { precision: "precise" })}
           </span>
         ),
       },
       {
         field: "effectiveFrom",
-        headerName: "Effective from",
+        headerName: "In use from",
         context: HIDE_WHEN_COMPACT,
         width: 180,
         cellRenderer: (params: ICellRendererParams<PricingRow>) => {
-          if (!params.value) return null;
+          if (!params.data) return null;
+          // Built-in prices start at 0: they apply until a later price replaces them.
+          if (!params.value) return <span className="text-xs text-muted-foreground">Built-in</span>;
           const iso = new Date(params.value).toISOString();
           return (
             <span className="text-xs text-muted-foreground" title={formatUTCTime(iso)}>
@@ -789,8 +792,8 @@ export default function BudgetsPage() {
                 size="icon"
                 className="h-7 w-7"
                 onClick={() => setPricingDeleteTarget(row)}
-                title="Delete row (typo correction)"
-                aria-label={`Delete ${row.tokenClass} price for ${row.model}`}
+                title="Delete price"
+                aria-label={`Delete ${tokenTypeLabel(row.tokenClass).toLowerCase()} price for ${row.model}`}
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
@@ -816,7 +819,7 @@ export default function BudgetsPage() {
           <CardAction className="flex gap-2">
             <Button
               size="sm"
-              variant="outline"
+              variant={loadingBudgets || globalBudget ? "outline" : "default"}
               onClick={() =>
                 setBudgetDialog({
                   scope: "global",
@@ -827,7 +830,7 @@ export default function BudgetsPage() {
               }
             >
               <Pencil className="h-3.5 w-3.5" />
-              {globalBudget ? "Edit" : "Set budget"}
+              {globalBudget ? "Edit budget" : "Set budget"}
             </Button>
             {globalBudget ? (
               <Button
@@ -838,200 +841,167 @@ export default function BudgetsPage() {
                 }
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Remove
+                Remove budget
               </Button>
             ) : null}
           </CardAction>
         </CardHeader>
         <CardContent>
           {loadingBudgets || loadingSummary ? (
-            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-9 w-full" />
           ) : (
-            <SpendBar spend={todaysGlobalSpend} budget={globalBudget?.dailyBudgetUsd ?? null} />
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">Spent today by all agents</p>
+              <SpendBar spend={todaysGlobalSpend} budget={globalBudget?.dailyBudgetUsd ?? null} />
+            </div>
           )}
         </CardContent>
       </Card>
 
       {/* Per-agent budgets */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">Per-agent daily budgets</CardTitle>
-        </CardHeader>
-        <CardContent className="px-4 sm:px-6">
-          <DataGrid
-            rowData={agentRows}
-            columnDefs={agentColumnDefs}
-            loading={loadingAgents || loadingSummary || loadingBudgets}
-            emptyMessage="No agents found"
-            domLayout="autoHeight"
-            paginationQueryKey="budgetAgents"
-          />
-        </CardContent>
-      </Card>
+      <Section title="Daily budgets by agent">
+        <DataGrid
+          rowData={agentRows}
+          columnDefs={agentColumnDefs}
+          loading={loadingAgents || loadingSummary || loadingBudgets}
+          emptyMessage="No agents found"
+          domLayout="autoHeight"
+          paginationQueryKey="budgetAgents"
+        />
+      </Section>
 
-      {/* Refusals */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">Recent budget refusals</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {/* Zero refusals is one muted line, not an empty grid + pager. */}
-          {!loadingRefusals && (refusals?.length ?? 0) === 0 ? (
-            <p className="text-sm text-muted-foreground">No budget refusals recorded.</p>
-          ) : (
-            <DataGrid
-              rowData={refusals ?? []}
-              columnDefs={refusalColumnDefs}
-              loading={loadingRefusals}
-              emptyMessage="No budget refusals recorded"
-              domLayout="autoHeight"
-              paginationQueryKey="budgetRefusals"
-            />
-          )}
-        </CardContent>
-      </Card>
+      {/* Refusals: shown only when a budget blocked a task. */}
+      {refusals && refusals.length > 0 ? (
+        <Section title="Tasks blocked by a budget">
+          <DataGrid
+            rowData={refusals}
+            columnDefs={refusalColumnDefs}
+            domLayout="autoHeight"
+            paginationQueryKey="budgetRefusals"
+          />
+        </Section>
+      ) : null}
 
       {/* Pricing */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 text-left"
-              aria-expanded={pricingOpen}
-              onClick={() => setPricingOpenChoice(!pricingOpen)}
-            >
-              {pricingOpen ? (
-                <ChevronDown className="size-4 text-muted-foreground" />
-              ) : (
-                <ChevronRight className="size-4 text-muted-foreground" />
-              )}
-              Pricing rows <span className="max-sm:hidden">(append-only)</span>
-              {!pricingOpen && pricing ? (
-                <span className="font-mono text-xs font-normal text-muted-foreground">
-                  {pricing.length.toLocaleString()}
-                </span>
-              ) : null}
-            </button>
-          </CardTitle>
-          <CardAction>
-            <Button size="sm" onClick={() => setPricingDialogOpen(true)}>
-              <Plus className="h-3.5 w-3.5" />
-              Add row
-            </Button>
-          </CardAction>
-        </CardHeader>
-        {pricingOpen ? (
-          <CardContent className="px-4 sm:px-6">
-            {isMobile ? (
-              // Phones list pricing rows: full model id (wraps),
-              // token class + price on the meta line, delete in its own tap target. 20 at a time.
-              <MobileList
-                label="Pricing rows"
-                loading={loadingPricing}
-                emptyMessage="No pricing rows configured"
-                className="flex-none overflow-hidden"
-                footer={
-                  (pricing?.length ?? 0) > pricingMobileLimit ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-full"
-                      onClick={() => setPricingMobileLimit((n) => n + 20)}
-                    >
-                      Show 20 more of {(pricing?.length ?? 0).toLocaleString()}
-                    </Button>
-                  ) : null
-                }
-              >
-                {(pricing ?? []).slice(0, pricingMobileLimit).map((row) => (
-                  <MobileListRow
-                    key={`${row.provider}:${row.model}:${row.tokenClass}:${row.effectiveFrom}`}
-                    title={<span className="font-mono text-xs">{row.model}</span>}
-                    titleLines="full"
-                    meta={[
-                      <Badge
-                        key="class"
-                        variant="outline"
-                        size="tag"
-                        className="border-status-info/30 text-status-info-strong"
-                      >
-                        {row.tokenClass}
-                      </Badge>,
-                      <span key="price" className="font-mono text-foreground">
-                        {formatCost(row.pricePerMillionUsd, { precision: "precise" })} / 1M
-                      </span>,
-                      row.provider,
-                    ]}
-                    controls={[
-                      <Button
-                        key="delete"
-                        variant="destructive-outline"
-                        size="icon"
-                        className="h-7 w-7"
-                        onClick={() => setPricingDeleteTarget(row)}
-                        aria-label={`Delete ${row.tokenClass} price for ${row.model}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>,
-                    ]}
-                  />
-                ))}
-              </MobileList>
+      <Section
+        title={
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            aria-expanded={pricingOpen}
+            onClick={() => setPricingOpenChoice(!pricingOpen)}
+          >
+            {pricingOpen ? (
+              <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
             ) : (
-              <DataGrid
-                rowData={pricing ?? []}
-                columnDefs={pricingColumnDefs}
-                loading={loadingPricing}
-                emptyMessage="No pricing rows configured (provider falls back to harness-reported cost)"
-                domLayout="autoHeight"
-                paginationQueryKey="budgetPricing"
-              />
+              <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
             )}
-          </CardContent>
-        ) : null}
-      </Card>
-
-      {/* Audit feed */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">
-            Recent budget &amp; pricing changes
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {auditLogs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No mutation events recorded yet.</p>
-          ) : (
-            <ul className="space-y-2 text-xs">
-              {auditLogs.map((log) => {
-                const meta = log.metadata ? JSON.parse(log.metadata) : {};
-                return (
-                  <li
-                    key={log.id}
-                    className="flex items-center gap-2 border-b border-border pb-2 last:border-0"
+            Token prices
+          </button>
+        }
+        action={
+          <Button size="sm" variant="outline" onClick={() => setPricingDialogOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            Add price
+          </Button>
+        }
+      >
+        {pricingOpen ? (
+          isMobile ? (
+            // Phones list prices: full model id (wraps), token type and
+            // price on the meta line, delete in its own tap target. 20 at a time.
+            <MobileList
+              label="Token prices"
+              loading={loadingPricing}
+              emptyMessage={NO_PRICES}
+              className="flex-none overflow-hidden"
+              footer={
+                (pricing?.length ?? 0) > pricingMobileLimit ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => setPricingMobileLimit((n) => n + 20)}
                   >
-                    <span className="text-muted-foreground" title={formatUTCTime(log.createdAt)}>
-                      {formatSmartTime(log.createdAt)}
-                    </span>
-                    <Badge variant="outline" size="tag">
-                      {log.eventType}
-                    </Badge>
-                    <span className="font-mono text-muted-foreground">
-                      {summarizeAuditEntry(log.eventType, meta)}
-                    </span>
+                    Show 20 more of {(pricing?.length ?? 0).toLocaleString()}
+                  </Button>
+                ) : null
+              }
+            >
+              {(pricing ?? []).slice(0, pricingMobileLimit).map((row) => (
+                <MobileListRow
+                  key={`${row.provider}:${row.model}:${row.tokenClass}:${row.effectiveFrom}`}
+                  title={<span className="font-mono text-xs">{row.model}</span>}
+                  titleLines="full"
+                  meta={[
+                    tokenTypeLabel(row.tokenClass),
+                    <span key="price">
+                      <span className="font-mono tabular-nums text-foreground">
+                        {formatCost(row.pricePerMillionUsd, { precision: "precise" })}
+                      </span>{" "}
+                      per 1M
+                    </span>,
+                    <PricingProviderName key="provider" provider={row.provider} />,
+                  ]}
+                  controls={[
+                    <Button
+                      key="delete"
+                      variant="destructive-outline"
+                      size="icon"
+                      className="h-7 w-7"
+                      onClick={() => setPricingDeleteTarget(row)}
+                      aria-label={`Delete ${tokenTypeLabel(row.tokenClass).toLowerCase()} price for ${row.model}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>,
+                  ]}
+                />
+              ))}
+            </MobileList>
+          ) : (
+            <DataGrid
+              rowData={pricing ?? []}
+              columnDefs={pricingColumnDefs}
+              loading={loadingPricing}
+              emptyMessage={NO_PRICES}
+              domLayout="autoHeight"
+              paginationQueryKey="budgetPricing"
+            />
+          )
+        ) : null}
+      </Section>
+
+      {/* Audit feed: shown only after a first change. */}
+      {auditLogs.length > 0 ? (
+        <Section title="Recent budget and price changes">
+          <ul className="divide-y divide-border-subtle text-sm">
+            {auditLogs.map((log) => {
+              const meta = log.metadata ? JSON.parse(log.metadata) : {};
+              return (
+                <li key={log.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 py-2">
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {auditSentence(
+                      log.eventType,
+                      meta,
+                      (id) => agentMap.get(id)?.name ?? `agent ${id.slice(0, 8)}`,
+                    )}
+                  </span>
+                  <span className="ml-auto flex items-baseline gap-4 text-xs text-muted-foreground">
                     {meta.apiKeyFingerprint ? (
-                      <span className="ml-auto font-mono text-[10px] text-muted-foreground">
-                        key:{meta.apiKeyFingerprint}
+                      <span>
+                        API key <span className="font-mono">{meta.apiKeyFingerprint}</span>
                       </span>
                     ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+                    <span title={formatUTCTime(log.createdAt)}>
+                      {formatSmartTime(log.createdAt)}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      ) : null}
 
       {/* Dialogs */}
       {budgetDialog ? (
@@ -1052,11 +1022,13 @@ export default function BudgetsPage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove budget</AlertDialogTitle>
+            <AlertDialogTitle>
+              {budgetDeleteTarget?.scope === "global"
+                ? "Remove the global budget?"
+                : `Remove the budget for ${budgetDeleteTarget?.label ?? "this agent"}?`}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Remove the daily budget for <strong>{budgetDeleteTarget?.label}</strong>? Any
-              currently-running tasks are unaffected; future tasks will no longer be capped at this
-              scope.
+              New tasks can then spend without this daily limit. Running tasks do not change.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1071,7 +1043,7 @@ export default function BudgetsPage() {
                 );
               }}
             >
-              Remove
+              Remove budget
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1083,15 +1055,18 @@ export default function BudgetsPage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete pricing row</AlertDialogTitle>
+            <AlertDialogTitle>Delete this price?</AlertDialogTitle>
             <AlertDialogDescription>
-              Pricing is normally append-only — delete is intended for typo correction. Are you sure
-              you want to remove this row?
+              Delete a price only to correct a mistake. To change a price, add a new one.
               {pricingDeleteTarget ? (
-                <span className="mt-2 block font-mono text-xs">
-                  {pricingDeleteTarget.provider} / {pricingDeleteTarget.model} /{" "}
-                  {pricingDeleteTarget.tokenClass} (effectiveFrom=
-                  {pricingDeleteTarget.effectiveFrom})
+                <span className="mt-2 block text-foreground">
+                  <span className="block font-mono text-xs [overflow-wrap:anywhere]">
+                    {pricingDeleteTarget.model}
+                  </span>
+                  {formatCost(pricingDeleteTarget.pricePerMillionUsd, { precision: "precise" })} per
+                  1M {tokenTypeLabel(pricingDeleteTarget.tokenClass).toLowerCase()} tokens on{" "}
+                  {harnessLabel(pricingDeleteTarget.provider)}, in use from{" "}
+                  {formatUTCTime(new Date(pricingDeleteTarget.effectiveFrom).toISOString())}
                 </span>
               ) : null}
             </AlertDialogDescription>
@@ -1113,7 +1088,7 @@ export default function BudgetsPage() {
                 );
               }}
             >
-              Delete
+              Delete price
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1122,23 +1097,38 @@ export default function BudgetsPage() {
   );
 }
 
-function summarizeAuditEntry(eventType: string, meta: Record<string, unknown>): string {
-  if (eventType === "budget.upserted") {
+/** One audit entry as a sentence. Budgets and prices are the only events in the list. */
+function auditSentence(
+  eventType: string,
+  meta: Record<string, unknown>,
+  agentName: (id: string) => string,
+): string {
+  if (eventType === "budget.upserted" || eventType === "budget.deleted") {
     const before = (meta.before as { dailyBudgetUsd?: number } | null)?.dailyBudgetUsd;
     const after = (meta.after as { dailyBudgetUsd?: number } | null)?.dailyBudgetUsd;
-    const scopeId = meta.scopeId === "" ? "(global)" : (meta.scopeId as string);
-    return `${meta.scope} ${scopeId}: ${before ?? "—"} → ${after ?? "—"}`;
+    const scopeId = String(meta.scopeId ?? "");
+    const budget =
+      scopeId === ""
+        ? "Global budget"
+        : meta.scope === "agent"
+          ? `Budget for ${agentName(scopeId)}`
+          : `Budget for ${meta.scope} ${scopeId}`;
+    if (eventType === "budget.deleted") {
+      return before == null ? `${budget} removed` : `${budget} removed, was ${formatUsd(before)}`;
+    }
+    return before == null
+      ? `${budget} set to ${formatCost(after, { precision: 2 })}`
+      : `${budget} changed from ${formatUsd(before)} to ${formatCost(after, { precision: 2 })}`;
   }
-  if (eventType === "budget.deleted") {
-    const before = (meta.before as { dailyBudgetUsd?: number } | null)?.dailyBudgetUsd;
-    const scopeId = meta.scopeId === "" ? "(global)" : (meta.scopeId as string);
-    return `${meta.scope} ${scopeId}: removed (was ${before ?? "—"})`;
-  }
-  if (eventType === "pricing.inserted") {
-    return `${meta.provider} ${meta.model}/${meta.tokenClass}: $${meta.pricePerMillionUsd}/M`;
-  }
-  if (eventType === "pricing.deleted") {
-    return `${meta.provider} ${meta.model}/${meta.tokenClass} @ ${meta.effectiveFrom}`;
+  if (eventType === "pricing.inserted" || eventType === "pricing.deleted") {
+    const price = `${meta.model}, ${tokenTypeLabel(String(meta.tokenClass)).toLowerCase()} tokens`;
+    if (eventType === "pricing.inserted") {
+      return `Price added for ${price}: $${meta.pricePerMillionUsd} per 1M`;
+    }
+    const from = Number(meta.effectiveFrom);
+    return Number.isFinite(from)
+      ? `Price deleted for ${price}, in use from ${formatSmartTime(new Date(from).toISOString())}`
+      : `Price deleted for ${price}`;
   }
   return JSON.stringify(meta);
 }

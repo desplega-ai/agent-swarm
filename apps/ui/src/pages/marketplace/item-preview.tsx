@@ -12,13 +12,13 @@ import {
 import { CodeViewer } from "@/components/shared/code-viewer";
 import { ErrorBoundary } from "@/components/shared/error-boundary";
 import { MarkdownView } from "@/components/shared/markdown-view";
+import { MetaItems } from "@/components/shared/meta-items";
 import {
   ResponsiveOverlay,
   ResponsiveOverlayContent,
   useOverlayKind,
 } from "@/components/shared/responsive-overlay";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Badge } from "@/components/ui/badge";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { WorkflowGraph } from "@/components/workflows/workflow-graph";
 import { describeCron } from "@/lib/schedule-format";
@@ -26,8 +26,7 @@ import { cn } from "@/lib/utils";
 import type { MarketplacePackage } from "./marketplace-data";
 import type { PackageItem, PackageItemKind } from "./package-content";
 
-const SMALL_CAPS =
-  "font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground";
+const LABEL = "text-xs font-medium text-muted-foreground";
 
 /** Lucide icons matched to the sidebar entities in `app-sidebar.tsx`. */
 const ITEM_KIND_ICONS: Record<PackageItemKind, LucideIcon> = {
@@ -77,25 +76,23 @@ const TARGETS = {
 function SchedulePreview({ item }: { item: ItemOf<"schedule"> }) {
   const target = TARGETS[item.target.kind];
   return (
-    <div className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-      <div className="flex flex-col gap-1.5 p-4">
-        <span className={SMALL_CAPS}>Schedule</span>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1.5">
+        <span className={LABEL}>Schedule</span>
         <div className="flex flex-wrap items-center gap-2">
           <code className="rounded bg-muted px-2 py-0.5 font-mono text-base font-semibold">
             {item.cron ?? `every ${Math.round((item.intervalMs ?? 0) / 60_000)} min`}
           </code>
           {item.cron ? (
-            <Badge variant="outline" size="tag">
-              {item.timezone}
-            </Badge>
+            <span className="text-sm text-muted-foreground">{item.timezone}</span>
           ) : null}
         </div>
         <p className="text-sm text-muted-foreground">
           {item.cron ? describeCron(item.cron) : item.description}
         </p>
       </div>
-      <div className="flex flex-col gap-2 p-4">
-        <span className={SMALL_CAPS}>Runs</span>
+      <div className="flex flex-col gap-2">
+        <span className={LABEL}>Runs</span>
         <div className="flex items-center gap-2.5">
           <span
             aria-hidden="true"
@@ -103,16 +100,12 @@ function SchedulePreview({ item }: { item: ItemOf<"schedule"> }) {
           >
             <target.icon className="size-3.5" />
           </span>
-          <span className="min-w-0 break-all font-mono text-sm font-medium">
-            {item.target.name}
-          </span>
-          <Badge variant="secondary" size="tag" className="shrink-0">
-            {target.label}
-          </Badge>
+          <span className="min-w-0 break-all text-sm font-medium">{item.target.name}</span>
+          <span className="shrink-0 text-sm text-muted-foreground">{target.label}</span>
         </div>
         {item.args ? (
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted-foreground">Args:</span>
+            <span className="text-xs text-muted-foreground">Arguments</span>
             {Object.entries(item.args).map(([key, value]) => (
               <code key={key} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                 {key}={JSON.stringify(value)}
@@ -183,7 +176,7 @@ function ItemPreviewBody({
           <div className="min-w-0 flex-1">
             <DialogTitle className="break-all text-base leading-6">{item.name}</DialogTitle>
             <DialogDescription className="text-xs leading-5">
-              {ITEM_KIND_LABELS[item.kind]} · {pkg.title}
+              <MetaItems items={[ITEM_KIND_LABELS[item.kind], pkg.title]} />
             </DialogDescription>
           </div>
         </div>

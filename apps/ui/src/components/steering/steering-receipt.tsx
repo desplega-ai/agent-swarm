@@ -4,33 +4,28 @@ import type { SteeringMessage, SteeringStatus } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn, parseUTCDate } from "@/lib/utils";
-import { steeringSenderLabel } from "./steering-message-chips";
+import {
+  STEERING_MODE_LABEL,
+  STEERING_STATUS_LABEL,
+  steeringSenderLabel,
+} from "./steering-message-chips";
 
 const RECEIPTS = {
-  pending: { icon: Clock, label: "Queued", hint: "Waiting for delivery to the agent." },
-  delivered: {
-    icon: Check,
-    label: "Delivered",
-    hint: "Delivered to the harness. The agent has not confirmed processing this message.",
-  },
-  handled: {
-    icon: CheckCheck,
-    label: "Processed",
-    hint: "The agent confirmed handling this message.",
-  },
+  pending: { icon: Clock, hint: "Waiting for delivery to the agent." },
+  delivered: { icon: Check, hint: "The agent has it, but has not confirmed it yet." },
+  handled: { icon: CheckCheck, hint: "The agent confirmed this message." },
   promoted: {
     icon: CornerDownRight,
-    label: "Follow-up task",
-    hint: "This message became a follow-up task because live delivery was unavailable.",
+    hint: "It could not reach the running task, so it became a follow-up task.",
   },
-  cancelled: { icon: X, label: "Cancelled", hint: "This message was cancelled before delivery." },
-} satisfies Record<SteeringStatus, { icon: typeof Check; label: string; hint: string }>;
+  cancelled: { icon: X, hint: "Cancelled before delivery." },
+} satisfies Record<SteeringStatus, { icon: typeof Check; hint: string }>;
 
 function ReceiptTime({ label, at }: { label: string; at: string }) {
   return (
     <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd>
+      <dd className="font-mono tabular-nums">
         <time dateTime={at}>
           {parseUTCDate(at).toLocaleString([], {
             timeZone: "Europe/Madrid",
@@ -49,7 +44,8 @@ function ReceiptTime({ label, at }: { label: string; at: string }) {
 
 /** A receipt confirms delivery or the agent's acknowledgement, never inferred processing. */
 export function SteeringReceipt({ message }: { message: SteeringMessage }) {
-  const { icon: Icon, label, hint } = RECEIPTS[message.status];
+  const { icon: Icon, hint } = RECEIPTS[message.status];
+  const label = STEERING_STATUS_LABEL[message.status];
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -81,13 +77,14 @@ export function SteeringReceipt({ message }: { message: SteeringMessage }) {
           </p>
           <p className="text-muted-foreground">{hint}</p>
         </div>
-        <p className="wrap-anywhere text-muted-foreground">
-          From {steeringSenderLabel(message)} · {message.mode === "steer" ? "Interrupt" : "Queue"}
-          {message.deliveredMode && message.deliveredMode !== message.mode
-            ? ` · Delivered as ${message.deliveredMode}`
-            : ""}
+        <p className="flex flex-wrap gap-x-3 wrap-anywhere text-muted-foreground">
+          <span>From {steeringSenderLabel(message)}</span>
+          <span>{STEERING_MODE_LABEL[message.mode]}</span>
+          {message.deliveredMode && message.deliveredMode !== message.mode ? (
+            <span>Delivered as {STEERING_MODE_LABEL[message.deliveredMode].toLowerCase()}</span>
+          ) : null}
         </p>
-        <dl className="space-y-1 font-mono text-meta">
+        <dl className="space-y-1 text-meta">
           <ReceiptTime label="Queued" at={message.createdAt} />
           {message.deliveredAt ? <ReceiptTime label="Delivered" at={message.deliveredAt} /> : null}
           {message.status === "handled" && message.handledAt ? (

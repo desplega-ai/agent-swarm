@@ -237,15 +237,13 @@ function CancelTaskDialog({
         }
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>Cancel Task</AlertDialogTitle>
-          <AlertDialogDescription>
-            Are you sure you want to cancel this task? This action cannot be undone.
-          </AlertDialogDescription>
+          <AlertDialogTitle>Cancel task?</AlertDialogTitle>
+          <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Keep Task</AlertDialogCancel>
+          <AlertDialogCancel>Keep task</AlertDialogCancel>
           <AlertDialogAction variant="destructive" onClick={onConfirm}>
-            Cancel Task
+            Cancel task
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -261,7 +259,7 @@ function CancelTaskButton({ onConfirm }: { onConfirm: () => void }) {
       trigger={
         <Button variant="destructive-outline" size="sm">
           <Ban />
-          Cancel
+          Cancel task
         </Button>
       }
     />
@@ -598,11 +596,6 @@ export function TaskPrimaryAction({ model }: { model: TaskActionModel }) {
 }
 
 /**
- * A failed task's error, open: how long it ran, the reason in body text, and
- * what to do next. It replaces the auto-opening help dialog: "Get help" opens
- * that dialog now.
- */
-/**
  * A skipped task's reason, always open. A skip is a decision, not an error,
  * so it reads in the neutral tone, with no Retry or Get help.
  */
@@ -616,6 +609,11 @@ export function TaskSkippedCallout({ reason }: { reason: string }) {
   );
 }
 
+/**
+ * A failed task's error, open: how long it ran, the reason in body text, and
+ * what to do next. It replaces the auto-opening help dialog: "Get help" opens
+ * that dialog now.
+ */
 export function TaskFailureCallout({
   model,
   duration,

@@ -151,7 +151,7 @@ function TabItem({
   panelId: string;
   pane: PaneIndex;
   selected: boolean;
-  /** The pane holds the keys: its focused tab gets the amber bar. */
+  /** Of two panes, this one holds the keys: its focused tab gets the amber bar. */
   paneActive: boolean;
   /** The tab drags to a new place or to the other pane. */
   draggable: boolean;
@@ -227,6 +227,8 @@ function TabItem({
               }
               listeners?.onMouseDown?.(event);
             }}
+            // On Linux, the release of a middle click would paste into the focused composer.
+            onMouseUp={(event) => event.button === 1 && event.preventDefault()}
             onAuxClick={(event) => {
               if (event.button !== 1 || pinned) return;
               event.preventDefault();

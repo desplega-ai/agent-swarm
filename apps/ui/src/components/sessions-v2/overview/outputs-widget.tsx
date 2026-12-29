@@ -144,7 +144,14 @@ export function OutputsWidget({
     <Widget
       icon={FolderOpen}
       title="Outputs"
-      count={files ? `${files.length}${fresh ? ` · ${fresh} new` : ""}` : undefined}
+      count={
+        files ? (
+          <>
+            {files.length}
+            {fresh ? <span className="ml-3 font-sans">{fresh} new</span> : null}
+          </>
+        ) : undefined
+      }
       action={
         folderHref ? (
           <Link

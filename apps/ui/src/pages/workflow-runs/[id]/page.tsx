@@ -5,10 +5,10 @@ import { useRetryWorkflowRun, useWorkflow, useWorkflowRun } from "@/api/hooks/us
 import type { WorkflowRunParent, WorkflowRunStep } from "@/api/types";
 import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import { JsonTree } from "@/components/shared/json-tree";
+import { MetaItems } from "@/components/shared/meta-items";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { ProgressRing, TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -18,8 +18,9 @@ import { StepCard } from "@/components/workflows/step-card";
 import { WorkflowGraph } from "@/components/workflows/workflow-graph";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { statusLabel } from "@/lib/status-labels";
 import { foreachParentIds, parseSyntheticStepId } from "@/lib/synthetic-step-id";
-import { formatElapsed, formatSmartTime } from "@/lib/utils";
+import { cn, formatElapsed, formatSmartTime } from "@/lib/utils";
 import { scrollBehavior } from "../../../lib/scroll-behavior";
 import { MobileRunView, type StepListEntry } from "./mobile-run-view";
 
@@ -182,7 +183,7 @@ export default function WorkflowRunDetailPage() {
   // setParams call — two setSearchParams calls in the same tick both start from the same stale
   // params, so the second silently drops the first's update.
   const handleGraphNodeClick = useCallback(
-    (nodeId: string) => {
+    (nodeId: string, extraParams: Record<string, string | null> = {}) => {
       // On a phone the graph is its own tab and a tap always jumps to the step, never deselects.
       if (selectedNodeId === nodeId && !isMobile) {
         setSelectedNodeId(null);
@@ -201,6 +202,7 @@ export default function WorkflowRunDetailPage() {
         next.add(stepNodeId);
       }
       setParams({
+        ...extraParams,
         node: nodeId,
         steps: Array.from(next).filter(Boolean).join(","),
       });
@@ -271,9 +273,12 @@ export default function WorkflowRunDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
         <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-[400px] w-full" />
+        <div className="flex min-h-[400px] flex-1 gap-4">
+          <Skeleton className="hidden flex-[3] md:block" />
+          <Skeleton className="flex-[2]" />
+        </div>
       </div>
     );
   }
@@ -338,7 +343,7 @@ export default function WorkflowRunDetailPage() {
           onClick={() => navigate(`/workflows/${run.workflowId}?tab=runs`)}
           className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"
         >
-          <ArrowLeft className="h-4 w-4" /> Back to Runs
+          <ArrowLeft className="h-4 w-4" /> Back to runs
         </button>
 
         {run.parent && <ParentRunLink parent={run.parent} />}
@@ -348,28 +353,25 @@ export default function WorkflowRunDetailPage() {
             <div className="flex items-center gap-3 flex-wrap min-w-0">
               <h1 className="text-xl font-semibold">
                 Run of{" "}
-                <Link to={`/workflows/${run.workflowId}`} className="text-primary hover:underline">
+                <Link
+                  to={`/workflows/${run.workflowId}`}
+                  className="underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-foreground"
+                >
                   {workflow?.name ?? "..."}
                 </Link>
               </h1>
               <StatusBadge status={run.status} size="md" />
-              {run.parent && (
-                <Badge
-                  variant="outline"
-                  size="tag"
-                  className="border-action-sub-workflow/40 text-action-sub-workflow"
-                >
-                  child run
-                </Badge>
-              )}
-              <Badge variant="outline" size="tag">
-                {formatSmartTime(run.startedAt)}
-              </Badge>
-              {duration && (
-                <Badge variant="outline" size="tag" className="font-mono">
-                  {duration}
-                </Badge>
-              )}
+              <MetaItems
+                className="text-xs text-muted-foreground"
+                items={[
+                  `Started ${formatSmartTime(run.startedAt)}`,
+                  duration && (
+                    <>
+                      Took <span className="font-mono tabular-nums">{duration}</span>
+                    </>
+                  ),
+                ]}
+              />
             </div>
           }
           action={
@@ -380,7 +382,8 @@ export default function WorkflowRunDetailPage() {
                 onClick={() => retryRun.mutate(run.id)}
                 disabled={retryRun.isPending}
               >
-                <RefreshCw className="h-3 w-3 mr-1" /> Retry
+                <RefreshCw className={cn("size-3.5", retryRun.isPending && "animate-spin")} /> Retry
+                run
               </Button>
             )
           }
@@ -397,12 +400,7 @@ export default function WorkflowRunDetailPage() {
 
       {/* Trigger Data (collapsible) */}
       {run.triggerData != null && (
-        <CollapsibleSection
-          title="Trigger Data"
-          variant="card"
-          borderColor="border-border/50"
-          className="shrink-0"
-        >
+        <CollapsibleSection title="Trigger data" variant="card" className="shrink-0">
           <JsonTree data={run.triggerData} defaultExpandDepth={1} maxHeight="200px" />
         </CollapsibleSection>
       )}
@@ -418,13 +416,9 @@ export default function WorkflowRunDetailPage() {
           {Object.entries(statusCounts).map(([status, count]) => (
             <span key={status} className="flex items-center gap-1.5">
               <TaskStatusIcon status={status} className="size-3.5" />
-              {count} {status}
+              {count} {statusLabel(status).toLowerCase()}
             </span>
           ))}
-          <span className="text-muted-foreground/60">·</span>
-          <span>
-            {steps.length} step{steps.length !== 1 ? "s" : ""} total
-          </span>
         </div>
       )}
 
@@ -443,10 +437,15 @@ export default function WorkflowRunDetailPage() {
           )}
         </div>
 
-        {/* Steps panel */}
-        <div className="flex-[2] min-h-0 flex flex-col rounded-lg border bg-card">
-          <div className="shrink-0 px-4 py-3 border-b flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Steps ({steps.length})</h2>
+        {/* Steps panel. No frame of its own: each step is already a card. */}
+        <div className="flex-[2] min-h-0 flex flex-col">
+          <div className="flex h-9 shrink-0 items-center justify-between px-1">
+            <h2 className="flex items-baseline gap-1.5 text-sm font-semibold">
+              Steps
+              <span className="font-mono text-xs font-normal tabular-nums text-muted-foreground">
+                {steps.length}
+              </span>
+            </h2>
             {steps.length > 0 && (
               <div className="flex items-center gap-1">
                 <Button
@@ -458,6 +457,7 @@ export default function WorkflowRunDetailPage() {
                     setAllGroupsOpen(true);
                   }}
                   title="Expand all"
+                  aria-label="Expand all"
                 >
                   <ChevronsUpDown className="h-3.5 w-3.5" />
                 </Button>
@@ -470,6 +470,7 @@ export default function WorkflowRunDetailPage() {
                     setAllGroupsOpen(false);
                   }}
                   title="Collapse all"
+                  aria-label="Collapse all"
                 >
                   <ChevronsDownUp className="h-3.5 w-3.5" />
                 </Button>
@@ -477,7 +478,8 @@ export default function WorkflowRunDetailPage() {
             )}
           </div>
           <ScrollArea className="flex-1 min-h-0">
-            <div className="p-2 space-y-1.5">
+            {/* The padding leaves room for the ring of the selected step. */}
+            <div className="space-y-1.5 p-1">
               {stepEntries.map((entry) =>
                 entry.kind === "foreach" && entry.children.length > 0 ? (
                   <ForeachStepGroup
@@ -503,7 +505,7 @@ export default function WorkflowRunDetailPage() {
               )}
               {steps.length === 0 && (
                 <p className="text-sm text-muted-foreground p-4 text-center">
-                  No steps executed yet.
+                  No steps have run yet
                 </p>
               )}
             </div>
@@ -520,7 +522,7 @@ function ParentRunLink({ parent }: { parent: WorkflowRunParent }) {
   const step = encodeURIComponent(parent.nodeId);
   return (
     <div className="flex items-center gap-1.5 text-sm text-muted-foreground flex-wrap">
-      <CornerLeftUp className="h-4 w-4 text-action-sub-workflow" />
+      <CornerLeftUp className="h-4 w-4" />
       <span>Started by</span>
       <Link
         to={`/workflow-runs/${parent.runId}?node=${step}&steps=${step}`}

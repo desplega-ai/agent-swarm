@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowDown,
+  BookOpen,
   Bot,
   Brain,
   Check,
@@ -12,7 +13,6 @@ import {
   MessageSquareText,
   Scissors,
   Search,
-  Sparkles,
   Users,
   Wrench,
 } from "lucide-react";
@@ -796,7 +796,7 @@ function buildStream(
           preview: res
             ? previewOf(body)
             : progress
-              ? `${progress.toolName ?? c.title} · still running${progressDuration ? `, ${progressDuration}` : ""}`
+              ? `${progress.toolName ?? c.title}, still running${progressDuration ? `, ${progressDuration}` : ""}`
               : "running…",
           body,
           ok: res ? !res.isError : true,
@@ -913,18 +913,18 @@ function outlineLabel(row: StreamRow): string {
     case "toolgroup": {
       const count = `${row.tools.length} ${row.tools.length === 1 ? "step" : "steps"}`;
       const names = groupHeader(row.names);
-      return names ? `${count} · ${names}` : count;
+      return names ? `${count}: ${names}` : count;
     }
     case "subagent":
-      return `${row.run.label} · ${row.run.status}`;
+      return `${row.run.label}, ${row.run.status}`;
     case "agent":
       return truncate(row.md.replace(/\s+/g, " ").trim(), 72) || "…";
     case "thinking":
-      return `Thinking · ${truncate(row.text.replace(/\s+/g, " ").trim(), 60)}`;
+      return `Thinking: ${truncate(row.text.replace(/\s+/g, " ").trim(), 60)}`;
     case "meta":
       return metaOutlineLabel(row.block);
     case "steering":
-      return `Steering · ${truncate(row.message.body.replace(/\s+/g, " ").trim(), 56)}`;
+      return `Steering: ${truncate(row.message.body.replace(/\s+/g, " ").trim(), 56)}`;
     case "compaction":
       return "Compaction";
   }
@@ -938,38 +938,38 @@ function metaOutlineLabel(block: ProviderMetaBlock): string {
     const status =
       data.subtype ?? (data.isError === true || data.is_error === true ? "error" : "ok");
     const model = stringValue(cost?.model) ?? stringValue(data.model);
-    return `Result · ${status}${model ? ` · ${model}` : ""}`;
+    return `Result: ${status}${model ? `, ${model}` : ""}`;
   }
   if (block.kind === "helper") {
     if (block.data.helperType === "thinking_tokens") {
-      return `Thinking tokens · ${formatMaybeTokens(numberValue(block.data.estimated_tokens)) ?? "helper"}`;
+      return `Thinking tokens: ${formatMaybeTokens(numberValue(block.data.estimated_tokens)) ?? "helper"}`;
     }
     if (block.data.helperType === "thinking_token_group") {
-      return `Thinking · ${formatMaybeTokens(numberValue(block.data.estimatedTokens)) ?? "tokens"}`;
+      return `Thinking: ${formatMaybeTokens(numberValue(block.data.estimatedTokens)) ?? "tokens"}`;
     }
     if (block.data.helperType === "context_usage") {
-      return `Context · ${formatPercent(numberValue(block.data.contextPercent)) ?? "usage"}`;
+      return `Context: ${formatPercent(numberValue(block.data.contextPercent)) ?? "usage"}`;
     }
     if (block.data.helperType === "turn_usage") return "Turn usage";
     if (block.data.helperType === "call_usage") {
       const usage = callUsageOf(block);
-      return `LLM call · ${usage ? callUsageLabel(usage) : "usage"}`;
+      return `LLM call: ${usage ? callUsageLabel(usage) : "usage"}`;
     }
     if (block.data.helperType === "tool_progress") {
       const tool = stringValue(block.data.toolName) ?? "Tool";
       const elapsed = numberValue(block.data.elapsedSeconds);
-      return `${tool} · still running${elapsed ? ` · ${formatDur(elapsed * 1000)}` : ""}`;
+      return `${tool}, still running${elapsed ? `, ${formatDur(elapsed * 1000)}` : ""}`;
     }
     return "Helper";
   }
   if (block.kind === "internal") {
     if (block.data.internalType === "rate_limit") {
       const info = recordValue(block.data.rate_limit_info) ?? block.data;
-      return `Rate limit · ${stringValue(info.status) ?? "event"}`;
+      return `Rate limit: ${stringValue(info.status) ?? "event"}`;
     }
     if (block.data.internalType === "hook_group") {
       const hooks = Array.isArray(block.data.hooks) ? block.data.hooks : [];
-      return `Hooks · ${String(block.data.hookEvent ?? "Hook")} · ${hooks.length}`;
+      return `Hooks: ${String(block.data.hookEvent ?? "Hook")} (${hooks.length})`;
     }
     return stringValue(block.data.type) ?? "Runtime";
   }
@@ -1301,7 +1301,7 @@ function ToolProgressMeta({ block }: { block: ProviderMetaBlock }) {
     <LowKeyMetaLine
       icon={<Activity className="size-3" />}
       title={tool}
-      detail={`still running${elapsed ? ` · ${formatDur(elapsed * 1000)}` : ""}`}
+      detail={`still running${elapsed ? `, ${formatDur(elapsed * 1000)}` : ""}`}
       raw={block.data}
       stats={<LowKeyStat label="Parent" value={shortId(stringValue(block.data.parentToolUseId))} />}
     />
@@ -1475,7 +1475,7 @@ function ThinkingTokensMeta({ block }: { block: ProviderMetaBlock }) {
     <LowKeyMetaLine
       icon={<Brain className="size-3" />}
       raw={block.data}
-      detail={`Thinking${total ? ` · ${total} estimated tokens` : ""}`}
+      detail={`Thinking${total ? `, ${total} estimated tokens` : ""}`}
       stats={<LowKeyStat label="Delta" value={delta ? `+${delta}` : undefined} />}
     />
   );
@@ -1486,8 +1486,8 @@ function ThinkingTokenGroupMeta({ block }: { block: ProviderMetaBlock }) {
   const tokens = formatMaybeTokens(numberValue(block.data.estimatedTokens));
   const duration = formatThoughtDuration(block.data.firstIso, block.data.lastIso);
   const text = active
-    ? `Thinking${tokens ? ` · ${tokens} estimated tokens` : ""}`
-    : `Thought for ${duration}${tokens ? ` · ${tokens} estimated thinking tokens` : ""}`;
+    ? `Thinking${tokens ? `, ${tokens} estimated tokens` : ""}`
+    : `Thought for ${duration}${tokens ? `, ${tokens} estimated thinking tokens` : ""}`;
   return (
     <LowKeyMetaLine
       icon={<Brain className="size-3" />}
@@ -1565,7 +1565,7 @@ function cacheHitTone(ratio: number | null, cacheReported: boolean): string {
   return "text-status-success-strong";
 }
 
-/** "99% cached · 92.9K in · +684 written". */
+/** "99% cached, 92.9K in, +684 written". */
 function callUsageLabel(usage: CallUsage): string {
   const parts = [
     callUsageCacheReported(usage)
@@ -1574,7 +1574,7 @@ function callUsageLabel(usage: CallUsage): string {
     `${formatTokens(usage.promptTokens)} in`,
   ];
   if (usage.cacheWriteTokens > 0) parts.push(`+${formatTokens(usage.cacheWriteTokens)} written`);
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 /**
@@ -1661,7 +1661,7 @@ function CallUsageTooltip({ usage }: { usage: CallUsage }) {
       </div>
       <div className="mt-1 opacity-80">
         Hit = cache read ÷ prompt ({usage.promptTokens.toLocaleString()})
-        {usage.sidechain ? " · sub-agent call" : ""}
+        {usage.sidechain ? ", sub-agent call" : ""}
       </div>
     </TooltipContent>
   );
@@ -1825,7 +1825,7 @@ function sessionCacheHit(
 ): string | undefined {
   if (callTotals) {
     if (!callTotals.cacheReported) return "no cache reported";
-    return `${formatCacheHit(callTotals.ratio)} · ${callTotals.calls} ${callTotals.calls === 1 ? "call" : "calls"}`;
+    return `${formatCacheHit(callTotals.ratio)} in ${callTotals.calls} ${callTotals.calls === 1 ? "call" : "calls"}`;
   }
   const input = numberValue(usage.input_tokens);
   if (input === undefined) return undefined;
@@ -2011,7 +2011,7 @@ function GenericMetaBubble({ block }: { block: ProviderMetaBlock }) {
     block.kind === "unknown" && itemType
       ? unknownItemTypeLabel(itemType)
       : eventName
-        ? `${kindLabel[block.kind]} · ${eventName}`
+        ? `${kindLabel[block.kind]}: ${eventName}`
         : kindLabel[block.kind];
 
   return (
@@ -2213,7 +2213,7 @@ function ToolRow({
             open && "rotate-90",
           )}
         />
-        {tool.kind === "skill" && <Sparkles className="size-3 shrink-0 text-status-info-strong" />}
+        {tool.kind === "skill" && <BookOpen className="size-3 shrink-0 text-status-info-strong" />}
         <span
           className={cn(
             "shrink-0 whitespace-nowrap font-mono text-xs",
@@ -2381,7 +2381,7 @@ const MinimapRail = memo(function MinimapRail({
       {open && (
         <div className="absolute right-0 top-0 z-20 max-h-full w-64 overflow-y-auto rounded-l-md border-l border-border bg-card shadow-xl">
           <div className="sticky top-0 border-b border-border bg-card px-3 py-2 font-mono text-meta uppercase tracking-[0.1em] text-muted-foreground">
-            {rows.length} events · click to jump
+            {rows.length} events
           </div>
           {rows.map((row, i) => (
             <button
@@ -2750,7 +2750,7 @@ export function SessionLogViewer({
               <span className="mb-0.5 flex items-center gap-1.5 text-meta font-semibold uppercase tracking-[0.04em] text-muted-foreground">
                 {isUser
                   ? slashCommand
-                    ? `Task prompt · /${slashCommand.command}`
+                    ? `Task prompt /${slashCommand.command}`
                     : "You"
                   : "System"}
               </span>
@@ -3254,9 +3254,9 @@ function SkillPromptRow({ prompt }: { prompt: SkillPrompt }) {
               open && "rotate-90",
             )}
           />
-          <Sparkles className="size-3 shrink-0 text-status-info-strong" />
+          <BookOpen className="size-3 shrink-0 text-status-info-strong" />
           <span className="shrink-0 text-xs font-medium text-status-info-strong">
-            Skill invoked · {prompt.skillTitle}
+            Skill invoked: {prompt.skillTitle}
           </span>
         </button>
         <AnimatedReveal open={open} speed="fast">
@@ -3316,7 +3316,7 @@ function RunningFooter({
                 endedWith === "failed" ? "text-status-error-strong" : "text-muted-foreground"
               }
             >
-              Session ended · {statusLabel(endedWith).toLowerCase()}
+              Session ended: {statusLabel(endedWith).toLowerCase()}
             </span>
           </>
         ) : isRunning === false ? (

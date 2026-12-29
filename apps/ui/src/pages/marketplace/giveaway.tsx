@@ -6,7 +6,7 @@ import { type Signup, SignupDialog, useSignupsDone } from "./signup";
 export const GIVEAWAY_END = new Date(2027, 0, 8).getTime();
 
 /** The red of the Santa hats in the image, a little darker so that white text reads well on it. */
-export const SANTA_RED = "linear-gradient(100deg, oklch(0.4 0.16 26), oklch(0.5 0.2 27))";
+export const SANTA_RED = "oklch(0.44 0.17 26)";
 
 const SIGNUP: Signup = {
   key: "giveaway_updates",
@@ -36,14 +36,11 @@ export function GiveawaySlide({
         alt=""
         className="absolute inset-y-0 right-0 size-full object-cover object-[94%_0%] max-md:mask-b-from-38% max-md:mask-b-to-65% md:object-[50%_10%] md:mask-l-from-35% md:mask-l-to-70% lg:max-w-4xl lg:mask-l-from-45% lg:mask-l-to-95%"
       />
-      <span className="relative font-mono text-[10px] font-bold uppercase tracking-[0.08em] opacity-85">
-        Until January 7
-      </span>
       <h2 className="relative max-w-56 text-2xl font-semibold leading-8 lg:max-w-none">
         The Agent Swarm Giveaway
       </h2>
-      <p className="relative max-w-xs text-sm leading-6 opacity-95 md:max-w-56 lg:max-w-xs">
-        Free extensions for your swarm, from the team that builds it.
+      <p className="relative max-w-xs text-sm leading-6 md:max-w-56 lg:max-w-xs">
+        Free extensions from the Agent Swarm team until January 7.
       </p>
       {done ? (
         <p className="relative mt-1 flex h-9 items-center gap-2 text-sm font-medium">

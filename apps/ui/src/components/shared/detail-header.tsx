@@ -83,7 +83,7 @@ export function DetailHeader({
               onClick={() => setOpen((v) => !v)}
               className="flex min-h-11 min-w-0 flex-1 items-center gap-1 text-left text-xs text-muted-foreground"
             >
-              <span className="min-w-0 truncate">{summary.join(" · ") || "Details"}</span>
+              <span className="min-w-0 truncate">{summary.join(", ") || "Details"}</span>
               <ChevronDown
                 className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")}
                 aria-hidden
@@ -152,7 +152,7 @@ export function DetailHeader({
 function FactItem({ fact }: { fact: DetailFact }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+      <dt className="text-meta font-medium uppercase tracking-wider text-muted-foreground">
         {fact.label}
       </dt>
       <dd className="min-w-0 text-sm [overflow-wrap:anywhere]">{fact.value}</dd>

@@ -110,7 +110,7 @@ export function pickerItems(members: readonly LabeledMember[], query: string): P
       items.push({
         value: `member:${member.userId}`,
         label,
-        detail: name && !label.includes(name) ? `${name} · ${member.email}` : member.email,
+        detail: name && !label.includes(name) ? `${name}, ${member.email}` : member.email,
         userId: member.userId,
       });
     }

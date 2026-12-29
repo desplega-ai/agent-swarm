@@ -198,14 +198,9 @@ export function ModelDetails({
             </span>
             <EffortMark effort={effort} className="text-muted-foreground" />
           </p>
-          <p className="mt-0.5 text-meta text-muted-foreground">
-            {known?.provider ?? "Unknown provider"}
-            {model ? (
-              <>
-                {" · "}
-                <span className="font-mono">{model}</span>
-              </>
-            ) : null}
+          <p className="mt-0.5 flex flex-wrap gap-x-3 text-meta text-muted-foreground">
+            <span>{known?.provider ?? "Unknown provider"}</span>
+            {model ? <span className="font-mono">{model}</span> : null}
           </p>
         </div>
       </div>
@@ -224,10 +219,9 @@ export function ModelDetails({
                 {profile ? (
                   <>
                     <HarnessIcon harness={profile.harness} className="mt-1 size-3" />
-                    <span className="min-w-0 font-mono wrap-anywhere">
-                      {[profile.harness, profile.model, profile.effort ?? "default effort"].join(
-                        " · ",
-                      )}
+                    <span className="min-w-0 wrap-anywhere">
+                      {profile.harness}, <span className="font-mono">{profile.model}</span>,{" "}
+                      {profile.effort ?? "default effort"}
                     </span>
                   </>
                 ) : (
@@ -268,7 +262,7 @@ export function ModelDetails({
         <Row label="Rate / 1M" mono>
           {rate?.input != null && rate.output != null ? (
             <span>
-              {costOf(rate.input)} in · {costOf(rate.output)} out
+              {costOf(rate.input)} in, {costOf(rate.output)} out
             </span>
           ) : (
             UNKNOWN

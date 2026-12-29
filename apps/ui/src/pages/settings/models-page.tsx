@@ -60,21 +60,25 @@ import { ProfileDialog } from "./models/profile-dialog";
 
 const ALL_HARNESSES = "__all__";
 
-const SEED_TONE_CLASS: Record<SeedBadgeTone, string> = {
-  success: "border-status-success/30 text-status-success-strong",
+const SEED_TONE_CLASS: Record<Exclude<SeedBadgeTone, "success">, string> = {
   info: "border-status-info/30 text-status-info-strong",
   warning: "border-status-warning/30 text-status-warning-strong",
   neutral: "text-status-neutral-strong",
 };
 
-function SeedChip({ badge }: { badge: SeedBadge | null }) {
+/** Only a row that differs from the shipped default gets a badge. */
+function SeedStatus({ badge }: { badge: SeedBadge | null }) {
   if (!badge) return null;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge variant="outline" size="tag" className={SEED_TONE_CLASS[badge.tone]}>
-          {badge.label}
-        </Badge>
+        {badge.tone === "success" ? (
+          <span className="text-xs text-muted-foreground">{badge.label}</span>
+        ) : (
+          <Badge variant="outline" size="tag" className={SEED_TONE_CLASS[badge.tone]}>
+            {badge.label}
+          </Badge>
+        )}
       </TooltipTrigger>
       <TooltipContent>{badge.hint}</TooltipContent>
     </Tooltip>
@@ -104,19 +108,6 @@ function NameCell({
         </div>
       ) : null}
     </div>
-  );
-}
-
-function NameChips({ names }: { names: string[] }) {
-  if (names.length === 0) return <span className="text-xs text-muted-foreground">None</span>;
-  return (
-    <span className="flex flex-wrap gap-1">
-      {names.map((name, index) => (
-        <Badge key={name} variant="outline" size="tag" className="font-mono normal-case">
-          {index + 1}. {name}
-        </Badge>
-      ))}
-    </span>
   );
 }
 
@@ -179,7 +170,7 @@ function ProfilesTab({
     () => [
       {
         // The harness sits under the name, so the grid fits beside the settings rail.
-        headerName: "Name · harness",
+        headerName: "Name",
         field: "name",
         flex: 1.4,
         minWidth: 190,
@@ -213,16 +204,18 @@ function ProfilesTab({
         colId: "fallbacks",
         flex: 1,
         minWidth: 100,
-        cellRenderer: (p: ICellRendererParams<ModelProfile>) =>
-          p.data ? <NameChips names={p.data.fallbacks ?? []} /> : null,
+        // One line, first tried first; the tooltip holds the whole list.
+        cellClass: "font-mono text-xs",
+        valueGetter: (p) => p.data?.fallbacks?.join(" › ") ?? "",
+        tooltipValueGetter: (p) => p.data?.fallbacks?.join(" › ") || null,
       },
       {
-        headerName: "Seed",
+        headerName: "Status",
         colId: "seed",
         width: 145,
         suppressSizeToFit: true,
         cellRenderer: (p: ICellRendererParams<ModelProfile>) =>
-          p.data ? <SeedChip badge={profileSeedBadge(p.data)} /> : null,
+          p.data ? <SeedStatus badge={profileSeedBadge(p.data)} /> : null,
       },
       {
         headerName: "",
@@ -340,7 +333,7 @@ function ProfilesTab({
         <EmptyState
           icon={Layers}
           title="No model profiles"
-          description="A profile names a harness, a model and an effort that tasks and agents can pick."
+          description="Tasks and agents pick a profile to choose what they run on."
         />
       ) : isMobile ? (
         <MobileList label="Model profiles" emptyMessage="No profiles" className="flex-none">
@@ -352,7 +345,7 @@ function ProfilesTab({
                 onClick={readOnly ? undefined : () => onEditingChange(profile)}
                 title={profile.name}
                 titleLines={1}
-                status={badge ? <SeedChip badge={badge} /> : undefined}
+                status={badge ? <SeedStatus badge={badge} /> : undefined}
                 meta={[
                   <span key="harness" className="inline-flex items-center gap-1">
                     <HarnessIcon harness={profile.harness} className="size-3 shrink-0" />
@@ -400,9 +393,9 @@ function ProfilesTab({
           <AlertDialogHeader>
             <AlertDialogTitle>Reset {resetting?.name} to its default?</AlertDialogTitle>
             <AlertDialogDescription>
-              Sets the model to {defaults?.model}, the effort to Auto and the description back to
-              the tier's. Clears its fallbacks and credential allowlist. The boot refresh then keeps
-              it on the current tier model.
+              Sets the model to {defaults?.model} and the effort to Auto, and restores the default
+              description. Clears its fallbacks and credential allowlist. After that, it follows new
+              default models.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -554,12 +547,12 @@ function GroupsTab({
         tooltipValueGetter: (p) => p.data?.members.join(" › ") ?? null,
       },
       {
-        headerName: "Seed",
+        headerName: "Status",
         colId: "seed",
         width: 190,
         suppressSizeToFit: true,
         cellRenderer: (p: ICellRendererParams<SwarmModelGroup>) =>
-          p.data ? <SeedChip badge={groupSeedBadge(p.data)} /> : null,
+          p.data ? <SeedStatus badge={groupSeedBadge(p.data)} /> : null,
       },
       {
         headerName: "",
@@ -675,7 +668,7 @@ function GroupsTab({
         <EmptyState
           icon={Layers}
           title="No model groups"
-          description="A group is an ordered list of profiles that may span harnesses."
+          description="A task on a group runs the first profile its agent supports."
         />
       ) : isMobile ? (
         <MobileList label="Model groups" emptyMessage="No groups" className="flex-none">
@@ -687,7 +680,7 @@ function GroupsTab({
                 onClick={readOnly ? undefined : () => onEditingChange(group)}
                 title={group.name}
                 titleLines={1}
-                status={badge ? <SeedChip badge={badge} /> : undefined}
+                status={badge ? <SeedStatus badge={badge} /> : undefined}
                 meta={group.members}
                 controls={readOnly ? undefined : phoneControls(group)}
               />
@@ -728,8 +721,8 @@ function GroupsTab({
           <AlertDialogHeader>
             <AlertDialogTitle>Reset {resetting?.name} to its default?</AlertDialogTitle>
             <AlertDialogDescription>
-              Sets the members back to {defaults?.members.join(" › ")} and the description to the
-              tier's.
+              Sets the members back to {defaults?.members.join(" › ")} and restores the default
+              description.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -817,7 +810,7 @@ export default function ModelsPage() {
     () => [...new Set((profiles.data ?? []).map((profile) => profile.harness))],
     [profiles.data],
   );
-  const [harness, setHarness] = useState(ALL_HARNESSES);
+  const harness = searchParams.get("harness") ?? ALL_HARNESSES;
   // `undefined` = closed, `null` = create, a row = edit.
   const [editingProfile, setEditingProfile] = useState<ModelProfile | null | undefined>(undefined);
   const [editingGroup, setEditingGroup] = useState<SwarmModelGroup | null | undefined>(undefined);
@@ -826,26 +819,28 @@ export default function ModelsPage() {
   const [readOnly, setReadOnly] = useState(false);
   const [groupsReadOnly, setGroupsReadOnly] = useState(false);
 
+  function setParam(key: string, value: string | null) {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set(key, value);
+        else next.delete(key);
+        return next;
+      },
+      { replace: true },
+    );
+  }
+
   return (
     <div className={isMobile ? "flex flex-col gap-4" : "flex flex-col flex-1 min-h-0 gap-4"}>
       <PageHeader
         className="shrink-0"
         title="Models"
-        description="Profiles name a harness, a model and an effort. Groups order profiles across harnesses."
+        description="A profile sets a harness, a model and an effort. A group lists profiles in order of preference."
       />
       <Tabs
         value={tab}
-        onValueChange={(value) =>
-          setSearchParams(
-            (prev) => {
-              const next = new URLSearchParams(prev);
-              if (value === "profiles") next.delete("tab");
-              else next.set("tab", value);
-              return next;
-            },
-            { replace: true },
-          )
-        }
+        onValueChange={(value) => setParam("tab", value === "profiles" ? null : value)}
         className={isMobile ? "flex flex-col gap-4" : "flex flex-col flex-1 min-h-0 gap-4"}
       >
         <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 bg-background py-1 -my-1 shrink-0">
@@ -854,7 +849,10 @@ export default function ModelsPage() {
             <TabsTrigger value="groups">Groups</TabsTrigger>
           </TabsList>
           {tab === "profiles" ? (
-            <Select value={harness} onValueChange={setHarness}>
+            <Select
+              value={harness}
+              onValueChange={(value) => setParam("harness", value === ALL_HARNESSES ? null : value)}
+            >
               <SelectTrigger className="w-48" aria-label="Harness">
                 <SelectValue />
               </SelectTrigger>

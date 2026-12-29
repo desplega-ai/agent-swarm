@@ -95,10 +95,11 @@ export async function pollUntil(
   intervalMs = 200,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  // Read at least once: a short timeout can expire before the first check of the clock.
+  do {
     if (await fn()) return true;
     await Bun.sleep(intervalMs);
-  }
+  } while (Date.now() < deadline);
   return false;
 }
 

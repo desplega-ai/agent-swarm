@@ -326,6 +326,30 @@ async function harnessAndRuntime(ctx: ScenarioContext, agentId: string): Promise
     Array.isArray(allowed) && allowed.length === 0,
     `A custom model should support no efforts, got ${JSON.stringify(allowed)}`,
   );
+  // Mistral Vibe names its own models, and each lists its own levels.
+  response = await ctx.api("PATCH", `/api/agents/${agentId}/runtime`, {
+    body: { harness_provider: "vibe", model: "mistral-medium-latest", reasoning_effort: "off" },
+  });
+  expectStatus(response, [200], "vibe model with a level it lists");
+  expect(configValue(ctx, agentId, "REASONING_EFFORT_OVERRIDE") === "off", "No vibe effort row");
+  response = await ctx.api("PATCH", `/api/agents/${agentId}/runtime`, {
+    body: { harness_provider: "vibe", model: "mistral-large-4-0", reasoning_effort: "max" },
+  });
+  expectStatus(response, [400], "vibe model without that level");
+  allowed = asRecord(response.json).allowed;
+  expect(
+    JSON.stringify(allowed) === JSON.stringify(["low", "medium", "high"]),
+    `Mistral Large 4 lists the wrong levels: ${JSON.stringify(allowed)}`,
+  );
+  response = await ctx.api("PATCH", `/api/agents/${agentId}/runtime`, {
+    body: {
+      harness_provider: "claude",
+      model: "core-custom-model",
+      allow_custom_model: true,
+      reasoning_effort: null,
+    },
+  });
+  expectStatus(response, [200], "back to the custom model");
   response = await ctx.api("PATCH", `/api/agents/${agentId}/runtime`, {
     body: { harness_provider: "claude", model: "latest:anthropic/opus" },
   });

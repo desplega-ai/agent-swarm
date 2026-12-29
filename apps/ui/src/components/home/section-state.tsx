@@ -58,7 +58,9 @@ export function Unavailable({ what, onRetry }: { what: string; onRetry: () => un
       <AlertTriangle className="size-4 shrink-0 text-status-error-strong" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-sm font-medium">Couldn't load {what}</span>
-        <span className="text-xs text-muted-foreground">Unknown, not empty. Check the API.</span>
+        <span className="text-xs text-muted-foreground">
+          Check that the API is running, then retry.
+        </span>
       </span>
       <Button variant="outline" size="sm" className="shrink-0" onClick={() => onRetry()}>
         Retry

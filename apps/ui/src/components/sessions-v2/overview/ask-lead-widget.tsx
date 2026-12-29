@@ -58,12 +58,7 @@ export function AskLeadWidget({
   const canSend = !writeBlock && !isPending && value.trim().length > 0;
 
   return (
-    <Widget
-      icon={MessageCircle}
-      title="Ask the Lead"
-      label="Ask the Lead"
-      count={<span className="font-sans">Starts a session in this group</span>}
-    >
+    <Widget icon={MessageCircle} title="Ask the Lead">
       {replies && replies.length > 0 ? (
         <ul aria-label="Recent questions in this group" className="p-1.5">
           {replies.map((session) => (
@@ -73,12 +68,6 @@ export function AskLeadWidget({
                 onClick={() => onOpen(session.root.id)}
                 className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs hover:bg-accent/60"
               >
-                <span
-                  aria-hidden
-                  className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-meta font-semibold text-muted-foreground"
-                >
-                  L
-                </span>
                 <span className="min-w-0 flex-1 truncate">
                   {session.preview?.trim() || sessionDisplayTitle(session.root)}
                 </span>
@@ -135,10 +124,8 @@ export function AskLeadWidget({
               onClick={() => setAttach((on) => !on)}
               title={attach ? "Attached. Click to leave it out." : "Attach the open file"}
               className={cn(
-                "flex w-fit max-w-full items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-meta",
-                attach
-                  ? "border-border bg-muted text-foreground"
-                  : "border-dashed border-border text-muted-foreground line-through",
+                "flex w-fit max-w-full items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-meta",
+                attach ? "bg-muted text-foreground" : "text-muted-foreground line-through",
               )}
             >
               <Paperclip aria-hidden className="size-3 shrink-0" />
@@ -150,6 +137,7 @@ export function AskLeadWidget({
           <Button
             type="submit"
             size="icon-sm"
+            variant="secondary"
             aria-label="Send to the Lead"
             aria-disabled={!canSend || undefined}
             className="shrink-0 aria-disabled:opacity-50"

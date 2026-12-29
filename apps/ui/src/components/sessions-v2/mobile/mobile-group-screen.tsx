@@ -103,6 +103,7 @@ export function MobileGroupScreen({
             view={view}
             onOpen={onOpen}
             onOpenList={() => setParam("tab", "list")}
+            hideTitle
             className="overscroll-contain px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           />
         ) : (

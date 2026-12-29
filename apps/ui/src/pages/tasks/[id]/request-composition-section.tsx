@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { CollapsibleSection } from "@/components/shared/collapsible-section";
 import { COMPOSITION_SWATCH, compositionTokens } from "@/components/shared/request-composition-bar";
+import { InfoTip } from "@/components/ui/info-tip";
 import { formatTokens } from "@/lib/format-tokens";
 import {
   type CompositionAnchor,
@@ -172,9 +173,16 @@ export function RequestCompositionSection({
     >
       <div className="space-y-2 pt-1" data-testid="request-composition">
         <p className="flex items-baseline justify-between gap-3 font-mono text-data tabular-nums">
-          <span>
-            <span className="font-sans text-muted-foreground">First call </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-sans text-muted-foreground">First call</span>
             {firstCall ? `${formatTokens(firstCall)} tokens` : "not yet"}
+            <InfoTip
+              content={
+                manifest.source === "harness-hook"
+                  ? "Measured from the request the harness sent."
+                  : "Share is of the first call. Est. means characters ÷ 4. The harness base is the first call minus our parts."
+              }
+            />
           </span>
           <span className="text-muted-foreground">
             {sessions > 1 ? `latest of ${sessions} sessions` : manifest.provider}
@@ -190,11 +198,6 @@ export function RequestCompositionSection({
             <CompositionRow key={row.key} row={row} firstCall={firstCall} />
           ))}
         </ul>
-        <p className="text-xs text-muted-foreground">
-          {manifest.source === "harness-hook"
-            ? "Measured from the request the harness sent."
-            : "Share is of the first call. Est. means characters ÷ 4; the harness base is the first call minus our parts."}
-        </p>
       </div>
     </CollapsibleSection>
   );

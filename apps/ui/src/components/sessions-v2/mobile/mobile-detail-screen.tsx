@@ -128,7 +128,7 @@ function MetaLine({
         <StatusBadge status={meta.status} />
       </span>
       <TriageNote session={session} />
-      <span className="shrink-0 font-mono tabular-nums">{meta.tasks}</span>
+      <span className="shrink-0 tabular-nums">{meta.tasks}</span>
       {meta.cost ? <span className="shrink-0 font-mono tabular-nums">{meta.cost}</span> : null}
     </div>
   );

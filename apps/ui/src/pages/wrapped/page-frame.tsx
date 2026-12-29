@@ -41,7 +41,7 @@ export function PageFrame({ year, swarmName }: { year: number; swarmName: string
           <span className="font-semibold">Swarm Wrapped</span>
           <span className="font-mono font-semibold text-primary">{year}</span>
           {swarmName ? (
-            <span className="truncate text-muted-foreground max-sm:hidden">· {swarmName}</span>
+            <span className="truncate text-muted-foreground max-sm:hidden">{swarmName}</span>
           ) : null}
         </div>
         <Button asChild variant="ghost" size="sm" className="text-muted-foreground">

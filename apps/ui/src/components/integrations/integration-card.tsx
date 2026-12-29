@@ -5,6 +5,7 @@ import {
   Bug,
   ChartLine,
   Cloud,
+  Cpu,
   GitBranch,
   Github,
   GitMerge,
@@ -19,14 +20,13 @@ import {
   Plug,
   Route,
   Search,
-  Sparkles,
   SquareCheckBig,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { ProviderIcon } from "@/components/shared/provider-icon";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { IntegrationDef } from "@/lib/integrations-catalog";
 import type { IntegrationStatus } from "@/lib/integrations-status";
@@ -48,7 +48,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   bug: Bug,
   mail: Mail,
   brain: Brain,
-  sparkles: Sparkles,
+  sparkles: Cpu,
   bot: Bot,
   route: Route,
   search: Search,
@@ -109,7 +109,7 @@ interface IntegrationCardProps {
   meta?: ReactNode;
   /** Action target. Defaults to the integration detail page. */
   href?: string;
-  /** Action label. Defaults to "Configure →". */
+  /** Action label. Defaults to "Configure". */
   actionLabel?: string;
 }
 
@@ -120,38 +120,44 @@ export function IntegrationCard({
   connected,
   meta,
   href = `/integrations/${def.id}`,
-  actionLabel = "Configure →",
+  actionLabel = "Configure",
 }: IntegrationCardProps) {
-  const logo = <IntegrationLogo def={def} />;
-
   return (
     <Card
       interactive
-      className={cn("flex flex-col gap-3 py-4", className)}
+      className={cn("relative flex flex-col gap-3 py-4", className)}
       data-integration-id={def.id}
     >
       <CardContent className="flex flex-1 flex-col gap-3 px-4">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="flex h-9 w-9 items-center justify-center rounded-md bg-muted/50 shrink-0">
-              {logo}
+              <IntegrationLogo def={def} />
             </div>
-            <h3 className="text-sm font-semibold truncate">{def.name}</h3>
+            <h3 className="text-sm font-semibold truncate">
+              {/* The link covers the whole card. */}
+              <Link
+                to={href}
+                aria-label={`${actionLabel} ${def.name}`}
+                className="outline-none after:absolute after:inset-0 after:rounded-[inherit]"
+              >
+                {def.name}
+              </Link>
+            </h3>
           </div>
-          <IntegrationStatusBadge status={status} connected={connected} />
+          {/* Above the card's link, so its tooltip opens. */}
+          <span className="relative z-10 inline-flex shrink-0">
+            <IntegrationStatusBadge status={status} connected={connected} />
+          </span>
         </div>
 
         <p className="text-xs text-muted-foreground line-clamp-2 flex-1">{def.description}</p>
 
         <div className="flex items-center justify-end gap-3 pt-1">
-          {meta ? (
-            <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{meta}</div>
-          ) : null}
-          <Button asChild size="sm" variant="outline" className="shrink-0 gap-1">
-            <Link to={href} aria-label={`${actionLabel.replace(" →", "")} ${def.name}`}>
-              {actionLabel}
-            </Link>
-          </Button>
+          {meta ? <div className="min-w-0 flex-1 text-xs text-muted-foreground">{meta}</div> : null}
+          <span aria-hidden className={buttonVariants({ size: "sm", variant: "outline" })}>
+            {actionLabel}
+          </span>
         </div>
       </CardContent>
     </Card>

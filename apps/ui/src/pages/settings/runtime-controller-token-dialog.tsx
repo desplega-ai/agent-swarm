@@ -1,4 +1,4 @@
-import { AlertCircle, AlertTriangle, Check, Copy, KeyRound } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useMintRuntimeControllerToken } from "@/api/hooks/use-runtime-pools";
@@ -14,7 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { getConfig } from "@/lib/config";
 
@@ -87,7 +86,7 @@ export function RuntimeControllerTokenDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {token ? `Token for ${controller.name}` : `Mint token for ${controller.name}?`}
+            {token ? `Token for ${controller.name}` : `Create a token for ${controller.name}?`}
           </DialogTitle>
           <DialogDescription>
             {token
@@ -107,9 +106,7 @@ export function RuntimeControllerTokenDialog({
               onCopyError={copyFailed}
             />
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground uppercase tracking-wide">
-                Run the controller
-              </Label>
+              <p className="text-xs font-medium text-muted-foreground">Run the controller</p>
               <div className="relative rounded-md border border-border bg-muted/35">
                 <Button
                   type="button"
@@ -149,8 +146,7 @@ export function RuntimeControllerTokenDialog({
                 Cancel
               </Button>
               <Button type="button" onClick={submit} disabled={mint.isPending}>
-                <KeyRound className="h-3.5 w-3.5" />
-                {mint.isPending ? "Minting…" : "Mint token"}
+                {mint.isPending ? "Creating…" : "Create token"}
               </Button>
             </>
           )}

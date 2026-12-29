@@ -184,7 +184,8 @@ test.describe("roles @local", () => {
     await setRoles([name]);
     try {
       await page.goto(`/settings/roles/${role.id}`);
-      await expect(page.getByText("1 person · 3 pages")).toBeVisible();
+      await expect(page.getByText("1 person", { exact: true })).toBeVisible();
+      await expect(page.getByText("3 pages", { exact: true })).toBeVisible();
       await expect(save).toBeDisabled();
       await level(page, "Automations", "Manage").click();
       await page.getByRole("button", { name: "Automations: 2 of 2 pages" }).click();
@@ -195,7 +196,10 @@ test.describe("roles @local", () => {
 
       // A poll that does not touch the edited fields keeps the draft and Save.
       await setRoles(["viewer"]);
-      await expect(page.getByText("0 people · 3 pages")).toBeVisible({ timeout: POLL_TIMEOUT });
+      await expect(page.getByText("0 people", { exact: true })).toBeVisible({
+        timeout: POLL_TIMEOUT,
+      });
+      await expect(page.getByText("3 pages", { exact: true })).toBeVisible();
       await expect(level(page, "Automations", "Manage")).toBeChecked();
       expect((await saveBody()) as Record<string, unknown>).toEqual({
         areas: expect.objectContaining({ "sessions-tasks": "manage", automations: "manage" }),

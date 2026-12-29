@@ -15,18 +15,21 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Workflow, WorkflowNode, WorkflowRunStep, WorkflowRunWithSteps } from "@/api/types";
 import { JsonTree } from "@/components/shared/json-tree";
+import { MetaItems } from "@/components/shared/meta-items";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { ProgressRing, TaskStatusIcon } from "@/components/shared/task-status-icon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  FAILURE_POLICY_TEXT,
   foreachChildSummary,
   foreachFailurePolicy,
   foreachItemIndexOf,
   groupForeachAttempts,
 } from "@/components/workflows/foreach-step-group";
 import { effectiveChildStatus } from "@/components/workflows/graph-utils";
+import { nodeTypeLabel } from "@/components/workflows/node-summary";
 import { StepCard } from "@/components/workflows/step-card";
 import { WorkflowGraph } from "@/components/workflows/workflow-graph";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
@@ -76,7 +79,7 @@ export interface MobileRunViewProps {
   onBack: () => void;
   onRetry: () => void;
   /** Select + expand a step (graph node tap or "View step"), opening its foreach group. */
-  onJumpToNode: (nodeId: string) => void;
+  onJumpToNode: (nodeId: string, extraParams: Record<string, string | null>) => void;
   onToggleStep: (nodeId: string) => void;
   onToggleGroup: (parentNodeId: string) => void;
   onCollapseAll: () => void;
@@ -100,7 +103,7 @@ export function MobileRunView(props: MobileRunViewProps) {
     onJumpToNode,
     onCollapseAll,
   } = props;
-  const { searchParams, setParam } = useUrlSearchState();
+  const { searchParams, setParam, setParams } = useUrlSearchState();
   const viewParam = readStringParam(searchParams, "view", "steps");
   const hasTrigger = run.triggerData != null;
   const view: RunView =
@@ -109,18 +112,17 @@ export function MobileRunView(props: MobileRunViewProps) {
       : viewParam === "trigger" && hasTrigger
         ? "trigger"
         : "steps";
-  const [statusFilter, setStatusFilter] = useState<string | null>(null);
+  const statusFilter = readStringParam(searchParams, "status") || null;
   const [scrollTarget, setScrollTarget] = useState<string | null>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
 
   const setView = (next: string) => setParam("view", next, { defaultValue: "steps" });
 
   // Jump from the graph or the callout: expand the step, show the Steps tab, scroll to the row.
+  // One write for all the params: two in the same tick would drop the first.
   const jumpToStep = (nodeId: string) => {
-    onJumpToNode(nodeId);
-    setStatusFilter(null);
+    onJumpToNode(nodeId, { view: null, status: null });
     setScrollTarget(nodeId);
-    if (view !== "steps") setView("steps");
   };
 
   // Scroll once the target row is open: its expansion grows the page, and a smooth scroll
@@ -153,7 +155,7 @@ export function MobileRunView(props: MobileRunViewProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Header: one action row, the title, then the facts as one wrapping badge row. */}
+      {/* Header: one action row, the title, then the facts on one wrapping row. */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -171,29 +173,25 @@ export function MobileRunView(props: MobileRunViewProps) {
         </div>
         <h1 className="text-lg font-semibold leading-tight [overflow-wrap:anywhere]">
           Run of{" "}
-          <Link to={`/workflows/${run.workflowId}`} className="text-primary hover:underline">
+          <Link
+            to={`/workflows/${run.workflowId}`}
+            className="underline decoration-muted-foreground/40 underline-offset-4"
+          >
             {workflow?.name ?? "..."}
           </Link>
         </h1>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <StatusBadge status={run.status} size="md" />
-          {run.parent && (
-            <Badge
-              variant="outline"
-              size="tag"
-              className="border-action-sub-workflow/40 text-action-sub-workflow"
-            >
-              child run
-            </Badge>
-          )}
-          <Badge variant="outline" size="tag">
-            {formatSmartTime(run.startedAt)}
-          </Badge>
-          {duration && (
-            <Badge variant="outline" size="tag" className="font-mono">
-              {duration}
-            </Badge>
-          )}
+          <MetaItems
+            items={[
+              `Started ${formatSmartTime(run.startedAt)}`,
+              duration && (
+                <>
+                  Took <span className="font-mono tabular-nums">{duration}</span>
+                </>
+              ),
+            ]}
+          />
         </div>
         {parentLink}
       </div>
@@ -205,9 +203,8 @@ export function MobileRunView(props: MobileRunViewProps) {
         foreachIds={foreachIds}
         onView={jumpToStep}
         onShowFailed={() => {
-          setStatusFilter("failed");
+          setParams({ status: "failed", view: null });
           setScrollTarget("__tabs");
-          if (view !== "steps") setView("steps");
         }}
       />
 
@@ -236,11 +233,11 @@ export function MobileRunView(props: MobileRunViewProps) {
                       key={status}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setStatusFilter(active ? null : status)}
+                      onClick={() => setParam("status", active ? null : status)}
                       className={cn(
                         "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground transition-colors",
                         active
-                          ? "border-primary/60 bg-primary/10 text-foreground"
+                          ? "border-foreground/40 bg-accent text-foreground"
                           : "hover:text-foreground",
                       )}
                     >
@@ -324,7 +321,7 @@ export function MobileRunView(props: MobileRunViewProps) {
                 )}
             {steps.length === 0 && (
               <p className="rounded-xl border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
-                No steps executed yet.
+                No steps have run yet
               </p>
             )}
           </div>
@@ -333,8 +330,8 @@ export function MobileRunView(props: MobileRunViewProps) {
         <TabsContent value="graph">
           {workflow && (
             <div className="relative">
-              <p className="pointer-events-none absolute left-3 top-2 z-10 text-[11px] text-muted-foreground">
-                Pinch to zoom, tap a node to jump to its step
+              <p className="pointer-events-none absolute left-3 top-2 z-10 text-meta text-muted-foreground">
+                Tap a node to open its step
               </p>
               {/* Tall enough that, with the tab bar scrolled to the top, it fills the screen. */}
               <WorkflowGraph
@@ -408,7 +405,7 @@ function RunAttention({
               {named ? (
                 <>
                   Failed at <span className="font-semibold">{named.label}</span>
-                  {named.itemKey ? <span className="font-mono"> · {named.itemKey}</span> : null}
+                  {named.itemKey ? <span className="font-mono"> {named.itemKey}</span> : null}
                 </>
               ) : (
                 "Run failed"
@@ -462,7 +459,7 @@ function RunAttention({
   return (
     <section
       aria-label="Current step"
-      className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3"
+      className="flex items-center gap-2 rounded-lg border bg-card p-3"
     >
       <TaskStatusIcon status={active.status} className="size-4" />
       <p className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
@@ -512,13 +509,6 @@ function MobileStepRow({
   const displayStatus = itemKey ? effectiveChildStatus(step) : step.status;
   const duration =
     step.startedAt && step.finishedAt ? formatElapsed(step.startedAt, step.finishedAt) : null;
-  const iteration =
-    itemKey && typeof step.input === "object" && step.input !== null
-      ? (step.input as Record<string, unknown>).index
-      : undefined;
-  const typeText = itemKey
-    ? `${step.nodeType} · ${typeof iteration === "number" ? `#${iteration}` : "item"}`
-    : step.nodeType;
   const itemOnly = inGroup && itemKey;
 
   return (
@@ -547,34 +537,25 @@ function MobileStepRow({
               {showItemKey && itemKey ? (
                 <span className="font-mono text-xs font-normal text-muted-foreground">
                   {" "}
-                  · {itemKey}
+                  {itemKey}
                 </span>
               ) : null}
             </span>
             <StatusBadge status={displayStatus} size="md" className="shrink-0" />
           </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span className="font-mono">{typeText}</span>
-            {step.nextPort && step.nextPort !== "default" && (
-              <Badge
-                variant="outline"
-                size="tag"
-                className="border-status-info/30 text-status-info-strong"
-              >
-                port: {step.nextPort}
-              </Badge>
-            )}
-            {earlierAttempts.length > 0 && (
-              <Badge
-                variant="outline"
-                size="tag"
-                className="border-status-active/30 text-status-active-strong"
-              >
-                attempt {earlierAttempts.length + 1}
-              </Badge>
-            )}
-            {duration && <span className="font-mono">{duration}</span>}
-          </span>
+          <MetaItems
+            className="text-xs text-muted-foreground"
+            items={[
+              // Every item of a group runs the same node type, so its rows leave it out.
+              !inGroup && nodeTypeLabel(step.nodeType),
+              duration && <span className="font-mono tabular-nums">{duration}</span>,
+              earlierAttempts.length > 0 && (
+                <Badge variant="outline" size="tag">
+                  attempt {earlierAttempts.length + 1}
+                </Badge>
+              ),
+            ]}
+          />
         </span>
         {isExpanded ? (
           <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -656,7 +637,7 @@ function MobileForeachGroup({
         type="button"
         onClick={onToggleOpen}
         aria-expanded={isOpen}
-        className="flex min-h-9 flex-wrap items-center gap-x-1.5 gap-y-1 px-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+        className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
       >
         {isOpen ? (
           <ChevronDown className="size-3.5 shrink-0" />
@@ -669,20 +650,19 @@ function MobileForeachGroup({
           label={`${summary.ok} of ${summary.total} items ok`}
           className="size-3.5"
         />
-        <Badge variant="outline" size="tag">
-          {summary.total} item{summary.total !== 1 ? "s" : ""}
-        </Badge>
-        <span>&middot; {summary.ok} ok</span>
+        <span>
+          {summary.ok} of {summary.total} item{summary.total !== 1 ? "s" : ""} ok
+        </span>
+        {summary.queued > 0 && <span>{summary.queued} queued</span>}
         {summary.failed > 0 && (
-          <span className="text-status-error-strong">&middot; {summary.failed} failed</span>
+          <span>
+            <span className="text-status-error-strong">{summary.failed} failed</span>,{" "}
+            {FAILURE_POLICY_TEXT[policy]}
+          </span>
         )}
-        {summary.queued > 0 && <span>&middot; {summary.queued} queued</span>}
-        <Badge variant="outline" size="tag">
-          {policy}
-        </Badge>
       </button>
       {isOpen && (
-        <div className="ml-2 flex flex-col gap-2 border-l border-border/60 pl-3">
+        <div className="ml-2 flex flex-col gap-2 border-l pl-3">
           {visible.map(({ latest, earlier }) => (
             <MobileStepRow
               key={latest.id}

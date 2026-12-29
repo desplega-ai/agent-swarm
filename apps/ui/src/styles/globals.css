@@ -352,7 +352,15 @@ body {
   background: var(--color-background);
   color: var(--color-foreground);
   font-family: var(--font-sans);
-  min-height: 100vh;
+  /* Not `100vh`: on a phone that is the height without the browser's bars, so the page could
+   * scroll by the height of the bars, and the app header went under the status bar. */
+  min-height: 100dvh;
+}
+
+/* `usePhoneApp`: a finger does not pull the page past its end, and a tap leaves no grey box. */
+.phone-app {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Clickable = pointer, enforced globally. Tailwind v4's preflight leaves
@@ -529,10 +537,13 @@ button[data-slot="sidebar-rail"] {
   animation: none;
 }
 
-/* Scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+/* Scrollbar. Without this rule, a touch screen keeps its own: that one lies over
+ * the content, so no empty gutter stands next to it. */
+@media not (pointer: coarse) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
 }
 
 /* Transparent track: a painted track drew a background-colored strip over
@@ -619,34 +630,6 @@ button[data-slot="sidebar-rail"] {
   animation: shimmer-slide 1.8s linear infinite;
 }
 
-/* Sheen: a light that crosses a seasonal control every few seconds, then
- * rests (the Swarm Wrapped header button). Transform only. Host must be
- * positioned and must clip its overflow. */
-.shimmer-sheen::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    105deg,
-    transparent 35%,
-    color-mix(in oklch, var(--color-primary) 40%, transparent) 50%,
-    transparent 65%
-  );
-  transform: translateX(-100%);
-  animation: shimmer-sheen 3.6s ease-in-out infinite;
-}
-
-@keyframes shimmer-sheen {
-  0% {
-    transform: translateX(-100%);
-  }
-  40%,
-  100% {
-    transform: translateX(100%);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .shimmer-text,
   [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] {
@@ -654,8 +637,7 @@ button[data-slot="sidebar-rail"] {
     -webkit-text-fill-color: var(--color-foreground);
     color: var(--color-foreground);
   }
-  .shimmer-bar::after,
-  .shimmer-sheen::after {
+  .shimmer-bar::after {
     content: none;
   }
 }
@@ -993,8 +975,6 @@ button[data-slot="sidebar-rail"] {
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   user-select: none;
 }
 [data-streamdown="code-block-header"] > span {

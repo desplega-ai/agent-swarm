@@ -235,7 +235,7 @@ function ChatSdkForm({
   const problems = built.problems.filter(ownMessage);
   const missing = built.missing.filter(ownMessage);
   const blocked = problems.length > 0;
-  let rowMessage: ReactNode = <span className="text-muted-foreground">No unsaved changes</span>;
+  let rowMessage: ReactNode = null;
   if (saveError) {
     rowMessage = <span className="text-status-error-strong">{saveError}</span>;
   } else if (blocked) {
@@ -277,7 +277,7 @@ function ChatSdkForm({
   return (
     <div className="space-y-6">
       {/* Sticky, so Save stays in reach above the panels and the JSON preview. */}
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background p-3">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-background py-2">
         <div className="min-w-0 flex-1 text-xs">{rowMessage}</div>
         <Button
           type="button"
@@ -323,7 +323,7 @@ function ChatSdkForm({
 
       {/* The whole JSON belongs to the all-adapters view. */}
       {!adapter && (
-        <OAuthSection title="CHAT_SDK_ADAPTERS preview">
+        <OAuthSection title="Configuration preview">
           <OAuthSectionRow className="border-t-0">
             <pre className="max-h-72 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
               {JSON.stringify(maskSecretsForPreview(built.adapters), null, 2)}

@@ -30,17 +30,13 @@ interface SourceViewProps {
 const ANCHOR_STYLE = {
   input: {
     bg: "bg-status-info/10",
-    rail: "border-l-status-info",
     edge: "border-status-info/50",
-    label: "input",
-    tag: "text-status-info-strong",
+    label: "Input",
   },
   output: {
     bg: "bg-status-success/10",
-    rail: "border-l-status-success",
     edge: "border-status-success/50",
-    label: "output",
-    tag: "text-status-success-strong",
+    label: "Output",
   },
 } as const;
 
@@ -131,21 +127,11 @@ export function SourceView({
     >
       <div
         className={cn(
-          "flex items-center justify-between gap-2 border-b bg-card px-4 py-2",
+          "flex min-h-12 items-center justify-between gap-2 border-b bg-card px-4 py-2",
           isPhone && "sticky top-11 z-10 rounded-t-lg",
         )}
       >
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold">Source</h2>
-          <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-            typescript
-          </span>
-          {blocks.length > 0 && (
-            <span className="text-xs text-muted-foreground">
-              · {blocks.length} step {blocks.length === 1 ? "block" : "blocks"}
-            </span>
-          )}
-        </div>
+        <h2 className="text-sm font-semibold">Source</h2>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -214,20 +200,18 @@ export function SourceView({
                     }
                     onClick={region ? () => onRegionClick(region, selected) : undefined}
                     className={cn(
-                      "flex border-l-2 border-l-transparent pr-3 transition-colors",
+                      "flex pr-3 transition-colors",
                       wrap && "items-start",
                       region && "cursor-pointer",
                       meta?.codeBg,
-                      meta?.rail,
                       anchor?.bg,
-                      anchor?.rail,
                       info?.isStart && edge && `border-t ${edge}`,
                       info?.isEnd && edge && `border-b ${edge}`,
                       selected && "bg-primary/10 ring-1 ring-inset ring-primary/40",
                       region && !selected && "hover:brightness-110",
                     )}
                   >
-                    <span className="w-10 shrink-0 select-none pr-3 text-right text-muted-foreground/40">
+                    <span className="w-10 shrink-0 select-none pr-3 text-right text-muted-foreground">
                       {i + 1}
                     </span>
                     <span
@@ -243,12 +227,7 @@ export function SourceView({
                       ))}
                     </span>
                     {anchor && info?.isStart && (
-                      <span
-                        className={cn(
-                          "ml-2 shrink-0 self-center rounded-sm border border-border px-1 text-[9px] font-semibold uppercase tracking-wider",
-                          anchor.tag,
-                        )}
-                      >
+                      <span className="ml-2 shrink-0 self-center font-sans text-meta text-muted-foreground">
                         {anchor.label}
                       </span>
                     )}

@@ -136,12 +136,7 @@ export function CollapsibleSection({
         >
           {chevron}
           {Icon && <Icon className={cn("h-3 w-3 text-muted-foreground", iconColor)} />}
-          <span
-            className={cn(
-              "text-[10px] font-semibold text-muted-foreground uppercase tracking-wider",
-              titleClassName,
-            )}
-          >
+          <span className={cn("text-xs font-medium text-muted-foreground", titleClassName)}>
             {title}
           </span>
           {badge}

@@ -177,6 +177,8 @@ export interface TaskComposerProps {
    */
   followUpAttachments?: AttachmentLimits;
   className?: string;
+  /** Focus the box on mount. */
+  autoFocus?: boolean;
 }
 
 /** What a send does: steer the target, or start a follow-up task from it. */
@@ -329,6 +331,7 @@ export const TaskComposer = memo(function TaskComposer({
   onFollowUp,
   followUpAttachments,
   className,
+  autoFocus = false,
 }: TaskComposerProps) {
   const queryClient = useQueryClient();
   const { userId } = useCurrentUser();
@@ -628,7 +631,7 @@ export const TaskComposer = memo(function TaskComposer({
   // ends under a typing user) remounts the editor. The new one takes focus
   // when the old one had it: read at the swap's render, before the unmount.
   const shell = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState({ steer: !!steerTarget, focus: false });
+  const [shown, setShown] = useState({ steer: !!steerTarget, focus: autoFocus });
   if (shown.steer !== !!steerTarget) {
     setShown({
       steer: !!steerTarget,

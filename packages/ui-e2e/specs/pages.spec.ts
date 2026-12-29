@@ -171,7 +171,7 @@ test("page viewer forwards its query params to the page body", async ({
     "href",
     `/pages/${id}?target=pr-1373&status=failed`,
   );
-  await expect(page.getByRole("link", { name: "Open chromeless in a new tab" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Open embed view in a new tab" })).toHaveAttribute(
     "href",
     `/pages/${id}?target=pr-1373&status=failed&mode=chromeless`,
   );
@@ -377,7 +377,7 @@ test.describe("phone header", () => {
           timeout: 1_000,
         });
       }).toPass({ timeout: 10_000 });
-      await expect(details.getByText(`slug: ${slug}`)).toBeVisible();
+      await expect(details.getByText(slug, { exact: true })).toBeVisible();
       // Let the popover open animation settle for the attached screenshot.
       await page.waitForTimeout(300);
       const screenshot = testInfo.outputPath("phone-header-details.png");

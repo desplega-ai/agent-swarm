@@ -84,7 +84,7 @@ import {
   runStepValidation,
   type ValidationRunResult,
   validateOutputSchema,
-  validationHaltError,
+  validationStepError,
 } from "./validation";
 
 // Read dynamically, NOT captured at module load: `src/http/index.ts` imports
@@ -1343,7 +1343,7 @@ async function runClaimedStep(
     validationResult = await runStepValidation(registry, node, result.output, executionCtx, meta);
 
     if (validationResult.outcome === "halt") {
-      const errorMsg = validationHaltError(validationResult);
+      const errorMsg = validationStepError(validationResult);
       await checkpointStepFailure(runId, stepId, errorMsg, 0, undefined, {
         markRunFailed: false,
         fence,
@@ -1363,7 +1363,7 @@ async function runClaimedStep(
       const { stale: lost } = await checkpointStepFailure(
         runId,
         stepId,
-        "Validation failed, retrying",
+        validationStepError(validationResult),
         currentRetryCount,
         retryPolicy,
         { fence },

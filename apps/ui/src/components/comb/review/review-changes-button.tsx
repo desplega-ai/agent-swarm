@@ -13,7 +13,7 @@ interface ReviewChangesButtonProps {
 }
 
 /**
- * "Review changes (v1 → v3)" on a thread whose file has a version newer than
+ * "Review changes (v1 to v3)" on a thread whose file has a version newer than
  * the one the comment was made on (text files only, `showReviewEntry`). It
  * opens `?diff=<from>..<to>&comment=<id>` as a new history entry, so Back
  * returns to the file view. The rail closes its narrow-layout sheet for it.
@@ -48,7 +48,7 @@ export function ReviewChangesButton({ file, stat, thread }: ReviewChangesButtonP
       }}
     >
       <GitCompareArrows />
-      Review changes (v{range.from} → v{range.to})
+      Review changes (v{range.from} to v{range.to})
     </Button>
   );
 }

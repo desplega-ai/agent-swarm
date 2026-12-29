@@ -183,7 +183,7 @@ This creates a task immediately but does not affect the regular schedule timing.
 
 ## How Scheduling Works
 
-The MCP server runs a scheduler that polls for due schedules at a configurable interval (default: 10 seconds, set via `SCHEDULER_INTERVAL_MS`).
+The MCP server runs a scheduler that polls for due schedules at a configurable interval (default: 10 seconds, set via `SCHEDULER_INTERVAL_MS`). At most 5 due schedules fire at once, so a slow workflow or script does not hold the others. A schedule never overlaps its own timer run: an occurrence that comes due during a run fires after it.
 
 When a schedule fires, execution depends on `targetType`:
 - **`agent-task`** — creates a task from `taskTemplate` (the original behavior)

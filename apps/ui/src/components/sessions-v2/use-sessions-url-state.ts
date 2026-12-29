@@ -129,6 +129,8 @@ export function useSessionsUrlState(): SessionsUrlState {
       const nextPane = next.pane !== undefined ? next.pane : nextView ? groupPane : null;
       if (nextPane) params.set("tab", nextPane);
       else params.delete("tab");
+      // The list's filter (`GroupTab`) belongs to its list.
+      if (nextView !== view) params.delete("filter");
       const qs = params.toString();
       void navigate(`${tabPath(next.focused, nextView !== null)}${qs ? `?${qs}` : ""}`, {
         replace,

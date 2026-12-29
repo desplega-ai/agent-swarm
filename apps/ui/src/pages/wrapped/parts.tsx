@@ -108,7 +108,7 @@ export function CountUp({
   );
 }
 
-/** The mono label at the top of a slide: an amber index, a title, a rule. */
+/** The label at the top of a slide: an amber index, a title, a rule. */
 export function Kicker({
   index,
   title,
@@ -126,11 +126,11 @@ export function Kicker({
     <Reveal
       delay={delay}
       className={cn(
-        "flex items-center gap-2.5 font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground",
+        "flex items-center gap-2.5 text-xs font-medium text-muted-foreground",
         className,
       )}
     >
-      {index ? <span className="text-primary">{index}</span> : null}
+      {index ? <span className="text-primary tabular-nums">{index}</span> : null}
       {title ? <span>{title}</span> : null}
       <span className="h-px flex-1 bg-border-subtle" />
       {aside ? <span>{aside}</span> : null}
@@ -280,7 +280,7 @@ export function MonthBars({
 /** An amber-outlined award chip ("Workhorse"). */
 export function Award({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-block rounded-[5px] border border-primary/45 px-1.5 py-[3px] font-mono text-[9.5px] font-bold uppercase leading-none tracking-[0.08em] text-primary">
+    <span className="inline-block rounded-[5px] border border-primary/45 px-1.5 py-[3px] text-meta font-medium leading-none text-primary">
       {children}
     </span>
   );

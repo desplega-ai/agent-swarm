@@ -73,11 +73,10 @@ function ModelPrice({
   const ctx = formatContext(contextWindow);
   if (!inCost && !outCost && !ctx) return null;
   return (
-    <span className="ml-2 hidden shrink-0 flex-col items-end text-[10px] leading-tight text-muted-foreground sm:flex">
+    <span className="ml-2 hidden shrink-0 flex-col items-end text-meta leading-tight text-muted-foreground sm:flex">
       {(inCost || outCost) && (
         <span className="font-mono tabular-nums">
-          {inCost ?? "?"} <span className="opacity-60">in</span> · {outCost ?? "?"}{" "}
-          <span className="opacity-60">out</span>
+          {inCost ?? "?"} <span>in</span>, {outCost ?? "?"} <span>out</span>
         </span>
       )}
       {ctx && <span className="opacity-70">{ctx} ctx</span>}
@@ -202,7 +201,7 @@ export function ModelCombobox({
                       {group.provider}
                     </span>
                     {!group.enabled && group.disabledReason ? (
-                      <span className="font-normal text-[10px] text-muted-foreground normal-case">
+                      <span className="font-normal text-meta text-muted-foreground normal-case">
                         {group.disabledReason}
                       </span>
                     ) : null}

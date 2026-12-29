@@ -56,7 +56,7 @@ export function JiraPane(props: OAuthPaneProps) {
       urlLabel="Redirect URI"
       createLine={
         <>
-          Create a 3LO app at{" "}
+          Create an OAuth 2.0 app at{" "}
           <ExternalTextLink href="https://developer.atlassian.com/console/myapps/">
             developer.atlassian.com
           </ExternalTextLink>{" "}

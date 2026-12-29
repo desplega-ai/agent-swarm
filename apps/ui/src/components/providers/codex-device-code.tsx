@@ -10,7 +10,7 @@ export function DeviceCodePanel({ flow }: { flow: CodexDeviceStartResponse }) {
   // Re-read on every render; the caller re-renders on each poll.
   const minutes = Math.ceil((Date.parse(flow.expiresAt) - Date.now()) / 60_000);
   return (
-    <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4">
+    <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-4">
       <div className="flex items-center justify-center gap-3">
         <span className="font-mono text-[28px] leading-none font-bold tracking-[0.18em]">
           {flow.userCode}
@@ -29,7 +29,7 @@ export function DeviceCodePanel({ flow }: { flow: CodexDeviceStartResponse }) {
           </a>
         </Button>
       </div>
-      <output className="block border-t border-dashed border-border pt-3">
+      <output className="block">
         <StatusLine tone="busy">Waiting for you to approve in ChatGPT…</StatusLine>
       </output>
     </div>

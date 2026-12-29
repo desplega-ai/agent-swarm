@@ -20,7 +20,6 @@ import type { CommentListEntry } from "@/lib/agent-fs/types";
 import { myUnsent } from "@/lib/comb/batch";
 import { setAll } from "@/lib/comb/bulk";
 import type { CombLocation } from "@/lib/comb/paths";
-import { cn } from "@/lib/utils";
 
 type CommentsModalTab = "open" | "send";
 
@@ -45,13 +44,13 @@ function triggerMeta(openCount: number, unsentCount: number, dismissedCount: num
   if (unsentCount > 0) {
     return {
       ariaLabel: `Comments (${openCount} open, ${unsentCount} unsent)`,
-      tooltip: `${plural(openCount, "open comment")} · ${unsentCount} ready to send`,
+      tooltip: `${plural(openCount, "open comment")}, ${unsentCount} ready to send`,
     };
   }
   if (dismissedCount > 0) {
     return {
       ariaLabel: `Comments (${openCount} open, ${dismissedCount} dismissed)`,
-      tooltip: `${plural(openCount, "open comment")} · ${dismissedCount} dismissed`,
+      tooltip: `${plural(openCount, "open comment")}, ${dismissedCount} dismissed`,
     };
   }
   return {
@@ -104,14 +103,7 @@ export function DriveCommentsButton({ location }: { location: CombLocation }) {
             <MessageSquare />
             <span className="hidden sm:inline">Comments</span>
             {threads.length > 0 ? (
-              <span
-                className={cn(
-                  "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 font-mono text-xs tabular-nums",
-                  activeCount > 0
-                    ? "bg-primary/15 font-medium text-primary"
-                    : "bg-muted text-muted-foreground",
-                )}
-              >
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
                 {threads.length}
               </span>
             ) : null}
@@ -189,9 +181,7 @@ export function DriveCommentsModal({
       >
         <DialogHeader className="min-w-0 shrink-0">
           <DialogTitle>Comments</DialogTitle>
-          <DialogDescription>
-            Browse open comments across files or send unsent comments to the lead as one task.
-          </DialogDescription>
+          <DialogDescription>Sent comments go to the lead as one task.</DialogDescription>
         </DialogHeader>
         <Tabs
           value={tab}
@@ -210,7 +200,7 @@ export function DriveCommentsModal({
               <Send aria-hidden />
               <span>Send to swarm</span>
               {activeCount > 0 ? (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 font-mono text-meta font-medium text-primary tabular-nums">
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
                   {activeCount}
                 </span>
               ) : null}

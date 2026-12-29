@@ -39,7 +39,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
-import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { failingChecks } from "@/lib/setup-checks";
@@ -49,7 +48,8 @@ import { cn } from "@/lib/utils";
 /**
  * "Getting started" on Home: two phases in one list. Phase 1 (Set up) is the
  * low-level config: the setup wizard while it is open, then the health checks
- * that fail (the header badge's list). Phase 2 (Get the swarm working) is the
+ * that fail (the header badge's list); it leaves once nothing is left to set
+ * up. Phase 2 (Get the swarm working) is the
  * post-onboarding checklist: a channel, work tools, a first use case, the
  * team. Items check themselves from server signals; editing goes through the
  * API, which enforces who may change what (`editable` per item).
@@ -151,19 +151,26 @@ const CHANNEL_ADAPTERS = [
   { id: "discord", name: "Discord" },
 ] as const;
 
-/** The second line of an open row: why the item matters. */
+const ACTION_LABELS: Record<ChecklistItem["kind"], string> = {
+  channel: "Connect",
+  tool: "Connect",
+  use_case: "Start",
+  custom: "Open",
+};
+
+/** The second line of an open row: what it covers. */
 function itemHint(item: ChecklistItem): string | null {
   if (item.kind === "channel" && !item.meta?.adapter) {
-    return "Slack, Telegram or Discord, so people reach the swarm where they talk.";
+    return "Slack, Telegram or Discord";
   }
-  if (item.kind === "tool") return "GitHub, Linear, Jira or Gmail, so agents act where you work.";
+  if (item.kind === "tool") return "GitHub, Linear, Jira or Gmail";
   if (item.kind === "use_case") {
-    return "Ask the Lead to plan a recurring job, with a schedule and a home for its outputs.";
+    return "The Lead plans a recurring job with you";
   }
   return null;
 }
 
-/** The right-side note of a done row: a signal, or who checked it by hand. */
+/** The label of a done row's check: a signal, or who checked it by hand. */
 function doneNote(item: ChecklistItem): string {
   if (item.status === "done") {
     return item.statusChangedByName ? `Marked done by ${item.statusChangedByName}` : "Marked done";
@@ -200,8 +207,7 @@ export function PostOnboardingChecklistView({
   const visible = data.items.filter((item) => item.status !== "removed");
   const removed = data.items.filter((item) => item.status === "removed");
   const doneCount = visible.filter((item) => item.done).length;
-  const setupDone = !setup || setup.length === 0;
-  const count = `${doneCount} of ${visible.length}`;
+  const phased = setup !== undefined && setup.length > 0;
 
   const addChannel = (adapter: (typeof CHANNEL_ADAPTERS)[number]) =>
     onAdd({
@@ -219,42 +225,26 @@ export function PostOnboardingChecklistView({
     <HomeWidget
       className={className}
       id="setup"
-      title={setup ? "Getting started" : "Get the swarm working"}
+      title="Getting started"
       icon={<ListTodo className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
       meta={
-        <>
-          <HomeWidgetCount>{count}</HomeWidgetCount>
-          <Progress
-            value={visible.length ? (doneCount / visible.length) * 100 : 0}
-            aria-label={`${count} done`}
-            className="h-1 w-10 shrink-0 bg-muted [&_[data-slot=progress-indicator]]:bg-status-success"
-          />
-        </>
+        <HomeWidgetCount>
+          {doneCount} of {visible.length} done
+        </HomeWidgetCount>
       }
     >
-      {setup ? (
+      {phased ? (
         <>
-          <PhaseHeader
-            step={1}
-            title="Set up"
-            note={setupDone ? "Done" : `${setup.length} to fix`}
-          />
-          {setupDone ? (
-            <p className="flex items-center gap-2 border-t border-border-subtle px-4 py-2.5 text-sm text-muted-foreground">
-              <StatusIcon tone="success" focusable={false} />
-              The swarm can run tasks.
-            </p>
-          ) : (
-            <ul className="divide-y divide-border-subtle border-t border-border-subtle">
-              {setup.map((item) => (
-                <SetupRow key={item.id} item={item} />
-              ))}
-            </ul>
-          )}
-          <PhaseHeader step={2} title="Get the swarm working" note={count} />
+          <PhaseHeader title="Set up" />
+          <ul className="divide-y divide-border-subtle">
+            {setup.map((item) => (
+              <SetupRow key={item.id} item={item} />
+            ))}
+          </ul>
+          <PhaseHeader title="Get the swarm working" />
         </>
       ) : null}
-      <ul className={cn("divide-y divide-border-subtle", setup && "border-t border-border-subtle")}>
+      <ul className="divide-y divide-border-subtle">
         {visible.map((item) => (
           <ChecklistRow
             key={item.id}
@@ -322,15 +312,11 @@ export function PostOnboardingChecklistView({
   );
 }
 
-function PhaseHeader({ step, title, note }: { step: number; title: string; note: string }) {
+function PhaseHeader({ title }: { title: string }) {
   return (
-    <div className="flex h-9 items-center gap-2 border-t border-border-subtle bg-muted/30 px-4 text-xs first:border-t-0">
-      <span className="grid size-4 shrink-0 place-items-center rounded-full border border-border font-mono text-[10px] text-muted-foreground">
-        {step}
-      </span>
-      <span className="font-medium uppercase tracking-wide text-muted-foreground">{title}</span>
-      <span className="ml-auto font-mono tabular-nums text-muted-foreground">{note}</span>
-    </div>
+    <h3 className="border-t border-border-subtle px-4 pb-1 pt-3 text-xs font-medium text-muted-foreground first:border-t-0">
+      {title}
+    </h3>
   );
 }
 
@@ -401,14 +387,14 @@ function ChecklistRow({
         </p>
         {hint ? <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p> : null}
       </div>
-      {item.done ? (
+      {item.status === "done" && item.statusChangedByName ? (
         <span className="hidden whitespace-nowrap text-xs text-muted-foreground sm:inline">
           {doneNote(item)}
         </span>
       ) : null}
       {action ? (
         <Button asChild size="xs" variant="outline" className="shrink-0">
-          <Link to={action}>{item.kind === "use_case" ? "Start" : "Open"}</Link>
+          <Link to={action}>{ACTION_LABELS[item.kind]}</Link>
         </Button>
       ) : null}
       {hasMenu ? (

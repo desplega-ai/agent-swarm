@@ -55,8 +55,8 @@
 # Alpha: session summaries, memory rating, spend tracking and model tiers may be missing on Bedrock.
 
 # Each agent signs in to the API in one of three ways:
-#   1. The shared key: `API_KEY=${API_KEY}`, as below.
-#   2. Its own worker token: replace `${API_KEY}` in that agent's `API_KEY` line
+#   1. The shared key: `API_KEY` from .env, as below.
+#   2. Its own worker token: replace the value in that agent's `API_KEY` line
 #      with a token from `agent-swarm worker-token create`.
 #   3. WORKER_TOKEN_EXCHANGE=true: the container gets its own token at each start.
 # Guide: https://docs.agent-swarm.dev/docs/ui/configuration#move-workers-to-their-own-token
@@ -133,7 +133,7 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
 
   agent-fs:
-    image: ghcr.io/desplega-ai/agent-fs:0.18.58
+    image: ghcr.io/desplega-ai/agent-fs:0.18.65
     platform: linux/amd64
     pull_policy: always
     depends_on:
@@ -216,7 +216,7 @@ services:
         condition: service_healthy
 
     environment:
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       # GitHub Enterprise Server: set the same GITHUB_URL on the API and every agent.
       - GITHUB_URL=${GITHUB_URL:-}
       - GITHUB_API_URL=${GITHUB_API_URL:-}
@@ -335,7 +335,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${LEAD_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
 
@@ -397,7 +397,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${WORKER_1_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -457,7 +457,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${WORKER_2_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -517,7 +517,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${RESEARCHER_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -577,7 +577,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${REVIEWER_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -637,7 +637,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${TESTER_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -697,7 +697,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${FORWARD_DEPLOYED_ENGINEER_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -757,7 +757,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${CONTENT_WRITER_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -821,7 +821,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${CONTENT_REVIEWER_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -881,7 +881,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${CONTENT_STRATEGIST_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -941,7 +941,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${UX_PRINCIPLES_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker
@@ -1001,7 +1001,7 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN:-}
       - AWS_PROFILE=${AWS_PROFILE:-}
-      - API_KEY=${API_KEY}
+      - API_KEY=${API_KEY:?run openssl rand -hex 32 and set API_KEY in .env}
       - "AGENT_ID=${DISCOVERABILITY_AGENT_ID:-}"
       - WORKER_TOKEN_EXCHANGE=${WORKER_TOKEN_EXCHANGE:-false}
       - AGENT_ROLE=worker

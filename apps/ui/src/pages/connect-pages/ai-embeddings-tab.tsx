@@ -6,7 +6,6 @@ import { useOnboarding } from "@/api/hooks/use-onboarding";
 import type { OnboardingMemoryProvider } from "@/api/types";
 import { MemoryEmbeddingsSection } from "@/components/integrations/memory-embeddings-section";
 import { BrandLogo } from "@/components/shared/brand-logo";
-import { KeyStatusPill } from "@/components/shared/key-status-pill";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -72,7 +71,7 @@ export function EmbeddingsTab() {
   }
 
   const { configured, dimensions, model, local, provider } = signals;
-  const providerLabel = provider ? PROVIDERS[provider].label : configured ? "Set up" : "Off";
+  const providerLabel = provider ? PROVIDERS[provider].label : "Embeddings";
   const baseUrl = configs.data
     ?.find((c) => c.scope === "global" && c.key === "EMBEDDING_API_BASE_URL")
     ?.value.trim();
@@ -91,25 +90,11 @@ export function EmbeddingsTab() {
       <SetupCard
         mark={<ProviderMark provider={provider} />}
         title={configured ? providerLabel : "Keyword search only"}
-        status={
-          <KeyStatusPill tone={configured ? "success" : "neutral"}>
-            {configured ? "On" : "Off"}
-          </KeyStatusPill>
-        }
         subtitle={
-          configured ? (
-            <>
-              {model ? <Mono>{model}</Mono> : null}
-              {model ? " · " : null}
-              {dimensions} dims
-            </>
-          ) : (
-            "No embeddings key. Change provider to turn memory search on."
-          )
+          configured ? null : "No embeddings key. Change provider to turn memory search on."
         }
         facts={
           <>
-            <FactRow label="Provider">{providerLabel}</FactRow>
             {configured && model ? (
               <FactRow label="Model">
                 <Mono>{model}</Mono>
@@ -153,12 +138,9 @@ export function EmbeddingsTab() {
           </>
         }
         footer={
-          <>
-            <span>The stored values are on the memory settings page.</span>
-            <Link to="/integrations/memory" className="text-primary hover:underline">
-              All settings
-            </Link>
-          </>
+          <Link to="/integrations/memory" className="text-primary hover:underline">
+            All memory settings
+          </Link>
         }
       />
     </div>

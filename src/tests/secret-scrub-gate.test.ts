@@ -8,7 +8,7 @@
  * one asks the gate itself, so a comparison against it passes with a broken gate.
  */
 
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { rng } from "../../scripts/bench-boot-scrub-corpus";
 import { GITLEAKS_RULES } from "../utils/secret-rules.generated";
@@ -159,6 +159,18 @@ describe("gate over the corpus", () => {
     const second = scrubObjectWithSweep(data);
     expect(second).toEqual(scrubObject(data, undefined, undefined, scrubUngatedForTesting));
     expect(second.nested[0]?.value).toBe("[REDACTED:LATER_SECRET]");
+  });
+
+  test("one object scrub reads the environment once, not once per string", () => {
+    scrubSecrets("warm the matcher cache");
+    const rows = Array.from({ length: 100 }, (_, i) => ({ note: `row ${i}` }));
+    const keys = spyOn(Object, "keys");
+    try {
+      scrubObject({ rows });
+      expect(keys.mock.calls.filter(([target]) => target === process.env)).toHaveLength(1);
+    } finally {
+      keys.mockRestore();
+    }
   });
 });
 

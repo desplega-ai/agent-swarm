@@ -186,8 +186,8 @@ function describeOutcome(result: SteerResult): string {
       return "Interrupted. Delivered into the running turn.";
     case "queued":
       return result.degradedFrom === "steer"
-        ? "Queued. This harness can't interrupt, so it lands at the next turn boundary."
-        : "Queued. It lands at the next turn boundary.";
+        ? "Queued. This harness can't interrupt, so the agent reads it after the current turn."
+        : "Queued. The agent reads it after the current turn.";
     case "promoted":
       return "This harness can't be steered. Created a follow-up task instead.";
   }
@@ -279,8 +279,8 @@ export function SteerComposer({
       : effectiveMode === "steer"
         ? "Interrupts the current turn"
         : canInterrupt
-          ? "Lands at the next turn boundary"
-          : `${harness} queues at the next turn boundary`;
+          ? "The agent reads it after the current turn"
+          : `${harness} can't interrupt: the agent reads it after the current turn`;
 
   if (!maySteer) return null;
   return (
@@ -336,8 +336,8 @@ export function SteerComposer({
             canInterrupt={canInterrupt}
             interruptDisabledReason={
               notStarted
-                ? "This task hasn't started. Your message queues until the session begins."
-                : `Interrupt isn't supported on ${harness}. Messages queue at the next turn boundary.`
+                ? "This task hasn't started. Your message waits until it does."
+                : `Interrupt isn't supported on ${harness}. The agent reads messages after the current turn.`
             }
             disabled={!userId || isPending}
             // 44 px options: the control's 2 px padding and border sit outside them.

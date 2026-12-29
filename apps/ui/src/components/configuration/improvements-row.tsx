@@ -35,14 +35,7 @@ export function ImprovementsRow() {
   return (
     <div id="setting-improvements" className="scroll-mt-6 space-y-3 py-4">
       <div className="space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">Improvements</span>
-          {!data.enabled ? (
-            <Badge variant="secondary" size="tag">
-              Off
-            </Badge>
-          ) : null}
-        </div>
+        <span className="text-sm font-medium">Improvements</span>
         <p className="text-xs text-muted-foreground leading-relaxed">
           Product improvements for the Agent Swarm team. Agents can only draft them. A person
           approves each one from the lightbulb button in the header, and only its text, the
@@ -64,9 +57,9 @@ export function ImprovementsRow() {
       {history.length > 0 ? (
         <div className="space-y-2">
           <p className="text-xs font-medium">History</p>
-          <ul className="divide-y divide-border-subtle rounded-md border">
+          <ul className="divide-y divide-border-subtle">
             {history.map((row) => (
-              <li key={row.id} className="space-y-1 p-3 text-xs">
+              <li key={row.id} className="space-y-1 py-3 text-xs">
                 <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
                   <Badge variant={IMPROVEMENT_STATUS_VARIANT[row.status]} size="tag">
                     {IMPROVEMENT_STATUS_LABEL[row.status]}
@@ -74,7 +67,7 @@ export function ImprovementsRow() {
                   <span>{row.requestedByAgentId ? "Agent draft" : "Person"}</span>
                   {row.approvedBy ? <span>Approved by {row.approvedBy}</span> : null}
                   <span>{formatImprovementTime(row.sentAt ?? row.updatedAt)}</span>
-                  {row.proxyStatus ? <span>Proxy {row.proxyStatus}</span> : null}
+                  {row.proxyStatus ? <span>Send status {row.proxyStatus}</span> : null}
                 </div>
                 <p className="line-clamp-2 whitespace-pre-wrap break-words text-sm">{row.text}</p>
               </li>

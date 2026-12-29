@@ -94,14 +94,9 @@ mock.module("@/components/savings/schedule-savings", () => ({
 mock.module("@/components/schedules/model-pick-select", () => ({
   ModelPickSelect: () => null,
 }));
-mock.module("@/components/schedules/schedule-badges", () => ({
-  ScheduleTargetBadge: ({ targetType }: { targetType?: string }) => (
-    <span>{targetType ?? "agent-task"}</span>
-  ),
-  ScheduleTypeBadge: ({ scheduleType }: { scheduleType?: string }) => (
-    <span>{scheduleType ?? "recurring"}</span>
-  ),
-}));
+mock.module("@/components/schedules/schedule-target-label", () =>
+  require("../../../components/schedules/schedule-target-label"),
+);
 mock.module("@/components/schedules/schedule-target-fields", () => ({
   EMPTY_SCHEDULE_TARGET: {
     targetType: "agent-task",
@@ -112,6 +107,7 @@ mock.module("@/components/schedules/schedule-target-fields", () => ({
   },
   isScheduleTargetInvalid: () => false,
   ScheduleTargetFields: () => null,
+  ScheduleTypeField: () => null,
 }));
 mock.module("@/components/shared/favorite-button", () => ({ FavoriteButton: () => null }));
 mock.module("@/components/shared/list-pager", () => ({
@@ -128,10 +124,6 @@ mock.module("@/components/shared/mobile-list", () => ({
 mock.module("@/components/shared/model-combobox", () => ({ ModelCombobox: () => null }));
 mock.module("@/components/shared/model-logo", () => ({
   ModelLabel: ({ model }: { model: string }) => <span>{model}</span>,
-}));
-mock.module("@/components/shared/script-run-kind-badge", () => ({
-  ScriptRunKindBadge: () => null,
-  scriptRunOriginLabel: () => "",
 }));
 mock.module("@/components/shared/status-badge", () => ({
   StatusBadge: ({ status }: { status: string }) => <span>{status}</span>,
@@ -236,6 +228,9 @@ mock.module("@/components/ui/info-row", () => ({
     </div>
   ),
 }));
+mock.module("@/components/ui/info-tip", () => ({
+  InfoTip: ({ content }: { content?: ReactNode }) => <span>{content}</span>,
+}));
 mock.module("@/components/ui/input", () => ({ Input: () => null }));
 mock.module("@/components/ui/label", () => ({ Label: passthrough }));
 mock.module("@/components/ui/select", () => ({
@@ -308,6 +303,17 @@ function makeWorkflowSummary(id: string, name: string): WorkflowSummary {
   };
 }
 
+/** The text of the Runs tab: its label and the run count beside it. */
+function runsTabText(html: string): string {
+  return (
+    /<button type="button" data-tab-trigger="runs">(.*?)<\/button>/
+      .exec(html)?.[1]
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() ?? ""
+  );
+}
+
 function renderSchedulePage(url: string): string {
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[url]}>
@@ -373,12 +379,12 @@ describe("ScheduleDetailPage", () => {
 
     const html = renderSchedulePage("/schedules/sched-implicit?tab=runs");
 
-    // KPIs reflect the 3 bound workflow runs instead of 0 tasks, with sample window labels.
+    // The figures reflect the 3 bound workflow runs instead of 0 tasks, with sample window labels.
     expect(html).toContain("67%");
     expect(html).toContain("2/3 (last 3)");
     expect(html).toContain("20s");
     expect(html).toContain("Last 3 runs");
-    expect(html).toContain("Workflow runs (2 workflows)");
+    expect(runsTabText(html)).toBe("Runs 3");
 
     // Bound workflow links are prominent on the Schedule tab.
     expect(html).toContain('href="/workflows/wf-alpha"');
@@ -393,7 +399,7 @@ describe("ScheduleDetailPage", () => {
     expect(html).not.toContain("No tasks created by this schedule yet");
   });
 
-  test("labels Success Rate and Avg Run Duration with latest sample window when total exceeds fetched window", () => {
+  test("labels the success rate and average duration with latest sample window when total exceeds fetched window", () => {
     state.schedule = makeSchedule({
       id: "sched-wf",
       targetType: "workflow",
@@ -425,7 +431,7 @@ describe("ScheduleDetailPage", () => {
     };
 
     const html = renderSchedulePage("/schedules/sched-wf");
-    expect(html).toContain("120");
+    expect(runsTabText(html)).toBe("Runs 120");
     expect(html).toContain("1/2 (latest 2)");
     expect(html).toContain("Latest 2 runs");
   });
@@ -439,7 +445,7 @@ describe("ScheduleDetailPage", () => {
     expect(html).toContain("No tasks created by this schedule yet");
   });
 
-  test("shows single implicitly bound workflow runs alongside historical agent tasks", () => {
+  test("shows single implicitly bound workflow runs alongside earlier agent tasks", () => {
     state.schedule = makeSchedule({ id: "sched-hybrid" });
     state.boundWorkflows = [makeWorkflowSummary("wf-only", "Solo Subscriber")];
     state.wfRuns = {
@@ -483,8 +489,9 @@ describe("ScheduleDetailPage", () => {
 
     const html = renderSchedulePage("/schedules/sched-hybrid?tab=runs");
     expect(html).toContain('href="/workflow-runs/run-solo-9999"');
-    expect(html).toContain("Historical Agent Tasks");
+    expect(html).toContain("Earlier agent tasks");
     expect(html).toContain("Legacy task before workflow binding");
-    expect(html).toContain("Workflow runs &amp; tasks");
+    // One workflow run and one earlier task.
+    expect(runsTabText(html)).toBe("Runs 2");
   });
 });

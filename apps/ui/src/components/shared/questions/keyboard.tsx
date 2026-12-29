@@ -80,6 +80,7 @@ export function useKeyboardShortcuts<A>(
       const overlayOpen = overlayBlocks(
         Array.from(document.querySelectorAll(OPEN_OVERLAY)),
         root?.current,
+        event.target,
       );
       const action = latest.current.match(event, { overlayOpen });
       if (action === null) return;
@@ -92,7 +93,13 @@ export function useKeyboardShortcuts<A>(
   }, [enabled, root]);
 }
 
-const SHEET_GROUPS: { title: string; rows: { keys: string[]; label: string }[] }[] = [
+export interface ShortcutGroup {
+  title: string;
+  /** "to" between two keys is a word, not a keycap. */
+  rows: { keys: string[]; label: string }[];
+}
+
+const SHEET_GROUPS: ShortcutGroup[] = [
   {
     title: "Move",
     rows: [
@@ -108,7 +115,7 @@ const SHEET_GROUPS: { title: string; rows: { keys: string[]; label: string }[] }
       { keys: ["A"], label: "Approve" },
       { keys: ["R"], label: "Reject" },
       {
-        keys: ["1", "–", "9"],
+        keys: ["1", "to", "9"],
         label: "Pick an option (Yes / No are 1 / 2; Other is the last number)",
       },
       { keys: ["0"], label: "Pick Other" },
@@ -129,13 +136,21 @@ const SHEET_GROUPS: { title: string; rows: { keys: string[]; label: string }[] }
 export function ShortcutSheet({
   open,
   onOpenChange,
+  groups = SHEET_GROUPS,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The keys of the page. Unset, the keys of an approval request. */
+  groups?: ShortcutGroup[];
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto [scrollbar-gutter:auto] sm:max-w-md"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>
@@ -143,11 +158,9 @@ export function ShortcutSheet({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">
-          {SHEET_GROUPS.map((group) => (
+          {groups.map((group) => (
             <section key={group.title}>
-              <h3 className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
-                {group.title}
-              </h3>
+              <h3 className="mb-1 text-sm font-medium">{group.title}</h3>
               <dl className="flex flex-col">
                 {group.rows.map((row) => (
                   <div
@@ -157,9 +170,9 @@ export function ShortcutSheet({
                     <dt className="min-w-0 text-muted-foreground">{row.label}</dt>
                     <dd className="flex shrink-0 items-center gap-1">
                       {row.keys.map((key) =>
-                        key === "–" ? (
+                        key === "to" ? (
                           <span key={key} className="text-xs text-muted-foreground">
-                            –
+                            to
                           </span>
                         ) : (
                           <Kbd key={key}>{key}</Kbd>

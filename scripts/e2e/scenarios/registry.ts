@@ -16,6 +16,7 @@ const SCENARIOS_DIR = join(import.meta.dir);
 export const NON_SCENARIO_FILES = new Set([
   "core-helpers.ts",
   "extension-helpers.ts",
+  "inbox-helpers.ts",
   "registry.ts",
   "platform-helpers.ts",
   "platformb-helpers.ts",

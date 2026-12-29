@@ -312,10 +312,7 @@ export function RhythmSlide({
       </Reveal>
       {sessions.length > 0 ? (
         <div className="mt-5">
-          <Reveal
-            delay={1000}
-            className="mb-3 font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground"
-          >
+          <Reveal delay={1000} className="mb-3 text-xs font-medium text-muted-foreground">
             Longest sessions
           </Reveal>
           <div className="flex flex-col gap-3">

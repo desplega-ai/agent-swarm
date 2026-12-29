@@ -59,7 +59,7 @@ export const SECTION_META: Record<SessionSection, { label: string; icon: LucideI
   nogroup: { label: "No group", icon: SquareDashed },
 };
 
-/** "1 needs you · 2 running · 3 unread", for the counts tooltip. */
+/** "1 needs you, 2 running, 3 unread", for the counts tooltip. */
 function countsTip(counts: SessionSectionCounts): string {
   return [
     counts.needsYou > 0 && `${counts.needsYou} ${counts.needsYou === 1 ? "needs" : "need"} you`,
@@ -67,7 +67,7 @@ function countsTip(counts: SessionSectionCounts): string {
     counts.unread > 0 && `${counts.unread} unread`,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }
 
 /** The counts in words, for the tooltip and the row's accessible name. */

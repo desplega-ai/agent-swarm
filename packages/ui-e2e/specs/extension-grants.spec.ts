@@ -165,7 +165,7 @@ test("a catalog install grants what its code uses, an admin removes the grant, a
     await expect(card.getByTestId("extension-identity")).toContainText("Runs as itself");
     const row = card.getByTestId("runtime-operation").filter({ hasText: "get-tasks" });
     await expect(row).toContainText("List and read every task");
-    await expect(row).toContainText("granted");
+    await expect(row).toContainText("Granted");
     await expect(row).not.toContainText("not granted");
     await expect(card).not.toContainText("Needs grants");
 
@@ -254,7 +254,7 @@ test("an admin's grant changes keep another admin's changes, and an admin's acti
     const row = (operation: string) => rows.filter({ hasText: operation });
     await expect(rows).toHaveCount(3);
     await expect(row("get-config")).toContainText("not granted");
-    await expect(row("slack-post")).toContainText("granted, not used");
+    await expect(row("slack-post")).toContainText("Granted, not used");
 
     // A save sends only the ticks that changed something. The admin ticks get-tasks, and unticks
     // and reticks slack-post: that undo leaves nothing to send.
@@ -279,7 +279,7 @@ test("an admin's grant changes keep another admin's changes, and an admin's acti
     // Grant all used, with one unused grant and one missing operation: it adds the missing one.
     await admin.api.patch(grantsPath, v2({ add: ["slack-post"] }));
     await page.reload();
-    await expect(row("slack-post")).toContainText("granted, not used");
+    await expect(row("slack-post")).toContainText("Granted, not used");
     const grantedAll = waitFor(page, grantsPath, "PATCH");
     await card.getByRole("button", { name: "Grant all used" }).click();
     expect((await grantedAll).request().postDataJSON()).toEqual(
@@ -288,7 +288,7 @@ test("an admin's grant changes keep another admin's changes, and an admin's acti
     expect(await stagedGrants()).toEqual(["get-config", "get-tasks", "slack-post"]);
     await expect(row("get-config")).not.toContainText("not granted");
     await expect(row("get-tasks")).not.toContainText("not granted");
-    await expect(row("slack-post")).toContainText("granted, not used");
+    await expect(row("slack-post")).toContainText("Granted, not used");
 
     // A rollback deletes the grants of every other version: v2 is staged again without them.
     const first = waitFor(page, `${path}/activate-version`, "POST");

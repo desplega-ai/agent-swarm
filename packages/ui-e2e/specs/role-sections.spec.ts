@@ -858,7 +858,7 @@ test.describe("role sections @local", () => {
     );
     await field.fill(`e2e demoted ${Date.now()}`);
     await refused;
-    await expect(page.getByText("Setup is for admins.", { exact: false }).first()).toBeVisible({
+    await expect(page.getByText("Setup is for admins", { exact: false }).first()).toBeVisible({
       timeout: 5_000,
     });
   });

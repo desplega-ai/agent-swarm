@@ -15,14 +15,13 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { AlertCircle, ArrowDown, ArrowUp, GripVertical, Info, Plus, X } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, GripVertical, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ModelsApiError } from "@/api/client";
 import { useSaveModelGroup } from "@/api/hooks/use-swarm-model-groups";
 import type { ModelProfile, SwarmModelGroup } from "@/api/types";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -78,15 +77,10 @@ function MemberRow({
       <span className="w-5 text-xs text-muted-foreground tabular-nums">{index + 1}</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate font-mono text-xs">{name}</span>
-        {/* The chip sits on the model line, so a phone row keeps the whole name. */}
         {profile ? (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <Badge variant="outline" size="tag">
-              {HARNESS_LABEL[profile.harness] ?? profile.harness}
-            </Badge>
-            <span className="truncate font-mono text-xs text-muted-foreground">
-              {profile.model}
-            </span>
+          <span className="flex min-w-0 items-center gap-3 text-xs text-muted-foreground">
+            <span className="shrink-0">{HARNESS_LABEL[profile.harness] ?? profile.harness}</span>
+            <span className="truncate font-mono">{profile.model}</span>
           </span>
         ) : null}
       </span>
@@ -215,8 +209,7 @@ export function GroupDialog({
         <DialogHeader>
           <DialogTitle>{group ? `Edit ${group.name}` : "New model group"}</DialogTitle>
           <DialogDescription>
-            A group is an ordered list of profiles, first preferred. A task on the group runs the
-            first member its agent's harness can run.
+            A task on the group runs the first profile its agent's harness supports.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -230,7 +223,7 @@ export function GroupDialog({
             label="Name"
             htmlFor="group-name"
             required={!group}
-            helper={group ? "Fixed after create." : "Groups and profiles share one name space."}
+            helper={group ? "The name cannot change." : "It must differ from every profile name."}
           >
             <Input
               id="group-name"
@@ -250,11 +243,7 @@ export function GroupDialog({
               onChange={(event) => setDescription(event.target.value)}
             />
           </SettingsRow>
-          <SettingsRow
-            label="Members"
-            required
-            helper="Drag or use the arrows to reorder. Any harness; each profile once."
-          >
+          <SettingsRow label="Members" required>
             {members.length > 0 ? (
               <DndContext
                 sensors={sensors}
@@ -306,8 +295,7 @@ export function GroupDialog({
             ) : null}
             <FieldError fieldId="group-members" message={shown(membersError)} />
             {members.length > 0 && uncovered.length > 0 ? (
-              <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <p className="text-xs text-muted-foreground">
                 No member runs on {uncovered.map((h) => HARNESS_LABEL[h] ?? h).join(", ")}: an agent
                 on that harness cannot run this group.
               </p>

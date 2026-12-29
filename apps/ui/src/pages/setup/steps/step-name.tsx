@@ -353,12 +353,10 @@ export function StepName({ onboarding, act, setContinueBlocker, setContinueActio
             htmlFor="setup-swarm-name"
             required
             helper={
-              !name ? (
-                <span className={nameInvalid ? "text-status-error-strong" : undefined}>
-                  Name your swarm to continue. Your team sees it across the dashboard.
-                </span>
+              nameInvalid ? (
+                <span className="text-status-error-strong">Name your swarm to continue.</span>
               ) : nameSuggested ? (
-                `Suggested from ${nameDomain}. Change it if your team uses another name.`
+                `Suggested from ${nameDomain}.`
               ) : undefined
             }
           >
@@ -389,10 +387,8 @@ export function StepName({ onboarding, act, setContinueBlocker, setContinueActio
               websiteError ? (
                 <span className="text-status-error-strong">{websiteError}</span>
               ) : websitePrefilled ? (
-                "Filled from your email. Its logo and color brand your swarm."
-              ) : (
-                "Its logo and color brand your swarm, unless you pick your own."
-              )
+                "Filled from your email."
+              ) : undefined
             }
           >
             <WithIndicator
@@ -414,7 +410,7 @@ export function StepName({ onboarding, act, setContinueBlocker, setContinueActio
 
           <div className="flex flex-col gap-2">
             <p className="text-sm font-medium leading-none">Logo and color</p>
-            <div className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2">
+            <div className="flex items-center gap-3 rounded-lg bg-muted/40 px-3 py-2">
               <LogoImage src={shownLogo} className="size-8" />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate text-sm">{logoSource}</span>
@@ -611,7 +607,7 @@ export function StepName({ onboarding, act, setContinueBlocker, setContinueActio
                 <SaveIndicator phase={useCaseSave.phase} error={useCaseSave.error} />
               </>
             }
-            helper="Picks your first-task ideas in step 7."
+            helper="Picks the ideas for your first task."
           >
             <OptionChips
               aria-label="First use case"

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useOptionalCurrentUser } from "@/contexts/current-user-context";
 import { approvalPollInterval } from "../../lib/approval-format";
 import { api } from "../client";
 
@@ -8,9 +9,28 @@ export interface ApprovalRequestFilters {
   limit?: number;
 }
 
+// The server answers for the picked person, so every key has them: a user switch must not show
+// what the last person may see. `userId` is null for a person without an e-mail, `user` is not.
+const useViewerId = () => useOptionalCurrentUser()?.user?.id ?? null;
+
+export const approvalRequestKey = (id: string, viewerId: string | null | undefined) =>
+  ["approval-request", id, viewerId ?? null] as const;
+
+function approvalRequestOptions(id: string, viewerId: string | null) {
+  return {
+    queryKey: approvalRequestKey(id, viewerId),
+    queryFn: () => api.fetchApprovalRequest(id),
+    select: (data: Awaited<ReturnType<typeof api.fetchApprovalRequest>>) => data.approvalRequest,
+    enabled: !!id,
+    // The app's two retries, but a 403 shows at once.
+    retry: (failureCount: number, error: Error & { status?: number }) =>
+      error.status !== 403 && failureCount < 2,
+  };
+}
+
 export function useApprovalRequests(filters?: ApprovalRequestFilters) {
   return useQuery({
-    queryKey: ["approval-requests", filters],
+    queryKey: ["approval-requests", useViewerId(), filters],
     queryFn: () => api.fetchApprovalRequests(filters),
     select: (data) => data.approvalRequests,
     refetchInterval: 5000,
@@ -23,7 +43,7 @@ export function useApprovalRequestSummaries(
   options?: { enabled?: boolean; refetchInterval?: number },
 ) {
   return useQuery({
-    queryKey: ["approval-requests", "slim", filters],
+    queryKey: ["approval-requests", useViewerId(), "slim", filters],
     queryFn: () => api.fetchApprovalRequestSummaries(filters),
     select: (data) => data.approvalRequests,
     refetchInterval: options?.refetchInterval ?? 5000,
@@ -33,10 +53,7 @@ export function useApprovalRequestSummaries(
 
 export function useApprovalRequest(id: string) {
   return useQuery({
-    queryKey: ["approval-request", id],
-    queryFn: () => api.fetchApprovalRequest(id),
-    select: (data) => data.approvalRequest,
-    enabled: !!id,
+    ...approvalRequestOptions(id, useViewerId()),
     refetchInterval: 5000,
   });
 }
@@ -47,10 +64,7 @@ export function useApprovalRequest(id: string) {
  */
 export function useLiveApprovalRequest(id: string) {
   return useQuery({
-    queryKey: ["approval-request", id],
-    queryFn: () => api.fetchApprovalRequest(id),
-    select: (data) => data.approvalRequest,
-    enabled: !!id,
+    ...approvalRequestOptions(id, useViewerId()),
     refetchInterval: (query) => approvalPollInterval(query.state.data?.approvalRequest.status),
   });
 }
@@ -62,10 +76,7 @@ export function useLiveApprovalRequest(id: string) {
  */
 export function useSessionApprovalRequest(id: string) {
   return useQuery({
-    queryKey: ["approval-request", id],
-    queryFn: () => api.fetchApprovalRequest(id),
-    select: (data) => data.approvalRequest,
-    enabled: !!id,
+    ...approvalRequestOptions(id, useViewerId()),
     staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,
   });
@@ -102,5 +113,6 @@ export function useCancelApprovalRequest() {
       queryClient.invalidateQueries({ queryKey: ["approval-requests"] });
       queryClient.invalidateQueries({ queryKey: ["approval-request"] });
     },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ["inbox"] }),
   });
 }

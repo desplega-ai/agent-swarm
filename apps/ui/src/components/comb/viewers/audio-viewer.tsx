@@ -13,7 +13,7 @@ export default function AudioViewer({ file, stat }: ViewerProps) {
     <MediaGate file={file} stat={stat} kind="audio">
       {(url, onError) => (
         <div className="flex min-h-full p-6">
-          <figure className="m-auto flex w-full max-w-xl flex-col items-center gap-4 rounded-xl border border-border bg-card p-6">
+          <figure className="m-auto flex w-full max-w-xl flex-col items-center gap-4 p-6">
             <AudioLines className="size-8 text-muted-foreground" aria-hidden />
             <figcaption className="max-w-full truncate text-sm font-medium">
               {baseName(file.path)}

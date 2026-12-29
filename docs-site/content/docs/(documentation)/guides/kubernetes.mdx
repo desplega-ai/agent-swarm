@@ -24,10 +24,10 @@ kubectl create namespace agent-swarm
 install -m 600 /dev/null ./swarm-secrets.env
 ```
 
-Populate `swarm-secrets.env` in a local editor or through your secret manager with the following keys. Replace the placeholders with your credentials. Use a strong API key and generate the encryption key with `openssl rand -base64 32`. Keep this file out of version control. Back up the encryption key with the database; see [Secrets encryption](/docs/guides/secrets-encryption).
+Populate `swarm-secrets.env` in a local editor or through your secret manager with the following keys. Replace the placeholders with your credentials. Generate the API key with `openssl rand -hex 32` and the encryption key with `openssl rand -base64 32`. Keep this file out of version control. Back up the encryption key with the database; see [Secrets encryption](/docs/guides/secrets-encryption).
 
 ```dotenv title="swarm-secrets.env"
-API_KEY=replace-with-your-api-key
+API_KEY=
 CLAUDE_CODE_OAUTH_TOKEN=replace-with-your-provider-token
 SECRETS_ENCRYPTION_KEY=replace-with-your-base64-encryption-key
 ```

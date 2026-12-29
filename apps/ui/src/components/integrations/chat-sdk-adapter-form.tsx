@@ -13,6 +13,7 @@ import {
 import { SecretInput } from "@/components/shared/secret-input";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
+import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -36,7 +37,6 @@ import {
   localTunnelPort,
   secretFieldProblem,
 } from "@/lib/chat-sdk-form";
-import { cn } from "@/lib/utils";
 
 // One Chat SDK adapter: health, enable switch, setup steps, fields, webhook
 // URL, and for Telegram the webhook registration. The shared shell
@@ -228,9 +228,7 @@ export function AdapterPanel({
       )}
       {status && (
         <OAuthSectionRow>
-          <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {WEBHOOK_LABEL[def.name]}
-          </div>
+          <div className="text-xs font-medium text-muted-foreground">{WEBHOOK_LABEL[def.name]}</div>
           <div className="flex items-center gap-2">
             <code className="flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-xs">
               {status.webhookUrl}
@@ -273,6 +271,16 @@ export function AdapterPanel({
   );
 }
 
+function fieldLabel(field: ChatSdkField): ReactNode {
+  if (!field.hint || field.hintOnPage) return field.label;
+  return (
+    <>
+      {field.label}
+      <InfoTip content={field.hint} />
+    </>
+  );
+}
+
 interface FieldInputProps {
   adapter: ChatSdkAdapterName;
   field: ChatSdkField;
@@ -294,7 +302,7 @@ function FieldInput({ adapter, field, draft, storedValue, configs, onChange }: F
     const refMissing =
       refKey !== undefined && !configs.some((c) => c.scope === "global" && c.key === refKey);
     const problem = secretFieldProblem(adapter, field, typed);
-    let helper: ReactNode = field.hint;
+    let helper: ReactNode = null;
     if (problem) {
       helper = <span className="text-status-error-strong">{problem}.</span>;
     } else if (!typed && refKey) {
@@ -308,7 +316,7 @@ function FieldInput({ adapter, field, draft, storedValue, configs, onChange }: F
       helper = "Stored inline in CHAT_SDK_ADAPTERS. Type a value to move it to a secret row.";
     }
     return (
-      <SettingsRow label={field.label} htmlFor={id} required={required} helper={helper}>
+      <SettingsRow label={fieldLabel(field)} htmlFor={id} required={required} helper={helper}>
         <SecretInput
           id={id}
           value={typed}
@@ -325,17 +333,8 @@ function FieldInput({ adapter, field, draft, storedValue, configs, onChange }: F
 
   const value = draft.values[field.key] ?? "";
   if (field.kind === "select") {
-    const hints = field.optionHints;
-    const helper: ReactNode = hints
-      ? field.options?.map((option) => (
-          <span key={option} className="block">
-            <span className={cn(option === value && "font-medium text-foreground")}>{option}</span>:{" "}
-            {hints[option]}
-          </span>
-        ))
-      : field.hint;
     return (
-      <SettingsRow label={field.label} htmlFor={id} helper={helper}>
+      <SettingsRow label={fieldLabel(field)} htmlFor={id} helper={field.optionHints?.[value]}>
         <Select value={value} onValueChange={setValue}>
           <SelectTrigger id={id} className="w-full">
             <SelectValue />
@@ -353,7 +352,7 @@ function FieldInput({ adapter, field, draft, storedValue, configs, onChange }: F
   }
   if (field.kind === "boolean") {
     return (
-      <SettingsRow label={field.label} htmlFor={id} helper={field.hint}>
+      <SettingsRow label={fieldLabel(field)} htmlFor={id}>
         <Switch
           id={id}
           checked={value === "true"}
@@ -364,7 +363,7 @@ function FieldInput({ adapter, field, draft, storedValue, configs, onChange }: F
   }
   // An object value (a `$config` reference written in the raw JSON) is kept
   // until the user types a replacement, like a saved secret.
-  let helper: ReactNode = field.hint;
+  let helper: ReactNode = field.hintOnPage ? field.hint : null;
   if (!value.trim() && isObject(storedValue)) {
     helper = refKey ? (
       <>
@@ -375,7 +374,7 @@ function FieldInput({ adapter, field, draft, storedValue, configs, onChange }: F
     );
   }
   return (
-    <SettingsRow label={field.label} htmlFor={id} required={required} helper={helper}>
+    <SettingsRow label={fieldLabel(field)} htmlFor={id} required={required} helper={helper}>
       <Input
         id={id}
         value={value}
@@ -405,8 +404,7 @@ function TelegramWebhookRow({ configured, savedMode, draftMode }: TelegramWebhoo
     <OAuthSectionRow>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="min-w-0 text-xs text-muted-foreground">
-          Points the bot at the webhook URL with the saved secret token (Bot API{" "}
-          <CodeChip>setWebhook</CodeChip>).
+          {blockedReason ?? "Tells Telegram to send messages to the webhook URL."}
         </p>
         <Button
           type="button"
@@ -419,7 +417,6 @@ function TelegramWebhookRow({ configured, savedMode, draftMode }: TelegramWebhoo
           {register.isPending ? "Registering…" : "Register webhook"}
         </Button>
       </div>
-      {blockedReason && <p className="text-xs text-muted-foreground">{blockedReason}</p>}
       {register.isError && (
         <AlertCallout tone="error" icon={AlertCircle}>
           {register.error instanceof Error ? register.error.message : "Registration failed"}

@@ -80,6 +80,9 @@ COPY tsconfig.json ./
 # --compile-autoload-package-json lets modules loaded from disk at runtime
 # (the global `@opencode/sdk`) resolve their own node_modules imports.
 RUN bun build ./src/cli.tsx ./src/providers/pi-binary-root/src/extensions/codemode/worker.ts --root ./src/providers/pi-binary-root --compile --bytecode --format=esm --compile-autoload-package-json --compile-exec-argv='--expose-gc' --outfile ./agent-swarm
+# PreToolUse and PostToolUse run on every Claude tool call, and loading the full binary is most of
+# their start-up. Those two run this split bundle instead: an event loads only the chunks it needs.
+RUN bun build ./src/hooks/hook.ts --target=bun --splitting --outdir ./claude-tool-hook
 
 # ─── Stage: worker-base — minimal system + all harness CLIs ──────────────────
 FROM ubuntu:24.04 AS worker-base
@@ -195,7 +198,7 @@ ENV PATH="/home/worker/.local/bin:$PATH"
 # Install pi-mono CLI (alternative harness, selected via HARNESS_PROVIDER=pi)
 # PI_PACKAGE_DIR tells pi-mono where to find its package.json at runtime
 # (needed because bun --compile makes process.execPath resolve to the binary location)
-ARG PI_CODING_AGENT_VERSION=1.11.0
+ARG PI_CODING_AGENT_VERSION=1.12.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
@@ -274,7 +277,7 @@ ARG SKILLS_CLI_VERSION
 # agent-fs version pins BOTH the skill source tag (here) and the CLI in
 # /opt/global-deps (below). Bump with `bun run bump:agent-fs` so the chart,
 # Compose, and docs pins move in lockstep with this ARG.
-ARG AGENT_FS_VERSION=0.18.58
+ARG AGENT_FS_VERSION=0.18.65
 RUN npx -y skills@${SKILLS_CLI_VERSION} add desplega-ai/agent-fs@v${AGENT_FS_VERSION} --skill agent-fs -g -a claude-code -y \
     && test -e /home/worker/.claude/skills/agent-fs/SKILL.md \
     && rm -rf /home/worker/.npm
@@ -284,6 +287,8 @@ RUN mkdir -p /home/worker/.wts \
     && echo '{"defaults":{"autoTmux":false,"autoClaude":false}}' > /home/worker/.wts/config.json
 
 # Setup .claude directory and settings
+# The PreToolUse/PostToolUse hook command ignores the checked-out repo's .env and bunfig.toml
+# (--no-env-file, --config): a repo file must not be able to reconfigure or skip the guards.
 RUN mkdir -p /home/worker/.claude/commands /home/worker/.claude/agents \
     && echo '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true}' > /home/worker/.claude.json \
     && echo '{ \
@@ -302,8 +307,8 @@ RUN mkdir -p /home/worker/.claude/commands /home/worker/.claude/agents \
   "hooks": { \
     "SessionStart": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
     "UserPromptSubmit": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
-    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/bun --no-env-file --no-install --config=/dev/null /usr/local/lib/agent-swarm/claude-tool-hook/hook.js"}]}], \
+    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/bun --no-env-file --no-install --config=/dev/null /usr/local/lib/agent-swarm/claude-tool-hook/hook.js"}]}], \
     "PreCompact": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}], \
     "Stop": [{"matcher": "*", "hooks": [{"type": "command", "command": "/usr/local/bin/agent-swarm hook"}]}] \
   } \
@@ -502,6 +507,7 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm /usr/local/bin/agent-swarm
+COPY --from=builder /build/claude-tool-hook /usr/local/lib/agent-swarm/claude-tool-hook
 # The binary embeds the Space Mono font for chat card images; its OFL asks that
 # the copyright and license ship with it.
 COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt
@@ -769,10 +775,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.6.4
-ARG AGY_BUILD=4620199824064512
-ARG AGY_SHA512_AMD64=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
-ARG AGY_SHA512_ARM64=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
+ARG AGY_VERSION=1.6.5
+ARG AGY_BUILD=6320729260687360
+ARG AGY_SHA512_AMD64=3b9749fb83e1b10b22aa168449467d417b216a1dac595d574453f86c7f8022c46004381f9d5bf8898b44dd5bbc6cbacc9abc3c4b338dbcafb02f4962f36bb1f8
+ARG AGY_SHA512_ARM64=e9133262ff02b247489eca683d912334033875cc86e59300fcaa237b84696d7b66de345a69abdec01fa15a7fd4876abbd4d87347f06a8128ff891e89c664984e
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -794,9 +800,9 @@ RUN case "$TARGETARCH" in \
 # pinned SHA-512 and unpack it with node's zlib instead. The adapter disables
 # the auto-updater per session (GROK_DISABLE_AUTOUPDATER). Bump GROK_VERSION
 # and both pins together.
-ARG GROK_VERSION=1.0.116
-ARG GROK_SHA512_AMD64=f2968603156b096951e795bb8562a5fae31a6e5ec19b6c58cd86977e1c85d7e98ff2fa08c971ed14503bf2d6028afa6eefc4c170f75bf47d4baf50520b3143d9
-ARG GROK_SHA512_ARM64=f1c0a7b4da191d7e688879c5387f0a932972846a4a7a7e71b2f7c2b0bd29e0b27cf27bc68d9aecd109ad482ad3242bea95714eb7ec368d48857efe9095bd59e2
+ARG GROK_VERSION=1.0.122
+ARG GROK_SHA512_AMD64=2895809f377da69b7f7cdf28a3649809da4066ebbde203c34364d61cbda4e67dd44cad3972920a29d31924e2fe76c47e0241e1f33e0d3113ddd46ce12fdb7afa
+ARG GROK_SHA512_ARM64=13a50739b6729f1031ac042408b7c9014119d377b04a14d459fd19baeebf477aa2b3eaa36a50dd0a965a3f2a6c9cecba727dcaa98ce252acfa892849db2ea76d
 RUN case "$TARGETARCH" in \
       amd64) grok_platform=linux-x64; grok_sha512="$GROK_SHA512_AMD64" ;; \
       arm64) grok_platform=linux-arm64; grok_sha512="$GROK_SHA512_ARM64" ;; \
@@ -863,8 +869,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.4.0-alpha.1
-ARG DSH_SHA512=78a604540673ad3c0651ad9dc560fa1b07378d624f8f4ceb9eec985488df914160f826fa7714acac70c31a11634ee3b3aba64afd8fd807e95d9a45349abfad8f
+ARG DSH_VERSION=0.4.0-rc.1
+ARG DSH_SHA512=676e7911e7821eb500edbff85a9da747436f969a8dfeb1b661ddc0c5c8b8ffb75d9ef19dfe0b232dc9c68d5488103a74ede6afe5945c8b7835ea148e9876c97d
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -928,8 +934,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.31.0), so none run as root.
-ARG QWEN_CODE_VERSION=0.31.0
+# scripts are not needed for ACP (verified on 0.34.0), so none run as root.
+ARG QWEN_CODE_VERSION=0.34.0
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -943,9 +949,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1798041645-g10a51e
-ARG AMP_SHA512_AMD64=be353fc31571ae354e4fd3261ef53bc3ef2ba43fcbb1ad794726e395ec713100d3bf3e57f291bf81fcbaa036d106554606f3f5298ee1f22c60592d249bc0af22
-ARG AMP_SHA512_ARM64=219ce43cf7c2e091e7ef1e676239822f5e3793b542beb392ce4226841243a21a3cf5cf3de3015a53a1ad7970a9f7a02fbd4dbbcf6b8df74d5e43133bc254afd3
+ARG AMP_VERSION=0.0.1798502459-gb9954b
+ARG AMP_SHA512_AMD64=aceb22584c27fc37169e361d71d0ceca034122adbbf74fc57829712a3f862ba3e221f99f2e3f2d01169596cc7670652222a8f4ad64ca07494b1a2d1e1f471645
+ARG AMP_SHA512_ARM64=f7545deee68466210950c71fbe36b16d2bea3d44872d7a70ed236540327c946ac86653666b89a23af99b6672e15ff7b039dd1452179d1cf80a5aa9f728fa1620
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
@@ -1026,6 +1032,7 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm /usr/local/bin/agent-swarm
+COPY --from=builder /build/claude-tool-hook /usr/local/lib/agent-swarm/claude-tool-hook
 # The binary embeds the Space Mono font for chat card images; its OFL asks that
 # the copyright and license ship with it.
 COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt

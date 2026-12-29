@@ -1290,7 +1290,18 @@ export type InboxItemType =
   | "broken_task"
   | "to_read"
   | "to_start_template"
-  | "notification";
+  | "notification"
+  | "workflow_run"
+  | "workflow";
+
+/** Something the inbox names: a pull request, a file, a session, an app and so on. */
+export interface InboxThing {
+  kind: string;
+  ref: string;
+  title: string | null;
+  url: string | null;
+  state: string | null;
+}
 
 /** One thing of `GET /api/inbox` that waits for the person. */
 export interface InboxItem {
@@ -1298,31 +1309,135 @@ export interface InboxItem {
   id: string;
   seeds: string[];
   lane: "blocking" | "problem" | "review" | "outside" | null;
-  /** A task source, `workflow` or `swarm`. */
+  /** The provider of `main`, for example `github` or `file`. Without one: a task source, `workflow` or `swarm`. */
   source: string;
   title: string;
   why: string | null;
+  /** What the `[citation:N]` markers in `why` cite. An older API server does not send it. */
+  citations?: TaskCitation[];
   agent: { id: string; name: string } | null;
-  /** When the need started. For an agent without credentials: its last report. */
-  at: string;
-  main: {
-    kind: string;
-    ref: string;
-    title: string | null;
-    url: string | null;
-    state: string | null;
+  /**
+   * Who started it: a workflow, another tool of the person, or an agent in the name of the person.
+   * An older API server does not send this field, nor the next four.
+   */
+  asker?: { kind: "workflow" | "tool" | "agent"; id: string | null; name: string | null } | null;
+  /** The one pull request or issue that the text of a question names. */
+  about?: InboxThing | null;
+  /** The start of the first question. */
+  question?: string | null;
+  /** The answers to pick from, when one pick answers all of it. */
+  choice?: {
+    questionId: string;
+    type: "single-select" | "boolean" | "approval";
+    /** Empty for `boolean` and `approval`. */
+    options: { value: string; label: string }[];
   } | null;
+  /** When the question ends without an answer. */
+  endsAt?: string | null;
+  /** When the need started, or the last activity of a session or an agent. */
+  at: string;
+  main: InboxThing | null;
   approval: { id: string; workflowRunId: string | null } | null;
+  /** The failed task of a session, when this person may start it again. */
+  failedTaskId: string | null;
   sessionCount: number;
   marks: { itemType: InboxItemType; itemId: string }[];
   snoozeUntil: string | null;
   closedReason: "merged" | "closed" | null;
+  /** How it left the inbox. Only in the history. */
+  ended?: {
+    how:
+      | "done"
+      | "answered"
+      | "discarded"
+      | "withdrawn"
+      | "expired"
+      | "merged"
+      | "closed"
+      | "quiet";
+    at: string;
+    /** "You" is the person of the request. */
+    by: string | null;
+    /** The label of the picked answer, or the text. */
+    answer: string | null;
+  };
 }
+
+export type InboxVerb =
+  | "started"
+  | "wrote"
+  | "restarted"
+  | "finished"
+  | "failed"
+  | "cancelled"
+  | "asked"
+  | "answered"
+  | "timed-out"
+  | "made"
+  | "changed"
+  | "deleted"
+  | "opened"
+  | "ready"
+  | "reopened"
+  | "closed"
+  | "merged"
+  | "commented"
+  | "resolved"
+  | "approved"
+  | "changes-requested"
+  | "checks-passed"
+  | "checks-failed";
+
+export interface InboxEvent {
+  id: string;
+  at: string;
+  /** The swarm asked for it later: the time can be too late. */
+  approximate: boolean;
+  source: string;
+  /** "You" is the person of the request. */
+  who: string | null;
+  verb: InboxVerb;
+  thing: InboxThing;
+  tone: "good" | "bad" | null;
+  detail: string | null;
+}
+
+/** An item with its story (`GET /api/inbox/items/{kind}/{id}`). */
+export interface InboxStory extends InboxItem {
+  /** The newest 100, the oldest first. */
+  events: InboxEvent[];
+  eventsTruncated: boolean;
+  things: InboxThing[];
+  /** The newest sessions about the main thing, the last active one first. */
+  sessions: { rootId: string; title: string; status: AgentTaskStatus; at: string }[];
+  /** What comes after the answer. */
+  next: string[];
+}
+
+export type InboxShelf = "queue" | "working" | "later" | "closed";
+/**
+ * A tab of the list. Done is the history, or the shelf Closed of an older API server. The muted
+ * questions have no tab: they are one line at the end of the queue.
+ */
+export type InboxTab = Exclude<InboxShelf, "closed"> | "muted" | "done";
 
 export interface InboxResponse {
   items: InboxItem[];
-  counts: { queue: number; working: number; later: number; closed: number };
+  counts: Record<InboxShelf, number>;
   /** More things wait than the response counts or lists. */
+  truncated: boolean;
+  /** The same for the queue alone. An older API server does not send it, nor `muted`. */
+  queueTruncated?: boolean;
+  /** The workflows that this person muted. */
+  muted?: { id: string; name: string | null }[];
+}
+
+/** One page of `GET /api/inbox/history`, the last one that left first. */
+export interface InboxHistoryResponse {
+  items: InboxItem[];
+  /** Null at the end. A page can be short or empty before that. */
+  nextCursor: string | null;
+  /** Unread work on something that closed can be missing. */
   truncated: boolean;
 }
 
@@ -3369,6 +3484,8 @@ export interface ApprovalRequest {
   approvalProgress?: ApprovalProgress | null;
   /** Live state per config question id (single-request reads only). */
   configState?: Record<string, ApprovalConfigState>;
+  /** Pending only: the viewer may answer. Absent when a single-request read did not check it. */
+  viewerCanRespond?: boolean;
   /** From the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
   resolvedBy: string | null;
   resolvedAt: string | null;
@@ -3402,8 +3519,6 @@ export type ApprovalRequestSummary = Omit<
   | "notificationChannels"
 > & {
   questionCount: number;
-  /** Pending rows only: the viewer may answer (server rule of the respond route). */
-  viewerCanRespond?: boolean;
 };
 
 export interface ApprovalRequestSummariesResponse {

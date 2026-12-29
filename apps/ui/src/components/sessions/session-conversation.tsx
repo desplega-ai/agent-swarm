@@ -29,8 +29,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAutoScroll } from "@/hooks/use-auto-scroll";
 import { CHAT_COLUMN } from "@/lib/chat-width";
 import { useComposerCitations } from "@/lib/composer-citations";
+import { useMentionSession } from "@/lib/composer-people";
 import { type SessionViewer, typingLabel } from "@/lib/session-presence";
-import { isReadOnlyAccess, type MentionSession } from "@/lib/session-sharing";
+import { isReadOnlyAccess } from "@/lib/session-sharing";
 import {
   anyAgentComposerTarget,
   canSteerAnyAgentTask,
@@ -82,6 +83,10 @@ export interface SessionConversationProps {
   routeLabel?: string;
   /** Shown right above the composer, while the viewer can type. */
   composerNotice?: ReactNode;
+  /** The composer takes the focus when it opens. */
+  autoFocus?: boolean;
+  /** A follow-up became a task of this session. */
+  onFollowedUp?: TaskComposerProps["onCreated"];
   /** False when this pane stays mounted in the background: pauses polling, scroll pins, and cite listeners. */
   active?: boolean;
 }
@@ -110,6 +115,8 @@ export const SessionConversation = memo(function SessionConversation({
   placeholder,
   routeLabel,
   composerNotice,
+  autoFocus,
+  onFollowedUp,
   active = true,
 }: SessionConversationProps) {
   // Steering (≥1.122.1). Older servers 404 `/api/tasks/:id/steer`, so the
@@ -154,14 +161,7 @@ export const SessionConversation = memo(function SessionConversation({
     setTyping(false);
   }, [canType, setTyping]);
 
-  const { owner, shares } = detail ?? {};
-  const scheduled = !!detail?.root.scheduleId;
-  const mentionSession = useMemo((): MentionSession | undefined => {
-    if (!shares) return undefined;
-    // Everyone can read a scheduled session, with no share saying so.
-    const everyone = scheduled && shares.everyone === "none" ? "read" : shares.everyone;
-    return { ownerId: owner?.id ?? null, shares: { ...shares, everyone } };
-  }, [owner?.id, shares, scheduled]);
+  const mentionSession = useMentionSession(detail);
 
   // The whole task, not just its id: the composer needs `status`,
   // `isLeadTask`, `provider`, and `supportedSteerModes` to decide between
@@ -345,6 +345,7 @@ export const SessionConversation = memo(function SessionConversation({
               rootTaskId={rootTaskId}
               items={pendingFollowUps}
               draftKey={`session:${rootTaskId}`}
+              onSent={onFollowedUp}
             />
           )}
         </div>
@@ -426,6 +427,8 @@ export const SessionConversation = memo(function SessionConversation({
             // `PendingFollowUps` writes Edit's text back under the same key.
             draftKey={`session:${rootTaskId}`}
             onValueChange={handleComposerValueChange}
+            autoFocus={autoFocus}
+            onCreated={onFollowedUp}
           />
         </div>
       )}

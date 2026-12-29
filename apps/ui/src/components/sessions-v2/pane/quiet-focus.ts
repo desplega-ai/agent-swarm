@@ -9,10 +9,10 @@ let quiet = false;
  * dialog) without opening its tooltip. An open tooltip would cover the
  * header row.
  */
-export function focusQuietly(el: HTMLElement | null | undefined) {
+export function focusQuietly(el: HTMLElement | null | undefined, options?: FocusOptions) {
   quiet = true;
   try {
-    el?.focus();
+    el?.focus(options);
   } finally {
     quiet = false;
   }

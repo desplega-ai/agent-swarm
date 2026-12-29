@@ -132,7 +132,11 @@ export class ClaudeCliLlmRaterClient implements LlmRaterClient {
     try {
       await Bun.write(tmpFile, prompt);
       const proc = Bun.spawn(
-        ["bash", "-c", `cat "${tmpFile}" | claude -p --model ${this.model} --output-format json`],
+        [
+          "bash",
+          "-c",
+          `cat "${tmpFile}" | claude -p --model ${this.model} --output-format json --strict-mcp-config`,
+        ],
         {
           stdout: "pipe",
           stderr: "pipe",

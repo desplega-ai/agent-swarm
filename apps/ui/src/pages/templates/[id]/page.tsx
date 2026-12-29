@@ -1,13 +1,5 @@
 import type { ColDef, RowClickedEvent } from "ag-grid-community";
-import {
-  ArrowLeft,
-  ChevronDown,
-  ChevronRight,
-  Info,
-  Pencil,
-  RotateCcw,
-  Trash2,
-} from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Streamdown } from "streamdown";
@@ -24,6 +16,7 @@ import {
 } from "@/api/hooks";
 import type { PromptTemplateHistory } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
+import { MetaItems } from "@/components/shared/meta-items";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import {
   AlertDialog,
@@ -35,7 +28,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import {
@@ -52,12 +44,12 @@ import { readBooleanParam, readStringParam, useUrlSearchState } from "@/hooks/us
 import { formatSmartTime } from "@/lib/utils";
 import { PhoneDetailHeader } from "../components/phone-detail-header";
 import { TemplateCode } from "../components/template-code";
-
-const STATE_VARIANTS: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
-  enabled: "default",
-  default_prompt_fallback: "secondary",
-  skip_event: "outline",
-};
+import {
+  CustomizedBadge,
+  TEMPLATE_STATE_LABEL,
+  TemplateStateBadge,
+  UnresolvedVariables,
+} from "../components/template-facts";
 
 export default function TemplateDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -151,7 +143,7 @@ export default function TemplateDetailPage() {
       },
       {
         onSuccess: (newTemplate) => {
-          toast.success("Template customized — you can now edit it");
+          toast.success("Template customized. You can edit it now.");
           if (newTemplate?.id && newTemplate.id !== id) {
             void navigate(`/templates/${newTemplate.id}`);
           }
@@ -187,8 +179,8 @@ export default function TemplateDetailPage() {
     checkoutMutation.mutate(
       { id, version: ver },
       {
-        onSuccess: () => toast.success(`Checked out version ${ver}`),
-        onError: () => toast.error("Failed to checkout version"),
+        onSuccess: () => toast.success(`Restored version ${ver}`),
+        onError: () => toast.error("Failed to restore the version"),
       },
     );
     setCheckoutVersion(null);
@@ -216,23 +208,31 @@ export default function TemplateDetailPage() {
   );
 
   // History grid columns
+  const currentVersion = template?.version;
   const historyColumns = useMemo<ColDef<PromptTemplateHistory>[]>(
     () => [
-      { field: "version", headerName: "Version", width: 90 },
+      {
+        field: "version",
+        headerName: "Version",
+        width: 96,
+        type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
+      },
       {
         field: "state",
         headerName: "State",
-        width: 180,
-        cellRenderer: (params: { value: string }) => (
-          <Badge variant={STATE_VARIANTS[params.value] ?? "outline"} size="tag">
-            {params.value?.replace(/_/g, " ")}
-          </Badge>
-        ),
+        width: 160,
+        cellRenderer: (params: { value: PromptTemplateHistory["state"] | undefined }) =>
+          !params.value ? null : params.value === "enabled" ? (
+            <span className="text-muted-foreground">{TEMPLATE_STATE_LABEL.enabled}</span>
+          ) : (
+            <TemplateStateBadge state={params.value} />
+          ),
       },
-      { field: "changedBy", headerName: "Changed By", flex: 1, minWidth: 120 },
+      { field: "changedBy", headerName: "Changed by", flex: 1, minWidth: 120 },
       {
         field: "changedAt",
-        headerName: "Changed At",
+        headerName: "Changed",
         width: 150,
         valueFormatter: (params) => (params.value ? formatSmartTime(params.value) : ""),
       },
@@ -247,6 +247,9 @@ export default function TemplateDetailPage() {
         width: 100,
         cellRenderer: (params: { data: PromptTemplateHistory | undefined }) => {
           if (!params.data) return null;
+          if (params.data.version === currentVersion) {
+            return <span className="text-muted-foreground">Current</span>;
+          }
           return (
             <Button
               variant="outline"
@@ -257,14 +260,14 @@ export default function TemplateDetailPage() {
                 setCheckoutVersion(params.data!.version);
               }}
             >
-              Checkout
+              Restore
             </Button>
           );
         },
         sortable: false,
       },
     ],
-    [],
+    [currentVersion],
   );
 
   const onHistoryRowClicked = useCallback(
@@ -278,9 +281,10 @@ export default function TemplateDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-1 min-h-0 flex-col gap-4">
         <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-9 w-56" />
+        <Skeleton className="min-h-48 flex-1 rounded-md" />
       </div>
     );
   }
@@ -298,29 +302,18 @@ export default function TemplateDetailPage() {
 
   const badges = (
     <>
-      <Badge variant="outline" size="tag">
-        {template.scope}
-      </Badge>
-      <Badge variant={STATE_VARIANTS[template.state] ?? "outline"} size="tag">
-        {template.state.replace(/_/g, " ")}
-      </Badge>
-      <Badge variant="outline" size="tag">
-        v{template.version}
-      </Badge>
-      {template.isDefault && (
-        <Badge variant="secondary" size="tag">
-          Default
-        </Badge>
-      )}
-      {template.defaultDrifted && (
-        <Badge
-          variant="outline"
-          size="tag"
-          className="border-status-warning/30 text-status-warning-strong"
-        >
-          Default drifted
-        </Badge>
-      )}
+      <TemplateStateBadge state={template.state} />
+      {template.defaultDrifted ? <CustomizedBadge /> : null}
+      <MetaItems
+        className="text-xs text-muted-foreground"
+        items={[
+          template.scope.charAt(0).toUpperCase() + template.scope.slice(1),
+          <span key="version" className="tabular-nums">
+            Version {template.version}
+          </span>,
+          template.isDefault && "Default, read-only",
+        ]}
+      />
     </>
   );
 
@@ -339,26 +332,23 @@ export default function TemplateDetailPage() {
 
   const stateSelect = (
     <Select value={state} onValueChange={setState}>
-      <SelectTrigger className={isMobile ? "min-w-0 flex-1" : "w-[220px]"}>
+      <SelectTrigger aria-label="State" className={isMobile ? "min-w-0 flex-1" : "w-[220px]"}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="enabled">Enabled</SelectItem>
-        <SelectItem value="default_prompt_fallback">Default Prompt Fallback</SelectItem>
-        <SelectItem value="skip_event">Skip Event</SelectItem>
+        {Object.entries(TEMPLATE_STATE_LABEL).map(([value, label]) => (
+          <SelectItem key={value} value={value}>
+            {label}
+          </SelectItem>
+        ))}
       </SelectContent>
     </Select>
   );
 
   const editActions = (
     <>
-      <Button
-        size="sm"
-        onClick={handleSave}
-        disabled={upsertMutation.isPending || !hasChanges}
-        className="bg-primary hover:bg-primary/90"
-      >
-        {upsertMutation.isPending ? "Saving..." : "Save"}
+      <Button size="sm" onClick={handleSave} disabled={upsertMutation.isPending || !hasChanges}>
+        {upsertMutation.isPending ? "Saving…" : "Save"}
       </Button>
       {hasChanges ? (
         <Button
@@ -371,7 +361,7 @@ export default function TemplateDetailPage() {
             }
           }}
         >
-          Reset
+          Discard changes
         </Button>
       ) : (
         <Button variant="outline" size="sm" onClick={() => setEditing(false)}>
@@ -467,10 +457,7 @@ export default function TemplateDetailPage() {
           {template.isDefault ? (
             <>
               {isMobile ? null : (
-                <div className="flex items-center gap-2">
-                  <Badge variant="secondary" size="tag">
-                    Default — Read Only
-                  </Badge>
+                <div>
                   <Button variant="outline" size="sm" onClick={handleCustomize}>
                     Customize
                   </Button>
@@ -531,43 +518,13 @@ export default function TemplateDetailPage() {
               return (
                 <>
                   {templateRefs.length > 0 && (
-                    <div className="flex items-start gap-2 rounded-md border border-border bg-muted/50 p-3">
-                      <Info className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
-                      <div className="space-y-2">
-                        <p className="text-xs text-muted-foreground">
-                          This template includes composition references that are resolved at
-                          runtime:
-                        </p>
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {templateRefs.map((v) => (
-                            <Badge
-                              key={v}
-                              variant="outline"
-                              className="text-[9px] px-1.5 py-0 h-5 font-medium leading-none items-center border-muted-foreground/30 text-muted-foreground"
-                            >
-                              {v}
-                            </Badge>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Added when the prompt is built:{" "}
+                      <span className="font-mono">{templateRefs.join(", ")}</span>
+                    </p>
                   )}
-                  {regularVars.length > 0 && (
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs text-muted-foreground">Unresolved variables:</span>
-                      {regularVars.map((v) => (
-                        <Badge
-                          key={v}
-                          variant="outline"
-                          size="tag"
-                          className="border-status-active/30 text-status-active-strong"
-                        >
-                          {v}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                  <div className="prose-chat text-sm text-foreground/90 rounded-md border border-border p-3 md:p-4 overflow-auto">
+                  <UnresolvedVariables names={regularVars} />
+                  <div className="prose-chat text-sm text-foreground rounded-md border border-border p-3 md:p-4 overflow-auto">
                     <Streamdown>{hasContent ? rendered : body}</Streamdown>
                   </div>
                 </>
@@ -587,7 +544,7 @@ export default function TemplateDetailPage() {
                   ) : (
                     <ChevronRight className="h-3.5 w-3.5" />
                   )}
-                  Variables ({eventDef.variables.length})
+                  Variables
                 </button>
                 {varsOpen && (
                   <div className="px-3 pb-3 space-y-2">
@@ -603,8 +560,8 @@ export default function TemplateDetailPage() {
                           {v.description}
                         </span>
                         {v.example && (
-                          <span className="text-xs text-muted-foreground/60 shrink-0">
-                            e.g. {v.example}
+                          <span className="text-xs text-muted-foreground shrink-0">
+                            Example: {v.example}
                           </span>
                         )}
                       </div>
@@ -632,17 +589,11 @@ export default function TemplateDetailPage() {
                   key={h.id}
                   to={`/templates/${id}/history/${h.version}`}
                   title={`Version ${h.version}`}
-                  status={
-                    h.version === template.version ? (
-                      <Badge variant="secondary" size="tag">
-                        Current
-                      </Badge>
-                    ) : null
-                  }
+                  status={<TemplateStateBadge state={h.state} />}
                   meta={[
+                    h.version === template.version ? "Current" : null,
                     h.changedBy,
                     formatSmartTime(h.changedAt),
-                    h.state !== "enabled" ? h.state.replace(/_/g, " ") : null,
                   ]}
                   extras={
                     <>
@@ -656,7 +607,7 @@ export default function TemplateDetailPage() {
                           className="ml-auto h-9"
                           onClick={() => setCheckoutVersion(h.version)}
                         >
-                          Checkout
+                          Restore
                         </Button>
                       )}
                     </>
@@ -682,7 +633,7 @@ export default function TemplateDetailPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete template?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete this template override. The default template will be used
+              This permanently deletes your version of the template. The default template is used
               instead.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -701,17 +652,19 @@ export default function TemplateDetailPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Reset template?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will reset the template to its default body. Your current changes will be lost.
+              This puts back the default text. Your changes will be lost.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleReset}>Reset</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={handleReset}>
+              Reset
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Checkout Confirmation */}
+      {/* Restore Confirmation */}
       <AlertDialog
         open={checkoutVersion !== null}
         onOpenChange={(open) => {
@@ -720,15 +673,14 @@ export default function TemplateDetailPage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Checkout version {checkoutVersion}?</AlertDialogTitle>
+            <AlertDialogTitle>Restore version {checkoutVersion}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will restore the template body from version {checkoutVersion}. A new version will
-              be created.
+              The text of version {checkoutVersion} is saved as a new version.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleCheckout}>Checkout</AlertDialogAction>
+            <AlertDialogAction onClick={handleCheckout}>Restore</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -125,6 +125,9 @@ export function composerDraftStorageKey(key: string): string {
   return deriveStorageKey(getConfig().apiUrl, `composer:draft:${key}`);
 }
 
+/** Next to a draft: the people that the person picked in it (`composer-people.ts`). */
+export const composerPicksKey = (key: string) => `${key}:people`;
+
 const noop = () => () => {};
 
 /**

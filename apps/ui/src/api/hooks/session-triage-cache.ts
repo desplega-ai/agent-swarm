@@ -266,4 +266,5 @@ export function refreshAfterTriage(
   }
   // The dashboard inbox (and the pane's Later wake time) read the same rows.
   void queryClient.invalidateQueries({ queryKey: ["inbox-state"] });
+  void queryClient.invalidateQueries({ queryKey: ["inbox"] });
 }

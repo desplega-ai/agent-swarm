@@ -131,12 +131,7 @@ function LetterTile({ axis, index }: { axis: TypeAxis; index: number }) {
           {pole[0]}
         </span>
         <PoleIcon axis={axis.key} a={axis.isA} className="mt-1.5 size-4" />
-        <span
-          className={cn(
-            "mt-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em]",
-            !solid && "text-foreground",
-          )}
-        >
+        <span className={cn("mt-1.5 text-xs font-medium", !solid && "text-foreground")}>
           {pole[1]}
         </span>
       </div>

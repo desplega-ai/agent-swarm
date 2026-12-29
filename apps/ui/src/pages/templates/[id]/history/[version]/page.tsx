@@ -1,10 +1,10 @@
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Streamdown } from "streamdown";
 import "streamdown/styles.css";
 import { usePreviewTemplate, usePromptTemplate, usePromptTemplateEvents } from "@/api/hooks";
-import { Badge } from "@/components/ui/badge";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,10 +14,10 @@ import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state
 import { formatSmartTime } from "@/lib/utils";
 import { PhoneDetailHeader } from "../../../components/phone-detail-header";
 import { TemplateCode } from "../../../components/template-code";
+import { TemplateStateBadge, UnresolvedVariables } from "../../../components/template-facts";
 
 export default function TemplateVersionDetailPage() {
   const { id, version: versionParam } = useParams<{ id: string; version: string }>();
-  const navigate = useNavigate();
   const isMobile = useIsMobile();
   const { searchParams, setParam } = useUrlSearchState();
   const activeTab = readStringParam(searchParams, "tab") === "rendered" ? "rendered" : "raw";
@@ -69,9 +69,10 @@ export default function TemplateVersionDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <div className="flex flex-1 min-h-0 flex-col gap-4">
         <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-9 w-40" />
+        <Skeleton className="min-h-48 flex-1 rounded-md" />
       </div>
     );
   }
@@ -89,11 +90,7 @@ export default function TemplateVersionDetailPage() {
     );
   }
 
-  const stateBadge = (
-    <Badge variant="outline" size="tag">
-      {versionEntry.state?.replace(/_/g, " ") ?? "—"}
-    </Badge>
-  );
+  const stateBadge = versionEntry.state ? <TemplateStateBadge state={versionEntry.state} /> : null;
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-3 md:gap-4">
@@ -123,9 +120,9 @@ export default function TemplateVersionDetailPage() {
           <dl className="grid grid-cols-[4rem_1fr] gap-x-2 gap-y-1 pl-8 text-xs">
             <dt className="text-muted-foreground">Changed</dt>
             <dd className="min-w-0 truncate">
-              {[versionEntry.changedBy, formatSmartTime(versionEntry.changedAt)]
-                .filter(Boolean)
-                .join(" · ")}
+              <MetaItems
+                items={[versionEntry.changedBy, formatSmartTime(versionEntry.changedAt)]}
+              />
             </dd>
             {versionEntry.changeReason ? (
               <>
@@ -139,16 +136,12 @@ export default function TemplateVersionDetailPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          <button
-            type="button"
-            onClick={() => navigate(`/templates/${id}`)}
+          <Link
+            to={`/templates/${id}`}
             className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors w-fit"
           >
-            <ArrowLeft className="h-4 w-4" /> Back to{" "}
-            <Link to={`/templates/${id}`} className="hover:underline">
-              {template.eventType}
-            </Link>
-          </button>
+            <ArrowLeft className="h-4 w-4" /> Back to {template.eventType}
+          </Link>
 
           <PageHeader
             title={
@@ -161,7 +154,7 @@ export default function TemplateVersionDetailPage() {
 
           <div className="flex items-center gap-4 text-sm text-muted-foreground">
             {versionEntry.changedBy && <span>Changed by: {versionEntry.changedBy}</span>}
-            <span>Changed at: {formatSmartTime(versionEntry.changedAt)}</span>
+            <span>Changed: {formatSmartTime(versionEntry.changedAt)}</span>
             {versionEntry.changeReason && <span>Reason: {versionEntry.changeReason}</span>}
           </div>
         </div>
@@ -190,23 +183,8 @@ export default function TemplateVersionDetailPage() {
         {/* Rendered Tab */}
         <TabsContent value="rendered" className="flex-1 overflow-auto">
           <div className="space-y-4">
-            {unresolved.length > 0 && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-muted-foreground">Unresolved variables:</span>
-                {unresolved.map((v) => (
-                  <Badge
-                    key={v}
-                    variant="outline"
-                    size="tag"
-                    className="border-status-active/30 text-status-active-strong"
-                  >
-                    {v}
-                  </Badge>
-                ))}
-              </div>
-            )}
-
-            <div className="prose-chat text-sm text-foreground/90 rounded-md border border-border p-3 md:p-4 overflow-auto">
+            <UnresolvedVariables names={unresolved} />
+            <div className="prose-chat text-sm text-foreground rounded-md border border-border p-3 md:p-4 overflow-auto">
               <Streamdown>{rendered || versionEntry.body}</Streamdown>
             </div>
           </div>

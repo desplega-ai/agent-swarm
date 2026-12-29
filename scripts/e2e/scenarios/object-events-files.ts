@@ -1,42 +1,11 @@
-import { createHmac } from "node:crypto";
 import { openReadOnlyDb, seedOfflineDb, sql } from "../db";
 import { asRecord, createApiClient, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { restartSut, startSut, stopSut, sutDbTarget } from "../sut";
 import { createAssignedTask, registerWorker } from "./core-helpers";
-import { startStub } from "./script-helpers";
+import { FILES_DRIVE as DRIVE, FILES_ORG as ORG, startAgentFs } from "./inbox-helpers";
 
-const ORG = "org-files";
-const DRIVE = "drive-files";
-const KEY = "af_service_files";
-const SECRET = `whsec_${Buffer.from("0123456789abcdef0123456789abcdef").toString("base64")}`;
 const WANTED = "file.changed,comment.created,comment.resolved,comment.reopened";
-
-type Hook = { id: string; url: string; eventTypes: string[] };
-
-/** agent-fs, as far as its webhook ops go. An update keeps the secret and does not return it. */
-function startAgentFs() {
-  const hooks: Hook[] = [];
-  const ops: Record<string, unknown>[] = [];
-  const state = { refuseUpdates: false };
-  const stub = startStub((request, body) => {
-    if (new URL(request.url).pathname !== `/orgs/${ORG}/ops`) return Response.json({});
-    const op = JSON.parse(body) as Record<string, unknown>;
-    ops.push(op);
-    if (op.op === "webhook-list") return Response.json({ webhooks: hooks });
-    if (op.op === "webhook-create") {
-      const hook = { id: "hook", url: String(op.url), eventTypes: op.eventTypes as string[] };
-      hooks.push(hook);
-      return Response.json({ ...hook, secret: SECRET });
-    }
-    const hook = hooks.find(({ id }) => id === op.id);
-    if (op.op !== "webhook-update" || !hook) return new Response("unsupported", { status: 400 });
-    if (state.refuseUpdates) return new Response("unavailable", { status: 503 });
-    hook.eventTypes = op.eventTypes as string[];
-    return Response.json(hook);
-  });
-  return { ...stub, hooks, ops, state };
-}
 
 /**
  * agent-fs tells the swarm about files: a write that names its task links the file to that task,
@@ -47,13 +16,13 @@ export const objectEventsFiles: Scenario = {
   order: 704,
   async run(shared) {
     const agentFs = startAgentFs();
-    const env = {
-      AGENT_FS_API_URL: agentFs.origin,
-      API_AGENT_FS_API_KEY: KEY,
-      AGENT_FS_DEFAULT_ORG_ID: ORG,
-      AGENT_FS_DEFAULT_DRIVE_ID: DRIVE,
-    };
-    const sut = await startSut(false, { SLACK_DISABLE: "true" }, env, undefined, shared.db.engine);
+    const sut = await startSut(
+      false,
+      { SLACK_DISABLE: "true" },
+      agentFs.env,
+      undefined,
+      shared.db.engine,
+    );
     const db = openReadOnlyDb(sutDbTarget(sut));
     const ctx: ScenarioContext = { ...shared, db, api: createApiClient(sut.baseUrl, sut.apiKey) };
     try {
@@ -73,30 +42,8 @@ export const objectEventsFiles: Scenario = {
         `the webhook: ${JSON.stringify(agentFs.hooks)}`,
       );
 
-      const receiver = new URL(agentFs.hooks[0]!.url).pathname;
-      const deliver = async (type: string, data: Record<string, unknown>) => {
-        const body = JSON.stringify({
-          type,
-          timestamp: "2026-12-24T10:00:00.000Z",
-          data: { eventId: crypto.randomUUID(), orgId: ORG, driveId: DRIVE, ...data },
-        });
-        const id = crypto.randomUUID();
-        const time = String(Math.floor(Date.now() / 1000));
-        const key = Buffer.from(SECRET.slice("whsec_".length), "base64");
-        const signature = createHmac("sha256", key)
-          .update(`${id}.${time}.${body}`)
-          .digest("base64");
-        const response = await ctx.api("POST", receiver, {
-          apiKey: null,
-          rawBody: body,
-          headers: {
-            "webhook-id": id,
-            "webhook-timestamp": time,
-            "webhook-signature": `v1,${signature}`,
-          },
-        });
-        expectStatus(response, [200], `${type} of ${String(data.path)}`);
-      };
+      const deliver = (type: string, data: Record<string, unknown>) =>
+        agentFs.deliver(ctx, type, data, "2026-12-24T10:00:00.000Z");
       const agentUser = (agentId: string) => ({
         id: "u",
         email: `${agentId}@swarm.local`,

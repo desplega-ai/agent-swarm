@@ -2,8 +2,9 @@ import { useId } from "react";
 import { useScripts } from "@/api/hooks/use-scripts";
 import { useWorkflows } from "@/api/hooks/use-workflows";
 import type { ScheduledTaskTargetType } from "@/api/types";
-import { Button } from "@/components/ui/button";
+import { scheduleTargetLabel } from "@/components/schedules/schedule-target-label";
 import { Label } from "@/components/ui/label";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -30,10 +31,38 @@ export const EMPTY_SCHEDULE_TARGET: ScheduleTargetFormValue = {
 };
 
 const TARGET_TYPE_OPTIONS: { value: ScheduledTaskTargetType; label: string }[] = [
-  { value: "agent-task", label: "Agent Task" },
-  { value: "workflow", label: "Workflow" },
-  { value: "script", label: "Script" },
+  { value: "agent-task", label: scheduleTargetLabel("agent-task") },
+  { value: "workflow", label: scheduleTargetLabel("workflow") },
+  { value: "script", label: scheduleTargetLabel("script") },
 ];
+
+const SCHEDULE_TYPE_OPTIONS: { value: "cron" | "interval"; label: string }[] = [
+  { value: "cron", label: "Cron" },
+  { value: "interval", label: "Interval" },
+];
+
+/** Cron or interval, shared by the schedule create and edit dialogs. */
+export function ScheduleTypeField({
+  value,
+  onChange,
+}: {
+  value: "cron" | "interval";
+  onChange: (next: "cron" | "interval") => void;
+}) {
+  const labelId = useId();
+  return (
+    <div className="space-y-2">
+      <Label id={labelId}>Schedule type</Label>
+      <SegmentedControl
+        aria-labelledby={labelId}
+        className="flex w-fit"
+        value={value}
+        onValueChange={onChange}
+        options={SCHEDULE_TYPE_OPTIONS}
+      />
+    </div>
+  );
+}
 
 /** Returns null for blank input or a JSON object, and an error otherwise. */
 function validateScriptArgsText(text: string): string | null {
@@ -50,7 +79,7 @@ function validateScriptArgsText(text: string): string | null {
 }
 
 /**
- * Execution-type selector + conditional target fields, shared by the schedule
+ * Target-type selector + conditional target fields, shared by the schedule
  * create and edit dialogs. Owns targetType, taskTemplate (agent-task),
  * workflowId (workflow), and scriptName/scriptArgs (script) — the parent form
  * keeps everything else (model, priority, timezone, ...).
@@ -64,6 +93,7 @@ export function ScheduleTargetFields({
 }) {
   const { data: workflows } = useWorkflows();
   const { data: scripts } = useScripts({ scope: "global" });
+  const targetTypeId = useId();
   const scriptArgsId = useId();
   const scriptArgsErrorId = `${scriptArgsId}-error`;
   const scriptArgsError =
@@ -72,28 +102,21 @@ export function ScheduleTargetFields({
   return (
     <>
       <div className="space-y-2">
-        <Label>Execution Type</Label>
-        <div className="flex gap-2">
-          {TARGET_TYPE_OPTIONS.map((opt) => (
-            <Button
-              key={opt.value}
-              type="button"
-              size="sm"
-              variant={value.targetType === opt.value ? "default" : "outline"}
-              aria-pressed={value.targetType === opt.value}
-              onClick={() => onChange({ ...value, targetType: opt.value })}
-            >
-              {opt.label}
-            </Button>
-          ))}
-        </div>
+        <Label id={targetTypeId}>Target</Label>
+        <SegmentedControl
+          aria-labelledby={targetTypeId}
+          className="flex w-fit"
+          value={value.targetType}
+          onValueChange={(targetType) => onChange({ ...value, targetType })}
+          options={TARGET_TYPE_OPTIONS}
+        />
       </div>
 
       {value.targetType === "agent-task" && (
         <div className="space-y-2">
-          <Label>Task Template *</Label>
+          <Label>Task template *</Label>
           <Textarea
-            placeholder="Task description template..."
+            placeholder="What the agent should do"
             value={value.taskTemplate}
             onChange={(e) => onChange({ ...value, taskTemplate: e.target.value })}
             required
@@ -120,9 +143,6 @@ export function ScheduleTargetFields({
               ))}
             </SelectContent>
           </Select>
-          <p className="text-xs text-muted-foreground">
-            The workflow runs directly on schedule — no agent task is created.
-          </p>
         </div>
       )}
 
@@ -147,7 +167,7 @@ export function ScheduleTargetFields({
             </Select>
           </div>
           <div className="space-y-2">
-            <Label htmlFor={scriptArgsId}>Script Args (JSON)</Label>
+            <Label htmlFor={scriptArgsId}>Script args (JSON)</Label>
             <Textarea
               id={scriptArgsId}
               aria-invalid={!!scriptArgsError}
@@ -164,9 +184,6 @@ export function ScheduleTargetFields({
               </p>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">
-            The script runs directly on schedule — no agent task is created.
-          </p>
         </>
       )}
     </>

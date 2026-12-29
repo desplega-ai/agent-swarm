@@ -312,7 +312,7 @@ describe("explicit actions create tasks", () => {
       action: "review_requested",
       requested_reviewer: { login: GITHUB_BOT_NAME, id: 1 },
     });
-    const result = await handlePullRequest(event);
+    const result = await handlePullRequest(event, { boundMs: 0 });
     expect(result.created).toBe(true);
     expect(result.taskId).toBeDefined();
   });

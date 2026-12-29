@@ -19,7 +19,9 @@ mock.module("@/components/shared/status-badge", () => require("../shared/status-
 mock.module("@/components/shared/task-status-icon", () => require("../shared/task-status-icon"));
 mock.module("@/components/ui/alert", () => require("../ui/alert"));
 mock.module("@/components/ui/badge", () => require("../ui/badge"));
+mock.module("@/components/shared/meta-items", () => require("../shared/meta-items"));
 mock.module("@/components/workflows/graph-utils", () => require("./graph-utils"));
+mock.module("@/components/workflows/node-summary", () => require("./node-summary"));
 mock.module("@/hooks/use-copy-to-clipboard", () => require("../../hooks/use-copy-to-clipboard"));
 mock.module("@/lib/json-output", () => require("../../lib/json-output"));
 mock.module("@/components/shared/json-tree", () => require("../shared/json-tree"));
@@ -86,7 +88,7 @@ describe("foreach attempt history", () => {
 
   test("an open disclosure lists each attempt with status, error and task link", () => {
     const html = renderWithQuery(<AttemptHistory attempts={[failedAttempt]} defaultOpen />);
-    expect(html).toContain("attempt 1");
+    expect(html).toContain("Attempt 1");
     expect(html).toContain("FAILED");
     expect(html).toContain("e2e: first attempt failed");
     expect(html).toContain("/tasks/00000000-0000-4000-8000-0000000000aa");

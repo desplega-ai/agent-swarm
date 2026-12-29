@@ -85,7 +85,7 @@ export function PhoneDefinition({
               onValueChange={(next) => setParam("view", next, { defaultValue: defaultView })}
               options={[
                 { value: "graph", label: "Graph" },
-                { value: "steps", label: `Steps · ${nodeCount}` },
+                { value: "steps", label: "Steps" },
               ]}
             />
             {view === "graph" && (
@@ -114,8 +114,8 @@ export function PhoneDefinition({
                 className="h-full"
               />
               {hintShown && (
-                <p className="pointer-events-none absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full border bg-background/85 px-3 py-1 text-xs text-muted-foreground shadow-sm backdrop-blur-sm">
-                  Tap a node to inspect · drag to pan · pinch to zoom
+                <p className="pointer-events-none absolute inset-x-0 bottom-3 mx-auto w-fit rounded-full border bg-background px-3 py-1 text-xs text-muted-foreground">
+                  Tap a node to see its configuration
                 </p>
               )}
             </div>

@@ -122,10 +122,10 @@ RUN mkdir -p scripts-runtime script-workflows-runtime && \
 
 # Compile the API to a standalone binary. src/api-entry.ts boots the HTTP server
 # (src/http.ts), or runs `db-copy` without the API when the first argument is `db-copy`.
-# The quickjs executor's worker thread and the sheet engine's worker are separate entrypoints inside the binary.
+# The quickjs executor, sheet engine and script typecheck workers are separate entrypoints inside the binary.
 # (The SQLite memory search read worker starts from a Blob URL and needs none.)
 RUN bun build ./src/api-entry.ts ./src/scripts-runtime/executors/quickjs-worker.ts \
-      ./src/be/primitives/sheets/engine-worker.ts \
+      ./src/be/primitives/sheets/engine-worker.ts ./src/be/scripts/typecheck-worker.ts \
       --compile --compile-exec-argv='--expose-gc' --outfile ./agent-swarm-api
 
 # Stage 2: Minimal runtime image
@@ -148,10 +148,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # deployments without embedding any Google OAuth client secret in source code.
 # Keep AGY_VERSION, AGY_BUILD, both SHA-512 pins, Dockerfile.worker, and
 # AGY_PINNED_VERSION in src/providers/antigravity-adapter.ts in sync.
-ARG AGY_VERSION=1.6.4
-ARG AGY_BUILD=4620199824064512
-ARG AGY_SHA512_AMD64=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
-ARG AGY_SHA512_ARM64=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
+ARG AGY_VERSION=1.6.5
+ARG AGY_BUILD=6320729260687360
+ARG AGY_SHA512_AMD64=3b9749fb83e1b10b22aa168449467d417b216a1dac595d574453f86c7f8022c46004381f9d5bf8898b44dd5bbc6cbacc9abc3c4b338dbcafb02f4962f36bb1f8
+ARG AGY_SHA512_ARM64=e9133262ff02b247489eca683d912334033875cc86e59300fcaa237b84696d7b66de345a69abdec01fa15a7fd4876abbd4d87347f06a8128ff891e89c664984e
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \

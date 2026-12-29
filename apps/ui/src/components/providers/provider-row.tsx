@@ -2,7 +2,7 @@ import { ChevronRight, Plus } from "lucide-react";
 import { useId } from "react";
 import { AnimatedReveal } from "@/components/shared/animated-reveal";
 import { KeyStatusPill, type KeyStatusTone } from "@/components/shared/key-status-pill";
-import { Badge } from "@/components/ui/badge";
+import { MetaItems } from "@/components/shared/meta-items";
 import { Button } from "@/components/ui/button";
 import { countLabel, healthLabel, type KeyHealth, type ProviderRow } from "@/lib/ai-providers";
 import { formatCost } from "@/lib/cost-format";
@@ -10,9 +10,8 @@ import { cn } from "@/lib/utils";
 import { PoolKeyRow, PROVIDER_GRID } from "./pool-key-row";
 import { ProviderLogo } from "./provider-logo";
 
-const TONE: Record<KeyHealth, KeyStatusTone> = {
-  ok: "success",
-  unchecked: "neutral",
+/** Only a problem gets a chip. A healthy or unchecked provider shows plain text. */
+const TONE: Partial<Record<KeyHealth, KeyStatusTone>> = {
   limited: "warning",
   failing: "error",
 };
@@ -32,9 +31,9 @@ function rotateNote(row: ProviderRow): string {
 }
 
 /**
- * One configured provider: logo, name, the harnesses that use it, the type
- * tag, how many keys, the rolled-up status (worst key wins, with the reason
- * under the chip), and the API value of today's and the week's runs. A click
+ * One configured provider: logo, name, the harnesses that use it, the type,
+ * how many keys, the rolled-up status (worst key wins, with the reason
+ * under it), and the API value of today's and the week's runs. A click
  * expands the keys. A provider set up with plain config fields has no keys:
  * its click opens the setup panel.
  */
@@ -54,6 +53,8 @@ export function ProviderListRow({
   const regionId = useId();
   const configOnly = row.configOnly === true;
   const count = configOnly ? "Config" : countLabel(keys.length, provider.noun);
+  const tone = TONE[health];
+  const statusText = configOnly ? "Set up" : healthLabel(row);
   const addLabel = provider.id === "codex" ? "Sign in another account" : `Add ${provider.noun}`;
 
   return (
@@ -75,22 +76,21 @@ export function ProviderListRow({
             <span className="truncate text-sm font-medium">{provider.name}</span>
             <span className="truncate text-xs text-muted-foreground">
               <span className="hidden md:inline">{provider.harnesses.join(", ")}</span>
-              <span className="md:hidden">
-                {count} · {formatCost(row.costToday, { placeholder: "$0" })} today
-              </span>
+              <MetaItems
+                className="md:hidden"
+                items={[count, `${formatCost(row.costToday, { placeholder: "$0" })} today`]}
+              />
             </span>
           </span>
         </span>
-        <span className="hidden md:block">
-          <Badge variant="outline" size="tag">
-            {provider.type}
-          </Badge>
-        </span>
+        <span className="hidden text-sm md:block">{provider.type}</span>
         <span className="hidden text-sm md:block">{count}</span>
         <span className="flex min-w-0 shrink-0 flex-col items-end gap-1 md:items-start">
-          <KeyStatusPill tone={TONE[health]}>
-            {configOnly ? "Set up" : healthLabel(row)}
-          </KeyStatusPill>
+          {tone ? (
+            <KeyStatusPill tone={tone}>{statusText}</KeyStatusPill>
+          ) : (
+            <span className="text-xs text-muted-foreground md:text-sm">{statusText}</span>
+          )}
           {row.reason ? (
             <span
               className={cn("hidden max-w-full truncate text-xs md:block", REASON_TONE[health])}

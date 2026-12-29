@@ -156,7 +156,7 @@ function renderUiSpecElement(type: UiSpecComponent, el: SpecElement, ctx: Render
           className={cn(
             "text-sm leading-relaxed break-words",
             style === "bold" && "font-semibold",
-            style === "muted" ? "text-muted-foreground" : "text-foreground/85",
+            style === "muted" ? "text-muted-foreground" : "text-foreground",
           )}
         >
           {text(p.content)}
@@ -460,7 +460,7 @@ function UiSpecFallback({ text: fallback }: { text: string }) {
   return (
     <p
       data-slot="ui-spec-fallback"
-      className="text-sm leading-relaxed text-foreground/85 whitespace-pre-wrap break-words"
+      className="text-sm leading-relaxed text-foreground whitespace-pre-wrap break-words"
     >
       {fallback.trim()}
     </p>

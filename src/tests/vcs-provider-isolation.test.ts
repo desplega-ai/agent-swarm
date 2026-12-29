@@ -109,7 +109,7 @@ test("GitHub unassignment must not cancel a real Bitbucket task", async () => {
 
 test("Bitbucket task must not suppress an unrelated GitHub review request", async () => {
   await createBitbucketTask(703);
-  const result = await handlePullRequest(githubEvent(703, "review_requested"));
+  const result = await handlePullRequest(githubEvent(703, "review_requested"), { boundMs: 0 });
   expect(result.created).toBe(true);
 });
 

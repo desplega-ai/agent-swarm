@@ -1,6 +1,7 @@
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import type * as React from "react";
 
+import { useTapOutside } from "@/hooks/use-tap-outside";
 import { cn } from "@/lib/utils";
 
 // A right-click menu. Same look as `dropdown-menu.tsx`.
@@ -17,12 +18,15 @@ function ContextMenuTrigger({
 
 function ContextMenuContent({
   className,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
+  const tapOutside = useTapOutside(onCloseAutoFocus);
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
+        {...tapOutside}
         className={cn(
           "z-50 max-h-(--radix-context-menu-content-available-height) min-w-[8rem] origin-(--radix-context-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 ease-snappy duration-150 data-[state=closed]:duration-100",
           className,

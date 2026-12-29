@@ -97,7 +97,7 @@ function PublicRankingForm() {
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium">Public ranking on agent-swarm.dev</span>
-          <code className="font-mono text-[10px] text-muted-foreground select-text">
+          <code className="font-mono text-meta text-muted-foreground select-text">
             PUBLIC_RANKING_ENABLED
           </code>
         </div>
@@ -138,14 +138,14 @@ function PublicRankingForm() {
               </li>
             ))}
           </ul>
-          <Button size="sm" disabled>
+          <Button size="sm" variant="outline" disabled>
             Get ranked
           </Button>
         </div>
       ) : (
         <div className="space-y-3">
           <p className="text-xs">
-            Listed as <span className="font-medium">{state.name}</span> ·{" "}
+            Listed as <span className="font-medium">{state.name}</span> at{" "}
             <span className="font-mono">{state.domain}</span>
             {state.listing && !state.listingMatchesDomain
               ? ". Your website changed since the last listing, so Get ranked again."
@@ -213,7 +213,7 @@ function PublicRankingForm() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={pending} onClick={submit}>
+            <Button size="sm" variant="outline" disabled={pending} onClick={submit}>
               {enabled ? "Update listing" : "Get ranked"}
             </Button>
             {enabled ? (

@@ -118,7 +118,7 @@ function AddToRankingDialog({
         subcategory: listing?.subcategory ?? null,
         description: listing?.description ?? null,
       });
-      toast.success("You're in. You show on agent-swarm.dev/ranking at the next hourly refresh.");
+      toast.success("Added. You show on agent-swarm.dev/ranking at the next hourly refresh.");
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join the ranking.");
@@ -174,7 +174,6 @@ function AddToRankingDialog({
             Cancel
           </Button>
           <Button type="submit" form="add-to-ranking-form" status={busy ? "loading" : "idle"}>
-            <Trophy />
             Add me to ranking
           </Button>
         </DialogFooter>

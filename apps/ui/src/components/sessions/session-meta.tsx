@@ -49,36 +49,20 @@ export function SessionMeta({ detail, children }: SessionMetaProps) {
   const totalCost = sessionCostUsd(detail.chain) ?? 0;
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground min-w-0 [&>span]:whitespace-nowrap">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground min-w-0 [&>span]:whitespace-nowrap">
       <StatusBadge status={sessionStatus.status} />
       <span className="shrink-0">
         {detail.chain.length} task{detail.chain.length === 1 ? "" : "s"}
       </span>
-      {sessionAgentIds.length > 0 ? (
-        <>
-          <span aria-hidden="true">·</span>
-          <SessionAgents agentIds={sessionAgentIds} />
-        </>
-      ) : null}
+      {sessionAgentIds.length > 0 ? <SessionAgents agentIds={sessionAgentIds} /> : null}
       {sessionStatus.failedCount > 0 && sessionStatus.status !== "failed" ? (
-        <>
-          <span aria-hidden="true">·</span>
-          <span className="shrink-0 text-status-error-strong">
-            {sessionStatus.failedCount} failed
-          </span>
-        </>
+        <span className="shrink-0 text-status-error-strong">
+          {sessionStatus.failedCount} failed
+        </span>
       ) : null}
-      {requestedByUserName ? (
-        <>
-          <span aria-hidden="true">·</span>
-          <span>by {requestedByUserName}</span>
-        </>
-      ) : null}
+      {requestedByUserName ? <span>by {requestedByUserName}</span> : null}
       {totalCost > 0 ? (
-        <>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono">{usdFormatter.format(totalCost)}</span>
-        </>
+        <span className="font-mono tabular-nums">{usdFormatter.format(totalCost)}</span>
       ) : null}
       {children}
     </div>

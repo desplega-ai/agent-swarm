@@ -48,6 +48,8 @@ const TaskPreviewBody = lazy(() =>
 interface PreviewExit {
   onClose?: () => void;
   onBack?: () => void;
+  /** A button of the host, before "Open in new tab". */
+  action?: ReactNode;
 }
 
 /**
@@ -57,12 +59,10 @@ interface PreviewExit {
  */
 export function LinkPreviewContent({
   target,
-  onClose,
-  onBack,
+  ...exit
 }: {
   target: LinkPreviewTarget;
 } & PreviewExit) {
-  const exit = { onClose, onBack };
   if (target.kind === "file") return <FilePreview key={target.route} target={target} {...exit} />;
   if (target.kind === "task") return <TaskPreview key={target.taskId} target={target} {...exit} />;
   return <PagePreview key={`${target.id}${target.query}`} target={target} {...exit} />;
@@ -106,6 +106,7 @@ function PreviewFrame({
   openHref,
   onClose,
   onBack,
+  action,
   children,
 }: {
   icon: ReactNode;
@@ -118,7 +119,7 @@ function PreviewFrame({
   openHref: string;
   children: ReactNode;
 } & PreviewExit) {
-  const subtitle = [detail, meta].filter(Boolean).join(" · ");
+  const subtitle = [detail, meta].filter(Boolean).join(", ");
   return (
     <div className="flex h-full min-h-0 flex-col bg-background" data-testid="link-preview-panel">
       {/* One header row, as T3 Code's diff panel: icon, title, open, close.
@@ -152,12 +153,14 @@ function PreviewFrame({
             {title}
           </p>
           {subtitle ? (
-            <p className="truncate font-mono text-[11px] text-muted-foreground" title={subtitle}>
-              {subtitle}
+            <p className="flex min-w-0 gap-3 text-meta text-muted-foreground" title={subtitle}>
+              {detail ? <span className="truncate font-mono">{detail}</span> : null}
+              {meta ? <span className="shrink-0 tabular-nums">{meta}</span> : null}
             </p>
           ) : null}
         </div>
         {actions}
+        {action}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button asChild variant="ghost" size="icon" className="size-8">
@@ -227,7 +230,7 @@ function FilePreview({
     (stat.data !== undefined && stat.data.currentVersion === undefined);
   const meta =
     stat.data && !notFound
-      ? `${formatBytes(stat.data.size)} · updated ${formatRelative(stat.data.modifiedAt)}`
+      ? `${formatBytes(stat.data.size)}, updated ${formatRelative(stat.data.modifiedAt)}`
       : undefined;
 
   let body: ReactNode;
@@ -295,7 +298,7 @@ function PagePreview({
         page.contentType === "application/json" ? "JSON" : "HTML",
         page.authMode,
         `updated ${formatRelative(page.updatedAt)}`,
-      ].join(" · ")
+      ].join(", ")
     : undefined;
 
   let body: ReactNode;

@@ -49,7 +49,6 @@ mock.module("@/api/hooks/use-company-profile", () => ({
 }));
 mock.module("@/app/status-context", () => ({ useStatusContext: () => ({ data: {} }) }));
 mock.module("sonner", () => ({ toast: { error: () => {} } }));
-mock.module("@/components/shared/border-beam", () => ({ BorderBeam: () => null }));
 mock.module("@/components/shared/status-icon", () => ({ StatusLine: Box }));
 mock.module("@/components/ui/button", () => ({
   Button: ({

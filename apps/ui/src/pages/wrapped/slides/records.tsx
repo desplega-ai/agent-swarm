@@ -62,7 +62,7 @@ function recordLine(record: WrappedRecord): string | null {
         : record.id === "forgotten-skill"
           ? `quiet for ${fmtLength(record.detail * 24)}`
           : null;
-  if (title && extra) return `${title} · ${extra}`;
+  if (title && extra) return `${title}, ${extra}`;
   return title ?? extra;
 }
 

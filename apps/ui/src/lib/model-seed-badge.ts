@@ -24,19 +24,19 @@ export function profileSeedBadge(profile: Pick<ModelProfile, "seed">): SeedBadge
     };
   }
   if (seed.state === "default") {
-    return { label: "Default", tone: "success", hint: "Holds the shipped tier default." };
+    return { label: "Default", tone: "success", hint: "Holds the default model of its tier." };
   }
   if (seed.state === "refresh-pending") {
     return {
       label: "Default, refresh pending",
       tone: "info",
-      hint: "Holds a retired default model. The next boot moves it to the current one.",
+      hint: "Holds a retired default model. The next server start moves it to the current one.",
     };
   }
   return {
     label: "Edited",
     tone: "warning",
-    hint: "Changed from the tier default. The boot refresh leaves it alone.",
+    hint: "Changed from the tier default. A server start does not change it.",
   };
 }
 
@@ -45,12 +45,12 @@ export function groupSeedBadge(group: Pick<SwarmModelGroup, "seed">): SeedBadge 
   const seed = group.seed;
   if (!seed) return null;
   if (seed.state === "default") {
-    return { label: "Default", tone: "success", hint: "Holds the shipped tier members." };
+    return { label: "Default", tone: "success", hint: "Holds the default members of its tier." };
   }
   return {
     label: "Differs from default",
     tone: "warning",
-    hint: "Its description or members differ from what the tier seed writes today.",
+    hint: "Its description or members differ from the default.",
   };
 }
 

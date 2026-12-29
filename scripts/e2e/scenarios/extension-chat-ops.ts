@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { editDbFixture, sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
+import { startDiscordFake } from "../mocks/chat-platforms";
 import type { Scenario, ScenarioContext } from "../run";
 import { startSlackMock, stopSlackMock } from "../slack";
 import {
@@ -336,47 +337,13 @@ export const extensionChatOps: Scenario = {
     });
 
     // Local Discord REST mock for Chat SDK `chat-post` guild and DM verification.
-    const discordCalls: Array<{ method: string; path: string; body: unknown }> = [];
-    let discordMsgSeq = 9000;
-    const discordChannels: Record<string, Record<string, unknown>> = {
-      "999": { id: "999", type: 1 }, // ChannelType.DM
-      "998": { id: "998", type: 3 }, // ChannelType.GroupDM
-      "555": { id: "555", type: 0, guild_id: "111", name: "ops" }, // GuildText in guild 111
-      "777": { id: "777", type: 11, guild_id: "111", parent_id: "555", name: "incident" }, // PublicThread
-      "778": { id: "778", type: 1 }, // DM smuggled as thread segment
-    };
-    const discordMock = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        const url = new URL(request.url);
-        const text = await request.text();
-        let body: unknown = null;
-        try {
-          body = text ? JSON.parse(text) : null;
-        } catch {
-          body = text;
-        }
-        discordCalls.push({ method: request.method, path: url.pathname, body });
-        const chanMatch = /^\/api\/v10\/channels\/(\d+)$/.exec(url.pathname);
-        if (request.method === "GET" && chanMatch?.[1]) {
-          const ch = discordChannels[chanMatch[1]];
-          if (!ch)
-            return Response.json({ message: "Unknown Channel", code: 10003 }, { status: 404 });
-          return Response.json(ch);
-        }
-        const postMatch = /^\/api\/v10\/channels\/(\d+)\/messages$/.exec(url.pathname);
-        if (request.method === "POST" && postMatch?.[1]) {
-          return Response.json({
-            id: String(++discordMsgSeq),
-            channel_id: postMatch[1],
-            content: asRecord(body).content ?? "",
-          });
-        }
-        return Response.json(
-          { message: `Unexpected ${request.method} ${url.pathname}` },
-          { status: 404 },
-        );
+    const discord = await startDiscordFake({
+      channels: {
+        "999": { id: "999", type: 1 }, // ChannelType.DM
+        "998": { id: "998", type: 3 }, // ChannelType.GroupDM
+        "555": { id: "555", type: 0, guild_id: "111", name: "ops" }, // GuildText in guild 111
+        "777": { id: "777", type: 11, guild_id: "111", parent_id: "555", name: "incident" }, // PublicThread
+        "778": { id: "778", type: 1 }, // DM smuggled as thread segment
       },
     });
 
@@ -542,7 +509,7 @@ export const extensionChatOps: Scenario = {
         }),
         CHAT_SDK_API_URL_OVERRIDES: JSON.stringify({
           telegram: `http://127.0.0.1:${telegramMock.port}`,
-          discord: `http://127.0.0.1:${discordMock.port}/api/v10`,
+          discord: discord.apiUrl,
           slack: `http://127.0.0.1:${chatSlackMock.port}/api/`,
         }),
       });
@@ -976,7 +943,7 @@ export const extensionChatOps: Scenario = {
       const tgSendCountBefore = telegramCalls.filter(
         (c) => c.method === "sendMessage" || c.method === "sendRichMessage",
       ).length;
-      const discordPostsBefore = discordCalls.filter((c) => c.method === "POST").length;
+      const discordPostsBefore = discord.calls.filter((c) => c.method === "POST").length;
       const b64u = (v: string) => Buffer.from(v, "utf8").toString("base64url");
       const teamsService = b64u("https://smba.trafficmanager.net/amer/");
       for (const [label, payload] of [
@@ -1059,7 +1026,7 @@ export const extensionChatOps: Scenario = {
         "refused Telegram chat-post still sent a message",
       );
       expect(
-        discordCalls.filter((c) => c.method === "POST").length === discordPostsBefore,
+        discord.calls.filter((c) => c.method === "POST").length === discordPostsBefore,
         "refused Discord chat-post still called POST /channels/.../messages",
       );
 
@@ -1395,7 +1362,7 @@ export const extensionChatOps: Scenario = {
       await sut?.stop();
       await stopSlackMock(slack, false);
       telegramMock.stop(true);
-      discordMock.stop(true);
+      discord.stop();
       chatSlackMock.stop(true);
     }
   },

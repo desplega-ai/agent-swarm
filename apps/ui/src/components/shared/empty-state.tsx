@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Sparkles } from "lucide-react";
+import { MessageSquare } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
@@ -85,7 +85,7 @@ export function EmptyState({
           {askHref && (
             <Button asChild variant={action ? "outline" : "default"} size="sm">
               <Link to={askHref}>
-                <Sparkles className="size-3.5" />
+                <MessageSquare className="size-3.5" />
                 Ask the swarm
               </Link>
             </Button>

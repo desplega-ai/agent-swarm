@@ -35,9 +35,3 @@ function dailySeries(
   const todayValue = todayRow ? value(todayRow) : 0;
   return { today: todayValue, series: [...before, todayValue] };
 }
-
-/** Share of the prompt tokens served from the cache, as a whole percent. */
-export function cacheShare(input: number, cacheRead: number, cacheWrite: number): number | null {
-  const prompt = input + cacheRead + cacheWrite;
-  return prompt > 0 ? Math.round((cacheRead / prompt) * 100) : null;
-}

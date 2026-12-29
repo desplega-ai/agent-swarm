@@ -1060,6 +1060,41 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.countTasks({ search: "falcon" })).toBe(4);
     });
 
+    test("session search: each word starts a word of the title or of the text of the root", async () => {
+      const corpus: Record<string, string> = {
+        s1: "Pay the invoice of the shop",
+        s2: "The shop can not repay it, OR near 212 orders",
+        s3: "Change the écran of the shop",
+        s4: "Écran: make it blue",
+        s5: "A blue CAFÉ in İzmir",
+      };
+      for (const [id, task] of Object.entries(corpus)) await writeTask(id, task);
+      await repo.setTaskTitle("s4", "Colors of the menu");
+      await repo.insertTask({ ...newTaskRow("s6", "the invoice of a child"), parentTaskId: "s1" });
+
+      const search = (words: string, limit = 9) => repo.searchRootTasks(words.split(" "), limit);
+      for (const [words, ids] of [
+        ["shop invoice", ["s1"]],
+        ["invoice shop", ["s1"]],
+        ["pay", ["s1"]],
+        ["re sh", ["s2"]],
+        // One word is in the title, and the other one in the text.
+        ["blue menu", ["s4"]],
+        ["écran", ["s4", "s3"]],
+        ["café", ["s5"]],
+        ["İzmir".toLowerCase(), ["s5"]],
+        // Words of the two search languages.
+        ["or not near", ["s2"]],
+        ["21", ["s2"]],
+        ["12", []],
+        ["shop zebra", []],
+        ["shop", ["s3", "s2", "s1"]],
+      ] as const) {
+        expect([words, await search(words)]).toEqual([words, [...ids]]);
+      }
+      expect(await search("shop", 2)).toEqual(["s3", "s2"]);
+    });
+
     test("human-free: classify, walk, apply and the queue", async () => {
       const input = {
         taskType: null,
@@ -1724,12 +1759,22 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.markSteeringHandled("m2", null)).toBeNull();
       expect((await repo.markSteeringHandled("m1", "ok"))?.handled_note).toBe("ok");
       await seedTask(storage, { id: "t2" });
-      expect((await repo.markSteeringPromoted("m2", "t2"))?.promoted_task_id).toBe("t2");
+      expect(await repo.markSteeringPromoted("m2", "t2", "delivered")).toBeNull();
+      expect((await repo.markSteeringPromoted("m2", "t2", "pending"))?.promoted_task_id).toBe("t2");
       expect(ids(await repo.listSteeringMessages("t"))).toEqual(["m1", "m2", "m3"]);
       expect(ids(await repo.listSteeringMessages("t", "pending"))).toEqual(["m3"]);
       expect(await repo.hasPendingSteering("t")).toBe(true);
       expect(await repo.cancelPendingSteering("t")).toBe(1);
       expect(await repo.hasPendingSteering("t")).toBe(false);
+      await repo.insertSteeringMessage({ ...base, id: "m4", created_by_kind: "system" });
+      await repo.markSteeringDelivered("m4", "steer", null);
+      expect(await repo.markSteeringPromoted("m4", "t2", "pending")).toBeNull();
+      const givenBack = await repo.markSteeringPromoted("m4", "t2", "delivered");
+      expect([givenBack?.status, givenBack?.delivered_mode, givenBack?.delivered_at]).toEqual([
+        "promoted",
+        null,
+        null,
+      ]);
     });
 
     test("routing snapshot: candidates skip leads, worker statuses count open tasks", async () => {

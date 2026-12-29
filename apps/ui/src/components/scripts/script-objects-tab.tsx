@@ -8,6 +8,7 @@ import { ScriptRunsGrid } from "@/components/scripts/script-runs-grid";
 import { DataGrid } from "@/components/shared/data-grid";
 import { EmptyState } from "@/components/shared/empty-state";
 import { JsonViewer } from "@/components/shared/json-viewer";
+import { MetaItems } from "@/components/shared/meta-items";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -71,9 +72,10 @@ export function ScriptObjectsTab({ scriptId, methods }: { scriptId: string; meth
       },
       {
         field: "stateVersion",
-        headerName: "State",
-        width: 72,
-        valueFormatter: (params) => (params.value != null ? `v${params.value}` : ""),
+        headerName: "State version",
+        width: 116,
+        type: "numericColumn",
+        cellClass: "ag-right-aligned-cell font-mono tabular-nums",
       },
       {
         field: "updatedAt",
@@ -111,13 +113,9 @@ export function ScriptObjectsTab({ scriptId, methods }: { scriptId: string; meth
     <div className="flex flex-col flex-1 min-h-0 gap-4 lg:flex-row">
       <div className="flex flex-col gap-2 md:min-h-[260px] lg:min-h-0 lg:flex-[2]">
         {methods.length > 0 ? (
-          <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            Methods
-            {methods.map((method) => (
-              <Badge key={method} variant="outline" className="font-mono">
-                {method}()
-              </Badge>
-            ))}
+          <p className="text-xs text-muted-foreground">
+            Methods:{" "}
+            <span className="font-mono">{methods.map((method) => `${method}()`).join(", ")}</span>
           </p>
         ) : null}
         {objects && total > objects.length ? (
@@ -141,8 +139,8 @@ export function ScriptObjectsTab({ scriptId, methods }: { scriptId: string; meth
                 titleLines={1}
                 status={object.busy ? <BusyBadge /> : undefined}
                 meta={[
-                  object.stateVersion != null ? `v${object.stateVersion}` : null,
-                  `updated ${formatEpoch(object.updatedAt)}`,
+                  object.stateVersion != null ? `State version ${object.stateVersion}` : null,
+                  `Updated ${formatEpoch(object.updatedAt)}`,
                 ]}
               />
             ))}
@@ -164,18 +162,15 @@ export function ScriptObjectsTab({ scriptId, methods }: { scriptId: string; meth
           <Card className="gap-3 py-4">
             <CardHeader className="px-4">
               <CardTitle className="font-mono text-sm">{selected.id}</CardTitle>
-              <CardAction className="flex items-center gap-1.5">
-                {selected.busy ? <BusyBadge /> : null}
-                {selected.stateVersion != null ? (
-                  <Badge variant="outline" size="tag" className="font-mono">
-                    State v{selected.stateVersion}
-                  </Badge>
-                ) : null}
-                {selected.codeVersion != null ? (
-                  <Badge variant="outline" size="tag" className="font-mono">
-                    Code v{selected.codeVersion}
-                  </Badge>
-                ) : null}
+              <CardAction>
+                <MetaItems
+                  className="text-xs text-muted-foreground"
+                  items={[
+                    selected.busy && <BusyBadge key="busy" />,
+                    selected.stateVersion != null && `State version ${selected.stateVersion}`,
+                    selected.codeVersion != null && `Code version ${selected.codeVersion}`,
+                  ]}
+                />
               </CardAction>
             </CardHeader>
             <CardContent className="max-h-80 overflow-auto px-4">

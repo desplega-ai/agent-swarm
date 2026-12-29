@@ -126,6 +126,59 @@ export const ANTIGRAVITY_MODELS: readonly AntigravityCatalogModel[] = [
   },
 ] as const;
 
+/** A model Mistral Vibe offers, with the levels its `thinking` option takes. */
+export interface VibeCatalogModel {
+  readonly id: string;
+  readonly label: string;
+  readonly reasoningLevels: ReadonlyArray<"off" | "low" | "medium" | "high" | "xhigh" | "max">;
+}
+
+/**
+ * The models vibe-acp 3.2.9 advertises for a Vibe CLI key (its `model` config
+ * option on `session/new`), with Vibe's own names and each model's
+ * `thinking_levels` (checked 2026-12-24). models.dev does not list most of these
+ * ids, so the levels live here. Preview models are listed: Mistral may train on
+ * what they process, which their "(Preview)" label flags. The account's list can
+ * hold more, so a custom id still goes through, with no effort control.
+ */
+export const VIBE_MODELS: readonly VibeCatalogModel[] = [
+  {
+    id: "mistral-large-4-0",
+    label: "Mistral Large 4",
+    reasoningLevels: ["low", "medium", "high"],
+  },
+  {
+    id: "mistral-medium-latest",
+    label: "Mistral Medium 3.5",
+    reasoningLevels: ["off", "high"],
+  },
+  {
+    id: "mistral-5-0-flash",
+    label: "Mistral 5 Flash (Preview)",
+    reasoningLevels: ["low", "high", "max"],
+  },
+  {
+    id: "mistral-5-0-nano",
+    label: "Mistral 5 Nano (Preview)",
+    reasoningLevels: ["low", "high", "max"],
+  },
+  {
+    id: "zai-glm-5-3",
+    label: "GLM 5.3 (Mistral Hosted)",
+    reasoningLevels: ["low", "high", "max"],
+  },
+  {
+    id: "zai-glm-5-3-flash",
+    label: "GLM 5.3 Flash (Mistral Hosted)",
+    reasoningLevels: ["low", "high", "max"],
+  },
+  {
+    id: "deepseek-v4-1-flash-1017",
+    label: "DeepSeek V4.1 Flash (Mistral Hosted)",
+    reasoningLevels: ["off", "low", "high", "max"],
+  },
+];
+
 const ANTIGRAVITY_PREFIX_RE = /^(google|anthropic)\//i;
 const ANTIGRAVITY_EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
 

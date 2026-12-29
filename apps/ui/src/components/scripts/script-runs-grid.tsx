@@ -1,14 +1,10 @@
 import type { ColDef, RowClickedEvent } from "ag-grid-community";
 import { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import type { ScriptRunKind, ScriptRunListItem, ScriptRunStatus } from "@/api/types";
+import type { ScriptRunListItem, ScriptRunStatus } from "@/api/types";
 import { AgentLink } from "@/components/shared/agent-link";
 import { DataGrid } from "@/components/shared/data-grid";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
-import {
-  ScriptRunKindBadge,
-  scriptRunOriginLabel,
-} from "@/components/shared/script-run-kind-badge";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +17,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { scriptRunOriginLabel } from "@/lib/script-run-origin";
 import { formatElapsed, formatSmartTime } from "@/lib/utils";
 
 const STATUS_OPTIONS: Array<ScriptRunStatus | "all"> = [
@@ -32,6 +29,10 @@ const STATUS_OPTIONS: Array<ScriptRunStatus | "all"> = [
   "cancelled",
   "aborted_limit",
 ];
+
+function sentenceCase(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 function formatDuration(startedAt: string, finishedAt?: string): string {
   if (!finishedAt) return "—";
@@ -90,7 +91,7 @@ export function ScriptRunsStatusFilter({
         <SelectContent>
           {STATUS_OPTIONS.map((status) => (
             <SelectItem key={status} value={status}>
-              {status === "all" ? "All statuses" : status.replace("_", " ")}
+              {status === "all" ? "All statuses" : sentenceCase(status.replace("_", " "))}
             </SelectItem>
           ))}
         </SelectContent>
@@ -162,14 +163,7 @@ export function ScriptRunsGrid({
         field: "kind",
         headerName: "Type",
         width: 150,
-        cellRenderer: (params: { value?: ScriptRunKind; data?: ScriptRunListItem }) =>
-          params.value ? (
-            <ScriptRunKindBadge
-              kind={params.value}
-              object={!!params.data?.objectId}
-              step={!!params.data?.workflowRunId}
-            />
-          ) : null,
+        valueGetter: (params) => (params.data ? scriptRunOriginLabel(params.data) : ""),
       },
       {
         field: "status",
@@ -184,7 +178,11 @@ export function ScriptRunsGrid({
         width: 230,
         cellRenderer: (params: { value?: string }) =>
           params.value ? (
-            <AgentLink agentId={params.value} onClick={(e) => e.stopPropagation()} />
+            <AgentLink
+              agentId={params.value}
+              className="font-sans"
+              onClick={(e) => e.stopPropagation()}
+            />
           ) : (
             <span className="text-xs text-muted-foreground">—</span>
           ),
@@ -198,6 +196,7 @@ export function ScriptRunsGrid({
       {
         headerName: "Duration",
         width: 120,
+        cellClass: "font-mono tabular-nums",
         valueGetter: (params) =>
           params.data ? formatDuration(params.data.startedAt, params.data.finishedAt) : "—",
       },
@@ -298,7 +297,11 @@ export function ScriptRunsGrid({
               meta={[
                 scriptRunOriginLabel(run),
                 formatSmartTime(run.startedAt),
-                run.finishedAt ? formatDuration(run.startedAt, run.finishedAt) : "running",
+                run.finishedAt ? (
+                  <span key="duration" className="font-mono tabular-nums">
+                    {formatDuration(run.startedAt, run.finishedAt)}
+                  </span>
+                ) : null,
                 run.error ? (
                   <span key="err" className="text-status-error-strong">
                     {run.error}

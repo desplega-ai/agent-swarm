@@ -1,25 +1,21 @@
 import type { LucideIcon } from "lucide-react";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
-import { BorderBeam } from "@/components/shared/border-beam";
 import { Button } from "@/components/ui/button";
 
 /**
  * The chrome of a stacked Home card (the fleet benchmark, the telemetry
- * banner): icon tile, title, body, an optional dismiss X. `beam` marks the one
- * ask that waits on the admin.
+ * banner): icon tile, title, body, an optional dismiss X.
  */
 export function HomeCard({
   icon: Icon,
   title,
-  beam = false,
   onDismiss,
   dismissLabel = `Dismiss ${title}`,
   children,
 }: {
   icon: LucideIcon;
   title: string;
-  beam?: boolean;
   onDismiss?: () => void;
   dismissLabel?: string;
   children: ReactNode;
@@ -29,7 +25,6 @@ export function HomeCard({
       aria-label={title}
       className="relative w-full rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5"
     >
-      {beam ? <BorderBeam /> : null}
       <div className="flex items-start gap-2.5">
         <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
           <Icon className="size-3.5" aria-hidden="true" />

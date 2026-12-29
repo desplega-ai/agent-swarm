@@ -109,9 +109,7 @@ export function MemorySlide({
               label="agents said it helped"
               delay={520}
             />
-            <span className="font-mono text-meta uppercase tracking-[0.14em] text-muted-foreground">
-              vs
-            </span>
+            <span className="text-xs text-muted-foreground">vs</span>
             <TwistSide value={memory.citedPct ?? 0} label="really used it" delay={640} />
           </Reveal>
         ) : null}

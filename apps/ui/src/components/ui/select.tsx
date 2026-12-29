@@ -4,6 +4,7 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import type * as React from "react";
 
+import { useTapOutside } from "@/hooks/use-tap-outside";
 import { cn } from "@/lib/utils";
 
 function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
@@ -49,8 +50,10 @@ function SelectContent({
   children,
   position = "item-aligned",
   align = "center",
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const tapOutside = useTapOutside(onCloseAutoFocus);
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -63,6 +66,7 @@ function SelectContent({
         )}
         position={position}
         align={align}
+        {...tapOutside}
         {...props}
       >
         <SelectScrollUpButton />

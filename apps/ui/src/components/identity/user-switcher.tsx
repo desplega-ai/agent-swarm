@@ -68,7 +68,7 @@ export function UserSwitcher() {
             ) : (
               <span
                 aria-hidden="true"
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary font-mono text-[10px] font-semibold text-primary-foreground shadow-sm"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-[10px] font-semibold text-muted-foreground"
               >
                 {userInitials(user.name)}
               </span>
@@ -114,8 +114,8 @@ export function UserSwitcher() {
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "inline-flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-semibold shadow-sm",
-                      user ? "bg-primary text-primary-foreground" : "bg-primary/20 text-primary",
+                      "inline-flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-semibold",
+                      user ? "bg-muted text-muted-foreground" : "bg-primary/20 text-primary",
                     )}
                   >
                     {user ? initials : <UserPlus className="size-3.5" />}
@@ -133,7 +133,7 @@ export function UserSwitcher() {
               </SidebarMenuButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="top" className="w-60">
-              <DropdownMenuLabel className="text-[10px] uppercase tracking-wider font-mono text-muted-foreground">
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
                 Acting as
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
@@ -159,7 +159,7 @@ export function UserSwitcher() {
                   </DropdownMenuItem>
                 ))
               ) : (
-                <div className="px-2 py-3 text-xs text-muted-foreground italic">
+                <div className="px-2 py-3 text-xs text-muted-foreground">
                   No users yet. Create the first one below.
                 </div>
               )}
@@ -188,9 +188,7 @@ export function UserSwitcher() {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>Create user</DialogTitle>
-            <DialogDescription>
-              Tasks you send will be attributed to this user across all sessions.
-            </DialogDescription>
+            <DialogDescription>Tasks you send are attributed to this user.</DialogDescription>
           </DialogHeader>
           <form
             onSubmit={(e) => {
@@ -207,7 +205,7 @@ export function UserSwitcher() {
                 id="new-user-name"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g. Taras"
+                placeholder="Ada Lovelace"
                 autoFocus
                 required
               />
@@ -221,7 +219,7 @@ export function UserSwitcher() {
                 type="email"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
-                placeholder="taras@example.com"
+                placeholder="ada@acme.com"
               />
             </div>
             {createUser.isError ? (
@@ -241,7 +239,7 @@ export function UserSwitcher() {
                 Cancel
               </Button>
               <Button type="submit" disabled={createUser.isPending || newName.trim().length === 0}>
-                {createUser.isPending ? "Creating…" : "Create & switch"}
+                {createUser.isPending ? "Creating…" : "Create user and switch"}
               </Button>
             </DialogFooter>
           </form>

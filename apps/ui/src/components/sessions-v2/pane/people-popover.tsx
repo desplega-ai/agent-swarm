@@ -141,11 +141,7 @@ export function useSessionPeople(detail: SessionDetailResponse) {
 }
 
 function SectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <p className="px-2 pt-1.5 pb-1 text-meta font-medium tracking-wide text-muted-foreground uppercase">
-      {children}
-    </p>
-  );
+  return <p className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">{children}</p>;
 }
 
 /** A row of the popover: the shared person row, inset like a menu item. */
@@ -240,7 +236,7 @@ export function PeopleList({
                 }
                 name={<span className="truncate">{agentName(agent.id)}</span>}
               >
-                <span className="shrink-0 font-mono text-meta tabular-nums text-muted-foreground">
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                   {plural(agent.tasks, "task")}
                 </span>
               </PersonRow>

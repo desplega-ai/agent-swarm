@@ -31,6 +31,7 @@ import {
 import {
   type ChangeEvent,
   type ClipboardEvent,
+  type ComponentType,
   type DragEvent,
   lazy,
   Suspense,
@@ -38,6 +39,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ComposerEditorProps } from "@/components/sessions/composer-editor";
 import { ErrorBoundary } from "@/components/shared/error-boundary";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -51,7 +53,16 @@ import type { ComposerPeople } from "@/lib/composer-people";
 import { isCoarsePointerInput, shouldSubmitOnEnterKeyDown } from "@/lib/enter-submit";
 import { cn } from "@/lib/utils";
 
-const ComposerEditor = lazy(() => import("@/components/sessions/composer-editor"));
+const LazyEditor = lazy(() => import("@/components/sessions/composer-editor"));
+let loadedEditor: ComponentType<ComposerEditorProps> | undefined;
+
+/**
+ * Loads the editor before its first box. That box then takes the focus once. With the plain textarea
+ * first, the focus moves while the keyboard of an iPhone comes, and an empty strip stays over it.
+ */
+export async function loadComposerEditor() {
+  loadedEditor = (await import("@/components/sessions/composer-editor")).default;
+}
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -248,6 +259,8 @@ export interface ComposerDockProps {
    * whose action row holds "Start in").
    */
   touch?: boolean;
+  /** Only the text and its quotes: the buttons stand around the box (a card of the inbox). */
+  bare?: boolean;
   className?: string;
 }
 
@@ -341,16 +354,28 @@ export function ComposerDock({
   decoration,
   bar = false,
   touch = false,
+  bare = false,
   className,
 }: ComposerDockProps) {
+  const [ComposerEditor] = useState(() => loadedEditor ?? LazyEditor);
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { engaged, handlers: engageHandlers } = useBoxEngaged(bar, formRef);
   // A bar folds to one line while the user is elsewhere and the box is empty.
-  const hasCitations = !!citations?.quotes.length;
+  const quoteCount = citations?.quotes.length ?? 0;
+  const hasCitations = quoteCount > 0;
+  const quoteList = useRef<HTMLFieldSetElement | null>(null);
+  const shownQuotes = useRef(0);
+  useEffect(() => {
+    // The list is low there, and a new quote must show.
+    if (bare && quoteCount > Math.max(1, shownQuotes.current))
+      quoteList.current?.scrollTo({ top: quoteList.current.scrollHeight });
+    shownQuotes.current = quoteCount;
+  }, [bare, quoteCount]);
   const folded =
-    bar && !engaged && !value.length && !attachments.length && !hasCitations && !isPending;
+    bare ||
+    (bar && !engaged && !value.length && !attachments.length && !hasCitations && !isPending);
   const dragCounterRef = useRef(0);
   const [isDragActive, setIsDragActive] = useState(false);
   const [dropErrorMessage, setDropErrorMessage] = useState<string | null>(null);
@@ -413,7 +438,7 @@ export function ComposerDock({
 
   // A long paste (a log, a stack trace) is attached as a file instead of flooding the box.
   const onPasteLongText = (text: string) => {
-    if (!canAttach || !isLongPaste(text)) return false;
+    if (!canAttach || bare || !isLongPaste(text)) return false;
     const file = new File([text], pastedFileName(attachments), { type: "text/plain" });
     const { maxFiles } = attachmentLimits;
     // A box that takes no .txt, or no more files, keeps the paste as text.
@@ -458,6 +483,8 @@ export function ComposerDock({
   const inputClass = cn(
     "max-h-[220px] px-4 text-base md:text-[15px] leading-snug",
     folded ? "min-h-11 py-2.5" : "min-h-14 pt-3.5 pb-1.5",
+    // With its quotes, at most about half of the part of the page that it stands in.
+    bare && "max-h-[min(220px,30cqh)]",
   );
 
   // The text box while the editor chunk loads, or when it cannot.
@@ -493,14 +520,9 @@ export function ComposerDock({
         (bar || touch) && modeControl && !isPending && "hidden",
       )}
     >
-      <span
-        aria-hidden="true"
-        className={cn(
-          "h-1.5 w-1.5 shrink-0 rounded-full",
-          isPending ? "bg-primary animate-pulse" : "bg-primary/70",
-        )}
-      />
-      <span className="truncate">{isPending ? pendingLabel : routeLabel}</span>
+      <span className={cn("truncate", isPending && "shimmer-text")}>
+        {isPending ? pendingLabel : routeLabel}
+      </span>
     </div>
   );
 
@@ -530,13 +552,18 @@ export function ComposerDock({
         {decoration}
         {hasCitations && citations ? (
           <fieldset
+            ref={quoteList}
             aria-label="Cited excerpts"
-            className="max-h-40 min-w-0 space-y-1.5 overflow-auto px-3 pt-2.5"
+            className={cn(
+              "max-h-40 min-w-0 space-y-1.5 overflow-auto px-3 pt-2.5",
+              // On a phone, the keyboard leaves little room: one quote fits.
+              bare && "max-h-[clamp(4.25rem,15cqh,10rem)]",
+            )}
           >
             {citations.quotes.map((quote, index) => (
               <div
                 key={`${index}:${quote}`}
-                className="flex items-start gap-2 rounded-md border-l-2 border-border bg-muted/55 px-2 py-1.5 text-sm"
+                className="flex items-start gap-2 rounded-md bg-muted/55 px-2 py-1.5 text-sm"
               >
                 <Quote
                   size={14}
@@ -586,12 +613,13 @@ export function ComposerDock({
               placeholder={placeholder}
               ariaLabel={inputLabel}
               disabled={disabled || isPending}
-              autoFocus={autoFocus}
+              autoFocus={autoFocus && !bare}
+              focusNow={autoFocus && bare}
               className={inputClass}
             />
           </Suspense>
         </ErrorBoundary>
-        {onAttachmentsChange ? (
+        {onAttachmentsChange && !bare ? (
           <input
             ref={fileInputRef}
             type="file"
@@ -608,10 +636,7 @@ export function ComposerDock({
             {attachments.map((file, index) => (
               <span
                 key={`${file.name}-${file.size}-${file.lastModified}-${index}`}
-                className={cn(
-                  "inline-flex max-w-full items-center gap-1.5 rounded-md border border-border",
-                  "bg-muted/55 px-2 py-1 text-xs text-foreground",
-                )}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-muted/55 px-2 py-1 text-xs text-foreground"
               >
                 <AttachmentIcon file={file} />
                 <span className="truncate max-w-[12rem] sm:max-w-[18rem]">{file.name}</span>

@@ -287,7 +287,7 @@ function Step({ entry, person }: { entry: Place; person: PersonWrapped }) {
           </span>
           <span
             className={cn(
-              "mt-1 line-clamp-2 font-mono text-[10px] uppercase leading-tight tracking-[0.06em]",
+              "mt-1 line-clamp-2 text-meta leading-tight",
               first ? "text-primary-foreground/75" : "text-muted-foreground",
             )}
           >

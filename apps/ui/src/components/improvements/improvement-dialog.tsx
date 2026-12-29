@@ -92,7 +92,10 @@ export function ImprovementDialog({ open, onOpenChange }: ImprovementDialogProps
               placeholder="Let me retry failed tasks in bulk from the tasks page."
             />
             <p className="text-xs text-muted-foreground">
-              {trimmed.length}/{IMPROVEMENT_TEXT_MAX}. Leave out names, repos, hosts and secrets.
+              Leave out names, repos, hosts and secrets.
+              {trimmed.length > IMPROVEMENT_TEXT_MAX * 0.9
+                ? ` ${trimmed.length} of ${IMPROVEMENT_TEXT_MAX} characters used.`
+                : ""}
             </p>
           </div>
           <div className="space-y-1.5">
@@ -106,7 +109,6 @@ export function ImprovementDialog({ open, onOpenChange }: ImprovementDialogProps
               placeholder="you@company.com"
               aria-invalid={!emailValid}
             />
-            <p className="text-xs text-muted-foreground">So the team can follow up. Required.</p>
           </div>
         </div>
         <DialogFooter>
@@ -114,7 +116,7 @@ export function ImprovementDialog({ open, onOpenChange }: ImprovementDialogProps
             Cancel
           </Button>
           <Button onClick={onSubmit} disabled={!canSubmit}>
-            {submit.isPending ? "Sending…" : "Send"}
+            {submit.isPending ? "Sending…" : "Send improvement"}
           </Button>
         </DialogFooter>
       </DialogContent>

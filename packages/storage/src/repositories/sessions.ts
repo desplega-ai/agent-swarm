@@ -1,6 +1,17 @@
-import { nowIso } from "../dialect";
+import { epochMs, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { EMPTY, type SqlQuery, sql, sqlIdent, sqlJoin, sqlList, sqlWhere } from "../sql";
+import {
+  EMPTY,
+  type HistoryPage,
+  type HistoryPlace,
+  type SqlQuery,
+  sql,
+  sqlBefore,
+  sqlIdent,
+  sqlJoin,
+  sqlList,
+  sqlWhere,
+} from "../sql";
 import type { TaskRow } from "./tasks";
 
 /** One task of a root chain (`t.*`) with the summed session cost of that task. */
@@ -418,11 +429,37 @@ export type SessionSummarySpec = {
   excludesTriaged?: boolean;
 };
 
+/**
+ * When the user marked the session `r` Done, by the inbox row `s`. Migration 237 wrote a new Done
+ * row for each session that was quiet for 7 days. Nobody pressed Done on these.
+ */
+export const MARKED_DONE_AT = sql`CASE
+  WHEN s."createdAt" = s."doneAt"
+    AND ${epochMs(sql`s."doneAt"`)} - ${epochMs(sql`r."lastActivityAt"`)} >= 604800000 THEN NULL
+  WHEN s.status IN ('done', 'dismissed')
+    THEN COALESCE(s."doneAt", s."dismissedAt", s."lastUpdatedAt") END`;
+
+/** A Done session and when it left. `byHand` is 1 when the user marked it, else 0. */
+export type DoneSessionRow = HistoryPlace & { byHand: number };
+
 export type SessionPageMemberRow = {
   root_id: string;
   id: string | null;
   name: string | null;
   preview: string | null;
+};
+
+/** The newest task of a session, with its texts cut for a list row. */
+export type SessionNewestTaskRow = {
+  root_id: string;
+  id: string;
+  agentId: string | null;
+  failureReason: string | null;
+  progress: string | null;
+  /** The newest output of the whole chain, without follow-ups of the system. */
+  output: string | null;
+  /** The task that wrote `output`: its citations belong to that text. */
+  outputTaskId: string | null;
 };
 
 export type SessionPageShareRow = {
@@ -747,10 +784,10 @@ export interface SessionsRepository {
    * One page of the session list: the summary rows paged first, then each page
    * root's `agent_tasks` row (`r.*`, or with `slim` the task list's slim columns
    * and `task` cut to its preview bytes) with the summary columns as `__chainCount`,
-   * `__lastActivityAt`, `__latestStatus`, `__readState`, `__snoozeUntil`,
-   * `__needsYou` and `__threadRoots`. Order: with `snoozeFirst`, snooze time
-   * ascending (no snooze first); then last activity, root creation and root id,
-   * each descending.
+   * `__lastActivityAt`, `__lastHumanAt`, `__latestStatus`, `__readState`, `__snoozeUntil`,
+   * `__needsYou`, `__openTasks`, `__pendingApproval` and `__threadRoots`. Order:
+   * with `snoozeFirst`, snooze time ascending (no snooze first); then last
+   * activity, root creation and root id, each descending.
    */
   listSessionPage<T>(
     rules: SessionTreeRules,
@@ -758,10 +795,21 @@ export interface SessionsRepository {
     page: { snoozeFirst: boolean; limit: number; offset: number; slim?: boolean },
   ): Promise<T[]>;
   /**
+   * The rows that `spec` matches, the last one that left first: by the Done mark of the viewer, or
+   * by the last activity of a session that has none.
+   */
+  listDoneSessions(
+    rules: SessionTreeRules,
+    spec: SessionSummarySpec,
+    page: HistoryPage,
+  ): Promise<DoneSessionRow[]>;
+  /**
    * Chain tasks of the roots with requester name and output preview, newest
    * activity first, then newest created, then id descending.
    */
   listSessionPageMembers(rootIds: readonly string[]): Promise<SessionPageMemberRow[]>;
+  /** One row per root: its task with the newest activity, then newest created, then highest id. */
+  listSessionNewestTasks(rootIds: readonly string[]): Promise<SessionNewestTaskRow[]>;
   /** Active shares of the roots with the user name, oldest first, then id. */
   listSessionPageShares(rootIds: readonly string[]): Promise<SessionPageShareRow[]>;
   /**
@@ -887,6 +935,11 @@ export interface SessionsRepository {
   findSessionTokenByHash(tokenHash: string): Promise<SessionTokenLookupRow | null>;
   touchSessionToken(id: string, now: string): Promise<void>;
 }
+
+/** The most characters of a reason or a step in `SessionNewestTaskRow`. */
+export const SESSION_TEXT_CHARS = 400;
+/** The most characters of its output: the inbox shows almost every result whole. */
+export const SESSION_ANSWER_CHARS = 2_000;
 
 /** The table and name column of each resource kind a session group can name. */
 const RESOURCE_NAMES: Record<SessionResourceKind, { table: string; column: string }> = {
@@ -1400,13 +1453,28 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
     // Page first on the summaries, then read agent_tasks for the page roots only.
     const root = page.slim ? this.slimRootColumns() : sql`r.*`;
     return this.db.query<T>(sql`SELECT ${root}, a."chainCount" AS "__chainCount",
-        a."lastActivityAt" AS "__lastActivityAt", a."latestStatus" AS "__latestStatus",
+        a."lastActivityAt" AS "__lastActivityAt", a."lastHumanAt" AS "__lastHumanAt",
+        a."latestStatus" AS "__latestStatus",
         a."readState" AS "__readState", a."snoozeUntil" AS "__snoozeUntil",
-        a."needsYou" AS "__needsYou", ${this.sessionThreadRootsSql(rules)} AS "__threadRoots"
+        a."needsYou" AS "__needsYou", a."openTasks" AS "__openTasks",
+        a."pendingApproval" AS "__pendingApproval", ${this.sessionThreadRootsSql(rules)} AS "__threadRoots"
       FROM (SELECT * FROM (${this.sessionSummarySql(rules, spec)}) page
             ORDER BY ${order("page")} LIMIT ${page.limit} OFFSET ${page.offset}) a
       ${this.sessionPageJoin()} agent_tasks r ON r.id = a.root_id
       ORDER BY ${order("a")}`);
+  }
+
+  listDoneSessions(
+    rules: SessionTreeRules,
+    spec: SessionSummarySpec,
+    { before, limit }: HistoryPage,
+  ): Promise<DoneSessionRow[]> {
+    const at = sql`COALESCE("doneAt", "lastActivityAt")`;
+    return this.db.query<DoneSessionRow>(sql`
+      SELECT root_id AS id, ${at} AS at, CASE WHEN "doneAt" IS NULL THEN 0 ELSE 1 END AS "byHand"
+      FROM (${this.sessionSummarySql(rules, spec)}) done
+      WHERE ${sqlBefore(at, sql`root_id`, before)}
+      ORDER BY at DESC, id DESC LIMIT ${limit}`);
   }
 
   /** The task list's slim columns on the root alias `r` (the `task` cut is per engine). */
@@ -1418,6 +1486,29 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
   }
 
   abstract listSessionPageMembers(rootIds: readonly string[]): Promise<SessionPageMemberRow[]>;
+
+  listSessionNewestTasks(rootIds: readonly string[]): Promise<SessionNewestTaskRow[]> {
+    const text = (column: SqlQuery, chars = SESSION_TEXT_CHARS) =>
+      sql`NULLIF(trim(substr(${column}, 1, ${chars})), '')`;
+    const newestFirst = sql`t."lastUpdatedAt" DESC, t."createdAt" DESC, t.id DESC`;
+    const members = sql`session_members m ${this.sessionPageJoin()} agent_tasks t ON t.id = m."taskId"`;
+    return this.db.query<SessionNewestTaskRow>(sql`
+      SELECT newest.root_id, newest.id, newest."agentId", newest."failureReason", newest.progress,
+        ${text(sql`answered.output`, SESSION_ANSWER_CHARS)} AS output, answered.id AS "outputTaskId"
+      FROM (
+        SELECT m."rootId" AS root_id, t.id, t."agentId",
+          ${text(sql`t."failureReason"`)} AS "failureReason", ${text(sql`t.progress`)} AS progress,
+          ROW_NUMBER() OVER (PARTITION BY m."rootId" ORDER BY ${newestFirst}) AS ordinal
+        FROM ${members}
+        WHERE m."rootId" IN (${sqlList(rootIds)})
+      ) newest
+      LEFT JOIN agent_tasks answered ON answered.id = (
+        SELECT t.id FROM ${members}
+        WHERE m."rootId" = newest.root_id AND ${text(sql`t.output`, SESSION_ANSWER_CHARS)} IS NOT NULL
+          AND NOT (t.source = 'system' AND COALESCE(t."taskType", '') = 'follow-up')
+        ORDER BY ${newestFirst} LIMIT 1)
+      WHERE newest.ordinal = 1`);
+  }
 
   listSessionPageShares(rootIds: readonly string[]): Promise<SessionPageShareRow[]> {
     return this.db.query<SessionPageShareRow>(sql`

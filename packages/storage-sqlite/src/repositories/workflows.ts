@@ -160,6 +160,11 @@ export class SqliteWorkflowsRepository extends BaseWorkflowsRepository {
        LIMIT 1`);
     return row != null;
   }
+
+  protected approverEntries(list: "users" | "roles"): SqlQuery {
+    return sql`json_each(approvers, ${`$.${list}`})`;
+  }
+
   listApprovalSummaries(f: ApprovalListFilter): Promise<ApprovalRequestSummaryRow[]> {
     // Project in SQL so the heavy JSON columns are never read or parsed.
     return this.db.query<ApprovalRequestSummaryRow>(sql`

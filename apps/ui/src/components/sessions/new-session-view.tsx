@@ -16,9 +16,9 @@ import { useStartSession } from "./use-start-session";
 
 export const SUGGESTIONS = [
   "Investigate a flaky test in the auth suite",
-  "Spawn a research crew on a new library",
+  "Compare two libraries for a new feature",
   "Review the latest open PRs",
-  "Draft a tech-spec for a feature idea",
+  "Write a spec for a feature idea",
 ];
 
 export function NewSessionView({
@@ -84,10 +84,6 @@ export function NewSessionView({
           <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-foreground">
             What would you like the swarm to do?
           </h1>
-          <p className="text-sm text-muted-foreground max-w-md">
-            Describe a goal. The lead agent picks it up, spawns the right crew, and chains the
-            follow-ups under one session.
-          </p>
           {mayCreate ? (
             <SuggestionChips
               suggestions={SUGGESTIONS}

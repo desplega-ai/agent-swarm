@@ -163,14 +163,9 @@ export function JsonPageRenderer({ body, fetchImpl }: JsonPageRendererProps) {
     return (
       <div className="space-y-3" data-testid="json-page-renderer-error">
         <AlertCallout tone="error" icon={AlertCircle} title="Page body is not valid JSON">
-          <p className="mb-2">The page renderer couldn't parse this body. Raw body:</p>
-          <pre className="max-h-64 overflow-auto rounded-md border border-border bg-muted p-2 text-xs">
-            {body}
-          </pre>
-          <p className="mt-2 text-xs">
-            Parser said: <code className="font-mono">{compiled.parseError}</code>
-          </p>
+          <code className="font-mono">{compiled.parseError}</code>
         </AlertCallout>
+        <pre className="max-h-64 overflow-auto rounded-md bg-muted/40 p-2 text-xs">{body}</pre>
       </div>
     );
   }
@@ -185,7 +180,7 @@ export function JsonPageRenderer({ body, fetchImpl }: JsonPageRendererProps) {
     return (
       <pre
         data-testid="json-page-renderer-raw"
-        className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-foreground/80 [overflow-wrap:anywhere]"
+        className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]"
       >
         {JSON.stringify(spec, null, 2)}
       </pre>
@@ -197,7 +192,7 @@ export function JsonPageRenderer({ body, fetchImpl }: JsonPageRendererProps) {
     renderedSpec = <Renderer spec={spec as never} registry={registry} />;
   } catch (e) {
     return (
-      <AlertCallout tone="error" icon={AlertCircle} title="Failed to render JSON spec">
+      <AlertCallout tone="error" icon={AlertCircle} title="Could not show this page">
         <p>{e instanceof Error ? e.message : String(e)}</p>
       </AlertCallout>
     );

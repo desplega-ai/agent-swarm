@@ -4,7 +4,6 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAgentFsMediaUrl, useCombSearch } from "@/api/hooks/use-agent-fs";
 import { FileKindIcon } from "@/components/comb/file-icon";
 import { useUrlDraft } from "@/components/comb/use-url-draft";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -268,7 +267,7 @@ function SearchBody({
       <SearchNote>
         {query.trim() && mode === "name"
           ? `Type at least ${MIN_NAME_QUERY_LENGTH} characters.`
-          : "Search the whole swarm drive. Tab switches the mode. Enter opens the file."}
+          : "Search the whole swarm drive."}
       </SearchNote>
     );
   }
@@ -337,9 +336,7 @@ function SearchBody({
                 {hit.folder}
               </span>
               {hit.chip ? (
-                <Badge variant="outline" size="tag" className="ml-auto shrink-0">
-                  {hit.chip}
-                </Badge>
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{hit.chip}</span>
               ) : null}
             </span>
             {hit.snippet.length > 0 ? (

@@ -21,6 +21,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { SquareDot } from "@/components/shared/charts/square-dot";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Skeleton } from "@/components/ui/skeleton";
 import { rechartsTooltipStyle } from "@/lib/recharts-tooltip-style";
@@ -182,7 +183,8 @@ export function ChartComponent({ props }: { props: ChartProps }) {
             dataKey={entry.key}
             name={entry.label ?? entry.key}
             stackId={stackId}
-            type="monotone"
+            type="linear"
+            dot={<SquareDot isolatedOnly />}
             stroke={seriesColor(entry.color, index)}
             fill={seriesColor(entry.color, index)}
             fillOpacity={0.2}
@@ -201,10 +203,10 @@ export function ChartComponent({ props }: { props: ChartProps }) {
             key={entry.key}
             dataKey={entry.key}
             name={entry.label ?? entry.key}
-            type="monotone"
+            type="linear"
             stroke={seriesColor(entry.color, index)}
             strokeWidth={2}
-            dot={points.length <= 31}
+            dot={<SquareDot isolatedOnly={points.length > 31} />}
             isAnimationActive={false}
           />
         ))}
@@ -316,7 +318,7 @@ export function Sparkline({
         >
           <Area
             dataKey="v"
-            type="monotone"
+            type="linear"
             stroke={color}
             fill={color}
             fillOpacity={0.15}

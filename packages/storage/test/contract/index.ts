@@ -9,6 +9,7 @@ import type { ContractEngine } from "./env";
 import { eventsContract } from "./events";
 import { extensionsContract } from "./extensions";
 import { improvementsContract } from "./improvements";
+import { inboxContract } from "./inbox";
 import { kvContract } from "./kv";
 import { linksContract } from "./links";
 import { maintenanceContract } from "./maintenance";
@@ -44,6 +45,7 @@ export function runStorageContract(engine: ContractEngine): void {
   agentProfilesContract(engine);
   linksContract(engine);
   objectEventsContract(engine);
+  inboxContract(engine);
   modelsContract(engine);
   runtimePoolsContract(engine);
   configContract(engine);

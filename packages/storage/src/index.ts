@@ -1,5 +1,4 @@
 export type { Capabilities, CapabilityName } from "./capabilities";
-export type { PostgresStats } from "./engine-stats";
 export {
   type DbClient,
   type DbExecutor,
@@ -39,6 +38,7 @@ export {
   nowIso,
   nowText,
 } from "./dialect";
+export type { PostgresStats } from "./engine-stats";
 export {
   type ConstraintKind,
   ConstraintViolationError,
@@ -66,6 +66,8 @@ export {
   type DialectFragment,
   dialectFragment,
   EMPTY,
+  type HistoryPage,
+  type HistoryPlace,
   type RenderedSql,
   SqlQuery,
   type SqlValue,

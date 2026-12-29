@@ -129,7 +129,7 @@ export function validate(
   const controller = controllers.find((c) => c.id === form.controllerId);
   if (!controller) errors.controllerId = "Pick a controller.";
   else if (controller.kind !== form.kind)
-    errors.controllerId = "The controller kind must equal the pool kind.";
+    errors.controllerId = "Pick a controller of the same provider.";
 
   const slots = optionalInt(form.slotsPerRuntime, 1);
   if (slots === null || slots === undefined)
@@ -234,7 +234,7 @@ export function NumberField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         disabled={disabled}
-        className="font-mono"
+        className="font-mono placeholder:font-sans"
         {...errorProps(id, error)}
       />
       <FieldError fieldId={id} message={error} />
@@ -284,11 +284,7 @@ export function PoolFields({
           />
           <FieldError fieldId="pool-name" message={errors.name} />
         </SettingsRow>
-        <SettingsRow
-          label="Enabled"
-          htmlFor="pool-enabled"
-          helper="A disabled pool provisions nothing."
-        >
+        <SettingsRow label="Enabled" htmlFor="pool-enabled">
           <Switch
             id="pool-enabled"
             checked={form.enabled}
@@ -322,11 +318,9 @@ export function PoolFields({
           label="Controller"
           htmlFor="pool-controller"
           helper={
-            errors.controllerId
-              ? undefined
-              : kindControllers.length === 0
-                ? `No ${RUNTIME_KIND_LABEL[form.kind]} controller yet. Add one on the Controllers tab.`
-                : "Provisions and stops this pool's runtimes."
+            !errors.controllerId && kindControllers.length === 0
+              ? `No ${RUNTIME_KIND_LABEL[form.kind]} controller yet. Add one on the Controllers tab.`
+              : undefined
           }
         >
           <Select value={form.controllerId} onValueChange={(v) => set("controllerId", v)}>
@@ -372,11 +366,7 @@ export function PoolFields({
         <SettingsRow
           label="Lifecycle"
           htmlFor="pool-lifecycle"
-          helper={
-            isStatic
-              ? "Static pools always keep their workers."
-              : "Keep runtimes while idle, or start one per task and stop it after."
-          }
+          helper={isStatic ? "Static pools always keep their workers." : undefined}
         >
           <Select
             value={isStatic ? "idle" : form.lifecycle}
@@ -397,18 +387,14 @@ export function PoolFields({
         </SettingsRow>
         <NumberField
           id="pool-idle-minutes"
-          label="Idle minutes"
+          label="Stop after idle minutes"
           value={isStatic ? "" : form.idleMinutes}
           onChange={(value) => set("idleMinutes", value)}
           error={errors.idleMinutes}
-          helper="Stop an idle runtime after this long. Blank uses the swarm default."
+          placeholder="Swarm default"
           disabled={isStatic || form.lifecycle !== "idle"}
         />
-        <SettingsRow
-          label="Delivery"
-          htmlFor="pool-delivery"
-          helper="How runtimes learn about new work."
-        >
+        <SettingsRow label="Task delivery" htmlFor="pool-delivery">
           <Select value={form.delivery} onValueChange={(v) => set("delivery", v as DeliveryChoice)}>
             <SelectTrigger id="pool-delivery" className="w-full">
               <SelectValue />
@@ -428,7 +414,7 @@ export function PoolFields({
           value={form.slotsPerRuntime}
           onChange={(value) => set("slotsPerRuntime", value)}
           error={errors.slotsPerRuntime}
-          helper="Concurrent tasks one runtime takes."
+          helper="Tasks that one runtime works on at once."
         />
         <NumberField
           id="pool-min"
@@ -436,7 +422,6 @@ export function PoolFields({
           value={form.minRuntimes}
           onChange={(value) => set("minRuntimes", value)}
           error={errors.minRuntimes}
-          helper="Runtimes kept warm."
         />
         <NumberField
           id="pool-max"
@@ -444,38 +429,37 @@ export function PoolFields({
           value={form.maxRuntimes}
           onChange={(value) => set("maxRuntimes", value)}
           error={errors.maxRuntimes}
-          helper="Blank means no limit."
           placeholder="No limit"
         />
         <NumberField
           id="pool-ttl"
-          label="TTL (seconds)"
+          label="Maximum runtime age (seconds)"
           value={form.ttlSec}
           onChange={(value) => set("ttlSec", value)}
           error={errors.ttlSec}
-          helper="Hard lifetime of one runtime. Blank means none."
+          placeholder="No limit"
         />
         <NumberField
           id="pool-cpu"
-          label="CPU"
+          label="CPU cores per runtime"
           value={form.cpu}
           onChange={(value) => set("cpu", value)}
           error={errors.cpu}
-          helper="Cores per runtime. Blank uses the provider default."
+          placeholder="Provider default"
         />
         <NumberField
           id="pool-memory"
-          label="Memory (MB)"
+          label="Memory per runtime (MB)"
           value={form.memoryMb}
           onChange={(value) => set("memoryMb", value)}
           error={errors.memoryMb}
-          helper="Blank uses the provider default."
+          placeholder="Provider default"
         />
         {workspaceSupported ? (
           <SettingsRow
             label="Persistent workspace"
             htmlFor="pool-workspace"
-            helper="Keeps each agent's /workspace/personal on its own volume across runtimes. It fails closed: a runtime that cannot mount its workspace does not start, and a remote controller too old to know the setting fails the provision. The swarm never deletes a workspace. Remove volumes and claims by hand."
+            helper="Keeps each agent's /workspace/personal on its own volume across runtimes. A runtime that cannot mount its workspace does not start, nor does one on a remote controller too old to know this setting. The swarm never deletes a workspace: remove volumes and claims by hand."
             className="sm:col-span-2"
           >
             <Switch
@@ -496,7 +480,8 @@ export function PoolFields({
               setForm({ ...form, workspaceSizeGb: value, workspaceTouched: true })
             }
             error={errors.workspaceSizeGb}
-            helper={`Size of each new workspace claim. Blank uses ${WORKSPACE_DEFAULT_SIZE_GB}. Existing claims keep their size. Resize them in Kubernetes.`}
+            placeholder={String(WORKSPACE_DEFAULT_SIZE_GB)}
+            helper="Existing claims keep their size. Resize them in Kubernetes."
           />
         ) : null}
       </div>

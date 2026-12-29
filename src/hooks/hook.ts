@@ -1,39 +1,20 @@
 #!/usr/bin/env bun
 
 import pkg from "../../package.json";
-// Side-effect import, FIRST: the Stop hook is the claude session-summary path,
-// and this file is also a standalone entry (`bun src/hooks/hook.ts`) that does
-// not pass through `src/cli.tsx`. A compiled worker binary resolves pi-ai's
-// lazy Bedrock import only when the module has been wired statically, so without
-// this the summarizer silently could not use Bedrock. No-op when running from
-// node_modules.
-import "../utils/internal-ai/register-bedrock.ts";
-import {
+// Every tool call starts a new hook process. Modules that only the Stop summary
+// needs are imported there: `src/tests/hook-import-graph.test.ts` holds the list.
+import type {
   buildRatingsFromLlm,
-  dedupeRetrievalsForRater,
   fetchRetrievalsForTask,
-  isLlmRaterEnabled,
   postRatings,
-  type RetrievalRow,
+  RetrievalRow,
 } from "../be/memory/raters/llm";
-import { materializeClaudeMd, stopClaudeMd } from "../commands/claude-md-session";
-import {
-  adoptDroppedIdentityFields,
-  advanceIdentityBaselines,
-  buildIndependentIdentityPayloads,
-  contentSha256,
-  fetchWithSyncTimeout,
-  type ProfilePayload,
-  profileOf,
-  readIdentityBaselines,
-  warnProfileFileTooLarge,
-} from "../commands/profile-sync";
-import { ACTIVITY_THROTTLE_MS, HEARTBEAT_THROTTLE_MS } from "../providers/swarm-events-shared";
+import type { ProfilePayload } from "../commands/profile-sync";
 import type { Agent } from "../types";
 import { getApiKey } from "../utils/api-key";
 import { getMcpBaseUrl, MAX_PROFILE_FILE_LENGTH } from "../utils/constants";
 import { isSessionSummarySkipped } from "../utils/env-flag";
-import { summarizeSession as runSummarize } from "../utils/internal-ai";
+import type { summarizeSession as runSummarize } from "../utils/internal-ai";
 import {
   HEARTBEAT_MD_PATH,
   IDENTITY_MD_PATH,
@@ -46,7 +27,7 @@ import {
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { isTaskClosingCall, swarmToolSucceeded } from "../utils/task-close";
 import { contextBoundNoteThreshold, injectClaimedContextBoundNote } from "./context-bound-note";
-import { claimHookThrottle } from "./hook-throttle";
+import { ACTIVITY_THROTTLE_MS, claimHookThrottle, HEARTBEAT_THROTTLE_MS } from "./hook-throttle";
 import {
   canonicalArgs,
   canonicalToolName,
@@ -61,6 +42,10 @@ import { guardGhPrRoom } from "./pr-room-guard";
 import { checkToolLoop, clearToolHistory } from "./tool-loop-detection";
 
 const SERVER_NAME = pkg.config?.name ?? "agent-swarm";
+
+// Session start, session end and identity-file edits only.
+const claudeMdSession = () => import("../commands/claude-md-session");
+const profileSync = () => import("../commands/profile-sync");
 
 type McpServerConfig = {
   url: string;
@@ -197,7 +182,7 @@ export async function postHookProfileUpdate({
       );
       return false;
     }
-    return await profileOf(response);
+    return await (await profileSync()).profileOf(response);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(scrubSecrets(`[hook] ${label} profile sync errored: ${message}`));
@@ -371,12 +356,17 @@ export async function runStopHookSessionSummary(
     return;
   }
 
-  const _runSummarize = deps.runSummarize ?? runSummarize;
-  const _fetchRetrievals = deps.fetchRetrievalsForTask ?? fetchRetrievalsForTask;
-  const _postRatings = deps.postRatings ?? postRatings;
-  const _buildRatings = deps.buildRatingsFromLlm ?? buildRatingsFromLlm;
-
   try {
+    // A compiled worker binary resolves pi-ai's lazy Bedrock import only when this
+    // module has run first. No-op when running from node_modules.
+    await import("../utils/internal-ai/register-bedrock.ts");
+    const rater = await import("../be/memory/raters/llm");
+    const _runSummarize =
+      deps.runSummarize ?? (await import("../utils/internal-ai")).summarizeSession;
+    const _fetchRetrievals = deps.fetchRetrievalsForTask ?? rater.fetchRetrievalsForTask;
+    const _postRatings = deps.postRatings ?? rater.postRatings;
+    const _buildRatings = deps.buildRatingsFromLlm ?? rater.buildRatingsFromLlm;
+
     let transcript = opts.transcript?.slice(-20_000) ?? "";
     if (!transcript && opts.transcriptPath) {
       try {
@@ -409,7 +399,7 @@ export async function runStopHookSessionSummary(
 
     // Memory-rater v1.5 step-4: piggyback per-memory ratings on the
     // existing summary call when MEMORY_RATERS includes `llm`.
-    const llmRaterEnabled = isLlmRaterEnabled();
+    const llmRaterEnabled = rater.isLlmRaterEnabled();
     let retrievals: RetrievalRow[] = [];
     if (llmRaterEnabled && taskId) {
       const rawRetrievals = await _fetchRetrievals({
@@ -420,7 +410,7 @@ export async function runStopHookSessionSummary(
       });
       // Dedup self-similar cron-task memories before sending to the
       // rater — see `dedupeRetrievalsForRater` doc for the why.
-      retrievals = dedupeRetrievalsForRater(rawRetrievals);
+      retrievals = rater.dedupeRetrievalsForRater(rawRetrievals);
     }
 
     const result = await _runSummarize({
@@ -712,6 +702,8 @@ export async function handleHook(): Promise<void> {
    * (CLAUDE_MD_SYNC_TIMEOUT_MS) so the lock is never held for long.
    */
   const syncAndRestoreClaudeMd = async (agentId: string): Promise<void> => {
+    const { stopClaudeMd } = await claudeMdSession();
+    const { fetchWithSyncTimeout } = await profileSync();
     await stopClaudeMd(async (body) => {
       if (!mcpConfig) return;
       await postHookProfileUpdate({
@@ -743,6 +735,14 @@ export async function handleHook(): Promise<void> {
   ): Promise<void> => {
     if (!mcpConfig) return;
 
+    const {
+      adoptDroppedIdentityFields,
+      advanceIdentityBaselines,
+      buildIndependentIdentityPayloads,
+      contentSha256,
+      readIdentityBaselines,
+      warnProfileFileTooLarge,
+    } = await profileSync();
     const baselines = await readIdentityBaselines();
 
     const updates: Record<string, string> = {};
@@ -853,6 +853,12 @@ export async function handleHook(): Promise<void> {
     }
 
     if (!content) return;
+    const {
+      advanceIdentityBaselines,
+      contentSha256,
+      readIdentityBaselines,
+      warnProfileFileTooLarge,
+    } = await profileSync();
     if (content.length > MAX_PROFILE_FILE_LENGTH) {
       warnProfileFileTooLarge(agentId, "setupScript", content.length, "hook");
       return;
@@ -1189,6 +1195,7 @@ export async function handleHook(): Promise<void> {
       // Write agent's CLAUDE.md if available
       if (agentInfo.claudeMd) {
         try {
+          const { materializeClaudeMd } = await claudeMdSession();
           const outcome = await materializeClaudeMd(agentInfo.claudeMd);
           console.log(
             outcome === "busy" || outcome === "error"

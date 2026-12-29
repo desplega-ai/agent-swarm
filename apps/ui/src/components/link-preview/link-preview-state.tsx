@@ -130,8 +130,8 @@ export function useLinkPreviewClick(
     return (event: MouseEvent<HTMLElement>) => {
       if (!isPlainClick(event)) return;
       // A preview would sit under a dialog (the task sheet in a session),
-      // so links inside one keep their behavior.
-      if (event.currentTarget.closest('[role="dialog"]')) return;
+      // so links inside one keep their behavior. A sheet that shows previews itself takes them.
+      if (event.currentTarget.closest('[role="dialog"]:not([data-shows-previews])')) return;
       event.preventDefault();
       openPreview(target);
     };

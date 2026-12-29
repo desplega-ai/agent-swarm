@@ -135,9 +135,9 @@ declare module "swarm-extension" {
             | "dsh"
             | "cursor"
             | "amp"
+            | "vibe"
             | "devin"
             | "acp"
-            | "vibe"
             | undefined;
           leadOnly?: boolean | undefined;
         }
@@ -340,9 +340,9 @@ declare module "swarm-extension" {
       | "dsh"
       | "cursor"
       | "amp"
+      | "vibe"
       | "devin"
       | "acp"
-      | "vibe"
       | undefined;
     providerMeta?: Record<string, unknown> | undefined;
     harnessVariant?: string | undefined;
@@ -365,9 +365,9 @@ declare module "swarm-extension" {
             | "dsh"
             | "cursor"
             | "amp"
+            | "vibe"
             | "devin"
             | "acp"
-            | "vibe"
             | undefined;
           leadOnly?: boolean | undefined;
         }

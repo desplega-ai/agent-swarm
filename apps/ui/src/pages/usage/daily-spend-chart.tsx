@@ -16,10 +16,10 @@ import { rechartsTooltipStyle } from "@/lib/recharts-tooltip-style";
 import { cn } from "@/lib/utils";
 import { DAY_MS, formatCount, formatDay, formatUsd } from "./usage-format";
 
-const SUBSCRIPTION_FILL = "var(--color-primary)";
+const SUBSCRIPTION_FILL = "var(--color-status-info)";
 const PAYG_FILL = "var(--color-muted-foreground)";
 const PAYG_OPACITY = 0.45;
-const UNATTRIBUTED_FILL = "var(--color-status-info)";
+const UNATTRIBUTED_FILL = "var(--color-status-warning)";
 
 interface DayPoint {
   date: string;
@@ -56,9 +56,7 @@ function fillDays(daily: UsageSummaryDailyRow[], from: string, to: string): DayP
 }
 
 function Swatch({ fill, opacity = 1 }: { fill: string; opacity?: number }) {
-  return (
-    <span aria-hidden className="size-2.5 rounded-[2px]" style={{ background: fill, opacity }} />
-  );
+  return <span aria-hidden className="size-2.5" style={{ background: fill, opacity }} />;
 }
 
 function DayTooltip({ active, payload, split }: TooltipContentProps & { split: boolean }) {
@@ -73,7 +71,7 @@ function DayTooltip({ active, payload, split }: TooltipContentProps & { split: b
           <TooltipRow label="Subscription" value={formatUsd(point.subscription)} />
           <TooltipRow label="Pay-as-you-go" value={formatUsd(point.payg)} />
           {point.unattributed > 0 ? (
-            <TooltipRow label="Unattributed" value={formatUsd(point.unattributed)} />
+            <TooltipRow label="Unknown credential" value={formatUsd(point.unattributed)} />
           ) : null}
         </>
       ) : null}
@@ -112,7 +110,7 @@ export function DailySpendChart({
   return (
     <Card className="gap-4 py-5">
       <CardHeader className="px-5">
-        <CardTitle>Daily spend</CardTitle>
+        <CardTitle className="whitespace-nowrap">Daily spend</CardTitle>
         {split ? (
           <CardAction className="flex flex-wrap items-center justify-end gap-3 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
@@ -126,7 +124,7 @@ export function DailySpendChart({
             {points.some((point) => point.unattributed > 0) && (
               <span className="flex items-center gap-1.5">
                 <Swatch fill={UNATTRIBUTED_FILL} />
-                Unattributed
+                Unknown credential
               </span>
             )}
           </CardAction>
@@ -158,18 +156,11 @@ export function DailySpendChart({
             {split ? (
               <>
                 <Bar dataKey="subscription" stackId="spend" fill={SUBSCRIPTION_FILL} />
-                {/* Under pay-as-you-go, so the top segment keeps its rounded corners. */}
                 <Bar dataKey="unattributed" stackId="spend" fill={UNATTRIBUTED_FILL} />
-                <Bar
-                  dataKey="payg"
-                  stackId="spend"
-                  fill={PAYG_FILL}
-                  fillOpacity={PAYG_OPACITY}
-                  radius={[2, 2, 0, 0]}
-                />
+                <Bar dataKey="payg" stackId="spend" fill={PAYG_FILL} fillOpacity={PAYG_OPACITY} />
               </>
             ) : (
-              <Bar dataKey="total" fill={SUBSCRIPTION_FILL} radius={[2, 2, 0, 0]} />
+              <Bar dataKey="total" fill={SUBSCRIPTION_FILL} />
             )}
           </BarChart>
         </ResponsiveContainer>

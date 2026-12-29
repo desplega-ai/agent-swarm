@@ -1,4 +1,6 @@
 import type {
+  DoneSessionRow,
+  HistoryPage,
   SessionGroupSpec,
   SessionInboxScope,
   SessionReadStateSpec,
@@ -28,7 +30,8 @@ import {
   sessionThreadGroupKey,
   sourceOfKey,
 } from "../../assets/source-key";
-import { isTerminalTaskStatus, TERMINAL_TASK_STATUSES } from "../../types";
+import { publishInboxChanged } from "../../inbox/realtime";
+import { type AgentTaskStatus, isTerminalTaskStatus, TERMINAL_TASK_STATUSES } from "../../types";
 import { literalPrefixPattern } from "../db";
 import type { DbParam } from "../db-client";
 import { getStorage } from "../storage";
@@ -37,8 +40,25 @@ import {
   MACHINE_SESSION_SOURCES,
   type SessionViewer,
 } from "./session-visibility";
+import type { AgentTaskRow } from "./tasks/read";
 
 export type SessionReadState = "unread" | "read" | "later" | "done";
+
+/** A root task with its summary columns, as `listSessionPageRows` reads it. */
+export type SessionPageRow = AgentTaskRow & {
+  __chainCount: number;
+  __lastActivityAt: string;
+  /** The last message of a person, or the start of a question that waits. */
+  __lastHumanAt: string | null;
+  __latestStatus: AgentTaskStatus;
+  __readState: SessionReadState | null;
+  __snoozeUntil: string | null;
+  __needsYou: number;
+  __openTasks: number;
+  __pendingApproval: number;
+  __threadRoots: number;
+};
+
 export interface SessionFilters {
   /** Restrict roots to these raw task sources (`agent_tasks.source`). */
   source?: string[];
@@ -69,8 +89,8 @@ export interface SessionFilters {
   groupKey?: string;
   /** Match shared and viewer-personal namespace roots and direct leaves. */
   noGroup?: boolean;
-  /** Filter by chain-wide read state or the Inbox section. */
-  triage?: "inbox" | "working" | "later" | "done" | "unread";
+  /** Filter by chain-wide read state or the Inbox section. `open`: not Later and not Done, in any group. */
+  triage?: "inbox" | "working" | "later" | "done" | "unread" | "open";
   /** Filter by latest chain status or pending human attention. */
   status?: "running" | "failed" | "needs";
   /** Match a requester anywhere in the chain or an active share recipient. */
@@ -322,9 +342,9 @@ function summarySpec(opts: SessionFilters): SessionSummarySpec {
     read: userId ? readStateSpec(userId, opts.now) : undefined,
     viewerUserId: userId ?? null,
     withUserId: opts.withUserId,
-    triage: opts.triage,
+    triage: opts.triage === "open" ? undefined : opts.triage,
     status: opts.status,
-    excludesTriaged: excludesTriaged(opts),
+    excludesTriaged: opts.triage === "open" || excludesTriaged(opts),
   };
 }
 
@@ -350,15 +370,27 @@ export function legacySessionSummaryQuery(opts: SessionFilters = {}): SqlFragmen
 }
 
 /** One page of the session list: root rows with their summary columns (see the repository). */
-export function listSessionPageRows<T>(
-  opts: SessionFilters & { triage?: string; limit?: number; offset?: number; slim?: boolean },
-): Promise<T[]> {
-  return sessionsRepo().listSessionPage<T>(treeRules(), summarySpec(opts), {
+export function listSessionPageRows(
+  opts: SessionFilters & { limit?: number; offset?: number; slim?: boolean },
+): Promise<SessionPageRow[]> {
+  return sessionsRepo().listSessionPage<SessionPageRow>(treeRules(), summarySpec(opts), {
     snoozeFirst: opts.triage === "later",
     limit: opts.limit ?? 25,
     offset: opts.offset ?? 0,
     slim: opts.slim,
   });
+}
+
+/** The ids of the sessions that are Done, by hand or by themselves, the last one that left first. */
+export function listDoneSessions(
+  opts: SessionFilters,
+  page: HistoryPage,
+): Promise<DoneSessionRow[]> {
+  return sessionsRepo().listDoneSessions(
+    treeRules(),
+    summarySpec({ ...opts, triage: "done" }),
+    page,
+  );
 }
 
 /** True when a row of the session summary for `opts` has read state `read`. */
@@ -634,7 +666,7 @@ export async function getSessionTree(
 export type SessionListTriage = "done" | "inbox" | "read" | "unread";
 
 /** The read cursor of "unread". The dashboard and the my-swarm app write the same value. */
-const UNREAD_CURSOR = "1970-01-01T00:00:00.000Z";
+export const UNREAD_CURSOR = "1970-01-01T00:00:00.000Z";
 
 /**
  * Apply one triage action to every session a sidebar list shows `userId`
@@ -671,7 +703,7 @@ export async function triageSessionList(
   // The conflict rules copy `upsertInboxState` in src/be/db.ts (sticky readAt,
   // lastReadAt only when the action sets it, snooze and dismiss cleared). Keep
   // the two in step.
-  return sessionsRepo().triageSessionList(treeRules(), spec, {
+  const written = await sessionsRepo().triageSessionList(treeRules(), spec, {
     userId,
     status: action === "done" ? "done" : "open",
     doneAt: action === "done" ? now : null,
@@ -684,4 +716,6 @@ export async function triageSessionList(
           ? { kind: "value", value: UNREAD_CURSOR }
           : undefined,
   });
+  if (written > 0 && action !== "read") publishInboxChanged();
+  return written;
 }

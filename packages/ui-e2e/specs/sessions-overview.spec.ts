@@ -57,7 +57,8 @@ test.describe("sessions overview", () => {
     const schedules = page.getByRole("list", { name: "Schedules in this group" });
     await expect(schedules.getByText(`e2e scan ${slug}`)).toBeVisible();
     await expect(schedules.getByText(`e2e digest ${slug}`)).toBeVisible();
-    await expect(page.getByText("1 enabled · 1 paused")).toBeVisible();
+    await expect(page.getByText("1 enabled", { exact: true })).toBeVisible();
+    await expect(page.getByText("1 paused", { exact: true })).toBeVisible();
 
     await page
       .getByRole("region", { name: "Next run" })

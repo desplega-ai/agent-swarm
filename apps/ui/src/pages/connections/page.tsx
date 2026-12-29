@@ -7,7 +7,6 @@ import {
   Copy,
   ExternalLink,
   Info,
-  KeyRound,
   Plus,
   RefreshCw,
   Search,
@@ -128,12 +127,12 @@ const NEW_PARAM_BY_TAB: Record<ScriptConnectionsTab, string> = {
 };
 const ADD_LABEL_BY_TAB: Record<ScriptConnectionsTab, string> = {
   connections: "Add connection",
-  bindings: "Add binding",
+  bindings: "Add credential",
   "oauth-apps": "Add OAuth app",
 };
 const SEARCH_PLACEHOLDER_BY_TAB: Record<ScriptConnectionsTab, string> = {
   connections: "Search connections",
-  bindings: "Search bindings",
+  bindings: "Search credentials",
   "oauth-apps": "Search OAuth apps",
 };
 function splitList(value: string): string[] {
@@ -182,11 +181,11 @@ function optionalString(value: string): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function FieldLabel({ children, tip }: { children: string; tip: string }) {
+function FieldLabel({ children, tip }: { children: string; tip?: string }) {
   return (
     <Label className="inline-flex items-center gap-1.5">
       {children}
-      <InfoTip content={tip} />
+      {tip ? <InfoTip content={tip} /> : null}
     </Label>
   );
 }
@@ -243,18 +242,18 @@ export function UsagePreview({
   kind,
   slug,
   detail,
+  className,
 }: {
   kind: ScriptConnectionKind;
   slug: string;
   detail?: Pick<ScriptConnectionDetail, "operations" | "tools">;
+  className?: string;
 }) {
   const snippet = scriptUsageSnippet(kind, slug, detail);
   return (
-    <div className="space-y-2 rounded-md border bg-muted/30 p-3">
+    <div className={cn("space-y-2 rounded-md bg-muted/40 p-3", className)}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium uppercase text-muted-foreground">
-          Use it in a script
-        </span>
+        <span className="text-xs font-medium text-muted-foreground">Use it in a script</span>
         <CopyButton value={snippet} />
       </div>
       <pre className="overflow-x-auto text-xs leading-5">{snippet}</pre>
@@ -262,41 +261,33 @@ export function UsagePreview({
   );
 }
 
-export function KindBadge({ kind }: { kind: ScriptConnectionKind }) {
-  const colors: Record<ScriptConnectionKind, string> = {
-    openapi: "border-action-default/30 text-action-default",
-    graphql: "border-action-script/30 text-action-script",
-    mcp: "border-action-delegate-to-agent/30 text-action-delegate-to-agent",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={colors[kind]}>
-      {kind}
-    </Badge>
-  );
-}
-
-export function TokenStatusBadge({ status }: { status?: OAuthBindingTokenStatus }) {
-  if (!status) return <span className="text-muted-foreground">-</span>;
-  const colors: Record<OAuthBindingTokenStatus, string> = {
-    ok: "border-status-success/30 text-status-success-strong",
-    expiring: "border-status-active/30 text-status-active-strong",
-    "refresh-failed": "border-status-error/30 text-status-error-strong",
-    revoked: "border-status-neutral/30 text-status-neutral-strong",
-    missing: "border-status-error/30 text-status-error-strong",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={colors[status]}>
-      {status}
-    </Badge>
-  );
-}
-
-const AUTHORIZATION_STATUS_COLORS: Record<OAuthAuthorizationStatus, string> = {
-  active: "border-status-success/30 text-status-success-strong",
-  "refresh-failed": "border-status-error/30 text-status-error-strong",
-  expired: "border-status-warning/30 text-status-warning-strong",
-  revoked: "border-status-neutral/30 text-status-neutral-strong",
+const CONNECTION_KIND_LABEL: Record<ScriptConnectionKind, string> = {
+  openapi: "OpenAPI",
+  graphql: "GraphQL",
+  mcp: "MCP",
 };
+
+export function connectionKindLabel(kind: ScriptConnectionKind): string {
+  return CONNECTION_KIND_LABEL[kind] ?? kind;
+}
+
+/** A working token is the normal case and shows as text. Only the others get a badge. */
+export function TokenStatusBadge({ status }: { status?: OAuthBindingTokenStatus }) {
+  if (!status) return <span className="text-muted-foreground">—</span>;
+  if (status === "ok") return <span className="text-muted-foreground">Active</span>;
+  const states: Record<Exclude<OAuthBindingTokenStatus, "ok">, [label: string, tone: string]> = {
+    expiring: ["Expiring", "border-status-active/30 text-status-active-strong"],
+    "refresh-failed": ["Refresh failed", "border-status-error/30 text-status-error-strong"],
+    revoked: ["Revoked", "border-status-neutral/30 text-status-neutral-strong"],
+    missing: ["Missing", "border-status-error/30 text-status-error-strong"],
+  };
+  const [label, tone] = states[status];
+  return (
+    <Badge variant="outline" size="tag" className={tone}>
+      {label}
+    </Badge>
+  );
+}
 
 // Worst-first severity so the app grid can surface the most urgent state across
 // all of an app's authorizations in a single column.
@@ -307,10 +298,21 @@ const AUTHORIZATION_STATUS_SEVERITY: Record<OAuthAuthorizationStatus, number> = 
   active: 0,
 };
 
+/** An active account is the normal case and shows as text. Only the others get a badge. */
 export function OAuthAuthorizationStatusBadge({ status }: { status: OAuthAuthorizationStatus }) {
+  if (status === "active") return <span className="text-muted-foreground">Active</span>;
+  const states: Record<
+    Exclude<OAuthAuthorizationStatus, "active">,
+    [label: string, tone: string]
+  > = {
+    "refresh-failed": ["Refresh failed", "border-status-error/30 text-status-error-strong"],
+    expired: ["Expired", "border-status-warning/30 text-status-warning-strong"],
+    revoked: ["Revoked", "border-status-neutral/30 text-status-neutral-strong"],
+  };
+  const [label, tone] = states[status];
   return (
-    <Badge variant="outline" size="tag" className={AUTHORIZATION_STATUS_COLORS[status]}>
-      {status}
+    <Badge variant="outline" size="tag" className={tone}>
+      {label}
     </Badge>
   );
 }
@@ -328,24 +330,14 @@ export function worstAuthorizationStatus(
   );
 }
 
-const OAUTH_SOURCE_COLORS: Record<OAuthAppSummary["source"], string> = {
-  manual: "border-status-neutral/30 text-status-neutral-strong",
-  "curated-prefill": "border-status-info/30 text-status-info-strong",
-  dcr: "border-status-paused/30 text-status-paused-strong",
-};
-
 const OAUTH_SOURCE_LABELS: Record<OAuthAppSummary["source"], string> = {
-  manual: "manual",
-  "curated-prefill": "curated",
-  dcr: "dcr",
+  manual: "Added by hand",
+  "curated-prefill": "Preset",
+  dcr: "Automatic",
 };
 
-export function OAuthSourceBadge({ source }: { source: OAuthAppSummary["source"] }) {
-  return (
-    <Badge variant="outline" size="tag" className={OAUTH_SOURCE_COLORS[source]}>
-      {OAUTH_SOURCE_LABELS[source]}
-    </Badge>
-  );
+export function oauthSourceLabel(source: OAuthAppSummary["source"]): string {
+  return OAUTH_SOURCE_LABELS[source];
 }
 
 // Docs entry covering the single-static-callback migration. Linked from the
@@ -419,7 +411,7 @@ export function LegacyCallbackWarning({
           target="_blank"
           rel="noopener noreferrer"
           onClick={(event) => event.stopPropagation()}
-          aria-label="Legacy OAuth callback — migration required"
+          aria-label="Old OAuth callback: migration required"
           className={cn(
             "inline-flex shrink-0 text-status-warning-strong hover:text-status-warning-strong",
             className,
@@ -429,29 +421,11 @@ export function LegacyCallbackWarning({
         </a>
       </TooltipTrigger>
       <TooltipContent className="max-w-xs whitespace-normal">
-        This app was registered with a legacy callback URL. Re-authorization will fail until you add{" "}
+        This app uses an old callback URL. Signing in again will fail until you add{" "}
         <span className="font-mono">{staticCallback ?? "the static /api/oauth/callback"}</span> to
-        the provider registration. Click for the migration guide.
+        the provider registration. Opens the migration guide.
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-const CONFIG_SCOPE_BADGE_CLASSES: Record<SwarmConfigScope, string> = {
-  global: "border-status-neutral/30 text-status-neutral-strong",
-  agent: "border-status-info/30 text-status-info-strong",
-  repo: "border-status-paused/30 text-status-paused-strong",
-};
-
-function ConfigScopeBadge({ scope, className }: { scope: SwarmConfigScope; className?: string }) {
-  return (
-    <Badge
-      variant="outline"
-      size="tag"
-      className={cn(CONFIG_SCOPE_BADGE_CLASSES[scope], className)}
-    >
-      {scope}
-    </Badge>
   );
 }
 
@@ -568,7 +542,9 @@ function ConfigKeyCombobox({
                       )}
                     />
                     <span className="truncate font-mono text-xs">{option.key}</span>
-                    <ConfigScopeBadge scope={option.scope} className="ml-auto" />
+                    <span className="ml-auto text-xs text-muted-foreground capitalize">
+                      {option.scope}
+                    </span>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -580,59 +556,22 @@ function ConfigKeyCombobox({
   );
 }
 
-function AuthKindBadge({ kind }: { kind: CredentialAuthKind }) {
-  const colors: Record<CredentialAuthKind, string> = {
-    config: "border-status-neutral/30 text-status-neutral-strong",
-    oauth: "border-action-script/30 text-action-script",
-  };
-  return (
-    <Badge variant="outline" size="tag" className={colors[kind]}>
-      {kind}
-    </Badge>
-  );
-}
-
-function HostChips({ hosts }: { hosts: string[] }) {
-  if (hosts.length === 0) return <span className="text-muted-foreground">—</span>;
-  const visible = hosts.slice(0, 2);
-  const extraCount = hosts.length - visible.length;
-  return (
-    <span className="flex min-w-0 flex-wrap items-center gap-1">
-      {visible.map((host) => (
-        <Badge key={host} variant="outline" size="tag" className="max-w-28 normal-case">
-          <span className="truncate">{host}</span>
-        </Badge>
-      ))}
-      {extraCount > 0 ? (
-        <Badge variant="secondary" size="tag">
-          +{extraCount}
-        </Badge>
-      ) : null}
-    </span>
-  );
-}
+const CREDENTIAL_KIND_LABEL: Record<CredentialAuthKind, string> = {
+  config: "Stored secret",
+  oauth: "OAuth",
+};
 
 function TemplateCell({ value }: { value?: string }) {
   if (!value) return <span className="text-muted-foreground">—</span>;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <code className="block max-w-full truncate rounded bg-muted/50 px-1.5 py-0.5 font-mono text-xs">
-          {value}
-        </code>
+        <code className="block max-w-full truncate font-mono text-xs">{value}</code>
       </TooltipTrigger>
       <TooltipContent className="max-w-xl break-all font-mono leading-5">{value}</TooltipContent>
     </Tooltip>
   );
 }
-
-const TOKEN_STATUS_TEXT: Record<OAuthBindingTokenStatus, string> = {
-  ok: "text-status-success-strong",
-  expiring: "text-status-active-strong",
-  "refresh-failed": "text-status-error-strong",
-  revoked: "text-status-neutral-strong",
-  missing: "text-status-error-strong",
-};
 
 // A binding whose token is `missing`, `refresh-failed`, or `revoked` can no
 // longer resolve — the three states that warrant a dependent-connection
@@ -651,9 +590,6 @@ function CredentialChip({
   const summary = connection.credentialBinding;
   if (!summary) return <span className="text-muted-foreground">—</span>;
   const full = bindings.find((binding) => binding.id === summary.id);
-  const keyClass = summary.tokenStatus
-    ? TOKEN_STATUS_TEXT[summary.tokenStatus]
-    : "text-muted-foreground";
   // Tolerant of both shapes: prefer the embedded connection auth summary
   // (step-7), fall back to the binding token status. `missing` / `refresh-failed`
   // / `revoked` all flag an authorization that can no longer resolve.
@@ -663,9 +599,8 @@ function CredentialChip({
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="inline-flex max-w-full cursor-default items-center gap-1.5 rounded-md border bg-muted/40 px-1.5 py-0.5 font-mono text-xs">
-            <KeyRound className={cn("size-3 shrink-0", keyClass)} />
-            <span className="truncate">{summary.configKey}</span>
+          <span className="min-w-0 cursor-default truncate font-mono text-xs">
+            {summary.configKey}
           </span>
         </TooltipTrigger>
         <TooltipContent
@@ -674,38 +609,37 @@ function CredentialChip({
           className="max-w-xs px-3 py-2.5 text-left whitespace-normal"
         >
           <div className="space-y-1.5 text-xs leading-relaxed">
-            <div className="flex items-center gap-2">
-              <span className="font-mono font-semibold">{summary.configKey}</span>
-              <span className="uppercase opacity-70">{summary.authKind}</span>
-            </div>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 opacity-90">
+            <div className="font-mono font-semibold">{summary.configKey}</div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+              <dt>Type</dt>
+              <dd>{CREDENTIAL_KIND_LABEL[summary.authKind]}</dd>
               {summary.oauthProvider ? (
                 <>
-                  <dt className="opacity-60">Provider</dt>
+                  <dt>Provider</dt>
                   <dd>{summary.oauthProvider}</dd>
                 </>
               ) : null}
               {summary.tokenStatus ? (
                 <>
-                  <dt className="opacity-60">Token</dt>
-                  <dd className="font-medium">{summary.tokenStatus}</dd>
+                  <dt>Token</dt>
+                  <dd>{summary.tokenStatus}</dd>
                 </>
               ) : null}
               {full?.allowedHosts.length ? (
                 <>
-                  <dt className="opacity-60">Hosts</dt>
+                  <dt>Hosts</dt>
                   <dd className="break-all">{full.allowedHosts.join(", ")}</dd>
                 </>
               ) : null}
               {full?.headerTemplate ? (
                 <>
-                  <dt className="opacity-60">Header</dt>
+                  <dt>Header</dt>
                   <dd className="break-all font-mono">{full.headerTemplate}</dd>
                 </>
               ) : null}
               {full?.queryTemplate ? (
                 <>
-                  <dt className="opacity-60">Query</dt>
+                  <dt>Query</dt>
                   <dd className="break-all font-mono">{full.queryTemplate}</dd>
                 </>
               ) : null}
@@ -722,14 +656,12 @@ function CredentialChip({
               className="gap-1 border-status-error/30 text-status-error-strong"
             >
               <AlertTriangle className="size-3" />
-              {summary.oauthProvider ?? "auth"}
+              Needs sign-in
             </Badge>
           </TooltipTrigger>
           <TooltipContent className="max-w-xs whitespace-normal">
-            This connection's OAuth authorization{" "}
-            {summary.oauthProvider ? `(${summary.oauthProvider}) ` : ""}
-            needs attention — the token is missing, expired, or the last refresh failed.
-            Re-authorize it from the OAuth Apps tab.
+            The {summary.oauthProvider ? `${summary.oauthProvider} ` : ""}token is missing, expired
+            or failed to refresh. Sign in again from the OAuth apps tab.
           </TooltipContent>
         </Tooltip>
       ) : null}
@@ -853,15 +785,10 @@ function SurfaceCredentialHelp({
   onApply?: () => void;
 }) {
   return (
-    <div
-      className={cn("rounded-md border bg-background p-2", applied && "border-status-success/60")}
-    >
+    <div className="py-2 first:pt-0 last:pb-0">
       <div className="flex items-center gap-2">
         <span className="text-xs font-medium">{credential.label}</span>
-        <Badge variant="outline" size="tag">
-          {credential.type}
-        </Badge>
-        {applied ? <Check className="size-3.5 shrink-0 text-status-success-strong" /> : null}
+        <span className="text-xs text-muted-foreground">{credential.type}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {credential.generateUrl ? (
             <a
@@ -870,18 +797,13 @@ function SurfaceCredentialHelp({
               rel="noreferrer"
               className="inline-flex shrink-0 items-center gap-1 text-xs text-primary hover:underline"
             >
-              Get it here <ExternalLink className="size-3" />
+              Get credentials <ExternalLink className="size-3" />
             </a>
           ) : null}
           {onApply ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              className="text-primary"
-              onClick={onApply}
-            >
-              {applied ? "Applied" : "Use this auth"}
+            <Button type="button" size="xs" variant="outline" onClick={onApply}>
+              {applied ? <Check className="size-3 text-status-success-strong" /> : null}
+              {applied ? "Applied" : "Use this method"}
             </Button>
           ) : null}
         </span>
@@ -907,21 +829,14 @@ function SurfaceAboutPanel({
   const [expanded, setExpanded] = useState(false);
   const credentials = Object.entries(surface.credentials);
   return (
-    <div className="rounded-md border bg-muted/30">
+    <div className="rounded-md bg-muted/40">
       <button
         type="button"
         aria-expanded={expanded}
         className="flex w-full items-center gap-2 p-3 text-left"
         onClick={() => setExpanded((value) => !value)}
       >
-        <span className="text-xs font-medium uppercase text-muted-foreground">
-          About {surface.domain} — auth & setup
-        </span>
-        {credentials.length > 0 ? (
-          <Badge variant="secondary" size="tag">
-            {credentials.length} credential{credentials.length === 1 ? "" : "s"}
-          </Badge>
-        ) : null}
+        <span className="text-xs font-medium">How to connect {surface.domain}</span>
         <ChevronDown
           className={cn(
             "ml-auto size-4 shrink-0 text-muted-foreground transition-transform",
@@ -930,10 +845,10 @@ function SurfaceAboutPanel({
         />
       </button>
       {expanded ? (
-        <div className="space-y-3 border-t p-3">
+        <div className="space-y-3 px-3 pb-3">
           {surface.summary ? <CompactMarkdown text={surface.summary} /> : null}
           {credentials.length > 0 ? (
-            <div className="space-y-2">
+            <div className="divide-y divide-border-subtle">
               {credentials.map(([id, credential]) => (
                 <SurfaceCredentialHelp
                   key={id}
@@ -973,9 +888,8 @@ function McpGuidancePanel({
     mcpSurface.url,
   )}&transport=http`;
   return (
-    <div className="space-y-2 rounded-md border border-action-delegate-to-agent/40 bg-muted/30 p-3">
-      <div className="text-xs font-medium uppercase text-muted-foreground">MCP setup</div>
-      <div className="flex items-center gap-2 rounded-md border bg-background p-2">
+    <div className="space-y-2 rounded-md bg-muted/40 p-3">
+      <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-xs font-medium">MCP server URL</div>
           <MiddleTruncation className="font-mono text-xs text-muted-foreground">
@@ -988,11 +902,10 @@ function McpGuidancePanel({
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Create the server there first (transport http, the URL above
+        Create this server first, then come back and select it.
         {mcpSurface.auth.required
-          ? `, and auth headers — this provider requires ${credentialLabel ?? "a credential"}`
+          ? ` Add auth headers to it: this provider requires ${credentialLabel ?? "a credential"}.`
           : ""}
-        ), then return here and select it in the MCP Server dropdown.
       </p>
     </div>
   );
@@ -1183,7 +1096,7 @@ export function AddConnectionDialog({
     }
   }
 
-  // "Use this auth": apply a surface credential card to the form's inline
+  // "Use this method": apply a surface credential card to the form's inline
   // credential section. OAuth-type credentials flip authKind to oauth (the
   // token comes from an OAuth app, not a stored config secret).
   function applySurfaceCredential(id: string, credential: IntegrationsSurfaceCredential) {
@@ -1254,7 +1167,7 @@ export function AddConnectionDialog({
     const mcpSurface = data.surfaces.find((entry) => entry.type === "mcp");
     if (!httpSurface && mcpSurface) {
       setKind("mcp");
-      setCatalogHint("Select the matching MCP server from the manual form.");
+      setCatalogHint("Select the matching MCP server.");
     }
     setSlug((current) => current || normalizeScriptSlug(domain.split(".")[0] ?? domain));
     setDisplayName((current) => current || httpSurface?.name || mcpSurface?.name || data.domain);
@@ -1284,7 +1197,7 @@ export function AddConnectionDialog({
       return;
     }
     if (entry.kind === "mcp") {
-      setCatalogHint("Select the matching MCP server from the manual form.");
+      setCatalogHint("Select the matching MCP server.");
       if (entry.domain) void loadSurface(entry.domain, "mcp");
       return;
     }
@@ -1297,7 +1210,7 @@ export function AddConnectionDialog({
       setVendoredSlug(entry.vendoredSlug);
       setBaseUrl("");
       if (entry.domain) void loadSurface(entry.domain, "openapi", { skipSpecPrefill: true });
-      setCatalogHint("Blessed integration — spec and base URL are resolved on save.");
+      setCatalogHint("The spec and base URL are filled in when you save.");
       return;
     }
     // Base URL stays empty: the catalog entry's URL is a docs page as often as
@@ -1313,7 +1226,7 @@ export function AddConnectionDialog({
     setResolvingCatalogId(null);
     if (resolved.specUrl) setOpenapiSpecUrl(resolved.specUrl);
     if (resolved.error) {
-      setCatalogHint(`Catalog selected; ${resolved.error}`);
+      setCatalogHint(resolved.error);
     }
   }
 
@@ -1423,8 +1336,6 @@ export function AddConnectionDialog({
     handleOpenChange(false);
   }
 
-  const specUrlIsYaml = /\.ya?ml($|[?#])/i.test(openapiSpecUrl.trim());
-
   // A blank secret only preserves an existing value when the previous auth was a
   // secret type (its stored key holds a real secret). Coming from oauth (or a
   // fresh connection) requires an entered secret — otherwise the reused
@@ -1466,28 +1377,27 @@ export function AddConnectionDialog({
   };
   const missingFields = [
     invalid.slug && "Slug",
-    invalid.mcpServer && "MCP Server",
+    invalid.mcpServer && "MCP server",
     invalid.baseUrl && "Base URL",
     invalid.spec && (specMode === "url" ? "Spec URL" : "Inline JSON"),
     invalid.auth &&
       (authType === "oauth"
         ? "OAuth authorization"
         : useExistingConfigKey
-          ? "Config Key"
+          ? "Config key"
           : "Secret"),
   ].filter((field): field is string => Boolean(field));
   const markInvalid = (field: keyof typeof invalid) => (showErrors && invalid[field]) || undefined;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent ref={contentRef} className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent
+        ref={contentRef}
+        className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl"
+        aria-describedby={undefined}
+      >
         <DialogHeader className="pb-2">
-          <DialogTitle>{isEdit ? "Edit Connection" : "Add Connection"}</DialogTitle>
-          <DialogDescription>
-            {isEdit
-              ? "Update the script namespace and generation inputs."
-              : "Register an API or MCP namespace for scripts."}
-          </DialogDescription>
+          <DialogTitle>{isEdit ? "Edit connection" : "Add connection"}</DialogTitle>
         </DialogHeader>
 
         {!isEdit ? (
@@ -1518,9 +1428,9 @@ export function AddConnectionDialog({
               onSelect={selectCatalogEntry}
               renderError={(error) => <InlineError error={error} />}
             />
-            <div className="flex flex-col gap-2 rounded-md border border-dashed p-3 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <p className="text-xs text-muted-foreground sm:flex-1">
-                Not listed? Enter a provider domain to fetch connection details.
+                Not listed? Enter the provider's domain.
               </p>
               <div className="flex items-center gap-2">
                 <Input
@@ -1540,15 +1450,13 @@ export function AddConnectionDialog({
                   size="xs"
                   variant="outline"
                   disabled={!surfaceDomainInput.trim() || surfaceLoading}
+                  status={surfaceLoading ? "loading" : "idle"}
                   onClick={() => void fetchDomainDetails()}
                 >
-                  {surfaceLoading ? "Fetching..." : "Fetch details"}
+                  Fetch details
                 </Button>
               </div>
             </div>
-            <Button type="button" variant="outline" onClick={() => setStep("form")}>
-              Skip - start from scratch
-            </Button>
           </div>
         ) : (
           <div className="space-y-5">
@@ -1561,11 +1469,11 @@ export function AddConnectionDialog({
             ) : null}
             {kind === "mcp" && surface ? <McpGuidancePanel surface={surface} slug={slug} /> : null}
             {surfaceLoading ? (
-              <p className="text-xs text-muted-foreground">Loading integration details...</p>
+              <p className="text-xs text-muted-foreground">Loading details…</p>
             ) : null}
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2">
-                <FieldLabel tip="Select OpenAPI for generated REST methods, GraphQL for a query helper, or MCP for server tools.">
+                <FieldLabel tip="OpenAPI gives scripts one method per API operation, GraphQL one query helper, MCP the tools of a server.">
                   Kind
                 </FieldLabel>
                 <Select
@@ -1583,7 +1491,7 @@ export function AddConnectionDialog({
                 </Select>
               </div>
               <div className="space-y-2">
-                <FieldLabel tip="Namespace under ctx.api or ctx.mcp in scripts. Use a short JavaScript-safe name.">
+                <FieldLabel tip="The name scripts use: ctx.api.github or ctx.mcp.github.">
                   Slug
                 </FieldLabel>
                 <Input
@@ -1594,9 +1502,7 @@ export function AddConnectionDialog({
                 />
               </div>
               <div className="space-y-2">
-                <FieldLabel tip="Human-readable label shown in the dashboard; scripts still use the slug.">
-                  Display Name
-                </FieldLabel>
+                <FieldLabel>Display name</FieldLabel>
                 <Input
                   value={displayName}
                   onChange={(event) => setDisplayName(event.target.value)}
@@ -1607,9 +1513,7 @@ export function AddConnectionDialog({
 
             {kind === "mcp" ? (
               <div className="space-y-2">
-                <FieldLabel tip="Installed MCP server whose tools should be exposed under ctx.mcp.<slug>.">
-                  MCP Server
-                </FieldLabel>
+                <FieldLabel>MCP server</FieldLabel>
                 <Select value={mcpServerId} onValueChange={setMcpServerId}>
                   <SelectTrigger aria-invalid={markInvalid("mcpServer")}>
                     <SelectValue placeholder="Select server" />
@@ -1627,9 +1531,7 @@ export function AddConnectionDialog({
               <div className="space-y-4">
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <FieldLabel tip="Provider API origin used when scripts call this connection.">
-                      Base URL
-                    </FieldLabel>
+                    <FieldLabel>Base URL</FieldLabel>
                     <Input
                       value={baseUrl}
                       onChange={(event) => setBaseUrl(event.target.value)}
@@ -1638,8 +1540,8 @@ export function AddConnectionDialog({
                     />
                   </div>
                   <div className="space-y-2">
-                    <FieldLabel tip="Exact hostnames where the credential placeholder is substituted at egress.">
-                      Allowed Hosts
+                    <FieldLabel tip="The credential is sent only to these exact hostnames.">
+                      Allowed hosts
                     </FieldLabel>
                     <Input
                       value={allowedHosts}
@@ -1651,9 +1553,7 @@ export function AddConnectionDialog({
 
                 {kind === "openapi" ? (
                   <div className="grid gap-3">
-                    <FieldLabel tip="Choose whether the OpenAPI document is fetched from a URL or pasted as JSON.">
-                      Spec Source
-                    </FieldLabel>
+                    <FieldLabel>Spec source</FieldLabel>
                     <Select
                       value={specMode}
                       onValueChange={(value) => setSpecMode(value as "url" | "inline")}
@@ -1668,7 +1568,7 @@ export function AddConnectionDialog({
                     </Select>
                     {specMode === "url" ? (
                       <div className="space-y-2">
-                        <FieldLabel tip="Public JSON OpenAPI document URL; the server fetches it and generates ctx.api methods.">
+                        <FieldLabel tip="A public URL of the OpenAPI document, in JSON or YAML.">
                           Spec URL
                         </FieldLabel>
                         <Input
@@ -1677,17 +1577,10 @@ export function AddConnectionDialog({
                           aria-invalid={markInvalid("spec")}
                           placeholder="https://example.com/openapi.json"
                         />
-                        {specUrlIsYaml ? (
-                          <p className="text-xs text-muted-foreground">
-                            YAML spec detected — it will be converted to JSON automatically.
-                          </p>
-                        ) : null}
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <FieldLabel tip="Raw OpenAPI JSON document pasted directly into this connection.">
-                          Inline JSON
-                        </FieldLabel>
+                        <FieldLabel>Inline JSON</FieldLabel>
                         <Textarea
                           value={openapiSpecJson}
                           onChange={(event) => setOpenapiSpecJson(event.target.value)}
@@ -1703,11 +1596,11 @@ export function AddConnectionDialog({
             )}
 
             {kind !== "mcp" ? (
-              <div className="space-y-4 rounded-md border p-4">
+              <div className="space-y-4">
                 <div className="grid gap-4 md:grid-cols-3">
                   <div className="space-y-2">
-                    <FieldLabel tip="How scripts authenticate to this API. Inline secrets are stored write-only and substituted only for allowed hosts at egress.">
-                      Auth
+                    <FieldLabel tip="Secrets are never shown again after you save, and are sent only to the allowed hosts.">
+                      Authentication
                     </FieldLabel>
                     <Select
                       value={authType}
@@ -1727,9 +1620,7 @@ export function AddConnectionDialog({
                   </div>
                   {authType === "header" ? (
                     <div className="space-y-2">
-                      <FieldLabel tip="Header name that carries the credential, e.g. X-API-Key.">
-                        Header Name
-                      </FieldLabel>
+                      <FieldLabel>Header name</FieldLabel>
                       <Input
                         value={authHeaderName}
                         onChange={(event) => setAuthHeaderName(event.target.value)}
@@ -1739,9 +1630,7 @@ export function AddConnectionDialog({
                   ) : null}
                   {authType === "query" ? (
                     <div className="space-y-2">
-                      <FieldLabel tip="Query parameter name that carries the credential, e.g. api_key.">
-                        Param Name
-                      </FieldLabel>
+                      <FieldLabel>Parameter name</FieldLabel>
                       <Input
                         value={authParamName}
                         onChange={(event) => setAuthParamName(event.target.value)}
@@ -1754,7 +1643,7 @@ export function AddConnectionDialog({
                 {authType === "bearer" || authType === "header" || authType === "query" ? (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-3">
-                      <FieldLabel tip="Reuse a shared/rotated secret already stored under a swarm config key instead of entering a value inline.">
+                      <FieldLabel tip="Use a secret that is already stored in the swarm config.">
                         Use existing config key
                       </FieldLabel>
                       <Switch
@@ -1764,9 +1653,7 @@ export function AddConnectionDialog({
                     </div>
                     {useExistingConfigKey ? (
                       <div className="space-y-2">
-                        <FieldLabel tip="Existing swarm config key whose value is substituted only for allowed hosts. Pick a stored key or type a new one.">
-                          Config Key
-                        </FieldLabel>
+                        <FieldLabel>Config key</FieldLabel>
                         <ConfigKeyCombobox
                           value={authConfigKey}
                           onChange={setAuthConfigKey}
@@ -1776,7 +1663,7 @@ export function AddConnectionDialog({
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <FieldLabel tip="Secret value stored write-only under connection.<slug>.secret. Never shown again.">
+                        <FieldLabel tip="Stored under connection.<slug>.secret and never shown again.">
                           Secret
                         </FieldLabel>
                         <SecretInput
@@ -1806,8 +1693,7 @@ export function AddConnectionDialog({
                     />
                     {!isEdit && !authAuthorizationId ? (
                       <p className="text-xs text-muted-foreground">
-                        Optional right now — save the connection without an authorization and
-                        connect OAuth later by editing it.
+                        You can save now and connect OAuth later.
                       </p>
                     ) : null}
                   </>
@@ -1831,7 +1717,7 @@ export function AddConnectionDialog({
             disabled={upsert.isPending}
             status={upsert.isPending ? "loading" : "idle"}
           >
-            Save
+            {isEdit ? "Save connection" : "Add connection"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1918,7 +1804,7 @@ function CredentialBindingDialog({
       toastMutationError(error);
       return;
     }
-    toast.success(`Binding ${configKey.trim()} saved`);
+    toast.success(`Credential ${configKey.trim()} saved`);
     onOpenChange(false);
   }
 
@@ -1931,29 +1817,28 @@ function CredentialBindingDialog({
     scopeId: scope !== "global" && !scopeId.trim(),
   };
   const missingFields = [
-    invalid.configKey && "Config Key",
-    invalid.oauth && "OAuth Authorization",
-    invalid.allowedHosts && "Allowed Hosts",
-    invalid.template && "Header or Query Template",
+    invalid.configKey && "Config key",
+    invalid.oauth && "OAuth account",
+    invalid.allowedHosts && "Allowed hosts",
+    invalid.template && "Header or query template",
     invalid.scopeId && "Scope ID",
   ].filter((field): field is string => Boolean(field));
   const markInvalid = (field: keyof typeof invalid) => (showErrors && invalid[field]) || undefined;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent ref={contentRef} className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        ref={contentRef}
+        className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl"
+        aria-describedby={undefined}
+      >
         <DialogHeader className="pb-2">
-          <DialogTitle>{isEdit ? "Edit Binding" : "Add Binding"}</DialogTitle>
-          <DialogDescription>
-            Bind a redacted placeholder to egress requests for specific hosts.
-          </DialogDescription>
+          <DialogTitle>{isEdit ? "Edit credential" : "Add credential"}</DialogTitle>
         </DialogHeader>
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <FieldLabel tip="Secret config key referenced by the redacted placeholder in templates. Pick a stored key or type a new one.">
-                Config Key
-              </FieldLabel>
+              <FieldLabel>Config key</FieldLabel>
               <ConfigKeyCombobox
                 value={configKey}
                 onChange={setConfigKey}
@@ -1963,9 +1848,7 @@ function CredentialBindingDialog({
               />
             </div>
             <div className="space-y-2">
-              <FieldLabel tip="Config uses a stored swarm secret; OAuth uses the selected OAuth app token.">
-                Auth Kind
-              </FieldLabel>
+              <FieldLabel>Type</FieldLabel>
               <Select
                 value={authKind}
                 onValueChange={(value) => {
@@ -1978,7 +1861,7 @@ function CredentialBindingDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="config">Config</SelectItem>
+                  <SelectItem value="config">{CREDENTIAL_KIND_LABEL.config}</SelectItem>
                   <SelectItem value="oauth">OAuth</SelectItem>
                 </SelectContent>
               </Select>
@@ -1987,9 +1870,7 @@ function CredentialBindingDialog({
 
           {authKind === "oauth" ? (
             <div className="space-y-2">
-              <FieldLabel tip="OAuth authorization whose token supplies this credential. Pick an existing app + account or authorize a new one.">
-                OAuth Authorization
-              </FieldLabel>
+              <FieldLabel>OAuth account</FieldLabel>
               <OAuthInlineConnect
                 oauthApps={oauthApps}
                 value={oauthAuthorizationId}
@@ -1999,8 +1880,8 @@ function CredentialBindingDialog({
           ) : null}
 
           <div className="space-y-2">
-            <FieldLabel tip="Exact hostnames where this placeholder may be substituted during script egress.">
-              Allowed Hosts
+            <FieldLabel tip="The credential is sent only to these exact hostnames.">
+              Allowed hosts
             </FieldLabel>
             <TagInput
               values={allowedHosts}
@@ -2012,7 +1893,7 @@ function CredentialBindingDialog({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-muted-foreground">Presets:</span>
+            <span className="text-xs text-muted-foreground">Presets</span>
             {TEMPLATE_PRESETS.map((preset) => (
               <Button
                 key={preset.label}
@@ -2035,9 +1916,7 @@ function CredentialBindingDialog({
           </div>
 
           <div className="space-y-2">
-            <FieldLabel tip={`Header line to attach at egress. Must include ${placeholder}.`}>
-              Header Template
-            </FieldLabel>
+            <FieldLabel tip={`Must include ${placeholder}.`}>Header template</FieldLabel>
             <div className="relative">
               <Input
                 value={headerTemplate}
@@ -2063,9 +1942,9 @@ function CredentialBindingDialog({
 
           <div className="space-y-2">
             <FieldLabel
-              tip={`Query fragment for APIs that expect credentials in the URL. Must include ${placeholder}.`}
+              tip={`For APIs that expect credentials in the URL. Must include ${placeholder}.`}
             >
-              Query Template
+              Query template
             </FieldLabel>
             <div className="relative">
               <Input
@@ -2086,9 +1965,7 @@ function CredentialBindingDialog({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <FieldLabel tip="Visibility scope for this binding. Global applies across the swarm.">
-                Scope
-              </FieldLabel>
+              <FieldLabel>Scope</FieldLabel>
               <Select
                 value={scope}
                 onValueChange={(value) => {
@@ -2109,7 +1986,7 @@ function CredentialBindingDialog({
             </div>
             {scope !== "global" ? (
               <div className="space-y-2">
-                <FieldLabel tip="UUID of the agent or repo that owns this scoped binding.">
+                <FieldLabel tip="The ID of the agent or repo that this credential belongs to.">
                   Scope ID
                 </FieldLabel>
                 <Input
@@ -2122,16 +1999,11 @@ function CredentialBindingDialog({
             ) : null}
           </div>
 
-          <div className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
-            <div className="mb-2 text-xs font-medium uppercase text-foreground">
-              Use in a script
-            </div>
-            <p>
-              Use <code className="font-mono text-foreground">{placeholder}</code> in a header or
-              query template. The server substitutes it only at egress, and only for the allowed
-              hosts above.
-            </p>
-          </div>
+          <p className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">
+            Use <code className="font-mono text-foreground">{placeholder}</code> in a header or
+            query template. The server replaces it with the secret only when the request leaves, and
+            only for the allowed hosts above.
+          </p>
 
           <InlineError error={upsert.error} />
         </div>
@@ -2145,7 +2017,7 @@ function CredentialBindingDialog({
             disabled={upsert.isPending}
             status={upsert.isPending ? "loading" : "idle"}
           >
-            Save
+            {isEdit ? "Save credential" : "Add credential"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -2205,7 +2077,7 @@ function CredentialBindingsSection({
     () => [
       {
         field: "configKey",
-        headerName: "Config Key",
+        headerName: "Config key",
         minWidth: 170,
         flex: 1,
         cellRenderer: (params: ICellRendererParams<ScriptCredentialBinding>) => (
@@ -2214,14 +2086,14 @@ function CredentialBindingsSection({
       },
       {
         field: "authKind",
-        headerName: "Auth",
-        width: 105,
-        cellRenderer: (params: ICellRendererParams<ScriptCredentialBinding>) =>
-          params.value ? <AuthKindBadge kind={params.value as CredentialAuthKind} /> : null,
+        headerName: "Type",
+        width: 130,
+        valueFormatter: (params) =>
+          params.value ? CREDENTIAL_KIND_LABEL[params.value as CredentialAuthKind] : "",
       },
       {
         field: "oauthAuthorizationId",
-        headerName: "OAuth Account",
+        headerName: "OAuth account",
         context: HIDE_WHEN_COMPACT,
         minWidth: 150,
         cellRenderer: (params: ICellRendererParams<ScriptCredentialBinding>) => {
@@ -2241,7 +2113,7 @@ function CredentialBindingsSection({
             >
               <span className="truncate">
                 {resolved.provider}
-                {resolved.label && resolved.label !== "default" ? ` / ${resolved.label}` : ""}
+                {resolved.label && resolved.label !== "default" ? `, ${resolved.label}` : ""}
               </span>
               <ExternalLink className="size-3 shrink-0" />
             </Link>
@@ -2250,17 +2122,17 @@ function CredentialBindingsSection({
       },
       {
         field: "allowedHosts",
-        headerName: "Allowed Hosts",
+        headerName: "Allowed hosts",
         context: HIDE_WHEN_COMPACT,
         minWidth: 210,
         flex: 1,
         cellRenderer: (params: ICellRendererParams<ScriptCredentialBinding>) => (
-          <HostChips hosts={params.data?.allowedHosts ?? []} />
+          <TemplateCell value={params.data?.allowedHosts.join(", ")} />
         ),
       },
       {
         field: "headerTemplate",
-        headerName: "Header Template",
+        headerName: "Header template",
         context: HIDE_WHEN_COMPACT,
         minWidth: 230,
         flex: 1,
@@ -2270,7 +2142,7 @@ function CredentialBindingsSection({
       },
       {
         field: "queryTemplate",
-        headerName: "Query Template",
+        headerName: "Query template",
         context: HIDE_WHEN_COMPACT,
         minWidth: 210,
         flex: 1,
@@ -2292,18 +2164,11 @@ function CredentialBindingsSection({
       },
       {
         colId: "usedBy",
-        headerName: "Used By",
+        headerName: "Connections",
         context: HIDE_WHEN_COMPACT,
-        width: 105,
+        width: 125,
         valueGetter: (params) => (params.data ? (usedByCounts.get(params.data.id) ?? 0) : 0),
-        cellRenderer: (params: ICellRendererParams<ScriptCredentialBinding>) => {
-          const count = params.data ? (usedByCounts.get(params.data.id) ?? 0) : 0;
-          return (
-            <Badge variant={count > 0 ? "secondary" : "outline"} size="tag">
-              {count} used
-            </Badge>
-          );
-        },
+        cellClass: "font-mono tabular-nums",
       },
       {
         field: "active",
@@ -2335,7 +2200,7 @@ function CredentialBindingsSection({
                     {
                       onSuccess: () =>
                         toast.success(
-                          `Binding ${params.data!.configKey} ${active ? "enabled" : "disabled"}`,
+                          `Credential ${params.data!.configKey} ${active ? "enabled" : "disabled"}`,
                         ),
                       onError: toastMutationError,
                     },
@@ -2371,7 +2236,7 @@ function CredentialBindingsSection({
         columns={columns}
         quickFilterText={search}
         loading={loading}
-        emptyMessage="No credential bindings found"
+        emptyMessage={search ? "No credentials match your search" : "No credentials yet"}
         paginationQueryKey="credentialBindings"
         onRowClicked={(event) => {
           const target = event.event?.target as HTMLElement | null;
@@ -2632,7 +2497,7 @@ export function OAuthAppDialog({
   const missingFields = [
     invalid.provider && "Provider",
     invalid.clientId && "Client ID",
-    invalid.clientSecret && "Client Secret",
+    invalid.clientSecret && "Client secret",
     invalid.authorizeUrl && "Authorize URL",
     invalid.tokenUrl && "Token URL",
   ].filter((field): field is string => Boolean(field));
@@ -2645,32 +2510,29 @@ export function OAuthAppDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent ref={contentRef} className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader className="pb-2">
-          <DialogTitle>{isEdit ? "Edit OAuth App" : "Add OAuth App"}</DialogTitle>
+          <DialogTitle>{isEdit ? "Edit OAuth app" : "Add OAuth app"}</DialogTitle>
           <DialogDescription>
-            Client secrets are write-only. Existing secrets are never shown again.
+            The client secret is never shown again after you save it.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-5">
-          <div className="space-y-1.5 rounded-md border bg-muted/30 p-3">
-            <FieldLabel tip="The single static callback the swarm listens on. It never changes and is derived from the public server URL.">
-              Redirect URI
-            </FieldLabel>
+          <div className="space-y-1.5 rounded-md bg-muted/40 p-3">
+            <FieldLabel>Redirect URI</FieldLabel>
             <div className="flex min-w-0 items-center gap-2">
-              <code className="min-w-0 flex-1 rounded bg-muted px-2 py-1 font-mono text-xs">
+              <code className="min-w-0 flex-1 font-mono text-xs">
                 <MiddleTruncation>{redirectUri ?? "Loading…"}</MiddleTruncation>
               </code>
               {redirectUri ? <CopyButton value={redirectUri} /> : null}
             </div>
             <p className="text-xs text-muted-foreground">
-              Register this exact URL in the provider console first — the authorization won't
-              complete until it's whitelisted there.
+              Register this exact URL with the provider first, or sign-in will not complete.
             </p>
             <OAuthCallbackDocsLink />
           </div>
 
           {!isEdit ? (
             <div className="space-y-2">
-              <FieldLabel tip="Curated providers prefill endpoints, scopes, and provider quirks. Pick Custom to configure everything by hand.">
+              <FieldLabel tip="Fills in the endpoints and scopes of a known provider.">
                 Preset
               </FieldLabel>
               <Select
@@ -2708,9 +2570,7 @@ export function OAuthAppDialog({
 
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
-              <FieldLabel tip="Stable provider slug used by credential bindings, e.g. github or notion.">
-                Provider
-              </FieldLabel>
+              <FieldLabel>Provider</FieldLabel>
               <Input
                 value={provider}
                 onChange={(event) => setProvider(event.target.value)}
@@ -2721,9 +2581,7 @@ export function OAuthAppDialog({
               />
             </div>
             <div className="space-y-2">
-              <FieldLabel tip="OAuth client ID from the provider's developer console.">
-                Client ID
-              </FieldLabel>
+              <FieldLabel>Client ID</FieldLabel>
               <Input
                 value={clientId}
                 onChange={(event) => setClientId(event.target.value)}
@@ -2734,23 +2592,23 @@ export function OAuthAppDialog({
             </div>
           </div>
           <div className="space-y-2">
-            <FieldLabel tip="From the provider's developer console. Stored write-only - never shown again.">
-              Client Secret
-            </FieldLabel>
+            <FieldLabel>Client secret</FieldLabel>
             <SecretInput
               value={clientSecret}
               onChange={setClientSecret}
               autoComplete="new-password"
               aria-label="Client secret"
-              placeholder={isEdit ? "unchanged" : "3c9d1f2e8ab74650cd1208d586cf1a2b34e5d6f7"}
+              placeholder={
+                isEdit
+                  ? "Leave blank to keep the current secret"
+                  : "3c9d1f2e8ab74650cd1208d586cf1a2b34e5d6f7"
+              }
               invalid={markInvalid("clientSecret")}
               describedBy={describeInvalid("clientSecret")}
             />
           </div>
           <div className="space-y-2">
-            <FieldLabel tip="Optional scopes requested during authorization; paste or type and press Enter to add tags.">
-              Scopes
-            </FieldLabel>
+            <FieldLabel tip="Press Enter after each scope.">Scopes</FieldLabel>
             <ScopeTagInput scopes={scopes} onChange={setScopes} />
           </div>
 
@@ -2765,12 +2623,12 @@ export function OAuthAppDialog({
               <ChevronDown
                 className={cn("size-4 transition-transform", showAdvanced && "rotate-180")}
               />
-              Advanced{presetId ? " (prefilled from preset)" : ""}
+              Advanced
             </Button>
             {showAdvanced ? (
-              <div className="space-y-5 rounded-md border border-dashed p-4">
+              <div className="space-y-5">
                 <div className="space-y-2">
-                  <FieldLabel tip="Paste the provider base URL or issuer URL; the server checks OAuth and OIDC well-known metadata.">
+                  <FieldLabel tip="Enter the provider's base or issuer URL to fill in the endpoints below.">
                     Discover from URL
                   </FieldLabel>
                   <div className="flex gap-2">
@@ -2791,9 +2649,7 @@ export function OAuthAppDialog({
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <FieldLabel tip="Provider authorization endpoint; usually in OAuth app or issuer metadata.">
-                      Authorize URL
-                    </FieldLabel>
+                    <FieldLabel>Authorize URL</FieldLabel>
                     <Input
                       value={authorizeUrl}
                       onChange={(event) => setAuthorizeUrl(event.target.value)}
@@ -2803,9 +2659,7 @@ export function OAuthAppDialog({
                     />
                   </div>
                   <div className="space-y-2">
-                    <FieldLabel tip="Provider token endpoint used to exchange and refresh OAuth tokens.">
-                      Token URL
-                    </FieldLabel>
+                    <FieldLabel>Token URL</FieldLabel>
                     <Input
                       value={tokenUrl}
                       onChange={(event) => setTokenUrl(event.target.value)}
@@ -2817,8 +2671,8 @@ export function OAuthAppDialog({
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
-                    <FieldLabel tip="How client credentials are sent to the token endpoint; provider docs usually call this client authentication.">
-                      Token Auth
+                    <FieldLabel tip="Where the client ID and secret go in the token request. Provider docs often call this client authentication.">
+                      Token auth
                     </FieldLabel>
                     <Select
                       value={tokenAuthStyle}
@@ -2834,9 +2688,7 @@ export function OAuthAppDialog({
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <FieldLabel tip="Token request body encoding expected by the provider: form-encoded or JSON.">
-                      Body Format
-                    </FieldLabel>
+                    <FieldLabel>Body format</FieldLabel>
                     <Select
                       value={tokenBodyFormat}
                       onValueChange={(value) => setTokenBodyFormat(value as "form" | "json")}
@@ -2853,8 +2705,8 @@ export function OAuthAppDialog({
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <FieldLabel tip="Optional static authorization parameters such as audience, resource, prompt, or access_type.">
-                      Extra Params
+                    <FieldLabel tip="Added to the authorize URL, such as audience, resource or prompt.">
+                      Extra parameters
                     </FieldLabel>
                     <Button
                       type="button"
@@ -2862,7 +2714,7 @@ export function OAuthAppDialog({
                       variant="outline"
                       onClick={() => setExtraParams((rows) => [...rows, { key: "", value: "" }])}
                     >
-                      Add Row
+                      Add parameter
                     </Button>
                   </div>
                   <div className="grid gap-2">
@@ -2920,7 +2772,7 @@ export function OAuthAppDialog({
             Cancel
           </Button>
           <Button onClick={submit} disabled={upsert.isPending}>
-            Save
+            {isEdit ? "Save OAuth app" : "Add OAuth app"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -2984,8 +2836,8 @@ export function ScriptConnectionsPanel({
         field: "kind",
         headerName: "Kind",
         width: 110,
-        cellRenderer: (params: ICellRendererParams<ScriptConnection>) =>
-          params.value ? <KindBadge kind={params.value as ScriptConnectionKind} /> : null,
+        valueFormatter: (params) =>
+          params.value ? connectionKindLabel(params.value as ScriptConnectionKind) : "",
       },
       {
         headerName: "Target",
@@ -2999,14 +2851,15 @@ export function ScriptConnectionsPanel({
         ),
       },
       {
-        headerName: "Ops",
-        width: 90,
+        headerName: "Operations",
+        width: 120,
         valueGetter: (params) =>
           params.data
             ? params.data.kind === "mcp"
               ? params.data.toolCount
               : params.data.operationCount
             : 0,
+        cellClass: "font-mono tabular-nums",
       },
       {
         headerName: "Credential",
@@ -3251,9 +3104,8 @@ export function ScriptConnectionsPanel({
       ) : (
         <div className="flex flex-col flex-1 min-h-0">
           <p className="mb-3 shrink-0 text-xs text-muted-foreground">
-            Standalone credentials for raw <code>fetch()</code> calls in scripts. Auth for
-            connections is configured on the connection itself, so bindings it manages are hidden
-            here.
+            For raw <code>fetch()</code> calls in scripts. Each connection keeps its own
+            credentials, so they are not listed here.
           </p>
           <CredentialBindingsSection
             bindings={bindings}

@@ -1066,7 +1066,7 @@ export interface paths {
         };
         /**
          * List approval requests with optional filters
-         * @description Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
+         * @description A person gets the requests that they may see: without a source task, from a session that they may read, or about them (they or their role are listed as approvers, they answered, or it was asked for them). Agents and the shared key with no picked person get all. Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
          */
         get: {
             parameters: {
@@ -1189,12 +1189,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -1238,7 +1238,7 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                                 questionCount: number;
-                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). */
+                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). False for a request that the caller sees only with the all-users session scope. */
                                 viewerCanRespond?: boolean;
                             }[];
                         };
@@ -1323,10 +1323,10 @@ export interface paths {
                         sourceTaskId?: string;
                         /** @description Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). */
                         timeoutSeconds?: number;
-                        /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. Slack targets need a lead agent caller (403 otherwise). Email is not supported yet and is skipped. */
+                        /** @description Where to announce the request. A Slack target (channel or user ID) gets a card with the title, the questions and a link to the dashboard page that answers it. `telegram` takes a chat id or a `telegram:<chat>[:<topic>]` thread id; `discord` and `teams` take the Chat SDK thread id `chat-post` takes, for example `discord:<guild>:<channel>`. These cards also get answer buttons for a simple request. Slack targets need a caller with `integration.slack.post` and the Chat SDK channels one with `integration.chat.post`: by default a lead agent (403 otherwise). Email is not supported yet and is skipped. */
                         notifications?: {
                             /** @enum {string} */
-                            channel: "slack" | "email" | "telegram";
+                            channel: "slack" | "email" | "telegram" | "discord" | "teams";
                             target: string;
                         }[];
                     };
@@ -1440,12 +1440,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -1478,7 +1478,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Slack notifications require a lead agent */
+                /** @description Caller may not post to a requested Slack or Chat SDK channel */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1624,12 +1624,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -1649,6 +1649,15 @@ export interface paths {
                                 };
                             };
                         };
+                    };
+                };
+                /** @description Caller may not see this request */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Not found */
@@ -1811,12 +1820,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -1847,7 +1856,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller is an agent, or is not one of the request's approvers */
+                /** @description Caller is an agent, may not see this request, or is not one of the request's approvers */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2016,12 +2025,12 @@ export interface paths {
                                 expiresAt: string | null;
                                 notificationChannels: {
                                     /** @enum {string} */
-                                    channel: "slack" | "email" | "telegram";
+                                    channel: "slack" | "email" | "telegram" | "discord" | "teams";
                                     target: string;
                                     messageTs?: string;
-                                    /** @description Telegram: the Chat SDK thread the card was posted in. */
+                                    /** @description Chat SDK channels: the thread the card was posted in. */
                                     threadId?: string;
-                                    /** @description Telegram: the card's message id. */
+                                    /** @description Chat SDK channels: the card's message id. */
                                     messageId?: string;
                                 }[] | null;
                                 /** @description Actor ID of the extension that created this request, when created by an extension. */
@@ -2045,7 +2054,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Caller may not cancel this request */
+                /** @description Caller may not see or cancel this request */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -11630,7 +11639,7 @@ export interface paths {
         };
         /**
          * List what waits for one person
-         * @description Approvals the person can answer, oldest first, then agents that wait for credentials. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
+         * @description The queue holds approvals the person can answer (oldest first), agents that wait for credentials, then problems (failed sessions, checks and workflows), finished work, and what people said on it since the person put it away (newest first). `working` holds what still runs, `later` what the person snoozed, and `closed` finished work on a pull request or an issue that was merged or closed in the last 14 days. Sessions about the same thing are one item, with their approvals. Mark an item with `PATCH /api/inbox-state/bulk` and its `marks`. The request must act for a person: a user token, or the API key with `X-Swarm-User-Id`.
          */
         get: {
             parameters: {
@@ -11659,6 +11668,93 @@ export interface paths {
                                 closed: number;
                             };
                             /** @description True when more needs exist than this answer counts or lists */
+                            truncated: boolean;
+                            /** @description True when a read of the queue was cut, or when `limit` cut its list. What people said on older Done work does not count. */
+                            queueTruncated: boolean;
+                            /** @description The workflows that this person muted, the last one first. Their questions stay in the queue and in its count. Mute one with `PATCH /api/inbox-state`, the type `workflow` and the status `dismissed`. The status `open` ends it. */
+                            muted: {
+                                id: string;
+                                name: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Validation error, or the request acts for no person */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agents have no inbox */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what left the inbox of one person
+         * @description What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description `nextCursor` of the page before. Not for a search. */
+                    cursor?: string;
+                    /** @description At most 30 with `q` */
+                    limit?: number;
+                    /** @description Finds what has all of these words, in any order. A word is letters and digits that stand together, and all other signs only separate words. Only the first 10 different words count. Each one must be at the start of a word: in the title or the first message of a session, in the title or the first question of an approval, or in the name of a failed workflow. An item that shows the title of its pull request is also found by that title. A number also finds the sessions on the pull request or issue with that number. Capitals do not count, accents do. The answer is one page, without `nextCursor`. Text without letters and digits is no search. */
+                    q?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page, the last one that left first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Each with `ended`, the last one that left first. A failed workflow has the id of its run. */
+                            items: components["schemas"]["InboxItem"][];
+                            /** @description Null at the end. A page can have fewer items than `limit`, also none. */
+                            nextCursor: string | null;
+                            /** @description True when unread work on something that closed can be missing. With `q`: when more can match. */
                             truncated: boolean;
                         };
                     };
@@ -11700,6 +11796,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inbox/items/{kind}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one inbox item with its timeline
+         * @description The item of `GET /api/inbox` with the need `<kind>:<id>` (one of its `seeds`). It adds what happened in its sessions and to the things they worked on, the other things around it, and what comes next. It has only what the person may read. The request must act for a person, as in `GET /api/inbox`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description `true` also finds an item of `GET /api/inbox/history`, with `ended` */
+                    ended?: "true" | "false";
+                };
+                header?: never;
+                path: {
+                    kind: "task" | "approval" | "agent" | "workflow";
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The item, its events and its things */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InboxDetail"];
+                    };
+                };
+                /** @description Validation error, or the request acts for no person */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Agents have no inbox */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Not in the inbox of this person */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inbox-state": {
         parameters: {
             query?: never;
@@ -11713,7 +11890,7 @@ export interface paths {
                 query: {
                     userId: string;
                     status?: "open" | "snoozed" | "dismissed" | "done";
-                    itemType?: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                    itemType?: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                 };
                 header?: never;
                 path?: never;
@@ -11769,7 +11946,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                        itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                         itemId: string;
                         /** @enum {string} */
                         status: "open" | "snoozed" | "dismissed" | "done";
@@ -11856,7 +12033,7 @@ export interface paths {
                         userId: string;
                         items: {
                             /** @enum {string} */
-                            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                             itemId: string;
                             /** @enum {string} */
                             status: "open" | "snoozed" | "dismissed" | "done";
@@ -37048,45 +37225,145 @@ export interface components {
              * @enum {string|null}
              */
             lane: "blocking" | "problem" | "review" | "outside" | null;
-            /** @description Where the need comes from: "slack", "schedule", "workflow", "swarm" and others */
+            /** @description The provider of the main thing, for example "github", "file" or "page". Without one, where the work started: "slack", "schedule", "workflow", "swarm" and others. */
             source: string;
+            /** @description The question. For a session without a title: the start of its first prompt. */
             title: string;
+            /** @description A question, a reason, a step, or a result: its first 2,000 characters */
             why: string | null;
+            /** @description What the `[citation:N]` markers in `why` cite. Only there when it cites something. */
+            citations?: {
+                index: number;
+                /** @enum {string} */
+                kind: "task" | "memory" | "github" | "slack" | "agent-fs" | "page" | "script-run" | "url";
+                ref: string;
+                label?: string | null;
+                quote?: string | null;
+                general?: boolean;
+                verifies?: string | null;
+                resolvedUrl: string | null;
+                /** @enum {string} */
+                verified: "true" | "false" | "unchecked";
+            }[];
             agent: {
                 id: string;
                 name: string;
             } | null;
-            /** @description When the need started. For an agent without credentials: its last report. */
+            /** @description Who asked for it: a workflow, another tool of this person (over MCP), or an agent in the name of this person. Null for all others. A workflow has no name for a person who does not see Workflows. */
+            asker: {
+                /** @enum {string} */
+                kind: "workflow" | "tool" | "agent";
+                id: string | null;
+                name: string | null;
+            } | null;
+            /** @description The start of the first question that waits */
+            question: string | null;
+            /** @description The answers to pick from, when one pick of one person answers all of it */
+            choice: {
+                questionId: string;
+                /** @enum {string} */
+                type: "single-select" | "boolean" | "approval";
+                /** @description Empty for `boolean` and `approval` */
+                options: {
+                    value: string;
+                    label: string;
+                }[];
+            } | null;
+            /** @description When the question ends without an answer. Null when it waits forever. */
+            endsAt: string | null;
+            /** @description When the need started. For a session: its last activity. For an agent without credentials: its last report. For a closed thing: when it closed. For something a person said: when they said it. */
             at: string;
             main: components["schemas"]["InboxThing"];
+            about: components["schemas"]["InboxThing"] & unknown;
             approval: {
                 id: string;
                 workflowRunId: string | null;
             } | null;
+            /** @description The failed task of a session, when the person may start it again */
+            failedTaskId: string | null;
             sessionCount: number;
-            /** @description The inbox-state rows that belong to this item */
+            /** @description The inbox-state rows that belong to this item. Empty in the history when it can not come back. */
             marks: {
                 /** @enum {string} */
-                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+                itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
                 itemId: string;
             }[];
             snoozeUntil: string | null;
             /** @enum {string|null} */
             closedReason: "merged" | "closed" | null;
+            /** @description How it left the inbox. Only in the history, and with `ended=true`. */
+            ended?: {
+                /**
+                 * @description `withdrawn`: the workflow or the agent that asked ended it. `quiet`: it left by itself after some quiet time.
+                 * @enum {string}
+                 */
+                how: "done" | "answered" | "discarded" | "withdrawn" | "expired" | "merged" | "closed" | "quiet";
+                /** @description When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity. */
+                at: string;
+                /** @description "You", a name, or null when nobody is known */
+                by: string | null;
+                /** @description The label of the picked answer, or the text, when it was one question */
+                answer: string | null;
+            };
         };
+        /** @description What the sessions of this item are about. Sessions with the same main thing are one item. */
         InboxThing: {
             /** @enum {string} */
             kind: "agent" | "app" | "app-query" | "app-row" | "approval" | "file" | "issue" | "memory" | "metric" | "page" | "pull-request" | "repo" | "schedule" | "script" | "script-run" | "skill" | "task" | "ui-page" | "url" | "user" | "workflow" | "workflow-run";
             ref: string;
             title: string | null;
+            /** @description Only for things outside the swarm */
             url: string | null;
-            state: string | null;
+            /**
+             * @description Of a pull request or an issue, when the swarm knows it
+             * @enum {string|null}
+             */
+            state: "open" | "merged" | "closed" | null;
         } | null;
+        InboxDetail: components["schemas"]["InboxItem"] & {
+            /** @description The newest 100, the oldest first */
+            events: components["schemas"]["InboxEvent"][];
+            /** @description True when older events can exist */
+            eventsTruncated: boolean;
+            /** @description What else the sessions worked on, made, changed or named. At most 50. */
+            things: (components["schemas"]["InboxThing"] & {
+                /** @enum {string} */
+                relation: "works-on" | "made" | "changed" | "attached" | "about" | "uses" | "cites" | "mentions";
+            })[];
+            /** @description At most 20 sessions about the main thing: the ones of the item, then the newest */
+            sessions: {
+                rootId: string;
+                title: string;
+                /** @enum {string} */
+                status: "draft" | "backlog" | "unassigned" | "offered" | "reviewing" | "pending" | "in_progress" | "paused" | "completed" | "failed" | "cancelled" | "superseded" | "skipped";
+                /** @description Its last activity */
+                at: string;
+            }[];
+            /** @description What comes after the answer */
+            next: string[];
+        };
+        InboxEvent: {
+            id: string;
+            at: string;
+            /** @description The swarm asked for it later: the time can be too late */
+            approximate: boolean;
+            /** @description Where it happened: a provider, "file", "page", a task source or "swarm" */
+            source: string;
+            /** @description A person, an agent or a login. "You" is the person of the request. */
+            who: string | null;
+            /** @enum {string} */
+            verb: "started" | "wrote" | "restarted" | "finished" | "failed" | "cancelled" | "asked" | "answered" | "timed-out" | "made" | "changed" | "deleted" | "opened" | "ready" | "reopened" | "closed" | "merged" | "commented" | "resolved" | "approved" | "changes-requested" | "checks-passed" | "checks-failed";
+            thing: components["schemas"]["InboxThing"];
+            /** @enum {string|null} */
+            tone: "good" | "bad" | null;
+            /** @description The start of a message, a reason, or the part of the work that ended */
+            detail: string | null;
+        };
         InboxItemState: {
             id: string;
             userId: string;
             /** @enum {string} */
-            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification";
+            itemType: "approval" | "credential_missing" | "broken_task" | "to_read" | "to_start_template" | "notification" | "workflow_run" | "workflow";
             itemId: string;
             /** @enum {string} */
             status: "open" | "snoozed" | "dismissed" | "done";

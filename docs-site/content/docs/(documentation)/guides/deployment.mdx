@@ -44,7 +44,8 @@ Create a `.env` file in the same directory as `docker-compose.yml`:
 
 ```bash title=".env"
 # ---- Required ----
-API_KEY=your-secret-api-key
+# Swarm API key, shared by the API and every agent. Generate it: openssl rand -hex 32
+API_KEY=
 CLAUDE_CODE_OAUTH_TOKEN=your-oauth-token   # Run `claude setup-token` to get this
 SECRETS_ENCRYPTION_KEY=                     # Run `openssl rand -base64 32` and paste here. See "Encryption Key" below.
 AGENT_SWARM_VERSION=                        # Pin a release here. Blank tracks `latest`. See "Pinning the Image Version" below.
@@ -575,7 +576,7 @@ docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent
 Current worker-image defaults in `Dockerfile.worker`:
 
 - `CLAUDE_CODE_VERSION=2.1.358`
-- `PI_CODING_AGENT_VERSION=1.11.0`
+- `PI_CODING_AGENT_VERSION=1.12.0`
 - `CODEX_VERSION=0.180.0`
 - `OPENCODE_VERSION=2.6.7` (installs `@opencode/cli` and `@opencode/sdk`)
 

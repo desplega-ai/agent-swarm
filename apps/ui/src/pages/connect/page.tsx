@@ -1,5 +1,12 @@
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowRight, Loader2, MousePointer2, RotateCw } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  ChevronRight,
+  Loader2,
+  MousePointer2,
+  RotateCw,
+} from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { User } from "@/api/types";
@@ -97,7 +104,7 @@ function ConnectShell({
     <main className="flex min-h-svh items-center justify-center bg-background p-6">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <div className="mb-2 flex size-10 items-center justify-center rounded-lg border bg-muted">
+          <div className="mb-2 flex size-10 items-center justify-center rounded-lg bg-muted">
             <ClientMark client={client} />
           </div>
           <CardTitle className="text-balance">{title}</CardTitle>
@@ -270,6 +277,7 @@ function ConnectionRow({ connection, onSelect }: { connection: Connection; onSel
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
         {health.data ? `v${health.data.version}` : health.isError ? "Unreachable" : ""}
       </span>
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
     </button>
   );
 }
@@ -415,9 +423,7 @@ function UserStep({
                 </Badge>
               ) : null}
               {userTitle(user) ? (
-                <Badge variant="secondary" size="tag">
-                  {userTitle(user)}
-                </Badge>
+                <span className="shrink-0 text-xs text-muted-foreground">{userTitle(user)}</span>
               ) : null}
             </CommandItem>
           ))}

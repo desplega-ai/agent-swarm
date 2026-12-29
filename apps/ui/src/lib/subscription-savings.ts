@@ -1,6 +1,6 @@
 // What subscription runs would cost at API prices, minus what their plans
 // cost over the same days. Shared by Usage (Subscriptions vs API) and the
-// Home strip ("Subs saved today"), so the two never disagree.
+// Home strip ("Subscriptions saved today"), so the two never disagree.
 
 import type { SubscriptionPlan, UsageSummaryByCredentialRow } from "../api/types";
 

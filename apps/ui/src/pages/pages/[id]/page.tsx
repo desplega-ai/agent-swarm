@@ -28,11 +28,9 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
-  Braces,
   Database,
   ExternalLink,
   FileDown,
-  Lock,
   Maximize2,
   MessageSquarePlus,
 } from "lucide-react";
@@ -71,6 +69,7 @@ import { getPageContext } from "@/lib/page-context";
 import { PAGE_MODE_PARAM, PAGE_THEME_PARAM, pageFrameQuery } from "@/lib/page-query";
 import { DEFAULT_THEME_ID } from "@/lib/themes";
 import { cn } from "@/lib/utils";
+import { PAGE_ACCESS_LABEL } from "../page-access";
 import { usePageFeedbackBridge } from "./feedback-bridge";
 import { FeedbackConfirmDialog } from "./feedback-confirm-dialog";
 import { JsonPageRenderer } from "./json-page-renderer";
@@ -340,14 +339,14 @@ function AuthedHtmlFrame({ id, title, frameQuery, iframeRef, className, revision
 
         setFrameState({
           status: "error",
-          message: "The authenticated page could not be prepared. Try refreshing the page.",
+          message: "The page could not be opened. Reload to try again.",
         });
       } catch (e) {
         if (!active || (e instanceof DOMException && e.name === "AbortError")) return;
         const message = e instanceof Error ? e.message : String(e);
         setFrameState({
           status: "error",
-          message: `The authenticated page could not be prepared (${message}).`,
+          message: `The page could not be opened (${message}).`,
         });
       }
     }
@@ -409,10 +408,7 @@ function PasswordHtmlFrame({ id, title, frameQuery, iframeRef, className, revisi
     <div className="flex min-h-[24rem] w-full flex-1 items-center justify-center p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Lock className="h-4 w-4" />
-            Password required
-          </CardTitle>
+          <CardTitle>This page needs a password</CardTitle>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -448,7 +444,7 @@ const FRAME_CHROMELESS_CLASS = "block h-full min-h-0 w-full flex-1 border-0 bg-b
 /**
  * The page body: the JSON renderer, or the HTML frame for the page's auth
  * mode. `className` sizes the HTML frame (see `FrameProps`). `bare` drops
- * the JSON page's border and "JSON-rendered page" tag (chromeless mode).
+ * the JSON page's border (chromeless mode).
  */
 function PageBody({
   id,
@@ -475,11 +471,6 @@ function PageBody({
           "max-md:-mx-4 max-md:rounded-none max-md:border-x-0 max-md:p-4",
         )}
       >
-        {/* The tag names the renderer: desktop keeps it, a phone has no room to spare. */}
-        <div className="mb-4 flex items-center gap-2 text-[10px] uppercase tracking-wide text-muted-foreground max-md:hidden">
-          <Braces className="size-3" />
-          <span>JSON-rendered page</span>
-        </div>
         <JsonPageRenderer body={data.body} />
       </div>
     );
@@ -556,7 +547,7 @@ function ArtifactPageSkeleton() {
 
 function ArtifactPageError({ message }: { message: string }) {
   return (
-    <AlertCallout tone="error" icon={AlertCircle} title="Failed to load artifact">
+    <AlertCallout tone="error" icon={AlertCircle} title="Could not load this page">
       <p>{message}</p>
     </AlertCallout>
   );
@@ -723,11 +714,11 @@ export default function ArtifactPage() {
     );
   }
   if (!id) {
-    return <ArtifactPageError message="Missing artifact id in URL." />;
+    return <ArtifactPageError message="The link has no page ID." />;
   }
   if (isResolving) return <ArtifactPageSkeleton />;
   if (resolveError || (needsSlugResolve && !pageId)) {
-    const msg = resolveError instanceof Error ? resolveError.message : "Page slug not found";
+    const msg = resolveError instanceof Error ? resolveError.message : "Page not found";
     return <ArtifactPageError message={msg} />;
   }
   if (isLoading) return <ArtifactPageSkeleton />;
@@ -767,7 +758,7 @@ export default function ArtifactPage() {
       <FullScreenFrame
         ref={pageVersion.scopeRef}
         title={data.title}
-        meta={data.authMode}
+        meta={PAGE_ACCESS_LABEL[data.authMode]}
         exitTo={pageRoute(pageId!, frameQuery, null)}
         chromelessHref={pageRoute(pageId!, frameQuery, "chromeless")}
       >
@@ -938,7 +929,7 @@ function PageHeaderActions({
           {feedback ? (
             <HeaderIconButton
               label="Feedback"
-              tooltip="Feedback: select elements on the page, comment on them, and send the comments to the swarm"
+              tooltip="Comment on parts of the page and send the comments to the swarm"
               variant={feedback.on ? "default" : "ghost"}
               aria-pressed={feedback.on}
               onClick={feedback.onToggle}
@@ -952,7 +943,7 @@ function PageHeaderActions({
             tooltip={
               authMode === "password"
                 ? "Open in a new tab (password required)"
-                : "Open the API-served URL in a new tab"
+                : "Open in a new tab"
             }
           >
             <a href={href} target="_blank" rel="noreferrer">

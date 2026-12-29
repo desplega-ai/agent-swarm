@@ -39,7 +39,7 @@ The easiest way to deploy a full swarm with API, workers, and lead agent.
 
 - Docker & Docker Compose installed (rootless Podman with a Compose provider also works; see [Rootless Podman](https://docs.agent-swarm.dev/docs/guides/podman-rootless))
 - One supported harness credential from the table below
-- An API key (any secret string you choose — all services share this key)
+- An API key that all services share. Generate it with `openssl rand -hex 32`
 
 ### Quick Start
 
@@ -53,7 +53,8 @@ cp docker-compose.example.yml docker-compose.yml
 
 ```bash
 # ---- Required ----
-API_KEY=your-secret-api-key
+# Swarm API key, shared by the API and every agent. Generate it: openssl rand -hex 32
+API_KEY=
 HARNESS_PROVIDER=claude
 CLAUDE_CODE_OAUTH_TOKEN=your-oauth-token   # Or configure another provider below
 AGENT_SWARM_VERSION=1.150.0                # Pin a release. Blank tracks `:latest` — see Step 4
@@ -287,7 +288,7 @@ docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent
 Current worker-image defaults in `Dockerfile.worker`:
 
 - `CLAUDE_CODE_VERSION=2.1.358`
-- `PI_CODING_AGENT_VERSION=1.11.0`
+- `PI_CODING_AGENT_VERSION=1.12.0`
 - `CODEX_VERSION=0.180.0`
 - `OPENCODE_VERSION=2.6.7` (installs `@opencode/cli` and `@opencode/sdk`)
 
@@ -365,13 +366,13 @@ The Docker worker image uses a multi-stage build with two publishable targets:
 2. **`worker-slim` target** (`:slim` tag): Ubuntu 24.04 with all four harness CLIs and the core agent tooling — for CI and E2E
 3. **`worker-full` target** (default, `:latest` tag): adds the full development environment below (build toolchain, Playwright Chromium + `agent-browser`, postgres/redis servers, glab)
 
-**Pre-installed tools** (full image; `:slim` drops build tools, `glab`, `vim`, `fuse3`, Playwright, and the postgres/redis servers):
+**Pre-installed tools** (full image; `:slim` drops build tools, `glab`, `bjq`, `vim`, `fuse3`, Playwright, and the postgres/redis servers):
 
 - **Languages**: Python 3, Node.js 22, Bun
 - **Build tools**: gcc, g++, make, cmake
 - **CLI tools**: GitHub CLI (`gh`), GitLab CLI (`glab`), sqlite3
 - **Agent tools**: `wts` (git worktree manager)
-- **Utilities**: git, git-lfs, vim, nano, jq, curl, wget, ssh, fuse3
+- **Utilities**: git, git-lfs, vim, nano, jq, bjq (experimental, for large JSON files), curl, wget, ssh, fuse3
 - **Runtime user**: Agent processes run as the non-root `worker` user without
   passwordless sudo. Bake additional system packages into the worker image or
   install them from a root-run startup script before the entrypoint drops
@@ -549,7 +550,7 @@ Keep the API's `stop_grace_period` above `API_DRAIN_MAX_MS` plus the time the AP
 
 API retrieval defaults enable hybrid search and graph expansion, with `MEMORY_DEMOTION_FLOOR=0.5` demoting only memories the agents rated wrong (`1.0` disables demotion). On the API and workers, unset `MEMORY_RATERS` enables `implicit-citation,explicit-self`; set it explicitly empty to disable all raters. The `llm` rater remains opt-in. Without embedding credentials, search falls back to full-text search, then recency when full-text search is unavailable.
 
-The bundled agent-fs service uses version 0.18.58. Provisioning seeds agent display names for readable file ownership.
+The bundled agent-fs service uses version 0.18.65. Provisioning seeds agent display names for readable file ownership.
 
 ## Environment Variables
 
@@ -594,7 +595,7 @@ The bundled agent-fs service uses version 0.18.58. Provisioning seeds agent disp
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PORT` | Port for MCP HTTP server | `3013` |
-| `API_KEY` | API key for server authentication | - |
+| `API_KEY` | API key for server authentication. Generate it with `openssl rand -hex 32`; the API logs a warning at startup when it is an example value from the docs | - |
 | `MCP_BASE_URL` | Internal/worker-facing API base (also used by the setup command) | `https://api.desplega.agent-swarm.dev` |
 | `PUBLIC_MCP_BASE_URL` | Public, externally-reachable API origin for OAuth redirect URIs + webhook URLs. Defaults to `MCP_BASE_URL` | Falls back to `MCP_BASE_URL` |
 | `SWARM_URL` | Base domain for service discovery | `localhost` |

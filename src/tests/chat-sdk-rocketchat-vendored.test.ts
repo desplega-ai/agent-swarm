@@ -148,3 +148,62 @@ describe("in-repo Rocket.Chat adapter", () => {
     }
   });
 });
+
+type InlineNode = { type: string; value?: string; children?: InlineNode[] };
+
+/** `*a* b` parses to `strong(a) b`. */
+function outline(node: InlineNode): string {
+  const content = node.value ?? (node.children ?? []).map(outline).join("");
+  return node.type === "text" ? content : `${node.type}(${content})`;
+}
+
+describe("incoming Rocket.Chat formatting", () => {
+  test.each([
+    ["*bold* and ~strike~", "strong(bold) and delete(strike)"],
+    ["(*bold*)", "(strong(bold))"],
+    ["*~both~*", "strong(delete(both))"],
+    [
+      "`SELECT * FROM t` and `SELECT * FROM u`",
+      "inlineCode(SELECT * FROM t) and inlineCode(SELECT * FROM u)",
+    ],
+    ["`*not bold*` and *bold*", "inlineCode(*not bold*) and strong(bold)"],
+    ["``a ` *b*`` and `~c~`", "inlineCode(a ` *b*) and inlineCode(~c~)"],
+    ["*run `a*b` now*", "strong(run inlineCode(a*b) now)"],
+    ["2 * 3 * 4 = 24", "2 * 3 * 4 = 24"],
+    ["2*3*4 = 24", "2*3*4 = 24"],
+    ["approx ~10ms to ~20ms", "approx ~10ms to ~20ms"],
+    ["https://example.com/~alice/docs/~bob", "link(https://example.com/~alice/docs/~bob)"],
+    ["https://example.com/*a*/~b~/", "link(https://example.com/*a*/~b~/)"],
+    ["*see https://example.com/a*", "strong(see link(https://example.com/a))"],
+  ])("parses %s", (msg, expected) => {
+    const message = adapterFor("http://localhost").parseMessage({
+      roomId: "room",
+      message: {
+        _id: "m1",
+        rid: "room",
+        msg,
+        ts: "1700000000000",
+        u: { _id: "human", username: "tester" },
+      },
+    });
+    const [paragraph] = message.formatted.children as InlineNode[];
+    expect(outline(paragraph)).toBe(`paragraph(${expected})`);
+  });
+
+  test("a backtick without a partner in its paragraph does not hide formatting", () => {
+    const { formatted } = adapterFor("http://localhost").parseMessage({
+      roomId: "room",
+      message: {
+        _id: "m1",
+        rid: "room",
+        msg: "`x *b*\n\ny` *c*",
+        ts: "1700000000000",
+        u: { _id: "human", username: "tester" },
+      },
+    });
+    expect((formatted.children as InlineNode[]).map(outline)).toEqual([
+      "paragraph(`x strong(b))",
+      "paragraph(y` strong(c))",
+    ]);
+  });
+});
