@@ -19,7 +19,7 @@ export const TRANSCRIPTION_PROVIDERS = [
     id: "openai",
     label: "OpenAI",
     keyEnv: "OPENAI_API_KEY",
-    defaultModel: "whisper-1",
+    defaultModel: "gpt-transcribe",
     defaultBaseUrl: "https://api.openai.com/v1",
   },
   {

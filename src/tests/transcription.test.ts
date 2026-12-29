@@ -108,7 +108,7 @@ describe("transcribeAudio request shape", () => {
         authorization: "Bearer stt-test-key-123456",
         xiApiKey: null,
         fields: ["file", "model"],
-        model: "whisper-1",
+        model: "gpt-transcribe",
         modelId: null,
         filename: "note.ogg",
       },
@@ -185,7 +185,7 @@ describe("provider key fallback", () => {
     expect(calledUrls).toEqual(["https://api.openai.com/v1/audio/transcriptions"]);
     expect(captured[0]).toMatchObject({
       authorization: `Bearer ${OPENAI_FAKE}`,
-      model: "whisper-1",
+      model: "gpt-transcribe",
     });
   });
 
