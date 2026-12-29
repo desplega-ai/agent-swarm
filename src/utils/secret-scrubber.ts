@@ -65,7 +65,8 @@ import { GITLEAKS_RULES } from "./secret-rules.generated";
  * overlapping hits into one marker, so a value that overlaps another one no
  * longer leaves the other's tail behind.
  * v18 = pass 2 redacts extension run credentials (`aseext_` and 64 hex).
- * v19 = `TRUSTEDROUTER_API_KEY` is a known value.
+ * v19 = pass 2 redacts TrustedRouter keys (`sk-tr-v1-`), and
+ * `TRUSTEDROUTER_API_KEY` is a known value.
  * Forward-only, on purpose without a bump: `envSecrets` and the `_BEARER` and
  * `_ENCRYPTION_KEY` suffixes apply to new writes. The next bump also re-scrubs
  * stored rows with them.
@@ -636,7 +637,13 @@ const TOKEN_REGEXES: ReadonlyArray<{ name: string; lits: string[]; re: RegExp }>
     lits: ["sk-or-"],
     re: new RegExp(String.raw`${TB}sk-or-(?:v1-)?[A-Za-z0-9_-]{20,}(?!\w)`, "g"),
   },
-  // Generic sk- legacy OpenAI keys (must come AFTER the ant/proj/or variants)
+  // TrustedRouter keys
+  {
+    name: "trustedrouter_key",
+    lits: ["sk-tr-"],
+    re: new RegExp(String.raw`${TB}sk-tr-v1-[A-Za-z0-9_-]{20,}(?!\w)`, "g"),
+  },
+  // Generic sk- legacy OpenAI keys (must come AFTER the ant/proj/or/tr variants)
   {
     name: "sk_key",
     lits: ["sk-"],

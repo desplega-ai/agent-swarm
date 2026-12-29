@@ -348,7 +348,6 @@ export const OPENAI_COMPATIBLE_PROVIDERS = {
     description:
       "One key for many model providers, with an attested gateway and zero-retention and end-to-end encrypted routes.",
     baseUrl: "https://api.trustedrouter.com/v1",
-    baseUrlLocked: true,
     // `/models` is public and answers 200 for any key.
     keyCheckPath: "/key",
     docsUrl: "https://trustedrouter.com/docs",

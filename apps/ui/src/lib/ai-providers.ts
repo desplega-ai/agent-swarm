@@ -625,6 +625,14 @@ export const AI_PROVIDERS: AiProvider[] = [
         kind: "pool",
         placeholder: "sk-tr-v1-...",
       },
+      {
+        key: "TRUSTEDROUTER_BASE_URL",
+        label: "Base URL",
+        kind: "text",
+        optional: true,
+        placeholder: "https://api.trustedrouter.com/v1",
+        help: "OpenAI-compatible API root. Leave it empty for the default.",
+      },
     ],
   },
   {
