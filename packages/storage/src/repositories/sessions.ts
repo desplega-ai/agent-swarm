@@ -1,4 +1,4 @@
-import { epochMs, nowIso } from "../dialect";
+import { epochMs, forUpdate, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
 import {
   EMPTY,
@@ -539,7 +539,15 @@ export type SourceBackfillRootRow = {
   contextKey: string | null;
 };
 
+type DeletionTask = Pick<
+  TaskRow,
+  "id" | "status" | "requestedByUserId" | "workflowRunStepId" | "scheduleId"
+>;
+
 export interface SessionsRepository {
+  lockDeletionTasks(ids: string[]): Promise<DeletionTask[]>;
+  sessionDeletionBlocker(ids: string[], owner: string): Promise<"active" | "dependency" | null>;
+  deleteSessionData(ids: string[]): Promise<void>;
   // ---- session_logs ----
   /** `lineNumber` of the newest stored line of `(sessionId, iteration)`, by insert order. */
   lastLogLineNumber(sessionId: string, iteration: number): Promise<number | null>;
@@ -962,6 +970,68 @@ const COMPOSITION_COLUMNS = sql`id, "taskId", "agentId", "sessionId", seq, provi
 
 export abstract class BaseSessionsRepository implements SessionsRepository {
   constructor(protected readonly db: SqlExecutor) {}
+
+  lockDeletionTasks(ids: string[]): Promise<DeletionTask[]> {
+    return this.db.query(sql`SELECT id, status, "requestedByUserId", "workflowRunStepId", "scheduleId"
+      FROM agent_tasks WHERE id IN (${sqlList(ids)}) ORDER BY id${forUpdate}`);
+  }
+
+  /** A single scan of external dependencies, using each engine's JSON expansion. */
+  protected abstract externalDependents(chain: SqlQuery): SqlQuery;
+
+  /** Called with the complete, locked parent chain inside the deletion transaction. */
+  async sessionDeletionBlocker(
+    ids: string[],
+    owner: string,
+  ): Promise<"active" | "dependency" | null> {
+    const deleting = sql`WITH deleting AS (SELECT id FROM agent_tasks WHERE id IN (${sqlList(ids)}))`;
+    const chain = sql`SELECT id FROM deleting`;
+    if (
+      await this.db.get(sql`${deleting} SELECT 1 WHERE
+      EXISTS (SELECT 1 FROM active_sessions WHERE "taskId" IN (${chain}))
+      OR EXISTS (SELECT 1 FROM approval_requests WHERE "sourceTaskId" IN (${chain}) AND status = 'pending')
+      OR EXISTS (SELECT 1 FROM task_steering_messages WHERE task_id IN (${chain}) AND status IN ('pending','delivered'))
+      OR EXISTS (SELECT 1 FROM script_runs WHERE "sourceTaskId" IN (${chain}) AND status IN ('running','paused'))
+      OR EXISTS (SELECT 1 FROM runtime_instances WHERE task_id IN (${chain}) AND status <> 'offline' AND idle_since IS NULL)
+      OR EXISTS (SELECT 1 FROM deferred_task_wait_members m JOIN deferred_task_waits w ON w."scheduleId" = m."scheduleId"
+        WHERE m."taskId" IN (${chain}) AND w.status = 'pending')`)
+    )
+      return "active";
+
+    // Share history must survive revocation. Deleting a previously shared root
+    // would cascade through that history, so fail closed even after unsharing.
+    if (
+      await this.db.get(sql`${deleting} SELECT 1 WHERE
+      EXISTS (${this.externalDependents(chain)})
+      OR EXISTS (SELECT 1 FROM session_shares WHERE "rootTaskId" IN (${chain}))
+      OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE "parentTaskId" IN (${chain}))
+      OR EXISTS (SELECT 1 FROM extensions WHERE "setupTaskId" IN (${chain}))
+      OR EXISTS (SELECT 1 FROM agent_tasks WHERE "dispatchedByTaskId" IN (${chain}) AND id NOT IN (${chain}))
+      OR EXISTS (SELECT 1 FROM task_steering_messages WHERE task_id IN (${chain}) AND created_by_user_id <> ${owner})
+      OR EXISTS (SELECT 1 FROM task_steering_messages WHERE promoted_task_id IN (${chain}) AND task_id NOT IN (${chain}))
+      OR EXISTS (SELECT 1 FROM task_ui_action_runs WHERE result_task_id IN (${chain}) AND task_id NOT IN (${chain}))`)
+    )
+      return "dependency";
+    return null;
+  }
+
+  async deleteSessionData(ids: string[]): Promise<void> {
+    const chain = sqlList(ids);
+    // Only task-scoped rows. Provider session ids can be reused by other tasks.
+    await this.db.run(sql`DELETE FROM session_logs WHERE "taskId" IN (${chain})`);
+    await this.db.run(sql`DELETE FROM session_tokens WHERE "taskId" IN (${chain})`);
+    await this.db.run(
+      sql`DELETE FROM inbox_item_state WHERE "itemType" IN ('to_read', 'broken_task') AND "itemId" IN (${chain})`,
+    );
+    await this.db.run(
+      sql`DELETE FROM user_favorites WHERE "itemType" = 'session' AND "itemId" IN (${chain})`,
+    );
+    await this.db.run(sql`DELETE FROM links WHERE "fromKind" = 'task' AND "fromRef" IN (${chain})`);
+    // FK cascades remove messages, snapshots, UI specs, citations and attachment
+    // associations. Existing triggers retain file mappings and maintain summaries.
+    const result = await this.db.run(sql`DELETE FROM agent_tasks WHERE id IN (${chain})`);
+    if (result.changes !== ids.length) throw new Error("Session changed during deletion");
+  }
 
   // ---- session_logs ----
 

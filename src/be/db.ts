@@ -63,7 +63,7 @@ import {
 } from "../prompts/defaults";
 import { userAccessTopic } from "../realtime/access-topics";
 import { realtimeBus } from "../realtime/bus";
-import { TaskRoutingAuthorizationError } from "../tasks/errors";
+import { TaskDependencyValidationError, TaskRoutingAuthorizationError } from "../tasks/errors";
 import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { _resolveIntegrationType, emitIntegrationConnected, telemetry } from "../telemetry";
 import { recordHitlCreated, recordHitlSettled, recordWorkflowStep } from "../telemetry-activity";
@@ -2350,6 +2350,9 @@ export async function createTaskExtended(
   // in-flight chain move commits before the read. Scenario: stress-task-create.
   const readCommitted =
     txMode?.readCommitted === true &&
+    // A concurrent session delete scans the parent tree. Keep child inserts
+    // serializable so a stale scan cannot commit an orphan on Postgres.
+    !options?.parentTaskId &&
     !options?.workflowRunStepId &&
     (!options?.dependsOn || options.dependsOn.length === 0) &&
     (options?.bypassTrackerContextDedup || !isLinearTrackerContextKey(options?.contextKey));
@@ -2374,8 +2377,10 @@ export async function createTaskExtended(
       // A chain move (a user move, the source key backfill) can commit between
       // the parent read above and this write lock. Its chain query did not see
       // this child, so take the parent's key as it is now.
-      if (readCommitted && keyInherited && options?.parentTaskId) {
-        await tasks.lockTask(options.parentTaskId);
+      // A concurrent session deletion must not leave a new orphan, even
+      // when the caller supplied its own key.
+      if (options?.parentTaskId && !(await tasks.lockTask(options.parentTaskId))) {
+        throw new TaskDependencyValidationError("Parent task no longer exists");
       }
       const parentKey =
         keyInherited && options?.parentTaskId

@@ -297,6 +297,7 @@ export function SessionsV2Shell() {
                   renaming={isActive && renaming?.id === id && renaming.pane === pane}
                   onRenamingChange={handleSessionRenaming}
                   onMove={moveSessions}
+                  onDelete={url.closeTab}
                   onRevealGroup={revealGroup}
                   keysActive={isActive && activePane === pane}
                 />

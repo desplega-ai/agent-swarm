@@ -12,6 +12,7 @@ import openapiTS, { astToString } from "openapi-typescript";
 
 /** Path -> methods the client calls. Add an entry here when the client grows. */
 const OPERATIONS: Record<string, string[]> = {
+  "/api/sessions/{rootTaskId}": ["delete"],
   "/api/tasks": ["post"],
   "/api/tasks/{id}": ["get"],
   "/api/agents": ["get"],

@@ -106,6 +106,11 @@ const subscription = (filter: SessionCostSummaryFilter) =>
 const SLIM_ROOT_COLUMNS = new SqlQuery([LIST_COLUMNS.slim.replaceAll("agent_tasks.", "r.")], []);
 
 export class SqliteSessionsRepository extends BaseSessionsRepository {
+  protected externalDependents(chain: SqlQuery): SqlQuery {
+    return sql`SELECT 1 FROM agent_tasks t, json_each(t."dependsOn") AS dep
+      WHERE dep.value IN (${chain}) AND t.id NOT IN (${chain})`;
+  }
+
   /** CROSS JOIN pins the loop order: page rows outer, the root primary key inner. */
   protected override sessionPageJoin(): SqlQuery {
     return sql`CROSS JOIN`;

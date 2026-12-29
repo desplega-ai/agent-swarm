@@ -76,6 +76,7 @@ import {
   AgentTaskSchema,
   AgentTaskStatusSchema,
   AssetKeySchema,
+  isTerminalTaskStatus,
   SessionAccessSchema,
   SessionOwnerSchema,
   SessionSharesSchema,
@@ -90,7 +91,7 @@ import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
 import { canMutateTaskNamespace } from "./assets";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
 import { createListTotalCache } from "./list-total-cache";
-import { authUserId, requireWorkerTokenManager } from "./request-principal";
+import { agentFirstPrincipal, authUserId, requireWorkerTokenManager } from "./request-principal";
 import { route } from "./route-def";
 import {
   deniesNonOwnerTaskWrite,
@@ -866,6 +867,71 @@ async function withDispatchedTasks(
   return [...chain, ...visible].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+async function deleteConversation(
+  rootId: string,
+  owner: string,
+): Promise<{ deletedTasks: number } | { status: 403 | 404 | 409; error: string }> {
+  const storage = getStorage();
+  const { tasks, sessions } = storage.repos;
+  return storage.transaction(async () => {
+    const active = {
+      status: 409,
+      error: "Finish or cancel all tasks and wait for active operations and approvals to close.",
+    } as const;
+    const dependency = {
+      status: 409,
+      error:
+        "This session has sharing history, another person's messages or linked work that must be preserved.",
+    } as const;
+    // The detail API also shows readable dispatches from other sessions.
+    // Only parentTaskId determines membership for destructive operations.
+    const root = await tasks.lockTask(rootId);
+    if (!root || root.parentTaskId !== null) {
+      return { status: 404, error: "Session root not found" } as const;
+    }
+    if (root.requestedByUserId !== owner) {
+      return { status: 403, error: "Only the session owner can delete it." } as const;
+    }
+    const ids = await sessions.listChainTaskIds(rootId);
+    const rows = await sessions.lockDeletionTasks(ids);
+    if (rows.length !== ids.length) return dependency;
+    for (const row of rows) {
+      if (
+        (row.requestedByUserId && row.requestedByUserId !== owner) ||
+        row.workflowRunStepId ||
+        row.scheduleId
+      )
+        return dependency;
+      if (!isTerminalTaskStatus(row.status)) return active;
+    }
+    const blocker = await sessions.sessionDeletionBlocker(ids, owner);
+    if (blocker) return blocker === "active" ? active : dependency;
+    await sessions.deleteSessionData(ids);
+    return { deletedTasks: ids.length };
+  });
+}
+
+const deleteSession = route({
+  method: "delete",
+  path: "/api/sessions/{rootTaskId}",
+  pattern: ["api", "sessions", null],
+  session: { taskParam: "rootTaskId" },
+  summary: "Permanently delete your finished private conversation",
+  description:
+    "Only the root owner with session.delete can delete the whole task tree. Done is optional. Active work, share history and external dependencies block deletion.",
+  tags: ["Sessions"],
+  params: z.object({ rootTaskId: z.string() }),
+  responses: {
+    200: { description: "Deleted conversation", schema: z.object({ deletedTasks: z.number() }) },
+    401: { description: "Unauthorized" },
+    403: { description: "Owner and session.delete required" },
+    404: { description: "Session root not found" },
+    409: { description: "Active work or protected dependencies" },
+  },
+  auth: { apiKey: true },
+  rbac: { permission: "session.delete" },
+});
+
 const getSession = route({
   method: "get",
   path: "/api/sessions/{rootTaskId}",
@@ -1396,6 +1462,35 @@ export async function handleSessions(
         moveSessionPrefix.respond(res, 200, { moved, skipped, remaining });
       },
     );
+    return true;
+  }
+
+  if (deleteSession.match(req.method, pathSegments)) {
+    const parsed = await deleteSession.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const actor = await resolveSessionActor(req, myAgentId);
+    const principal = await agentFirstPrincipal(req, myAgentId);
+    if (
+      actor.kind !== "user" ||
+      !actor.userId ||
+      !can({
+        principal,
+        verb: "session.delete",
+        resource: { kind: "none" },
+        source: "http",
+      }).allow
+    ) {
+      jsonError(res, "Only the owner with permission to delete sessions can do this.", 403);
+      return true;
+    }
+    const rootId = parsed.params.rootTaskId;
+    const result = await deleteConversation(rootId, actor.userId);
+    if ("error" in result) {
+      jsonError(res, result.error, result.status);
+      return true;
+    }
+    realtimeBus.publish(sessionAccessTopic(rootId), null);
+    deleteSession.respond(res, 200, result);
     return true;
   }
 

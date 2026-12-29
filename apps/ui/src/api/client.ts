@@ -4602,6 +4602,17 @@ class ApiClient {
     return (await res.json()) as SessionPrefixMoveResult;
   }
 
+  async deleteSession(rootTaskId: string): Promise<void> {
+    const res = await fetch(`${this.getBaseUrl()}/api/sessions/${encodeURIComponent(rootTaskId)}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new Error(body?.error ?? `Failed to delete session (${res.status})`);
+    }
+  }
+
   /** The error carries the HTTP `status` (403: the caller has no access to this session). */
   async getSession(rootTaskId: string, view?: "core"): Promise<SessionDetailResponse> {
     const url = `${this.getBaseUrl()}/api/sessions/${encodeURIComponent(rootTaskId)}${view ? `?view=${view}` : ""}`;

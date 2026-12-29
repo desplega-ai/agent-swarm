@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { closeDb, createUser, getDbClient, initDb, updateUser } from "../be/db";
+import { closeDb, createTaskExtended, createUser, getDbClient, initDb, updateUser } from "../be/db";
 import { ensureRbacSeedsSynced, setUserRoles } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
 import { mintToken } from "../be/users";
 import { WEB_SESSION_LABEL } from "../be/web-login";
 import { handleCore } from "../http/core";
+import { handleSessions } from "../http/sessions";
 import { handleUsers } from "../http/users";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { handleWebLogin } from "../http/web-login";
@@ -42,6 +43,7 @@ beforeAll(async () => {
       const segments = getPathSegments(req.url || "");
       const query = parseQueryParams(req.url || "");
       if (await handleWebLogin(req, res, segments, query)) return;
+      if (await handleSessions(req, res, segments, query)) return;
       if (await handleUsers(req, res, segments, query)) return;
       res.writeHead(404).end();
     } catch (error) {
@@ -185,6 +187,18 @@ describe("native web authentication through the HTTP gate", () => {
     expect(who.user.id).toBe(member.id);
     expect(who.grants.grantsAll).toBe(false);
     expect(who.grants.roles).toEqual(["requester"]);
+
+    // The cookie authenticates the owner, independently of the conversation lifecycle.
+    const task = await createTaskExtended("private web chat", {
+      requestedByUserId: member.id,
+      source: "ui",
+    });
+    await getDbClient().run("UPDATE agent_tasks SET status = 'completed' WHERE id = ?", [task.id]);
+    const sessionPath = `/api/sessions/${task.id}`;
+    expect((await call(sessionPath, "DELETE", undefined, adminCookie)).status).toBe(403);
+    expect((await call(sessionPath, "DELETE", undefined, memberCookie)).status).toBe(200);
+    expect((await call("/api/whoami", "GET", undefined, memberCookie)).status).toBe(200);
+
     expect(
       (
         await call(

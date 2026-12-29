@@ -15,6 +15,14 @@ While the page is open, the global navigation collapses to icons. Drag the edge 
   Sessions needs an API at version 2.5.1 or later. With an older API, the dashboard shows an upgrade screen. Read state, Done, and Later need a dashboard user. With the operator key and no picked user, the sidebar shows every session and hides those controls.
 </Callout>
 
+## Delete a conversation
+
+Open the conversation from any section, including **Done**. Select the trash icon **Delete session** in its header and confirm **Delete permanently**. Choose **Cancel** to keep it. **Done** still archives a session for you and can be reversed.
+
+Only the owner with the `session.delete` permission can delete a private conversation. Finish or cancel all tasks first. Active operations, pending approvals, sharing history, other authors' messages and linked work can prevent deletion.
+
+Deletion removes the root task, its descendants, messages, session logs, attachment associations, stars and triage state. It keeps the files, independent tasks, user accounts, audit records and usage costs. You cannot undo deletion.
+
 ## The sidebar
 
 The sidebar shows these sections, from top to bottom:

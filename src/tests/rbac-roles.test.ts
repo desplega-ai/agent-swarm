@@ -24,6 +24,7 @@ const REQUESTER_VERBS = [
   "objects.read",
   "objects.write",
   "page.launch",
+  "session.delete",
   "session.presence",
   "session.share",
   "task.action.own",

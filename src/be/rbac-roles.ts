@@ -61,6 +61,7 @@ export const BUILTIN_ROLES = [
       "task.fs.mutate",
       "favorite.write.own",
       "checklist.write.own",
+      "session.delete",
       "session.share",
       "session.presence",
       "task.steer.own",

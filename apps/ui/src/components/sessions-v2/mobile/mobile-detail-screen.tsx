@@ -48,6 +48,7 @@ import { useLocalToggle } from "@/hooks/use-local-toggle";
 import { peerColorVar } from "@/lib/comb/presence";
 import { useCan } from "@/lib/use-can";
 import { sessionDisplayTitle } from "@/lib/utils";
+import { DeleteSessionButton } from "../delete-session-button";
 import { PeoplePill } from "../pane/people-pill";
 import { useSessionItem } from "../pane/session-header";
 import { TriageNote, useSessionMeta } from "../pane/session-meta-line";
@@ -294,6 +295,7 @@ function DetailHeader({
                   />
                 ) : null}
               </span>
+              <DeleteSessionButton detail={detail} onDelete={onBack} />
               <Button
                 ref={actionsRef}
                 variant="ghost"

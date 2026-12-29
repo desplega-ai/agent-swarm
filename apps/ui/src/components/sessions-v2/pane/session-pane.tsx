@@ -22,6 +22,7 @@ export const SessionPane = memo(function SessionPane({
   renaming,
   onRenamingChange,
   onMove,
+  onDelete,
   onRevealGroup,
   keysActive = true,
   active = true,
@@ -33,6 +34,7 @@ export const SessionPane = memo(function SessionPane({
   onRenamingChange: (id: string, pane: PaneIndex, renaming: boolean) => void;
   /** Opens the sidebar's move dialog. `returnFocus` runs when it closes. */
   onMove: (sessions: SessionListItem[], returnFocus: () => void) => void;
+  onDelete: (id: string) => void;
   /** Shows a group in the sidebar tree (null: No group). */
   onRevealGroup: (groupKey: string | null) => void;
   /** The pane keys (`e`, `l`, `u`, `m`) act here: the active pane of a split. */
@@ -67,6 +69,7 @@ export const SessionPane = memo(function SessionPane({
                 renaming={renaming}
                 onRenamingChange={handleRenamingChange}
                 onMove={onMove}
+                onDelete={onDelete}
                 onRevealGroup={onRevealGroup}
               />
             ) : isLoading ? (

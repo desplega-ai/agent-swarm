@@ -51,6 +51,7 @@ export const PERMISSION_AREA_MAP = {
   "task.steer.own": { area: "sessions-tasks", level: "manage" },
   "task.action.own": { area: "sessions-tasks", level: "manage" },
   "task.fs.mutate": { area: "sessions-tasks", level: "manage" },
+  "session.delete": { area: "sessions-tasks", level: "manage" },
   "session.share": { area: "sessions-tasks", level: "manage" },
   "task.progress.write": { area: "sessions-tasks", level: "manage" },
 

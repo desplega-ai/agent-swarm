@@ -278,6 +278,43 @@ test.describe("desktop", () => {
     await clean.assertClean();
   });
 
+  test("Delete permanently removes only the selected Done session", async ({
+    page,
+    api,
+    swarm,
+    seed,
+  }) => {
+    const keep = await startSession(api, seed!.user.id, "keep");
+    const session = await startSession(api, seed!.user.id, "delete");
+    await page.goto(`/sessions/${session.id}`);
+    const trash = page.getByRole("button", { name: "Delete session", exact: true });
+    await trash.click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText(session.title);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await trash.click();
+    await dialog.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Finish or cancel");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await api.post(`/api/tasks/${session.id}/cancel`, {});
+    await page.getByRole("group", { name: "Triage" }).getByRole("button", { name: "Done" }).click();
+    await expect
+      .poll(async () => (await sessionFor(swarm, seed!.user.id, session.id)).readState)
+      .toBe("done");
+    await expand(page.getByRole("tree", { name: "Sessions" }), "Done");
+    await trash.click();
+    await dialog.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(page.getByText("Session deleted", { exact: true })).toBeVisible();
+    await expect(page).not.toHaveURL(new RegExp(session.id));
+    await page.reload();
+    await expect(page.getByText(session.title)).toHaveCount(0);
+    const response = await fetch(`${swarm.apiUrl}/api/sessions/${session.id}`, {
+      headers: { Authorization: `Bearer ${swarm.apiKey}`, "x-swarm-user-id": seed!.user.id },
+    });
+    expect(response.status).toBe(404);
+    await sessionFor(swarm, seed!.user.id, keep.id);
+  });
+
   test("Done moves the session to Done", async ({ page, api, swarm, seed, clean }) => {
     const session = await startSession(api, seed!.user.id, "done");
     await page.goto(`/sessions/${session.id}`);
@@ -816,6 +853,16 @@ test.describe("phone", () => {
   test.beforeEach(({ seed, isMobile }) => {
     test.skip(!seed, "remote run without seed");
     test.skip(!isMobile, "phone layout, runs on the mobile-iphone project");
+  });
+
+  test("Delete permanently closes the phone detail screen", async ({ page, api, seed }) => {
+    const session = await startSession(api, seed!.user.id, "phone delete");
+    await api.post(`/api/tasks/${session.id}/cancel`, {});
+    await page.goto(`/sessions/${session.id}`);
+    await page.getByRole("button", { name: "Delete session", exact: true }).tap();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete permanently" }).tap();
+    await expect(page.getByText("Session deleted", { exact: true })).toBeVisible();
+    await expect(page).not.toHaveURL(new RegExp(session.id));
   });
 
   test("Tab enters the phone session tree and Enter opens a session", async ({

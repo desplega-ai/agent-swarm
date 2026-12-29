@@ -125,6 +125,10 @@ export const PERMISSIONS = {
       "Write a task's progress, status, or output (its assignee, a lead, a human, or anyone while unassigned).",
     namespace: "task",
   },
+  "session.delete": {
+    description: "Permanently delete a finished conversation owned by the caller.",
+    namespace: "task",
+  },
   "session.share": {
     description:
       "Change who can view or edit a session the principal owns (the owner check runs in the handler).",

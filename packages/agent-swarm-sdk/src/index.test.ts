@@ -240,3 +240,13 @@ describe("agents, memory, scripts", () => {
     expect(error.run.exitCode).toBe(1);
   });
 });
+
+test("sessions.delete uses the encoded root and returns the task count", async () => {
+  const { fetch, calls } = mockFetch([{ body: { deletedTasks: 2 } }]);
+  const swarm = createSwarm({ baseUrl: "https://example.test", apiKey: "test", fetch });
+  expect(await swarm.sessions.delete("a/b")).toEqual({ deletedTasks: 2 });
+  expect(calls[0]).toMatchObject({
+    method: "DELETE",
+    url: "https://example.test/api/sessions/a%2Fb",
+  });
+});

@@ -26,6 +26,7 @@ import { groupCrumb, isNoGroupKey } from "@/lib/session-groups";
 import { itemFromDetail, userName } from "@/lib/sessions-v2";
 import { useCan } from "@/lib/use-can";
 import { cn, sessionDisplayTitle } from "@/lib/utils";
+import { DeleteSessionButton } from "../delete-session-button";
 import { GroupCrumbIcon } from "../group-crumb-icon";
 import { SessionStar } from "../group-tab-star";
 import { PeoplePill } from "./people-pill";
@@ -112,6 +113,7 @@ export const SessionHeader = memo(function SessionHeader({
   renaming,
   onRenamingChange,
   onMove,
+  onDelete,
   onRevealGroup,
   keysActive = true,
 }: {
@@ -123,6 +125,7 @@ export const SessionHeader = memo(function SessionHeader({
   onRenamingChange: (renaming: boolean) => void;
   /** Opens the sidebar's move dialog. `returnFocus` runs when it closes. */
   onMove: (sessions: SessionListItem[], returnFocus: () => void) => void;
+  onDelete: (id: string) => void;
   /** Shows a group in the sidebar tree (null: No group). */
   onRevealGroup: (groupKey: string | null) => void;
   /** The triage keys act on this header (the active pane of a split). */
@@ -174,6 +177,7 @@ export const SessionHeader = memo(function SessionHeader({
               }
             />
             <TriageButtons session={session} onMove={onMove} keysActive={keysActive} />
+            <DeleteSessionButton detail={detail} onDelete={onDelete} />
             {shareOwner && shareState ? (
               <>
                 <Separator

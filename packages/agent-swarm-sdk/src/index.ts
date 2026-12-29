@@ -358,6 +358,14 @@ export function createSwarm(options: SwarmOptions = {}) {
 
   return {
     tasks,
+    sessions: {
+      /** Permanently delete an owned, finished private conversation. */
+      delete: (rootTaskId: string) =>
+        call<Json<paths["/api/sessions/{rootTaskId}"]["delete"]["responses"][200]>>(
+          "DELETE",
+          `/api/sessions/${id(rootTaskId)}`,
+        ),
+    },
 
     agents: {
       /** Agents with their capacity. */

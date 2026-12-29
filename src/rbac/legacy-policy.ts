@@ -319,6 +319,7 @@ export const LEGACY_POLICY = {
   "task.action.own": requesterOwnsTask,
   "task.fs.mutate": taskFsMutate,
   "task.parent.attach": taskFsMutate,
+  "session.delete": operatorOrUser,
   "session.share": operatorOrUser,
   "session.presence": operatorOrUser,
   "session.read.all": operatorOrUser,

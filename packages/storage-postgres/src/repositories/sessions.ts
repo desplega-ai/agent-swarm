@@ -53,7 +53,7 @@ import {
   threadPromptSql,
   threadRootsSql,
 } from "./session-tree";
-import { LIST_COLUMNS } from "./tasks";
+import { jsonArrayElements, LIST_COLUMNS } from "./tasks";
 
 type SumRow = { total: number };
 
@@ -142,6 +142,11 @@ type DriftRowParts = {
 const SLIM_ROOT_COLUMNS = new SqlQuery([LIST_COLUMNS.slim.replaceAll("agent_tasks.", "r.")], []);
 
 export class PostgresSessionsRepository extends BaseSessionsRepository {
+  protected externalDependents(chain: SqlQuery): SqlQuery {
+    return sql`SELECT 1 FROM agent_tasks t, ${jsonArrayElements(sql`t."dependsOn"`)} AS dep(value)
+      WHERE dep.value IN (${chain}) AND t.id NOT IN (${chain})`;
+  }
+
   /**
    * Unrevoked tokens first, from the small partial index of migration 434 (most
    * rows are revoked); a revoked or unknown hash falls back to the full lookup.
