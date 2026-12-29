@@ -5,6 +5,7 @@
     "slack",
     "github",
     "gitlab",
+    "forgejo",
     "azure-devops",
     "bitbucket",
     "linear",

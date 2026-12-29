@@ -256,6 +256,7 @@ function azureDevOpsEvents(eventType: string | undefined, body: unknown): Found[
 const EVENTS: Record<VcsProvider, (eventType: string | undefined, body: unknown) => Found[]> = {
   github: githubEvents,
   gitlab: (_eventType, body) => gitlabEvents(body),
+  forgejo: () => [],
   bitbucket: bitbucketEvents,
   "azure-devops": azureDevOpsEvents,
 };

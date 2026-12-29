@@ -303,6 +303,7 @@ async function azureState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
 const LOOKUPS: Record<VcsProvider, (ref: VcsLinkRef) => Promise<VcsLinkState | null>> = {
   github: githubState,
   gitlab: gitlabState,
+  forgejo: async () => null,
   bitbucket: bitbucketState,
   "azure-devops": azureState,
 };

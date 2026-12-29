@@ -65,6 +65,7 @@ export const TASK_SOURCES = [
   "gitlab",
   "azure-devops",
   "bitbucket",
+  "forgejo",
   "agentmail",
   "system",
   "schedule",

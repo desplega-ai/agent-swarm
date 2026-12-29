@@ -640,6 +640,49 @@ export const INTEGRATIONS: IntegrationDef[] = [
     ],
   },
 
+  {
+    id: "forgejo",
+    name: "Forgejo",
+    description:
+      "Connect a self-hosted repository and create review tasks from issues and pull requests.",
+    category: "issues",
+    iconKey: "git-merge",
+    logoSrc: "/integration-logos/forgejo.svg",
+    docsUrl: "https://forgejo.org/docs/latest/user/api/usage/",
+    disableKey: "FORGEJO_DISABLE",
+    fields: [
+      {
+        key: "FORGEJO_URL",
+        label: "Server URL",
+        type: "text",
+        required: true,
+        placeholder: "https://git.example.org",
+        helpText: "Must match FORGEJO_ALLOWED_ORIGIN on the API.",
+      },
+      {
+        key: "FORGEJO_REPO",
+        label: "Repository",
+        type: "text",
+        required: true,
+        placeholder: "owner/repo",
+      },
+      {
+        key: "FORGEJO_TOKEN",
+        label: "Personal access token",
+        type: "password",
+        required: true,
+        isSecret: true,
+        writeOnly: true,
+      },
+      {
+        key: "FORGEJO_WEBHOOK_SECRET",
+        label: "Webhook secret (optional)",
+        type: "password",
+        isSecret: true,
+        writeOnly: true,
+      },
+    ],
+  },
   // --------------------------------------------------------------- GitLab
   {
     id: "gitlab",

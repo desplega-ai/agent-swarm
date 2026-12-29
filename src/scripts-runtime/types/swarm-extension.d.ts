@@ -14,6 +14,7 @@ declare module "swarm-extension" {
       | "gitlab"
       | "azure-devops"
       | "bitbucket"
+      | "forgejo"
       | "agentmail"
       | "system"
       | "schedule"
@@ -57,7 +58,7 @@ declare module "swarm-extension" {
         }
       | undefined;
     overrideSlackContext?: boolean | undefined;
-    vcsProvider?: "github" | "gitlab" | "azure-devops" | "bitbucket" | undefined;
+    vcsProvider?: "github" | "gitlab" | "azure-devops" | "bitbucket" | "forgejo" | undefined;
     vcsRepo?: string | undefined;
     vcsEventType?: string | undefined;
     vcsNumber?: number | undefined;
@@ -173,6 +174,7 @@ declare module "swarm-extension" {
       | "gitlab"
       | "azure-devops"
       | "bitbucket"
+      | "forgejo"
       | "agentmail"
       | "system"
       | "schedule"
@@ -249,7 +251,7 @@ declare module "swarm-extension" {
       | undefined;
     slackProgressMessageTs?: string | undefined;
     slackTreeRootMessageTs?: string | undefined;
-    vcsProvider?: "github" | "gitlab" | "azure-devops" | "bitbucket" | undefined;
+    vcsProvider?: "github" | "gitlab" | "azure-devops" | "bitbucket" | "forgejo" | undefined;
     vcsRepo?: string | undefined;
     vcsEventType?: string | undefined;
     vcsNumber?: number | undefined;

@@ -1,0 +1,34 @@
+---
+title: Forgejo
+description: Connect a self-hosted Forgejo repository and create review tasks from issues and pull requests.
+---
+
+## Connect a repository
+
+1. On the Swarm API container set `FORGEJO_ALLOWED_ORIGIN=https://git.example.org`. Use the canonical lower-case HTTPS origin of a dedicated, trusted Forgejo server, with an explicit non-default port if needed. Use a DNS name, a trusted certificate and the site root. IP literals, URL credentials, subpaths and redirects are unsupported. Restrict network egress and control DNS for this host. Recreate the API after changing deployment settings.
+2. Sign in as a Swarm administrator. Open **Tools → Code and issues → Forgejo** or **Setup → Integrations → Forgejo**. Both edit the same global settings. Enter the matching server URL, a single case-sensitive `owner/repository` and a personal access token for a dedicated account with only the needed access. Start with `read:user`, `read:repository` and `read:issue`.
+3. Wait for Saved, then select **Test connection**. This checks the authenticated login and canonical repository via `GET /api/v1/user` and `GET /api/v1/repos/{owner}/{repo}`. Issue and pull request permissions are checked when reading the specific item.
+4. Choose **Issue** or **Pull request**, enter its number and select **Create review task**. Open the resulting session. The API re-reads the item, checks the number, kind and canonical URL, and passes its title and link to the task. Review untrusted content only on isolated workers. A lead receives the task when available. The task owner is the importing user. Artefatos uses the structured provider and matching configured repository on permitted tasks. Unverified links and historical tasks without matching provenance stay unclassified.
+
+The dashboard uses `POST /api/forgejo/check` and `POST /api/forgejo/import` (for example `{"kind":"pulls","number":12}`). Only a human administrator can configure or import. The URL and repository are `FORGEJO_URL` and `FORGEJO_REPO`. The API encrypts `FORGEJO_TOKEN` and `FORGEJO_WEBHOOK_SECRET` in Swarm config and excludes them from worker exports and config reads. Protect the deployment encryption key. Replace secrets in the form. Reset clears editable non-secret settings and retains write-only secrets. Revoke credentials at Forgejo before changing hosts or decommissioning. Disabling the integration stops API calls and event imports. Worker credentials have a separate lifecycle.
+
+## Optional signed events
+
+Set both deployment values on the API and restart it.
+
+- `FORGEJO_WEBHOOK_ACTOR_ID` is the positive numeric ID of one trusted Forgejo author and sender.
+- `FORGEJO_WEBHOOK_OWNER_ID` is the Swarm user ID of an active administrator who will own these review tasks.
+
+Save a separate random webhook secret (for example 32 random bytes encoded as hex) in the pane and the repository's Forgejo webhook settings. Send JSON via HTTPS POST to `/api/forgejo/webhook` on the Swarm API. Enable issue and pull request events. Forward the original request body and Forgejo headers unchanged. Keep the endpoint rate-limited. The API checks the hex HMAC-SHA256 in `X-Forgejo-Signature`, requires a UUID in `X-Forgejo-Delivery`, and handles `X-Forgejo-Event` values `issues` and `pull_request` with action `opened` only. Payloads are limited to 1 MiB. The API verifies the repository ID and open item's author against Forgejo. Repeated deliveries and manual imports share a persistent deduplication key per Swarm owner, origin, repository ID, item type and number. Skipped events return `created: false`.
+
+## Optional Git access for trusted Docker workers
+
+Register the repository separately under Repositories using its plain HTTPS clone URL, e.g. `https://git.example.org/team/app.git`. On each trusted worker set the same `FORGEJO_ALLOWED_ORIGIN`, `FORGEJO_GIT_USER` and `FORGEJO_GIT_REPO=team/app`. Mount a separate repository-limited access token as a read-only file at `/run/secrets/forgejo_git_token` readable by the worker account. Recreate the worker. Grant repository read for clone/fetch and write only if push is required. Worker processes can read this file. Never mount it on workers running untrusted code. Remove the mount and revoke this token independently when retiring access.
+
+The Git helper checks protocol, host, port, username and repository path and reads the token only on credential lookup. Use standard Git commands without inline passwords. Avoid credential tracing. The integration supports one repository, HTTPS Git and inbound review tasks. It does not post comments, open or merge PRs, discover PRs by branch, sync CI or link states, dispatch workflow events, configure SSH or provision a webhook automatically.
+
+## Isolated smoke test
+
+With the local login overlay (`docker-compose.local-auth.yml`), the API reads the three deployment variables above from Compose. Use a separate Compose project with unique container names, fresh volumes, unique local ports and synthetic accounts. Verify that no external volumes, host data directories, production secrets or existing networks are shared. Use a disposable Forgejo repository with trusted HTTPS in the test network. Test both panes, import an issue twice, open a PR as the pinned sender and redeliver its signed event. Expect one task per item for the same owner. Check the session and its file visibility with an unrelated user. On a disposable worker clone, fetch and push to a temporary branch and check that the remote URL contains no credentials. Revoke test tokens after validation.
+
+See the [Forgejo API authentication guide](https://forgejo.org/docs/latest/user/api/usage/) and [Forgejo webhook reference](https://forgejo.org/docs/latest/user/repository/webhooks/).

@@ -10,6 +10,9 @@ services:
     environment:
       WEB_AUTH_ORIGIN: ${WEB_AUTH_ORIGIN:-http://localhost:8080}
       WEB_AUTH_BOOTSTRAP_TOKEN: ${WEB_AUTH_BOOTSTRAP_TOKEN:-}
+      FORGEJO_ALLOWED_ORIGIN: ${FORGEJO_ALLOWED_ORIGIN:-}
+      FORGEJO_WEBHOOK_ACTOR_ID: ${FORGEJO_WEBHOOK_ACTOR_ID:-}
+      FORGEJO_WEBHOOK_OWNER_ID: ${FORGEJO_WEBHOOK_OWNER_ID:-}
   ui:
     image: agent-swarm-ui-local-auth:dev
     build:

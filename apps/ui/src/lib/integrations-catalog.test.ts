@@ -5,6 +5,7 @@ describe("navActivePath", () => {
   test("maps integration detail pages to their Connect category page", () => {
     expect(navActivePath("/integrations/slack")).toBe("/integrations/channels");
     expect(navActivePath("/integrations/github")).toBe("/integrations/tools");
+    expect(navActivePath("/integrations/forgejo")).toBe("/integrations/tools");
     expect(navActivePath("/integrations/anthropic")).toBe("/integrations/ai");
   });
 

@@ -42,7 +42,7 @@ function catalogDefs(ids: readonly string[]): IntegrationDef[] {
 const TOOL_GROUPS: ToolGroup[] = [
   {
     title: "Code and issues",
-    tools: catalogDefs(["github", "gitlab", "bitbucket", "linear", "jira"]),
+    tools: catalogDefs(["github", "gitlab", "forgejo", "bitbucket", "linear", "jira"]),
   },
   { title: "Email", tools: [...OAUTH_ONLY_TOOLS, ...catalogDefs(["agentmail"])] },
   { title: "CRM", tools: catalogDefs(["attio"]) },

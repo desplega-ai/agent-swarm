@@ -5,6 +5,7 @@
 import { getGitHubLinkConfig, isGitHubUrl } from "../utils/github-host";
 import { isAzureDevOpsUrl } from "./azure-devops";
 import { isBitbucketUrl } from "./bitbucket";
+import { forgejoRepo } from "./forgejo";
 import type { VcsProvider } from "./types";
 
 export type { VcsProvider } from "./types";
@@ -14,6 +15,7 @@ export type { VcsProvider } from "./types";
  * Returns null for unrecognised URLs.
  */
 export function detectVcsProvider(url: string): VcsProvider | null {
+  if (forgejoRepo(url)) return "forgejo";
   if (isAzureDevOpsUrl(url)) return "azure-devops";
   if (isBitbucketUrl(url)) return "bitbucket";
   // The configured GHES host wins even when its hostname starts with gitlab.

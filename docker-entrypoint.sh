@@ -29,7 +29,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # still hands them to this container, so drop them before anything inherits them.
 API_ONLY_ENV_KEYS="SECRETS_ENCRYPTION_KEY SECRETS_ENCRYPTION_KEY_FILE \
 SLACK_APP_TOKEN SLACK_SIGNING_SECRET GITHUB_APP_PRIVATE_KEY GITHUB_WEBHOOK_SECRET \
-GITLAB_WEBHOOK_SECRET LINEAR_CLIENT_SECRET LINEAR_SIGNING_SECRET JIRA_CLIENT_SECRET \
+FORGEJO_TOKEN FORGEJO_WEBHOOK_SECRET GITLAB_WEBHOOK_SECRET LINEAR_CLIENT_SECRET LINEAR_SIGNING_SECRET JIRA_CLIENT_SECRET \
 JIRA_WEBHOOK_TOKEN AZURE_DEVOPS_WEBHOOK_SECRET BITBUCKET_WEBHOOK_SECRET \
 AGENTMAIL_WEBHOOK_SECRET API_AGENT_FS_API_KEY TRANSCRIPTION_API_KEY \
 ANTIGRAVITY_OAUTH_CLIENT_SECRET"
@@ -672,6 +672,66 @@ else
 fi
 echo "=============================="
 
+# BEGIN forgejo_git
+# The worker uses its own repository-scoped secret. Keep its value out of
+# argv, environment, .gitconfig and remote URLs. Never follow a redirect.
+FORGEJO_CLONE_GLOB=""
+if [ -n "${FORGEJO_ALLOWED_ORIGIN:-}" ]; then
+    forgejo_origin=${FORGEJO_ALLOWED_ORIGIN%/}
+    forgejo_host=${forgejo_origin#https://}
+    forgejo_hostname=${forgejo_host%%:*}
+    if [[ ! "$forgejo_origin" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]] ||
+       [[ "$forgejo_hostname" =~ ^[0-9.]+$ || "$forgejo_hostname" == *. ]]; then
+        echo "Invalid FORGEJO_ALLOWED_ORIGIN" >&2
+        exit 1
+    fi
+    case "$forgejo_hostname" in
+        localhost|github.com|www.github.com|gitlab.com|bitbucket.org|dev.azure.com|*.visualstudio.com|metadata.google.internal)
+            echo "Reserved Forgejo host" >&2; exit 1 ;;
+    esac
+    for other_origin in "${GITHUB_URL:-}" "${GITLAB_URL:-}"; do
+        other_host=${other_origin#*://}
+        other_host=${other_host%%/*}
+        if [[ -n "$other_host" && "${other_host%%:*}" == "$forgejo_hostname" ]]; then
+            echo "Forgejo must use a dedicated host" >&2; exit 1
+        fi
+    done
+    FORGEJO_CLONE_GLOB="$forgejo_origin/*"
+    if [ -n "${FORGEJO_GIT_USER:-}" ]; then
+        if [[ ! "$FORGEJO_GIT_USER" =~ ^[[:alnum:]_.-]+$ ]] ||
+           [[ ! "${FORGEJO_GIT_REPO:-}" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]]; then
+            echo "Invalid FORGEJO_GIT_USER or FORGEJO_GIT_REPO" >&2; exit 1
+        fi
+        # Git can match credential.<url> more broadly than the literal origin.
+        # Recheck all fields on get, do nothing on store/erase and never
+        # include the token in the helper command itself.
+        git config --global "http.$forgejo_origin.followRedirects" false
+        git config --global "credential.$forgejo_origin.useHttpPath" true
+        git config --global --replace-all "credential.$forgejo_origin.helper" ""
+        git config --global --add "credential.$forgejo_origin.helper" \
+            '!f() {
+                test "$1" = get || exit 0
+                protocol= host= path= username=
+                while IFS="=" read -r key value; do
+                    case "$key" in
+                        protocol) protocol=$value ;;
+                        host) host=$value ;;
+                        path) path=$value ;;
+                        username) username=$value ;;
+                    esac
+                done
+                test "$protocol" = https && test "https://$host" = "${FORGEJO_ALLOWED_ORIGIN%/}" || exit 0
+                test -n "$FORGEJO_GIT_USER" && test -n "$FORGEJO_GIT_REPO" || exit 0
+                test -z "$username" || test "$username" = "$FORGEJO_GIT_USER" || exit 0
+                test "${path%.git}" = "$FORGEJO_GIT_REPO" || exit 0
+                token=$(cat /run/secrets/forgejo_git_token) || exit 1
+                case "$token" in ""|*[!a-zA-Z0-9_-]*) exit 1 ;; esac
+                printf "username=%s\npassword=%s\n" "$FORGEJO_GIT_USER" "$token"
+            }; f'
+    fi
+fi
+# END forgejo_git
+
 # Configure GitLab authentication if token is provided
 echo ""
 echo "=== GitLab Authentication ==="
@@ -880,7 +940,7 @@ if [ -n "$AGENT_ID" ]; then
                     # hostname has no "gitlab." in it (empty glob when GITLAB_URL is unset).
                     GITLAB_URL_GLOB="${GITLAB_URL:+${GITLAB_URL%/}/*}"
                     case "$REPO_URL" in
-                        *dev.azure.com*|*.visualstudio.com*|*bitbucket.org*|*gitlab.*|$GITLAB_URL_GLOB) gosu worker git clone --branch "$REPO_BRANCH" --single-branch -- "$REPO_URL" "$REPO_DIR" ;;
+                        $FORGEJO_CLONE_GLOB|*dev.azure.com*|*.visualstudio.com*|*bitbucket.org*|*gitlab.*|$GITLAB_URL_GLOB) gosu worker git clone --branch "$REPO_BRANCH" --single-branch -- "$REPO_URL" "$REPO_DIR" ;;
                         *) gosu worker gh repo clone "$REPO_URL" "$REPO_DIR" -- --branch "$REPO_BRANCH" --single-branch ;;
                     esac || echo "  Warning: Could not clone ${REPO_NAME}"
                 fi

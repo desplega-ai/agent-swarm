@@ -97,6 +97,7 @@ import "./user-roles";
 import "./users";
 import "./web-login";
 import "./vcs-link-states";
+import "./forgejo";
 import "./webhooks";
 import "./workflow-events";
 import "./workflows";

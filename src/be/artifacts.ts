@@ -3,6 +3,7 @@ import { parseAssetKey } from "../assets/key";
 import { normalizeStoredKey } from "../fs/provider";
 import type { TaskAttachment } from "../types";
 import { isAzureDevOpsUrl, parseAzureDevOpsRepoUrl } from "../vcs/azure-devops";
+import { forgejoOrigin, forgejoRepo } from "../vcs/forgejo";
 import { getSessionGroupKey } from "./db/session-tree";
 import { getStorage } from "./storage";
 
@@ -43,6 +44,12 @@ export const artifactPage = z.object({
 // arbitrary group label isn't evidence of a project.
 function projectFor(provider: string | null, repo: string | null) {
   if (!repo) return null;
+  if (provider === "forgejo") {
+    const name = forgejoRepo(repo);
+    return name && name === process.env.FORGEJO_REPO && repo === `${forgejoOrigin()}/${name}`
+      ? { name, url: repo }
+      : null;
+  }
   if (provider === "gitlab" && /^[\w-][\w.-]*(\/[\w-][\w.-]*)+$/.test(repo)) {
     const base = URL.parse(process.env.GITLAB_URL || "https://gitlab.com");
     if (base?.protocol === "https:") return { name: repo, url: `${base.origin}/${repo}` };

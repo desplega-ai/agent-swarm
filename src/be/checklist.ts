@@ -157,7 +157,7 @@ function lazySignals(userId: string | null) {
   });
   const tool = once(async () => {
     const f = await flags();
-    if (f.github || f.gitlab || f.bitbucket || f.linear || f.jira) return true;
+    if (f.github || f.gitlab || f.forgejo || f.bitbucket || f.linear || f.jira) return true;
     return (await hasOAuthTokens("google")) || (await hasOAuthTokens("microsoft"));
   });
   const plannedUseCase = once(() => getUseCaseSignal(userId));

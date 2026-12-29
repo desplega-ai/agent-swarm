@@ -78,6 +78,8 @@ const SENSITIVE_KEY_EXACT = new Set<string>([
   "WEB_AUTH_BOOTSTRAP_TOKEN",
   "GITHUB_TOKEN",
   "GITLAB_TOKEN",
+  "FORGEJO_TOKEN",
+  "FORGEJO_WEBHOOK_SECRET",
   "AZURE_DEVOPS_TOKEN",
   // Worker-side copy of AZURE_DEVOPS_TOKEN read by the az azure-devops extension
   "AZURE_DEVOPS_EXT_PAT",

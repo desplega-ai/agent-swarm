@@ -67,6 +67,7 @@ import {
 } from "@/lib/integrations-catalog";
 import { deriveIntegrationStatus, findConfigForKey } from "@/lib/integrations-status";
 import { cn } from "@/lib/utils";
+import { ForgejoPane } from "@/pages/setup/steps/integrations/forgejo-pane";
 import { BitbucketPane, GitHubPane, GitLabPane } from "@/pages/setup/steps/integrations/git-panes";
 import { SlackPane } from "@/pages/setup/steps/integrations/slack-pane";
 import type { PaneProps } from "@/pages/setup/steps/integrations/use-config-form";
@@ -79,6 +80,7 @@ const SETUP_GUIDES: Record<string, ComponentType<PaneProps>> = {
   slack: SlackPane,
   github: GitHubPane,
   gitlab: GitLabPane,
+  forgejo: ForgejoPane,
   bitbucket: BitbucketPane,
 };
 

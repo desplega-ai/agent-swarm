@@ -78,6 +78,7 @@ export const OnboardingIntegrationMethodSchema = z.enum([
   "github",
   "gitlab",
   "bitbucket",
+  "forgejo",
   "linear_oauth",
   "jira_oauth",
 ]);
@@ -187,6 +188,7 @@ export const OnboardingSignalsSchema = z.object({
     github: z.boolean(),
     gitlab: z.boolean(),
     bitbucket: z.boolean(),
+    forgejo: z.boolean().optional(),
     linear: z.boolean(),
     jira: z.boolean(),
   }),
@@ -556,6 +558,7 @@ function inferIntegrationMethod(
   if (signals.integrations.github) return "github";
   if (signals.integrations.gitlab) return "gitlab";
   if (signals.integrations.bitbucket) return "bitbucket";
+  if (signals.integrations.forgejo) return "forgejo";
   if (signals.integrations.linear) return "linear_oauth";
   if (signals.integrations.jira) return "jira_oauth";
   return null;

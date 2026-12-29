@@ -39,6 +39,7 @@ import { normalizeOrgWebsite } from "../utils/org-website";
 import { systemOneEndpointFromBase } from "../utils/system-one-url";
 import { parseTaskToolManifest } from "../utils/task-tool-manifest";
 import { TEST_MODE_ENV_KEY } from "../utils/test-mode";
+import { forgejoOrigin, validForgejoRepo } from "../vcs/forgejo";
 import { isTierConfigKey, validateTierConfigValue } from "./model-tier-keys";
 
 /**
@@ -104,6 +105,11 @@ const RESERVED_KEYS = new Set([
   "CLOUDFLARE_API_BASE_URL",
   // GitHub host (GHES): the API base receives the PAT, the App JWT and installation
   // tokens, so only the deployment env may redirect it.
+  "FORGEJO_ALLOWED_ORIGIN",
+  "FORGEJO_GIT_USER",
+  "FORGEJO_GIT_REPO",
+  "FORGEJO_WEBHOOK_OWNER_ID",
+  "FORGEJO_WEBHOOK_ACTOR_ID",
   "GITHUB_URL",
   "GITHUB_API_URL",
   // Linear host (E2E emulator): the API base receives the OAuth client secret and tokens.
@@ -180,6 +186,8 @@ export function invalidConfigKeyError(key: string): string | null {
 // shared org. The API materializes these into its own process.env at boot via
 // getInjectableGlobalConfigs, so no HTTP consumer legitimately needs them.
 const API_ONLY_CONFIG_KEYS = new Set([
+  "FORGEJO_TOKEN",
+  "FORGEJO_WEBHOOK_SECRET",
   "API_AGENT_FS_API_KEY",
   "SLACK_SIGNING_SECRET",
   "TRANSCRIPTION_API_KEY",
@@ -250,6 +258,11 @@ export function normalizeConfigKey(key: string): string {
 export class DefaultRoleConfigError extends Error {}
 
 const HUMAN_ONLY_CONFIG_KEYS = new Set([
+  "FORGEJO_URL",
+  "FORGEJO_REPO",
+  "FORGEJO_TOKEN",
+  "FORGEJO_WEBHOOK_SECRET",
+  "FORGEJO_DISABLE",
   UI_SPEC_SCRIPT_ACTIONS_KEY,
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
   "RESTRICT_WORKER_WRITES",
@@ -259,7 +272,7 @@ const HUMAN_ONLY_CONFIG_KEYS = new Set([
 ]);
 
 export function isHumanOnlyConfigKey(key: string): boolean {
-  return HUMAN_ONLY_CONFIG_KEYS.has(key.toUpperCase());
+  return HUMAN_ONLY_CONFIG_KEYS.has(key.trim().toUpperCase());
 }
 
 export function humanOnlyConfigKeyError(key: string): string {
@@ -1018,6 +1031,15 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
 };
 
 export function validateConfigValue(key: string, value: unknown): string | null {
+  if (key === "FORGEJO_URL" && !forgejoOrigin(String(value)))
+    return "Use the exact HTTPS origin pinned by FORGEJO_ALLOWED_ORIGIN on the API.";
+  if (key === "FORGEJO_REPO" && !validForgejoRepo(String(value)))
+    return "Use owner/repository without a URL or .git suffix.";
+  if (
+    (key === "FORGEJO_TOKEN" || key === "FORGEJO_WEBHOOK_SECRET") &&
+    !/^[\x21-\x7e]{16,256}$/.test(String(value))
+  )
+    return "Use a secret of 16–256 printable ASCII characters without spaces.";
   if (isTierConfigKey(key)) return validateTierConfigValue(key.toUpperCase(), value);
   const validator = VALIDATED_KEYS[key.toUpperCase()];
   return validator ? validator(value) : null;
@@ -1035,6 +1057,11 @@ export function validateConfigEntry(entry: {
   value: unknown;
   exportToEnv?: boolean;
 }): string | null {
+  if (
+    /^forgejo_/i.test(entry.key) &&
+    (entry.scope !== "global" || entry.key !== entry.key.toUpperCase())
+  )
+    return "Forgejo settings require uppercase keys and global scope";
   if (entry.scope === "global" && entry.scopeId) return "Global scope must not have scopeId";
   if ((entry.scope === "agent" || entry.scope === "repo") && !entry.scopeId) {
     return "Agent/repo scope requires scopeId";

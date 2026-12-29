@@ -1,4 +1,5 @@
 import type { AutomationIntegrationId, ScheduledTask, Workflow } from "@/types";
+import { forgejoConfig } from "../forgejo/api";
 import { isSlackConfigured } from "../slack/config";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
@@ -448,6 +449,7 @@ export function setupIntegrationFlags(setup: AutomationSetupStates) {
     slack: setup.slack === "configured",
     github: Boolean(process.env.GITHUB_TOKEN?.trim()) || setup.github === "verified",
     gitlab: Boolean(process.env.GITLAB_TOKEN?.trim()),
+    forgejo: !!forgejoConfig(),
     bitbucket: Boolean(process.env.BITBUCKET_TOKEN?.trim()),
     linear: setup.linear === "verified",
     jira: setup.jira === "verified",

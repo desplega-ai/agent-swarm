@@ -7,6 +7,8 @@ import type { VcsProvider } from "./types";
 /** The names under which the swarm itself writes at a provider. */
 export function swarmNamesAt(provider: VcsProvider): string[] {
   switch (provider) {
+    case "forgejo":
+      return [];
     case "github":
       return BOT_NAMES;
     case "gitlab":

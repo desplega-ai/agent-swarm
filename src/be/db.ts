@@ -5373,6 +5373,8 @@ export async function upsertSwarmConfig(data: {
   if (data.exportToEnv === true && isEnvExportRestrictedKey(key)) {
     throw new Error(envExportRestrictedError(key));
   }
+  if (key === "FORGEJO_TOKEN" || key === "FORGEJO_WEBHOOK_SECRET")
+    data = { ...data, isSecret: true, envPath: null };
   const restricted = isEnvExportRestrictedKey(key);
   if (key === RBAC_DEFAULT_ROLE_KEY) {
     const error = validateConfigEntry({ ...data, key });

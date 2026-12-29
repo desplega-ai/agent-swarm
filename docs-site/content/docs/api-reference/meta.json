@@ -25,6 +25,7 @@
     "external-apis",
     "fs",
     "favorites",
+    "forgejo",
     "github",
     "grok-build",
     "heartbeat",

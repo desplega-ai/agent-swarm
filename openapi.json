@@ -168,6 +168,7 @@
               "gitlab",
               "azure-devops",
               "bitbucket",
+              "forgejo",
               "agentmail",
               "system",
               "schedule",
@@ -384,7 +385,8 @@
               "github",
               "gitlab",
               "azure-devops",
-              "bitbucket"
+              "bitbucket",
+              "forgejo"
             ]
           },
           "vcsRepo": {
@@ -46247,6 +46249,7 @@
                                     "github",
                                     "gitlab",
                                     "bitbucket",
+                                    "forgejo",
                                     "linear_oauth",
                                     "jira_oauth",
                                     null
@@ -46553,6 +46556,9 @@
                               "type": "boolean"
                             },
                             "bitbucket": {
+                              "type": "boolean"
+                            },
+                            "forgejo": {
                               "type": "boolean"
                             },
                             "linear": {
@@ -46872,6 +46878,7 @@
                           "github",
                           "gitlab",
                           "bitbucket",
+                          "forgejo",
                           "linear_oauth",
                           "jira_oauth"
                         ]
@@ -47517,6 +47524,7 @@
                                     "github",
                                     "gitlab",
                                     "bitbucket",
+                                    "forgejo",
                                     "linear_oauth",
                                     "jira_oauth",
                                     null
@@ -47823,6 +47831,9 @@
                               "type": "boolean"
                             },
                             "bitbucket": {
+                              "type": "boolean"
+                            },
+                            "forgejo": {
                               "type": "boolean"
                             },
                             "linear": {
@@ -48891,6 +48902,7 @@
                                   "gitlab",
                                   "azure-devops",
                                   "bitbucket",
+                                  "forgejo",
                                   "agentmail",
                                   "system",
                                   "schedule",
@@ -49287,6 +49299,7 @@
                       "gitlab",
                       "azure-devops",
                       "bitbucket",
+                      "forgejo",
                       "agentmail",
                       "system",
                       "schedule",
@@ -49733,6 +49746,7 @@
                             "gitlab",
                             "azure-devops",
                             "bitbucket",
+                            "forgejo",
                             "agentmail",
                             "system",
                             "schedule",
@@ -51277,6 +51291,7 @@
                               "gitlab",
                               "azure-devops",
                               "bitbucket",
+                              "forgejo",
                               "agentmail",
                               "system",
                               "schedule",
@@ -70858,6 +70873,7 @@
                                       "gitlab",
                                       "azure-devops",
                                       "bitbucket",
+                                      "forgejo",
                                       "agentmail",
                                       "system",
                                       "schedule",
@@ -86843,6 +86859,259 @@
           },
           "429": {
             "description": "The caller's provider-lookup budget, or the shared lookup queue, is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/forgejo/check": {
+      "post": {
+        "summary": "Check the saved Forgejo identity and repository",
+        "tags": [
+          "Forgejo"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "responses": {
+          "200": {
+            "description": "Verified identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "login": {
+                      "type": "string"
+                    },
+                    "repo": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "login",
+                    "repo",
+                    "url"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Configuration missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/forgejo/import": {
+      "post": {
+        "summary": "Create a private task from a verified Forgejo issue or pull request",
+        "tags": [
+          "Forgejo"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "config.write.any"
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "issues",
+                      "pulls"
+                    ]
+                  },
+                  "number": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999
+                  }
+                },
+                "required": [
+                  "kind",
+                  "number"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Imported or already processed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "created": {
+                      "type": "boolean"
+                    },
+                    "taskId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "created"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Configuration missing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/forgejo/webhook": {
+      "post": {
+        "summary": "Import signed Forgejo issue and pull request openings",
+        "tags": [
+          "Webhooks"
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted or skipped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "created": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "created"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid delivery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid signature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Webhook disabled",
             "content": {
               "application/json": {
                 "schema": {

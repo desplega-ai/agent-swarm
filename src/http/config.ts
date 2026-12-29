@@ -235,7 +235,10 @@ export async function ensureHumanOnlyConfigWrite(
     return false;
   }
   const userId = authUserId(auth);
-  const requireGrantAll = key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY || isRbacEnabled();
+  const requireGrantAll =
+    key.trim().toUpperCase().startsWith("FORGEJO_") ||
+    key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY ||
+    isRbacEnabled();
   if (userId && (!requireGrantAll || (await getUserGrant(userId)).grantsAll)) return true;
   jsonError(res, humanOnlyConfigKeyError(key), 403);
   return false;
@@ -632,7 +635,10 @@ export async function handleConfig(
         exportToEnv,
       });
       await runConfigWriteSideEffects(scope, config.key, String(value));
-      const result = includeSecrets || !config.isSecret ? config : maskSecrets([config])[0]!;
+      const result =
+        (includeSecrets && !isHiddenFromConfigReads(config.key)) || !config.isSecret
+          ? config
+          : maskSecrets([config])[0]!;
       upsertConfig.respond(res, 200, result);
     } catch (error) {
       if (error instanceof DefaultRoleConfigError) {

@@ -108,6 +108,16 @@ export const CORE_INTEGRATIONS: CoreIntegration[] = [
   },
   {
     group: "core",
+    id: "forgejo",
+    name: "Forgejo",
+    purpose: "Self-hosted issues and pull requests.",
+    logo: "/integration-logos/forgejo.svg",
+    docsUrl: docsUrl("forgejo"),
+    method: "forgejo",
+    chipKeys: ["FORGEJO_URL", "FORGEJO_TOKEN", "FORGEJO_REPO"],
+  },
+  {
+    group: "core",
     id: "bitbucket",
     name: "Bitbucket",
     purpose: "Bitbucket Cloud pull requests and reviews.",
@@ -301,6 +311,18 @@ export const GITHUB_APP_FIELDS: SetupFieldSpec[] = [
   }),
 ];
 
+export const FORGEJO_FIELDS: SetupFieldSpec[] = [
+  spec("forgejo", "FORGEJO_URL", {
+    required: true,
+    hint: "The exact HTTPS origin pinned on the API.",
+  }),
+  spec("forgejo", "FORGEJO_REPO", { required: true, hint: "Use owner/repo without .git." }),
+  spec("forgejo", "FORGEJO_TOKEN", { required: true }),
+  spec("forgejo", "FORGEJO_WEBHOOK_SECRET", {
+    hint: "At least 16 characters. Use a different value from the token.",
+  }),
+];
+
 export const GITLAB_FIELDS: SetupFieldSpec[] = [
   spec("gitlab", "GITLAB_TOKEN", { required: true, secretRule: KEY_RULES.gitlab }),
   spec("gitlab", "GITLAB_WEBHOOK_SECRET"),
@@ -348,6 +370,7 @@ export const REQUIRED_KEYS: Record<CoreIntegrationId, string[]> = {
   slack: requiredKeys(SLACK_TOKEN_FIELDS),
   github: requiredKeys(GITHUB_FIELDS),
   gitlab: requiredKeys(GITLAB_FIELDS),
+  forgejo: requiredKeys(FORGEJO_FIELDS),
   bitbucket: requiredKeys(BITBUCKET_FIELDS),
   linear: requiredKeys(LINEAR_FIELDS),
   jira: requiredKeys(JIRA_FIELDS),
@@ -360,6 +383,7 @@ export const ALL_SETUP_KEYS: string[] = [
   ...GITHUB_APP_FIELDS,
   ...GITLAB_FIELDS,
   ...BITBUCKET_FIELDS,
+  ...FORGEJO_FIELDS,
   ...LINEAR_FIELDS,
   ...JIRA_FIELDS,
 ].map((f) => f.key);

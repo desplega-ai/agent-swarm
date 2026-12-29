@@ -318,7 +318,8 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     slackProgressMessageTs: row.slackProgressMessageTs ?? undefined,
     slackTreeRootMessageTs: row.slackTreeRootMessageTs ?? undefined,
     vcsProvider:
-      (row.vcsProvider as "github" | "gitlab" | "azure-devops" | "bitbucket" | null) ?? undefined,
+      (row.vcsProvider as "github" | "gitlab" | "azure-devops" | "bitbucket" | "forgejo" | null) ??
+      undefined,
     vcsRepo: row.vcsRepo ?? undefined,
     vcsEventType: row.vcsEventType ?? undefined,
     vcsNumber: row.vcsNumber ?? undefined,

@@ -26,6 +26,7 @@ export type AgentTaskSource =
   | "github"
   | "gitlab"
   | "bitbucket"
+  | "forgejo"
   | "agentmail"
   | "system"
   | "schedule"
@@ -5101,6 +5102,7 @@ export type OnboardingIntegrationMethod =
   | "github"
   | "gitlab"
   | "bitbucket"
+  | "forgejo"
   | "linear_oauth"
   | "jira_oauth";
 
@@ -5156,6 +5158,7 @@ export interface OnboardingSignals {
     github: boolean;
     gitlab: boolean;
     bitbucket: boolean;
+    forgejo?: boolean;
     linear: boolean;
     jira: boolean;
   };

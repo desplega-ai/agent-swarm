@@ -30,6 +30,7 @@ import {
   type SetupIntegrationId,
   setupGroups,
 } from "./integrations/catalog";
+import { ForgejoPane } from "./integrations/forgejo-pane";
 import { BitbucketPane, GitHubPane, GitLabPane } from "./integrations/git-panes";
 import { JiraPane, LinearPane } from "./integrations/oauth-panes";
 import { SlackPane } from "./integrations/slack-pane";
@@ -323,6 +324,8 @@ function IntegrationPane({
       return <GitHubPane {...paneProps} />;
     case "gitlab":
       return <GitLabPane {...paneProps} />;
+    case "forgejo":
+      return <ForgejoPane {...paneProps} />;
     case "bitbucket":
       return <BitbucketPane {...paneProps} />;
     case "linear":

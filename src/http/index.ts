@@ -123,6 +123,7 @@ import { handleEvents } from "./events";
 import { handleExtensions } from "./extensions";
 import { handleFavorites } from "./favorites";
 import { handleFleetBenchmark } from "./fleet-benchmark";
+import { handleForgejo } from "./forgejo";
 import { handleFs } from "./fs";
 import { handleGitHubToken } from "./github-token";
 import { handleGrokBuildAuth } from "./grok-build-auth";
@@ -417,6 +418,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handlePoll(req, res, pathSegments, queryParams, myAgentId),
         () => handleSessionData(req, res, pathSegments, queryParams, myAgentId),
         () => handleTrackers(req, res, pathSegments),
+        () => handleForgejo(req, res, pathSegments, queryParams),
         () => handleWebhooks(req, res, pathSegments),
         () => handleObjectWebhooks(req, res, pathSegments),
         () => handleObjects(req, res, pathSegments, queryParams, myAgentId),
