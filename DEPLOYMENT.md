@@ -550,7 +550,7 @@ Keep the API's `stop_grace_period` above `API_DRAIN_MAX_MS` plus the time the AP
 
 API retrieval defaults enable hybrid search and graph expansion, with `MEMORY_DEMOTION_FLOOR=0.5` demoting only memories the agents rated wrong (`1.0` disables demotion). On the API and workers, unset `MEMORY_RATERS` enables `implicit-citation,explicit-self`; set it explicitly empty to disable all raters. The `llm` rater remains opt-in. Without embedding credentials, search falls back to full-text search, then recency when full-text search is unavailable.
 
-The bundled agent-fs service uses version 0.18.64. Provisioning seeds agent display names for readable file ownership.
+The bundled agent-fs service uses version 0.18.65. Provisioning seeds agent display names for readable file ownership.
 
 ## Environment Variables
 
@@ -595,7 +595,7 @@ The bundled agent-fs service uses version 0.18.64. Provisioning seeds agent disp
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `PORT` | Port for MCP HTTP server | `3013` |
-| `API_KEY` | API key for server authentication | - |
+| `API_KEY` | API key for server authentication. Generate it with `openssl rand -hex 32`; the API logs a warning at startup when it is an example value from the docs | - |
 | `MCP_BASE_URL` | Internal/worker-facing API base (also used by the setup command) | `https://api.desplega.agent-swarm.dev` |
 | `PUBLIC_MCP_BASE_URL` | Public, externally-reachable API origin for OAuth redirect URIs + webhook URLs. Defaults to `MCP_BASE_URL` | Falls back to `MCP_BASE_URL` |
 | `SWARM_URL` | Base domain for service discovery | `localhost` |

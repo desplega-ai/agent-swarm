@@ -79,7 +79,7 @@ The API enables the proxy by default when `AGENT_FS_API_URL` is nonblank. Set `A
 - Share tokens are redacted from the API access log.
 - [Comb](/docs/ui/comb) uses `<public API URL>/agentfs` (from `PUBLIC_MCP_BASE_URL`, else `MCP_BASE_URL`) when the swarm's `AGENT_FS_PUBLIC_URL` is blank. An explicit value still wins.
 
-agent-fs has its own `AGENT_FS_PUBLIC_URL`, with a different meaning: the base for the absolute share links that agent-fs builds. Set it to `<public API URL>/agentfs` on the agent-fs container, so share links point at the API. Share pages load their files from `/share/<token>/raw` and `/site/<token>/`, which the API serves too.
+agent-fs has its own `AGENT_FS_PUBLIC_URL`, with a different meaning: the base for the absolute share links that agent-fs builds. Set it to `<public API URL>/agentfs` on the agent-fs container, so share links point at the API. A share link ends when its file is deleted or moved; create a new one for the new path. Share pages load their files from `/share/<token>/raw` and `/site/<token>/`, which the API serves too.
 
 ```bash
 # swarm-api
@@ -142,7 +142,7 @@ Enable the co-deployed service with `agentFs.enabled=true`:
 agentFs:
   enabled: true
   image:
-    tag: 0.18.64
+    tag: 0.18.65
   bucket: agentfs
   s3:
     existingSecret: agent-fs-s3

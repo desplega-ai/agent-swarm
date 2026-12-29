@@ -90,7 +90,7 @@ cd agent-swarm
 
 # Configure environment
 cp .env.docker.example .env
-# Edit .env — set API_KEY and CLAUDE_CODE_OAUTH_TOKEN at minimum
+# Edit .env — set API_KEY (generate it: openssl rand -hex 32) and CLAUDE_CODE_OAUTH_TOKEN at minimum
 # Optionally set TEMPLATE_ID=official/coder for workers, TEMPLATE_ID=official/lead for leads
 
 # Create the secrets encryption key (back it up with the database)
@@ -120,7 +120,7 @@ bun install
 
 # 1. Configure and start the API server
 cp .env.example .env
-# Edit .env — set API_KEY
+# Edit .env — set API_KEY (generate it: openssl rand -hex 32)
 bun run start:http
 ```
 
@@ -164,7 +164,7 @@ Once your swarm is running, you can verify it's working:
 
 | Variable | Description |
 |----------|-------------|
-| `API_KEY` | Secret key for API authentication |
+| `API_KEY` | Secret key for API authentication. Generate it with `openssl rand -hex 32` |
 | `CLAUDE_CODE_OAUTH_TOKEN` | OAuth token for Claude CLI (default provider) |
 
 > Credential requirements depend on your chosen harness provider. See [Harness Configuration](/docs/guides/harness-configuration) for alternatives like `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY`.
