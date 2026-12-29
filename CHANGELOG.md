@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.25.2] - 2026-12-29
+
+### Added
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default):
+  - Write to the agent from the card of a result or a failed session, with Undo for 5 seconds (#4642). Select a part of the answer to quote it (#4650).
+  - A message goes out once, also when the page closes or the connection drops (#4644, #4646).
+  - Many questions show as a list with one open at a time (#4673), and the card keeps its place while you write (#4647).
+
+### Changed
+- Workflows: `script` nodes now run as the reduced user `nobody`, like other scripts, when the API runs as root with `setpriv`, as in the published images (#4672). **When you upgrade:** if a script needs files of the API user, open the folder to `nobody`, or set `WORKFLOW_SCRIPT_DROP_PRIVILEGES=false` on the API and restart it.
+- Install: the Templates Builder makes a random `API_KEY` for each install, and the example Compose files stop with a message when `API_KEY` is not set. The API logs a warning at startup when its key is an example value from the docs (#4671).
+- agent-fs pins bumped 0.18.64 -> 0.18.65. A share link now ends when its file is deleted or moved, and shared files stream through the agent-fs server on every storage backend.
+- Worker image: amp 0.0.1798459239-g35b8ba and qwen-code 0.33.1 (#4656, #4682).
+- Docs: guides for employee expense exceptions (#4684) and partner API changes (#4683), release notes for the week of 2026-12-28 (#4663), TLA+ specs synced with main (#4661), and how budgets affect runtime pools and what a workflow save checks.
+
+### Fixed
+- Budgets: a worker skips tasks from a user who is over their budget and takes the next task that is assigned to it (#4660).
+- Runtime pools: an agent that is over its budget no longer holds a pool slot that another agent can use (#4658).
+- Workflows: saving a workflow refuses a validator config that cannot run, and a failed check names the validator's error (#4662).
+- KV: a read that finds an expired key no longer deletes a new value that was written at the same moment (#4667).
+- Rocket.Chat: code, links and lone `*` or `~` characters reach the agent unchanged (#4628).
+- Kapso: WhatsApp error 131051 (unsupported message type) is no longer reported as an expired session window (#4668).
+- UI: on an iPhone, the box that you write in stays in view while the keyboard opens (#4675, #4654).
+- Inbox: a result that you marked Done stays in Done when you open its session (#4640), and Done leaves out an item with a message that is not sent (#4649).
+- CI and tests: less flaky UI end-to-end tests (#4641, #4645, #4653, #4676) and a stricter E2E coverage check (#4655).
+
 ## [2.25.1] - 2026-12-28
 
 ### Added
