@@ -100,6 +100,15 @@ function VercelIcon(props: IconProps) {
   );
 }
 
+function TrustedRouterIcon(props: IconProps) {
+  return (
+    // biome-ignore lint/a11y/noSvgWithoutTitle: decorative icon, provider label provides accessible name
+    <svg aria-hidden {...ICON_BASE} {...props}>
+      <path d="M8.59 11L1.4 11L1.14 11.03L0.9 11.13L0.69 11.29L0.53 11.5L0.43 11.74L0.4 12L0.43 12.26L0.53 12.5L0.69 12.71L0.9 12.87L1.14 12.97L1.4 13L6.09 13L3.59 15.5L1.4 15.5L1.14 15.53L0.9 15.63L0.69 15.79L0.53 16L0.43 16.24L0.4 16.5L0.43 16.76L0.53 17L0.69 17.21L0.9 17.37L1.14 17.47L1.4 17.5L4 17.5L4.26 17.47L4.5 17.37L4.71 17.21L8.91 13L13.89 13L14.16 13.34L14.44 13.58L14.77 13.76L15.13 13.86L15.5 13.9L15.87 13.86L16.23 13.76L16.56 13.58L16.84 13.34L17.13 12.96L17.4 13L22.6 13L22.86 12.97L23.1 12.87L23.31 12.71L23.47 12.5L23.57 12.26L23.6 12L23.57 11.74L23.47 11.5L23.31 11.29L23.1 11.13L22.86 11.03L22.6 11L17.4 11L17.13 11.04L16.84 10.66L16.56 10.42L16.23 10.24L15.87 10.14L15.5 10.1L15.13 10.14L14.77 10.24L14.44 10.42L14.16 10.66L13.89 11L11.41 11L7.21 6.79L7 6.63L6.76 6.53L6.5 6.5L1.4 6.5L1.14 6.53L0.9 6.63L0.69 6.79L0.53 7L0.43 7.24L0.4 7.5L0.43 7.76L0.53 8L0.69 8.21L0.9 8.37L1.14 8.47L1.4 8.5L6.09 8.5z" />
+    </svg>
+  );
+}
+
 function GoogleIcon(props: IconProps) {
   return (
     // biome-ignore lint/a11y/noSvgWithoutTitle: decorative icon, provider label provides accessible name
@@ -118,6 +127,7 @@ const ICON_BY_PROVIDER: Record<ProviderIconKey, (p: IconProps) => ReactElement> 
   openai: OpenAIIcon,
   openrouter: OpenRouterIcon,
   vercel: VercelIcon,
+  trustedrouter: TrustedRouterIcon,
   "amazon-bedrock": AmazonBedrockIcon,
   amp: AmpMark,
   nan: NanIcon,

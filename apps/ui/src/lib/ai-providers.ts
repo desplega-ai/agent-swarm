@@ -599,6 +599,35 @@ export const AI_PROVIDERS: AiProvider[] = [
     fields: [{ key: "AI_GATEWAY_API_KEY", label: "API key", kind: "pool", placeholder: "vck_..." }],
   },
   {
+    id: "trustedrouter",
+    name: "TrustedRouter",
+    group: "gateway",
+    type: "Gateway",
+    logo: { provider: "trustedrouter" },
+    harnesses: ["pi", "opencode"],
+    noun: "key",
+    vendor: "TrustedRouter",
+    poolVar: "TRUSTEDROUTER_API_KEY",
+    liveCheck: true,
+    summary:
+      "One key for many model providers, with an attested gateway and zero-retention and end-to-end encrypted routes.",
+    steps: [
+      {
+        text: "Create a key at [trustedrouter.com/console/api-keys](https://trustedrouter.com/console/api-keys).",
+      },
+      { text: "Paste it below. It starts with `sk-tr-v1-`." },
+    ],
+    docs: { label: "Model gateways guide", href: `${DOCS}/provider-auth/model-gateways` },
+    fields: [
+      {
+        key: "TRUSTEDROUTER_API_KEY",
+        label: "API key",
+        kind: "pool",
+        placeholder: "sk-tr-v1-...",
+      },
+    ],
+  },
+  {
     id: "nan",
     name: "NaN",
     group: "gateway",

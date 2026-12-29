@@ -48,6 +48,20 @@ The endpoint is fixed. pi uses OpenAI Chat Completions at `https://ai-gateway.ve
 
 The existing onboarding Vercel preset is for embeddings and uses the same API base URL. Token Pass keys cannot use embedding models, so keep a regular key for that preset.
 
+## TrustedRouter
+
+OpenCode and pi-mono accept `TRUSTEDROUTER_API_KEY` natively. Create a key at [trustedrouter.com/console/api-keys](https://trustedrouter.com/console/api-keys).
+
+```bash
+HARNESS_PROVIDER=opencode # or pi
+TRUSTEDROUTER_API_KEY=sk-tr-v1-...
+MODEL_OVERRIDE=trustedrouter/trustedrouter/auto
+```
+
+The first `trustedrouter/` selects the harness provider; the gateway model ID follows it. The model pickers list the TrustedRouter chat models on models.dev. The gateway's own routes pick a model for you: `trustedrouter/auto`, `trustedrouter/cheap`, `trustedrouter/fast`, `trustedrouter/zdr` (zero data retention) and `trustedrouter/e2e` (end-to-end encrypted). To use one model, name it, for example `trustedrouter/anthropic/claude-sonnet-4.6`. pi also accepts an ID that models.dev does not list yet.
+
+The endpoint is fixed at `https://api.trustedrouter.com/v1`; there is no `TRUSTEDROUTER_BASE_URL` override. The dashboard checks a new key with `GET /key`, because the model list is public.
+
 ## OpenRouter
 
 OpenCode and pi-mono have first-class OpenRouter support in the stock image. Both use the same key and the same model slug after the harness-specific prefix.

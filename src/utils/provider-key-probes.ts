@@ -245,7 +245,8 @@ export function checkDeepSeekApiKey(
 
 /**
  * `GET <baseUrl>/models` with a Bearer key against an OpenAI-compatible
- * registry provider (NaN, Helmcode). Lists models, runs no inference.
+ * registry provider (NaN, Helmcode), or its `keyCheckPath` when `/models` is
+ * public (TrustedRouter). Runs no inference.
  * `baseUrl` defaults to the registry entry; the probe passes the
  * `<ID>_BASE_URL` override, and tests inject a fake server.
  */
@@ -256,7 +257,7 @@ export async function checkOpenAICompatibleProvider(
   options: ProbeOptions = {},
 ): Promise<LiveValidationResult> {
   const r = await timedFetch(
-    `${baseUrl.replace(/\/+$/, "")}/models`,
+    `${baseUrl.replace(/\/+$/, "")}${provider.keyCheckPath ?? "/models"}`,
     {
       method: "GET",
       headers: { Authorization: `Bearer ${apiKey}` },
