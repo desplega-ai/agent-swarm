@@ -5,10 +5,11 @@ import {
   ensureUserAgentFsAccount,
   mintUserAgentFsKey,
 } from "../be/agent-fs-user-keys";
+import { artifactPage, artifactQuery, listArtifacts, safeAttachmentAddress } from "../be/artifacts";
 import { deleteTaskAttachment, getTaskAttachments, getTaskById } from "../be/db";
 import { appendDraftTaskText } from "../be/db/tasks/draft-text";
 import { ensureObjectWebhooksForKnownDrives } from "../be/primitives/object-webhooks";
-import { getUserGrant } from "../be/rbac-roles";
+import { getUserAccess, getUserGrant } from "../be/rbac-roles";
 import {
   ensureAgentFsCredentialsForAgent,
   ensureAgentFsSharedProvisioning,
@@ -47,7 +48,13 @@ import { dashboardUserIdHeader } from "./favorite-owner";
 import { createIpRateLimiter } from "./ip-rate-limit";
 import { requestPrincipal } from "./request-principal";
 import { route } from "./route-def";
-import { canReadSession, deniesNonOwnerTaskWrite, SESSION_READ_DENIED } from "./session-access";
+import {
+  canReadSession,
+  deniesNonOwnerTaskWrite,
+  readableByFor,
+  resolveSessionActor,
+  SESSION_READ_DENIED,
+} from "./session-access";
 import { BODY_TOO_LARGE, enforceContentLengthCap, jsonError } from "./utils";
 
 // Upload wall-clock past which the provider round-trip is worth a log line.
@@ -369,6 +376,30 @@ const inviteMemberRoute = route({
   rbac: { permission: "fs.join.own" },
 });
 
+const artifactsRoute = route({
+  method: "get",
+  path: "/api/fs/artifacts",
+  pattern: ["api", "fs", "artifacts"],
+  summary: "List agent file deliveries in readable sessions",
+  description:
+    "Newest first. Filter by root session UUID, exact group key, project URL (none for unclassified) and literal filename substring. Facets cover accessible deliveries.",
+  tags: ["FS"],
+  query: artifactQuery,
+  responses: {
+    200: { description: "Artifact page and visible filters", schema: artifactPage },
+    403: { description: "Session access required" },
+  },
+});
+
+async function canBrowseFiles(userId: string | null) {
+  if (!userId) return false;
+  if (!isRbacEnabled()) return true;
+  const grant = await getUserAccess(userId);
+  return (
+    grant.grantsAll || (grant.sections.includes("sessions") && grant.verbs.has("task.read.own"))
+  );
+}
+
 const listTaskFilesRoute = route({
   method: "get",
   path: "/api/fs/tasks/{taskId}/files",
@@ -572,6 +603,31 @@ export async function handleFs(
   queryParams: URLSearchParams,
   myAgentId?: string,
 ): Promise<boolean> {
+  if (artifactsRoute.match(req.method, pathSegments)) {
+    res.setHeader("Cache-Control", "private, no-store");
+    const parsed = await artifactsRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const auth = getRequestAuth(req);
+    const actor = await resolveSessionActor(req, myAgentId);
+    if (
+      auth?.page ||
+      (auth?.kind !== "user" && auth?.kind !== "operator") ||
+      (actor.kind === "user"
+        ? !(await canBrowseFiles(actor.userId))
+        : !!myAgentId || !!dashboardUserIdHeader(req))
+    ) {
+      jsonError(res, "Session access required", 403);
+      return true;
+    }
+    const provider = await ensureFileStorageProvider();
+    artifactsRoute.respond(
+      res,
+      200,
+      await listArtifacts(parsed.query, provider.id, readableByFor(actor)),
+    );
+    return true;
+  }
+
   if (userAgentFsMeRoute.match(req.method, pathSegments)) {
     const userId = await resolveAgentFsUserId(req);
     if (!userId) {
@@ -796,7 +852,7 @@ export async function handleFs(
       res,
       parsed.params.taskId,
       parsed.query,
-      myAgentId ?? null,
+      authUserId(getRequestAuth(req)) ? null : (myAgentId ?? null),
       task.status === "draft",
     );
   }
@@ -940,6 +996,9 @@ async function sendDownload(res: ServerResponse, attachment: TaskAttachment): Pr
     const headers: Record<string, string> = {
       "Content-Type":
         response.headers.get("content-type") ?? attachment.mimeType ?? "application/octet-stream",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox; default-src 'none'",
       "Content-Disposition": attachmentContentDisposition(attachment.name),
       "Content-Length": String(bytes.length),
     };
@@ -1016,6 +1075,15 @@ async function findAttachment(
   const attachment = (await getTaskAttachments(taskId)).find((item) => item.id === attachmentId);
   if (!attachment) {
     notFound(res, "Attachment not found");
+    return null;
+  }
+  if (backingProviderId(attachment) && !safeAttachmentAddress(attachment)) {
+    notFound(res, "Attachment not found");
+    return null;
+  }
+  const actor = await resolveSessionActor(req, myAgentId);
+  if (attachment.agentId && actor.kind === "user" && !(await canBrowseFiles(actor.userId))) {
+    jsonError(res, SESSION_READ_DENIED, 403);
     return null;
   }
   return attachment;

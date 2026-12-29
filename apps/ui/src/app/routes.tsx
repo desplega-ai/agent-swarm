@@ -85,6 +85,7 @@ const UnifiedHome = lazyRoute(() => import("@/pages/home/unified-home"));
 const AgentsPage = lazyRoute(() => import("@/pages/agents/page"));
 const AgentDetailPage = lazyRoute(withModelsSnapshot(() => import("@/pages/agents/[id]/page")));
 // `?new=true` opens the create dialog, with its effort picker, on first render.
+const ArtifactsPage = lazyRoute(() => import("@/pages/artifacts/page"));
 const TasksPage = lazyRoute(withModelsSnapshot(() => import("@/pages/tasks/page")));
 const TaskDetailPage = lazyRoute(withModelsSnapshot(() => import("@/pages/tasks/[id]/page")));
 const TaskLineagePage = lazyRoute(() => import("@/pages/tasks/[id]/lineage/page"));
@@ -382,6 +383,11 @@ export const appRoutes: RouteObject[] = [
       {
         path: "tasks/:id/lineage",
         element: guard(["tasks", "sessions"], <TaskLineagePage />),
+      },
+      {
+        path: "artifacts",
+        element: guard("sessions", <ArtifactsPage />),
+        handle: nav({ title: "Artefatos", icon: FileText, section: "sessions" }),
       },
       // One page for both paths (as chat does), so the sessions shell stays
       // mounted when the focused session changes.

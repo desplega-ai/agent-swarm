@@ -183,6 +183,12 @@ const navGroups: NavGroup[] = [
         gate: { minVersion: SESSIONS_V2_MIN_VERSION },
       },
       {
+        title: "Artefatos",
+        path: "/artifacts",
+        icon: FileClockIcon,
+        section: "sessions",
+      },
+      {
         title: "Files",
         path: "/file",
         icon: FolderOpenIcon,

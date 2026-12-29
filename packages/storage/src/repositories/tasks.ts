@@ -647,6 +647,30 @@ export type DeferredEventWaitRow = {
 export type DeferredWaitTable = "deferred_task_waits" | "deferred_event_waits";
 
 /** One `task_attachments` row. */
+export type ArtifactRow = Pick<
+  TaskAttachmentRow,
+  | "id"
+  | "name"
+  | "task_id"
+  | "agent_id"
+  | "kind"
+  | "path"
+  | "provider_id"
+  | "provider_key"
+  | "mime_type"
+  | "size_bytes"
+  | "created_at"
+  | "intent"
+  | "agent_fs_drive_id"
+  | "agent_fs_org_id"
+> & {
+  root_id: string;
+  root_key: string;
+  root_title: string | null;
+  vcs_provider: string | null;
+  vcs_repo: string | null;
+};
+
 export type TaskAttachmentRow = {
   id: string;
   task_id: string;
@@ -1467,6 +1491,7 @@ export interface TasksRepository {
   replaceTaskAttachment(id: string, row: TaskAttachmentWrite): Promise<TaskAttachmentRow | null>;
   /** By `created_at` then insertion order. */
   listTaskAttachments(taskId: string): Promise<TaskAttachmentRow[]>;
+  listArtifactRows(viewer?: { userId: string | null }): Promise<ArtifactRow[]>;
   /** Attachments for many tasks at once, by `created_at` then insertion order. */
   listTaskAttachmentsForTasks(taskIds: readonly string[]): Promise<TaskAttachmentRow[]>;
 
@@ -3481,6 +3506,34 @@ export abstract class BaseTasksRepository implements TasksRepository {
         updated_by = ${r.updated_by}
       WHERE id = ${id}
       RETURNING *`);
+  }
+
+  // Walk only publishing tasks up to their real session root. A dispatch edge
+  // can cross an ownership boundary and must never confer access.
+  listArtifactRows(viewer?: { userId: string | null }): Promise<ArtifactRow[]> {
+    const visible = viewer ? sql`AND NOT (${hiddenRootSql(viewer.userId)})` : EMPTY;
+    return this.db.query<ArtifactRow>(sql`
+      WITH RECURSIVE outputs AS (
+        SELECT id, name, task_id, agent_id, kind, path, provider_id, provider_key,
+          mime_type, size_bytes, created_at, intent, agent_fs_drive_id, agent_fs_org_id
+        FROM task_attachments
+        WHERE agent_id IS NOT NULL AND created_by IS NULL AND updated_by IS NULL
+          AND kind IN ('agent-fs','shared-fs')
+      ), ancestry(origin, id) AS (
+        SELECT task_id, task_id FROM outputs
+        UNION
+        SELECT a.origin, t."parentTaskId" FROM ancestry a
+          JOIN agent_tasks t ON t.id = a.id WHERE t."parentTaskId" IS NOT NULL
+      )
+      SELECT o.*, r.id AS root_id, r.key AS root_key, r.title AS root_title,
+        CASE WHEN t."vcsRepo" IS NULL THEN r."vcsProvider" ELSE t."vcsProvider" END AS vcs_provider,
+        COALESCE(t."vcsRepo",r."vcsRepo") AS vcs_repo
+      FROM outputs o JOIN ancestry a ON a.origin = o.task_id
+        JOIN agent_tasks t ON t.id = o.task_id JOIN agent_tasks r ON r.id = a.id
+      WHERE (r."parentTaskId" IS NULL OR NOT EXISTS
+        (SELECT 1 FROM agent_tasks p WHERE p.id = r."parentTaskId"))
+        AND t.status <> 'draft' AND r.status <> 'draft' ${visible}
+      ORDER BY o.created_at DESC, o.id DESC`);
   }
 
   listTaskAttachments(taskId: string): Promise<TaskAttachmentRow[]> {

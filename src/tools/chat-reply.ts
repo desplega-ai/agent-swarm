@@ -82,6 +82,7 @@ export const registerChatReplyTool = (server: McpServer) => {
         attachments ?? [],
         task.id,
         requestInfo.agentId,
+        "reply",
       );
       if ("error" in resolved) return toolErr(resolved.error, { data });
 

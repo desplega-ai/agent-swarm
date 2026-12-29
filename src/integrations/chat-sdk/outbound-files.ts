@@ -3,7 +3,8 @@
  * active file provider, and agent-fs paths, read with the caller's own agent-fs
  * credential. `postChatMessage` sends them.
  */
-import { getResolvedConfig, getTaskAttachments } from "@/be/db";
+import { privatePath, safeAttachmentAddress } from "@/be/artifacts";
+import { getResolvedConfig, getTaskAttachments, insertTaskAttachment } from "@/be/db";
 import { backingProviderId, scopeFromAttachment } from "@/be/task-attachment-store";
 import { AgentFsProvider } from "@/fs/agent-fs-provider";
 import {
@@ -128,6 +129,7 @@ export async function resolveChatAttachmentRefs(
   refs: string[],
   taskId: string | undefined,
   agentId: string | undefined,
+  mode: "reply" | "post" = "post",
 ): Promise<{ files: OutboundChatFile[] } | { error: string }> {
   let taskAttachments: TaskAttachment[] | undefined;
   let access: CallerAgentFs | undefined | null = null;
@@ -155,7 +157,35 @@ export async function resolveChatAttachmentRefs(
       };
     }
     try {
-      files.push(chatFileOfPath(ref, access));
+      const file = chatFileOfPath(ref, access);
+      // Only the task's own reply thread is a delivery to that session.
+      // An unrelated chat-post target need not share the same audience.
+      if (mode === "reply" && taskId && agentId) {
+        const { orgId, driveId } = access;
+        const path = pathSegments(ref).join("/");
+        const sameServer =
+          access.apiUrl.replace(/\/+$/, "") === process.env.AGENT_FS_API_URL?.replace(/\/+$/, "");
+        if (
+          sameServer &&
+          !privatePath(path) &&
+          safeAttachmentAddress({ taskId, kind: "agent-fs", path, orgId, driveId })
+        )
+          file.delivered = async (sizeBytes, mimeType) => {
+            await insertTaskAttachment({
+              taskId,
+              agentId,
+              kind: "agent-fs",
+              name: file.name,
+              path,
+              orgId,
+              driveId,
+              sizeBytes,
+              mimeType,
+              intent: "chat-delivered",
+            });
+          };
+      }
+      files.push(file);
     } catch (error) {
       return { error: `Path ${ref}: ${errorMessage(error)}` };
     }
@@ -176,6 +206,7 @@ export async function taskOutputChatFiles(taskId: string): Promise<OutboundChatF
   return (await getTaskAttachments(taskId)).flatMap((attachment) => {
     if (attachment.agentId === null) return [];
     if (
+      attachment.intent === "chat-delivered" ||
       attachment.intent === SHARED_FILE_INTENT ||
       attachment.intent === FETCHED_SLACK_FILE_INTENT
     ) {

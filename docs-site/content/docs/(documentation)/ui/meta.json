@@ -1,5 +1,5 @@
 {
   "title": "UI",
   "description": "Dashboard reference",
-  "pages": ["index", "sessions", "configuration", "comb"]
+  "pages": ["index", "sessions", "artifacts", "configuration", "comb"]
 }

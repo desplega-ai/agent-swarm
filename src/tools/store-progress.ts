@@ -442,6 +442,22 @@ export const registerStoreProgressTool = (server: McpServer) => {
         }
       }
 
+      // Only the upload endpoint can issue local storage keys. For agent-fs
+      // the provider must read exactly the path verified below.
+      if (
+        attachments?.some(
+          (a) =>
+            a.providerId === "local-fs" ||
+            (a.kind === "agent-fs" &&
+              ((a.providerId && a.providerId !== a.kind) ||
+                (a.providerKey && a.providerKey !== a.path))),
+        )
+      ) {
+        return toolErr(
+          "Invalid attachment provider or key. Use the verified agent-fs path or upload through the task files API.",
+        );
+      }
+
       // Verify agent-fs pointers before opening the write transaction. The
       // registering agent's resolved config selects both credentials and the
       // exact org/drive; never let the provider fall back to a personal drive.

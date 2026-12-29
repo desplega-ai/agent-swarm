@@ -64,6 +64,8 @@ export interface ChatPostResult {
 
 /** A file to send after the text. `load` reads its bytes. */
 export interface OutboundChatFile {
+  /** Called only after the platform accepted this particular file. */
+  delivered?: (sizeBytes: number, mimeType: string) => Promise<void>;
   name: string;
   mimeType?: string;
   /** Size known before loading, so an oversized file is never read. */
@@ -161,7 +163,12 @@ async function postChunks(
   return { messageIds, threadId };
 }
 
-type LoadedFile = { name: string; mimeType: string; data: Buffer };
+type LoadedFile = {
+  delivered?: OutboundChatFile["delivered"];
+  name: string;
+  mimeType: string;
+  data: Buffer;
+};
 
 /** First usable MIME type, else a guess from the file extension. */
 function resolveMimeType(name: string, ...candidates: (string | null | undefined)[]): string {
@@ -253,6 +260,15 @@ async function postFiles(
     } catch (error) {
       const reason = `refused by ${platformName(adapter)} (${scrubSecrets(errorMessage(error))})`;
       for (const file of group) unsent.push({ name: file.name, reason });
+      return;
+    }
+    for (const file of group) {
+      try {
+        await file.delivered?.(file.data.byteLength, file.mimeType);
+      } catch {
+        // A metadata failure must not tell the agent to resend a delivered file.
+        console.warn("[chat-sdk] Could not record a delivered task attachment");
+      }
     }
   };
 
@@ -266,6 +282,7 @@ async function postFiles(
       const { data, mimeType } = await file.load(limit);
       if (data.byteLength > limit) throw new ChatFileTooLargeError(data.byteLength);
       loaded = {
+        delivered: file.delivered,
         name: file.name,
         mimeType: resolveMimeType(file.name, file.mimeType, mimeType),
         data: Buffer.from(data.buffer, data.byteOffset, data.byteLength),

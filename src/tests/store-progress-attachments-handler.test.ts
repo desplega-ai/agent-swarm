@@ -17,10 +17,12 @@
  *      org/drive and credentials
  *   4. missing files and wrong drives both block attachment + task writes
  */
+
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import crypto from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { listArtifacts } from "../be/artifacts";
 import {
   closeDb,
   completeTask,
@@ -271,6 +273,23 @@ describe("store-progress handler — attachments insert path", () => {
     expect(rows[0].name).toBe("post-completion link");
   });
 
+  test("an attachment cannot redirect the provider to an unverified path", async () => {
+    const task = await createTaskExtended("Invalid pointer", { agentId, source: "mcp" });
+    await startTask(task.id);
+    const tool = buildServer();
+    for (const attachment of [
+      { kind: "agent-fs", name: "doc", path: "/doc", providerKey: "/other" },
+      { kind: "shared-fs", name: "doc", path: "/doc", providerId: "local-fs" },
+    ]) {
+      const result = (await tool.handler(
+        { taskId: task.id, attachments: [attachment] },
+        buildMeta(),
+      )) as StoreProgressResult;
+      expect(result.structuredContent.success).toBe(false);
+    }
+    expect(await getTaskAttachments(task.id)).toEqual([]);
+  });
+
   test("agent-fs attachment with optional orgId + driveId round-trips through the handler", async () => {
     requestedAgentFsUrls = [];
     const task = await createTaskExtended("handler agent-fs with org/drive", {
@@ -305,6 +324,8 @@ describe("store-progress handler — attachments insert path", () => {
     expect(rows[0].path).toBe("/thoughts/doc.md");
     expect(rows[0].orgId).toBe("org-abc");
     expect(rows[0].driveId).toBe("drive-xyz");
+    const library = await listArtifacts({ session: task.id, offset: 0, limit: 30 }, "agent-fs");
+    expect(library.items.map((item) => item.id)).toEqual([rows[0].id]);
     expect(requestedAgentFsUrls).toEqual([
       "https://agent-fs.test/orgs/org-abc/drives/drive-xyz/files/thoughts/doc.md/raw",
     ]);

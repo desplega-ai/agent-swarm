@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createServer } from "node:http";
+import { listArtifacts } from "../be/artifacts";
 import {
   closeDb,
   createAgent,
@@ -104,6 +105,7 @@ test("delete a Done chain, preserving another session with the same provider ses
     );
     await insertTaskAttachment({
       taskId: id,
+      agentId,
       kind: "agent-fs",
       name: "notes",
       path: "notes",
@@ -121,7 +123,10 @@ test("delete a Done chain, preserving another session with the same provider ses
   );
   await upsertInboxState({ userId: owner, itemId: root, itemType: "to_read", status: "done" });
   expect((await remove(child)).status).toBe(404);
+  const library = () => listArtifacts({ limit: 30, offset: 0 }, "agent-fs", { userId: owner });
+  expect((await library()).total).toBe(2);
   const result = await remove(root);
+  expect((await library()).items.map((item) => item.session.id)).toEqual([keep]);
   expect(await result.json()).toEqual({ deletedTasks: 2 });
   expect(await getTaskById(child)).toBeNull();
   expect(await getTaskById(keep)).toBeTruthy();

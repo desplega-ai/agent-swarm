@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { TelegramMockFilePart } from "../../scripts/dev/telegram-bot-api-mock";
+import { listArtifacts } from "../be/artifacts";
 import {
   closeDb,
   completeTask,
@@ -25,6 +26,7 @@ import {
 import { recordTaskAttachmentUpload } from "../be/task-attachment-store";
 import { getFileStorageProvider, resetFileStorageProviderForTests } from "../fs/registry";
 import { formatUnsentFilesNote, telegramAttachmentType } from "../integrations/chat-sdk/outbound";
+import { taskOutputChatFiles } from "../integrations/chat-sdk/outbound-files";
 import {
   formatChatTaskTag,
   processPendingChatRelays,
@@ -329,6 +331,9 @@ describe("chat-reply agent-fs paths", () => {
       type: "application/pdf",
       size: PDF_BYTES.byteLength,
     } satisfies TelegramMockFilePart);
+    const page = await listArtifacts({ session: task.id, limit: 30, offset: 0 }, "agent-fs");
+    expect(page.items.map((item) => item.name)).toEqual(["q3.pdf"]);
+    expect(await taskOutputChatFiles(task.id)).toEqual([]);
     // Read from the caller's drive with the caller's own key.
     expect(agentFsRequests).toEqual([
       {

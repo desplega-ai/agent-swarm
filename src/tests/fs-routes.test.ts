@@ -29,7 +29,8 @@ import {
   insertTaskAttachment,
   upsertSwarmConfig,
 } from "../be/db";
-import { ensureRbacSeedsSynced, setUserRoles } from "../be/rbac-roles";
+import { detachRole, ensureRbacSeedsSynced, setUserRoles } from "../be/rbac-roles";
+import { setSessionShares } from "../be/session-shares";
 import { mintToken } from "../be/users";
 import { resetFileStorageProviderForTests } from "../fs/registry";
 import { handleCore } from "../http/core";
@@ -831,4 +832,121 @@ describe("personal agent-fs identity and keys", () => {
     token = (await mintToken(other.id, "other", { kind: "operator", id: "fs-tests" })).plaintext;
     expect((await createKey()).status).toBe(201);
   });
+});
+
+test("artifact library follows session access, project, group and file provenance", async () => {
+  await ensureRbacSeedsSynced({ quiet: true });
+  const owner = await createUser({ name: "Artifact publisher" });
+  const other = await createUser({ name: "Artifact reader" });
+  const actor = { kind: "operator" as const, id: "tests" };
+  const token = (await mintToken(owner.id, "library", actor)).plaintext;
+  const stranger = (await mintToken(other.id, "library", actor)).plaintext;
+  const get = (path: string, key = token) =>
+    fetch(url(path), { headers: { Authorization: `Bearer ${key}` } });
+  const root = await createTaskExtended("Library", {
+    agentId,
+    requestedByUserId: owner.id,
+    source: "ui",
+  });
+  await getDbClient().run(
+    `UPDATE agent_tasks SET key=?, "vcsProvider"='gitlab',"vcsRepo"='team/report' WHERE id=?`,
+    ["shared/research/", root.id],
+  );
+  const child = await createTaskExtended("Produce", {
+    agentId,
+    parentTaskId: root.id,
+    source: "mcp",
+  });
+  const files = `/api/fs/tasks/${child.id}/files`;
+  const upload = await authedFetch(`${files}?name=Report.html`, {
+    method: "POST",
+    body: "<script>alert(1)</script>",
+    headers: { "Content-Type": "text/html" },
+  });
+  expect(upload.status).toBe(201);
+  const saved = await upload.json();
+  const raw = `${files}/${saved.id}/raw`;
+  const library = `/api/fs/artifacts?session=${root.id}`;
+  for (const [name, intent] of [
+    ["notes.txt", "output"],
+    ["human.txt", "user-upload"],
+    ["fetch.txt", "slack-file"],
+    [".env", "output"],
+    ["cache.txt", "intermediate"],
+  ]) {
+    await insertTaskAttachment({
+      taskId: child.id,
+      agentId,
+      name,
+      kind: "shared-fs",
+      path: `/workspace/${name}`,
+      intent,
+    });
+  }
+  await insertTaskAttachment({
+    taskId: child.id,
+    agentId: null,
+    name: "human.pdf",
+    kind: "shared-fs",
+    path: "/workspace/human.pdf",
+  });
+  await insertTaskAttachment({
+    taskId: child.id,
+    agentId,
+    name: "alias.txt",
+    kind: "shared-fs",
+    path: "/workspace/notes.txt",
+  });
+  const forged = await insertTaskAttachment({
+    taskId: child.id,
+    agentId,
+    name: "forged.txt",
+    kind: "shared-fs",
+    providerId: "local-fs",
+    path: `tasks/${root.id}/secret.txt`,
+  });
+  expect((await get(`${files}/${forged.id}/raw`)).status).toBe(404);
+  const page = await get(`${library}&limit=1`);
+  expect(page.status).toBe(200);
+  const first = await page.json();
+  expect(first.total).toBe(2);
+  expect(first.items).toHaveLength(1);
+  expect(first.groups).toContain("shared/research/");
+  expect(first.projects[0].name).toBe("team/report");
+  expect((await (await get(`${library}&offset=1&limit=1`)).json()).items[0].id).not.toBe(
+    first.items[0].id,
+  );
+  const match = await (
+    await get(
+      library +
+        "&q=rEpOrT&group=shared/research/&project=" +
+        encodeURIComponent(first.projects[0].url),
+    )
+  ).json();
+  expect(match.items.map((a: { id: string }) => a.id)).toEqual([saved.id]);
+  expect((await (await get(`${library}&project=none`)).json()).total).toBe(0);
+  expect((await get(`${library}&limit=101`)).status).toBe(400);
+  expect((await get("/api/fs/artifacts?session=bad")).status).toBe(400);
+  const hidden = await (await get(library, stranger)).json();
+  expect(hidden.total).toBe(0);
+  expect(hidden.groups).not.toContain("shared/research/");
+  expect((await get(raw, stranger)).status).toBe(403);
+  const source = { id: root.id, requestedByUserId: owner.id };
+  await setSessionShares(
+    source,
+    { everyone: "none", users: [{ userId: other.id, access: "read" }] },
+    owner.id,
+  );
+  expect((await (await get(library, stranger)).json()).total).toBe(2);
+  const download = await get(raw, stranger);
+  expect(download.headers.get("content-security-policy")).toContain("sandbox");
+  expect(download.headers.get("content-disposition")).toStartWith("attachment");
+  expect(await download.text()).toContain("<script>");
+  await setSessionShares(source, { everyone: "none", users: [] }, owner.id);
+  expect((await get(raw, stranger)).status).toBe(403);
+  expect((await (await get(library, stranger)).json()).total).toBe(0);
+  await detachRole(owner.id, "admin");
+  await detachRole(owner.id, "requester");
+  expect((await get(library)).status).toBe(403);
+  expect((await get(raw)).status).toBe(403);
 });

@@ -51,6 +51,7 @@ const routeLabels: Record<string, string> = {
   agents: "Agents",
   tasks: "Tasks",
   sessions: "Sessions",
+  artifacts: "Artefatos",
   services: "Services",
   schedules: "Schedules",
   workflows: "Workflows",

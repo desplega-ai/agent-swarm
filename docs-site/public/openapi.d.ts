@@ -11135,6 +11135,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fs/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List agent file deliveries in readable sessions
+         * @description Newest first. Filter by root session UUID, exact group key, project URL (none for unclassified) and literal filename substring. Facets cover accessible deliveries.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    q?: string;
+                    session?: string;
+                    group?: string;
+                    project?: string;
+                    offset?: number | null;
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Artifact page and visible filters */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                taskId: string;
+                                agentId: string;
+                                name: string;
+                                mimeType: string | null;
+                                sizeBytes: number | null;
+                                createdAt: string;
+                                session: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    title: string | null;
+                                };
+                                group: string | null;
+                                project: {
+                                    url: string;
+                                    name: string;
+                                } | null;
+                                downloadable: boolean;
+                            }[];
+                            total: number;
+                            groups: string[];
+                            projects: {
+                                url: string;
+                                name: string;
+                            }[];
+                            sessions: {
+                                /** Format: uuid */
+                                id: string;
+                                title: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Session access required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/fs/tasks/{taskId}/files": {
         parameters: {
             query?: never;

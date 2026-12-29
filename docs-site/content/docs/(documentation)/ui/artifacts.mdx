@@ -1,0 +1,30 @@
+---
+title: "Artefatos"
+description: "Find and download files delivered by agents in sessions you can read."
+---
+
+Open **Work → Artefatos** (`/artifacts`). Search by filename, combine the Group, Project and Session filters, or use **No group** and **No project** to find unclassified deliveries. Select a session to open its conversation. Select a project to visit its source service, where that service checks your account. Refresh after a delivery or access change. Returning focus to the window also refreshes the list.
+
+The library shows the newest deliveries first, 30 at a time. **Preview text** displays the first 64 KiB of text-like files as escaped text, including HTML and SVG source. The browser fetches the file through the same authenticated download as **Download**. Treat downloaded files as untrusted. Worker-only pointers and files on an inactive storage provider have metadata only. A deleted or moved object may still have a record and fail to download.
+
+## What appears
+
+The index reads existing task attachments at request time. It requires an agent attribution, no human creator or editor, a non-draft task and a file pointer. There is no migration, second copy, filesystem scan or manual registration step.
+
+- Agents publish verified agent-fs pointers or worker-volume pointers with `store-progress`. The task files API also records agent uploads to local-fs and agent-fs.
+- A successful `chat-reply` with a drive path on the configured agent-fs server also records a task attachment. The chat platform must accept the file first. The final chat relay skips these already delivered files. Recording is best effort after a successful send. Replies using an existing attachment ID keep its original provenance.
+- An older delivery appears if its attachment still identifies the agent and file. Repeated writes use task attachment deduplication by hash or pointer tuple. For multiple names at one provider address in a task, the newest record wins. Separate tasks preserve separate origins. The provider serves the current object, not an immutable snapshot.
+- Human uploads, inbound Slack and chat uploads, fetched Slack inputs, input and internal intents, hidden paths, common key, configuration, memory, system and cache paths are excluded. This is a metadata filter. It cannot detect secrets in the body of an otherwise ordinary report or prove who authored its contents.
+- URLs, pull requests, Pages, citations, unlinked drive writes and plain message links aren't file attachments. Direct Slack uploads return a Slack ID. An arbitrary `chat-post` destination can have a different audience. Neither is imported from an external channel. A separately attached task file still appears.
+
+## Origin and access
+
+The library follows parent tasks to the session root. A dispatch link alone never grants access. Group membership follows the current Sessions group key. The project filter uses the publishing task's GitLab project path or Azure DevOps project from its repository URL, falling back to the session root when the task lacks a repository. This dashboard has no general project entity. Directory names, GitHub repositories and group names do not establish a project.
+
+A user needs Sessions visibility and task read permission with RBAC enabled. The existing session rules govern ownerless sessions, schedules, owners, shares and explicit all-user auditor access. Group and project are filters within this authorized set. They grant no additional access. The operator key without a selected user retains its administrative scope. Guests and agent tokens cannot browse the library.
+
+Removing a share removes access on the next request. Deleting a session drops its references while preserving objects and references on surviving tasks. The dashboard downloads through `GET /api/fs/tasks/{taskId}/files/{attachmentId}/raw` and does not request a signed link.
+
+## API
+
+`GET /api/fs/artifacts` accepts `q` (literal case-insensitive filename substring, up to 200 characters), `session` (root UUID), `group` (exact key), `project` (exact project URL), `offset` (default 0) and `limit` (1–100, default 30). Use `none` for an unclassified group or project. The response contains `items`, filtered `total`, and the accessible `groups`, `projects` and `sessions` for independent selection. Pagination limits the returned items. Building the filters still processes all visible attachment metadata per request.
