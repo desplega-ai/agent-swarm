@@ -8,7 +8,7 @@ description: Run grok workers on a Grok Build plan, an XAI_API_KEY or OpenRouter
 | Credential | Runs on | Billing |
 |---|---|---|
 | `GROK_BUILD_API_KEY` | The [Grok Build SDK](https://docs.grok.com/build/agents-window/sdk/typescript) (`@cursor/sdk`; Grok Build is the new name of Cursor) | Your Grok Build plan |
-| `XAI_API_KEY` | The [xAI Grok CLI](https://www.npmjs.com/package/@xai-official/grok) (`@xai-official/grok`, pinned to 1.0.116) as an [Agent Client Protocol](https://agentclientprotocol.com) server | Per token, xAI API |
+| `XAI_API_KEY` | The [xAI Grok CLI](https://www.npmjs.com/package/@xai-official/grok) (`@xai-official/grok`, pinned to 1.0.122) as an [Agent Client Protocol](https://agentclientprotocol.com) server | Per token, xAI API |
 | `OPENROUTER_API_KEY` | The same CLI, for `openrouter/<id>` models | Per token, OpenRouter |
 
 A Grok Build plan wins over `XAI_API_KEY` when both are set. The agent loop and tools run inside the worker on every route.
