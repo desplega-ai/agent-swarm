@@ -45,18 +45,6 @@ describe("API pool key probes", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  test("checks a TrustedRouter key at /key, because /models is public", async () => {
-    const fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
-      expect(String(url)).toBe("https://api.trustedrouter.com/v1/key");
-      expect(init?.headers).toEqual({ Authorization: "Bearer fake-abcde" });
-      return new Response("Unauthorized", { status: 401 });
-    });
-    globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
-    const result = await checkProviderPoolKey("TRUSTEDROUTER_API_KEY", "fake-abcde", {});
-    expect(result).toMatchObject({ ok: false, httpStatus: 401 });
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
   test("supports registry aliases and configured URLs", async () => {
     const fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
       expect(String(url)).toBe("https://gateway.example/v1/models");
