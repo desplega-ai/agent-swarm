@@ -830,11 +830,11 @@ describe("late work after a cascade cancel", () => {
     const ported = await checkpointPortStepAndResolveSuccessors(
       def,
       childRun.id,
-      snapshot!.id,
-      snapshot!.nodeId,
+      snapshot!,
       {},
       "default",
       {},
+      registry,
     );
     const retried = await scheduleTaskStepRetry(def, childRun.id, snapshot!, task!.id, "late");
     await finalizeOrWait(childRun.id);
