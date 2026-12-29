@@ -638,9 +638,27 @@ export async function handleCore(
     if (auth.tokenKind !== "task") {
       const sourceHeader = req.headers["x-source-task-id"];
       const taskId = Array.isArray(sourceHeader) ? sourceHeader[0] : sourceHeader;
-      if (taskId !== undefined && (await getTaskById(taskId))?.agentId !== auth.agentId) {
-        jsonError(res, "X-Source-Task-Id does not belong to token agent", 403);
-        return true;
+      if (taskId !== undefined) {
+        const task = await getTaskById(taskId);
+        const ownConfig =
+          req.method === "GET" &&
+          routeDef?.path === "/api/config/resolved" &&
+          (!query.get("agentId") || query.get("agentId") === auth.agentId);
+        const mcp = req.url === "/mcp";
+        if (
+          task?.status === "reviewing" &&
+          !task.agentId &&
+          task.offeredTo === auth.agentId &&
+          (ownConfig || mcp)
+        ) {
+          // A review session needs the worker's own config and MCP before
+          // acceptance. It is not yet a task-owned session: do not carry the
+          // offer into downstream config, tool selection or authorization.
+          delete req.headers["x-source-task-id"];
+        } else if (task?.agentId !== auth.agentId) {
+          jsonError(res, "X-Source-Task-Id does not belong to token agent", 403);
+          return true;
+        }
       }
     }
     const targetAgentId = pathSegments[2];
