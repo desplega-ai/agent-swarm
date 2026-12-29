@@ -70,6 +70,12 @@ jobs:
           NEW_VERSION=$(jq -r '.version' package.json)
           echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
 
+          # Non-main dispatches are package-only. Never infer a release from a
+          # missing before SHA or a difference from the default branch.
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "version_changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           OLD_VERSION=$(git show ${{ github.event.before }}:package.json 2>/dev/null | jq -r '.version' 2>/dev/null || echo "")
           if [ "$OLD_VERSION" != "$NEW_VERSION" ] && [ -n "$OLD_VERSION" ]; then
             echo "version_changed=true" >> $GITHUB_OUTPUT
@@ -148,7 +154,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache-server-amd64
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache-server-amd64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}:buildcache-server-amd64,mode=max', env.REGISTRY, env.IMAGE_NAME) || '' }}
 
   build-and-push-server-arm64:
     runs-on: ubuntu-24.04-arm
@@ -197,7 +203,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache-server-arm64
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache-server-arm64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}:buildcache-server-arm64,mode=max', env.REGISTRY, env.IMAGE_NAME) || '' }}
 
   merge-server:
     runs-on: ubuntu-latest
@@ -227,7 +233,7 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=${{ needs.detect-version-change.outputs.version }},enable=${{ needs.detect-version-change.outputs.version_changed == 'true' }}
-            type=sha
+            type=sha,format=${{ github.ref == 'refs/heads/main' && 'short' || 'long' }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -300,7 +306,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-amd64
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-amd64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-worker:buildcache-worker-amd64,mode=max', env.REGISTRY, env.IMAGE_NAME) || '' }}
 
   build-and-push-worker-arm64:
     runs-on: ubuntu-24.04-arm
@@ -350,7 +356,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-arm64
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-arm64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-worker:buildcache-worker-arm64,mode=max', env.REGISTRY, env.IMAGE_NAME) || '' }}
 
   merge-worker:
     runs-on: ubuntu-latest
@@ -380,7 +386,7 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=${{ needs.detect-version-change.outputs.version }},enable=${{ needs.detect-version-change.outputs.version_changed == 'true' }}
-            type=sha
+            type=sha,format=${{ github.ref == 'refs/heads/main' && 'short' || 'long' }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -459,7 +465,7 @@ jobs:
           cache-from: |
             type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-slim-amd64
             type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-amd64
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-slim-amd64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-worker:buildcache-worker-slim-amd64,mode=max', env.REGISTRY, env.IMAGE_NAME) || '' }}
 
   build-and-push-worker-slim-arm64:
     runs-on: ubuntu-24.04-arm
@@ -511,7 +517,7 @@ jobs:
           cache-from: |
             type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-slim-arm64
             type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-arm64
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-worker:buildcache-worker-slim-arm64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-worker:buildcache-worker-slim-arm64,mode=max', env.REGISTRY, env.IMAGE_NAME) || '' }}
 
   merge-worker-slim:
     runs-on: ubuntu-latest
@@ -541,7 +547,7 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=${{ needs.detect-version-change.outputs.version }}-slim,enable=${{ needs.detect-version-change.outputs.version_changed == 'true' }}
-            type=sha,suffix=-slim
+            type=sha,format=${{ github.ref == 'refs/heads/main' && 'short' || 'long' }},suffix=-slim
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -601,7 +607,7 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=${{ needs.detect-version-change.outputs.version }},enable=${{ needs.detect-version-change.outputs.version_changed == 'true' }}
-            type=sha
+            type=sha,format=${{ github.ref == 'refs/heads/main' && 'short' || 'long' }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -615,12 +621,57 @@ jobs:
         with:
           context: .
           file: ./Dockerfile.ui
+          build-args: VITE_LOCAL_WEB_AUTH=${{ github.ref != 'refs/heads/main' }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-ui:buildcache-ui
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-ui:buildcache-ui,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-ui:buildcache-ui,mode=max', env.REGISTRY, env.IMAGE_NAME) || '' }}
+
+  verify-packages:
+    if: github.ref != 'refs/heads/main'
+    needs: [merge-server, merge-worker, merge-worker-slim, build-and-push-ui]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Verify published digests, platforms and OCI labels
+        env:
+          API: ${{ needs.merge-server.outputs.digest }}
+          UI: ${{ needs.build-and-push-ui.outputs.digest }}
+          WORKER: ${{ needs.merge-worker.outputs.digest }}
+          SLIM: ${{ needs.merge-worker-slim.outputs.digest }}
+        run: |
+          set -euo pipefail
+          verify() {
+            local image="ghcr.io/$GITHUB_REPOSITORY$1" tag="sha-$GITHUB_SHA$2" digest="$3"
+            local index child arch
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            docker buildx imagetools inspect "$image:$tag" > manifest.txt
+            grep -Eq "^Digest:[[:space:]]+$digest$" manifest.txt
+            index=$(docker buildx imagetools inspect "$image@$digest" --raw)
+            for arch in amd64 arm64; do
+              child=$(jq -er --arg arch "$arch" '.manifests[] | select(.platform.os=="linux" and .platform.architecture==$arch) | .digest' <<< "$index")
+              [[ "$child" =~ ^sha256:[a-f0-9]{64}$ ]]
+              docker buildx imagetools inspect "$image@$child" --format '{{json .Image}}' |
+                jq -e --arg sha "$GITHUB_SHA" --arg source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --arg arch "$arch" '
+                  .architecture==$arch and .os=="linux" and
+                  .config.Labels["org.opencontainers.image.source"]==$source and
+                  .config.Labels["org.opencontainers.image.revision"]==$sha'
+            done
+            echo "- $image:$tag → $image@$digest (linux/amd64, linux/arm64)" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          verify "" "" "$API"
+          verify "-ui" "" "$UI"
+          verify "-worker" "" "$WORKER"
+          verify "-worker" "-slim" "$SLIM"
 
   # Keep the ci-metrics `branch/main` baseline fresh so merge-gate PR runs have
   # something to diff against (see agent-fs docs/ci-metrics.md). Measures the
@@ -628,6 +679,7 @@ jobs:
   # merge-gate reports for PRs — plus the full worker (main-only trend; PRs
   # only build the slim target).
   report-metrics:
+    if: github.ref == 'refs/heads/main'
     name: Report image metrics
     runs-on: ubuntu-latest
     needs:
