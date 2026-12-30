@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.25.3] - 2026-12-30
+
+### Changed
+- Worker image: amp 0.0.1798502459-gb9954b, grok 1.0.122, qwen-code 0.34.0 and antigravity 1.6.5 (#4688).
+- Docs: how to write bold text in a Slack message, and TLA+ specs synced with main (#4689).
+
+### Fixed
+- Slack: the `slack-interaction` skill tells agents to write `**bold**`, so text meant as bold no longer arrives in italics (#4687).
+
 ## [2.25.2] - 2026-12-29
 
 ### Added

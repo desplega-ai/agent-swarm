@@ -290,7 +290,7 @@ The v2 tree uses `mrkdwn` inside footer-weight context blocks, which keeps every
 
 - **Context blocks** for the compact provenance footer
 - **Section blocks** for explicitly supplied agent content
-- Markdown is automatically converted to Slack's `mrkdwn` format
+- Markdown in the message text is converted to Slack's `mrkdwn` format: write `**bold**`, because `*text*` becomes italic. Text in raw `blocks` is not converted, so bold there is `*bold*`
 
 ### Interactive Actions
 
