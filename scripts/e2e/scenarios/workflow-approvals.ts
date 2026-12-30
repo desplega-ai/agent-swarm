@@ -1129,6 +1129,26 @@ export const workflowApprovals: Scenario = {
         (await approvalsForRun(ctx, eventRun.runId, "pending")).length === 1,
         "the request stays pending",
       );
+      // Nor can a caller put its own question in the place of the one that the step waits for.
+      const borrowed = {
+        title: `Other ${marker}`,
+        questions: [GO],
+        approvers: { policy: "any" },
+        workflowRunId: eventRun.runId,
+      };
+      expectStatus(
+        await ctx.api("POST", "/api/approval-requests", {
+          agentId: workerId,
+          body: { ...borrowed, workflowRunStepId: eventStepId },
+        }),
+        [403],
+        "a request for the step of a run is refused",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/approval-requests", { agentId: workerId, body: borrowed }),
+        [201],
+        "a request can still name the run",
+      );
       await respondApproval(ctx, String(eventCard.id), { go: { approved: false } });
       const eventAnswered = await waitForRun(
         ctx,
