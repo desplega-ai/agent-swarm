@@ -11728,7 +11728,7 @@ export interface paths {
         };
         /**
          * List what left the inbox of one person
-         * @description What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.
+         * @description What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, failures whose work a newer run of the workflow did, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.
          */
         get: {
             parameters: {
@@ -37299,12 +37299,14 @@ export interface components {
                  * @enum {string}
                  */
                 how: "done" | "answered" | "discarded" | "withdrawn" | "expired" | "merged" | "closed" | "quiet";
-                /** @description When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity. */
+                /** @description When it ended. With `repaired`: when the newer run ended. For all other `quiet` ones, and for some things that closed more than 14 days ago: the last activity. */
                 at: string;
                 /** @description "You", a name, or null when nobody is known */
                 by: string | null;
                 /** @description The label of the picked answer, or the text, when it was one question */
                 answer: string | null;
+                /** @description True for a failure whose work a newer run of the workflow did, or a retry in the same run. `how` is then `quiet`. */
+                repaired?: boolean;
             };
         };
         /** @description What the sessions of this item are about. Sessions with the same main thing are one item. */

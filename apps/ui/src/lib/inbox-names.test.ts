@@ -159,6 +159,7 @@ describe("how a thing left", () => {
     ["Merged", ended("merged")],
     ["Closed", ended("closed")],
     ["Left by itself", ended("quiet")],
+    ["The next run worked", { ...ended("quiet"), repaired: true }],
   ])("%s", (text, end) => {
     expect(endText(end)).toBe(text);
     // The row and the step under the card say it, and not the result.
