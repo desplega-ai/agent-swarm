@@ -22820,7 +22820,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks */
+                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks or to use a clonePath that is not a folder directly under /workspace/personal/repos */
                 403: {
                     headers: {
                         [name: string]: unknown;
