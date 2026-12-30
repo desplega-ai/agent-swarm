@@ -367,11 +367,20 @@ export type DbFixture = { name: string; file: Uint8Array; meta: Record<string, u
 export async function loadDbFixture(name: string): Promise<DbFixture> {
   const dir = resolve(import.meta.dir, "fixtures");
   const gz = new Uint8Array(await Bun.file(`${dir}/${name}.sqlite.gz`).arrayBuffer());
-  return {
+  const fixture = {
     name,
     file: Bun.gunzipSync(gz),
     meta: (await Bun.file(`${dir}/${name}.json`).json()) as Record<string, unknown>,
   };
+  // A fixture's schedules are past due, and the API runs those at boot. `daily-swarm-update-check`
+  // asks GitHub for the latest release: when that is newer than this code, it sends the
+  // scenario's Lead a task that the Lead claims before the scenario's own. Nothing is due here;
+  // a scenario that needs a due schedule adds its own.
+  return editDbFixture(fixture, name, (db) => {
+    db.run(
+      "UPDATE scheduled_tasks SET nextRunAt = '2999-01-01T00:00:00.000Z' WHERE nextRunAt IS NOT NULL",
+    );
+  }).fixture;
 }
 
 /** Put a fixture's SQLite file in place before the SUT boots on it. */
