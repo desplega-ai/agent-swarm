@@ -1317,7 +1317,10 @@ export interface paths {
                         };
                         /** Format: uuid */
                         workflowRunId?: string;
-                        /** Format: uuid */
+                        /**
+                         * Format: uuid
+                         * @description Refused with 403: only the workflow engine creates the request of a step.
+                         */
                         workflowRunStepId?: string;
                         /** Format: uuid */
                         sourceTaskId?: string;
@@ -1478,7 +1481,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller may not post to a requested Slack or Chat SDK channel */
+                /** @description The request names a workflow step, or the caller may not post to a requested Slack or Chat SDK channel */
                 403: {
                     headers: {
                         [name: string]: unknown;
