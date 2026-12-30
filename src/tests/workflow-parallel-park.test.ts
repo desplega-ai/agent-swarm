@@ -27,7 +27,11 @@ import { HumanInTheLoopExecutor } from "../workflows/executors/human-in-the-loop
 import { PropertyMatchExecutor } from "../workflows/executors/property-match";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { recoverIncompleteRuns } from "../workflows/recovery";
-import { finalizeOrWait, setupWorkflowResumeListener } from "../workflows/resume";
+import {
+  cancelWorkflowRun,
+  finalizeOrWait,
+  setupWorkflowResumeListener,
+} from "../workflows/resume";
 import { startRetryPoller, stopRetryPoller } from "../workflows/retry-poller";
 import { hasOwedSuccessors } from "../workflows/successor-routing";
 import { completeTaskStepAndResolveSuccessors } from "../workflows/task-step-routing";
@@ -291,6 +295,53 @@ describe("a node parks next to a completed sibling in one batch", () => {
     await recoverTask(runId, "park", registry);
     expect(executions(runId, "after")).toBe(1);
     expect(await runStatus(runId)).toBe("completed");
+  });
+
+  test("approval recovery validates outside the claim and loses to cancellation", async () => {
+    const def = definition("agent-task", true);
+    const park = def.nodes.find((node) => node.id === "park")!;
+    park.type = "human-in-the-loop";
+    park.config = {
+      title: "Review",
+      questions: [{ id: "q1", type: "approval", label: "Approve?" }],
+      approvers: { policy: "any" },
+    };
+    park.next = { approved: "after" };
+    park.validation = {
+      executor: "property-match",
+      config: { conditions: [{ field: "park.status", op: "eq", value: "approved" }] },
+      mustPass: true,
+    };
+    const { registry, runId } = await start(def, []);
+    const [step] = await stepsOf(runId, "park");
+    const approval = await db.getApprovalRequestByStepId(step!.id);
+    await db.resolveApprovalRequest(approval!.id, { status: "approved" });
+
+    // Pause the validator so a second sweep and a cancel land before its result.
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const validator = registry.get("property-match");
+    const validate = validator.run.bind(validator);
+    const transactions: boolean[] = [];
+    validator.run = async (input) => {
+      transactions.push(isInTransaction());
+      entered.resolve();
+      if (transactions.length === 1) await release.promise;
+      return validate(input);
+    };
+    const sweep = recoverIncompleteRuns(registry);
+    try {
+      await Promise.race([entered.promise, sweep]);
+      expect(transactions).toEqual([false]);
+      await recoverIncompleteRuns(registry);
+      await cancelWorkflowRun(runId);
+    } finally {
+      release.resolve();
+      await sweep;
+    }
+    expect(transactions).toEqual([false]);
+    expect(await runStatus(runId)).toBe("cancelled");
+    expect(executions(runId, "after")).toBe(0);
   });
 
   for (const [route, delivery] of [

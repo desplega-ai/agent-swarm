@@ -2,7 +2,7 @@
  * Reads what the sessions of an inbox are about (the PR, the issue, the page and so on), and what
  * people said about it.
  */
-import { TASK_FTS_COMPLETE } from "@desplega/storage";
+import { type FailedWorkflowRow, TASK_FTS_COMPLETE } from "@desplega/storage";
 import {
   isVcsObject,
   mainObjectOf,
@@ -18,6 +18,7 @@ import type { VcsProvider } from "../../vcs/types";
 import { getUserGrant } from "../rbac-roles";
 import { getStorage } from "../storage";
 import { getUserIdentities } from "../users";
+import { UNREAD_CURSOR } from "./session-tree";
 
 /** The relations that say what a session worked on. */
 export const JOINING = RELATION_NAMES.filter((name) => RELATIONS[name].joins);
@@ -90,6 +91,25 @@ export async function mainObjectsOf(
   return new Map(
     mains.map(({ rootId, url, ...main }) => [rootId, { ...things.get(objectKey(main))!, url }]),
   );
+}
+
+/**
+ * When a newer run repaired each failure, by the id of the failed session or run. What `userId`
+ * brought back is not in it.
+ */
+export async function repairsOf(
+  userId: string,
+  rootIds: string[],
+  mains: ReadonlyMap<string, SessionObject>,
+  runs: FailedWorkflowRow[] = [],
+): Promise<Map<string, string>> {
+  const failures = [
+    ...rootIds.map((id) => ({ id, thing: mains.get(id) ?? null })),
+    ...runs.map(({ runId, rootId }) => ({ id: runId, thing: mains.get(rootId ?? "") ?? null })),
+  ];
+  const mine = { userId, back: UNREAD_CURSOR };
+  const rows = await getStorage().repos.inbox.listRepairs(failures, JOINING, mine);
+  return new Map(rows.map(({ id, at }) => [id, at]));
 }
 
 /** The things with their title and state, by `objectKey`. */

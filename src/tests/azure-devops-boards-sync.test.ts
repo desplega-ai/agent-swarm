@@ -48,6 +48,7 @@ const ENV_KEYS = [
   "AZURE_DEVOPS_BOT_ID",
   "AZURE_DEVOPS_DISABLE",
   "AZURE_DEVOPS_ALLOWED_ACTORS",
+  "AZURE_DEVOPS_BOT_NAME",
 ] as const;
 
 type Json = Record<string, any>;
@@ -292,6 +293,11 @@ describe("workitem.commented", () => {
     event.resource.fields["System.History"] = "<div>@swarm-bot can you check this?</div>";
     const { json } = await post(event);
     expect(json.created).toBe(true);
+
+    process.env.AZURE_DEVOPS_BOT_NAME = "custom-swarm-bot";
+    const renamed = fixture(commentedFixture);
+    renamed.resource.fields["System.History"] = "<div>@custom-swarm-bot and this?</div>";
+    expect((await post(renamed)).json.created).toBe(true);
   });
 
   test("a comment without a mention is ignored", async () => {

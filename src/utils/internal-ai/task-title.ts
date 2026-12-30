@@ -1,7 +1,7 @@
 /**
  * Task title generation: a short display title for a task prompt.
  *
- * Consumer of `completeStructuredWithModel`. Walks `buildTaskTitlePlan`
+ * Consumer of `askFirstModel`. Walks `buildTaskTitlePlan`
  * (provider order, then model order) and returns the first title a configured
  * credential produces. Every candidate is a cheap, fast model: one title costs
  * well under a tenth of a cent, so thousands of weekly tasks stay in cents.
@@ -13,9 +13,8 @@
 import { withoutSenderLine } from "@desplega/extensions/runtime-operations";
 import { Type } from "typebox";
 import { z } from "zod";
-import { scrubSecrets } from "../secret-scrubber.js";
-import { completeStructuredWithModel } from "./complete-structured.js";
-import { type CredentialKind, type ResolvedCredential, resolveCredentials } from "./credentials.js";
+import type { CredentialKind } from "./credentials.js";
+import { askFirstModel, type FirstModelOptions, type ModelGroup } from "./first-model.js";
 import { internalProviderOrder, kindForModelString } from "./models.js";
 
 /** Longest generated title. The PATCH /api/tasks/{id}/title route allows 120. */
@@ -30,12 +29,6 @@ export const TASK_TITLE_TIMEOUT_MS = 20_000;
 /** Env var that pins one model (`provider/model-id`, or a `claude -p` alias). */
 export const TASK_TITLE_MODEL_ENV = "TASK_AUTO_TITLE_MODEL";
 
-export interface TaskTitleCandidateGroup {
-  kind: CredentialKind;
-  /** Full model strings for this credential kind, best first. */
-  models: readonly string[];
-}
-
 /**
  * Models per credential kind, cheapest and fastest first. Which kinds are
  * tried, and in what order, comes from `internalProviderOrder` (shared with
@@ -49,7 +42,7 @@ export interface TaskTitleCandidateGroup {
  *   fireworks deepseek-v4p1-flash 0.30 / 1.20 ·
  *   bedrock global claude-haiku-5-5 0.10 / 0.50 · nova-micro 0.035 / 0.14
  */
-export const TASK_TITLE_MODEL_CANDIDATES: readonly TaskTitleCandidateGroup[] = [
+export const TASK_TITLE_MODEL_CANDIDATES: readonly ModelGroup[] = [
   {
     kind: "openrouter",
     models: [
@@ -94,7 +87,7 @@ export { kindForModelString };
  */
 export function buildTaskTitlePlan(
   env: Record<string, string | undefined> = process.env,
-): readonly TaskTitleCandidateGroup[] {
+): readonly ModelGroup[] {
   let pinned = env[TASK_TITLE_MODEL_ENV]?.trim() || undefined;
   if (pinned && !kindForModelString(pinned)) {
     console.warn(
@@ -193,20 +186,9 @@ const TaskTitleToolSchema = Type.Object({
   title: Type.String({ minLength: 1, maxLength: 200, description: "The task title." }),
 });
 
-export interface GenerateTaskTitleOptions {
+export interface GenerateTaskTitleOptions extends FirstModelOptions {
   /** Full task prompt as stored on the task. */
   task: string;
-  /** Credential lookup env. Defaults to `process.env`. */
-  env?: Record<string, string | undefined>;
-  /** Optional loopback context for the codex OAuth probe (see `resolveCredentials`). */
-  apiUrl?: string;
-  apiKey?: string;
-  signal?: AbortSignal;
-  /** Diagnostic tag forwarded to `completeStructured` logs. */
-  callerTag?: string;
-  // Test injection points:
-  _resolveCredentials?: typeof resolveCredentials;
-  _completeStructured?: typeof completeStructuredWithModel;
 }
 
 export type GenerateTaskTitleResult =
@@ -217,94 +199,26 @@ export type GenerateTaskTitleResult =
  * Generate a title for `task`. Never throws: a provider error moves on to the
  * next candidate, and exhausting the list returns `{ ok: false }`.
  */
-export async function generateTaskTitle(
-  opts: GenerateTaskTitleOptions,
-): Promise<GenerateTaskTitleResult> {
-  const text = prepareTaskTextForTitle(opts.task);
+export async function generateTaskTitle({
+  task,
+  ...opts
+}: GenerateTaskTitleOptions): Promise<GenerateTaskTitleResult> {
+  const text = prepareTaskTextForTitle(task);
   if (text.length < TASK_TITLE_MIN_TASK_CHARS) return { ok: false, reason: "short-task" };
 
-  const env = opts.env ?? process.env;
-  const resolve = opts._resolveCredentials ?? resolveCredentials;
-  const complete = opts._completeStructured ?? completeStructuredWithModel;
-  const callerTag = opts.callerTag ?? "task-title";
-  const plan = buildTaskTitlePlan(env);
-
-  // One lookup per kind, on demand, so the codex OAuth probe (an HTTP call
-  // that can rotate a refresh token) runs only when its turn comes.
-  const credentialCache = new Map<CredentialKind, ResolvedCredential | null>();
-  const credentialFor = async (kind: CredentialKind): Promise<ResolvedCredential | null> => {
-    const cached = credentialCache.get(kind);
-    if (cached !== undefined) return cached;
-    const [cred] = await resolve({
-      env,
-      apiUrl: opts.apiUrl,
-      apiKey: opts.apiKey,
-      callerTag,
-      kinds: [kind],
-      limit: 1,
-    });
-    credentialCache.set(kind, cred ?? null);
-    return cred ?? null;
-  };
-
-  let sawCredential = false;
-  for (const group of plan) {
-    if (opts.signal?.aborted) break;
-    const cred = await credentialFor(group.kind);
-    if (!cred) continue;
-    sawCredential = true;
-    for (const model of group.models) {
-      if (opts.signal?.aborted) break;
-      const title = await attemptTitle(complete, {
-        cred,
-        model,
-        text,
-        env,
-        callerTag,
-        signal: opts.signal,
-      });
-      if (title) return { ok: true, title, model, kind: cred.kind };
-    }
-  }
-  return { ok: false, reason: sawCredential ? "all-models-failed" : "no-credentials" };
-}
-
-interface TitleAttempt {
-  cred: ResolvedCredential;
-  model: string;
-  text: string;
-  env: Record<string, string | undefined>;
-  callerTag: string;
-  signal?: AbortSignal;
-}
-
-/** One model call. `completeStructuredWithModel` swallows provider errors; a throw here is still just a miss. */
-async function attemptTitle(
-  complete: typeof completeStructuredWithModel,
-  attempt: TitleAttempt,
-): Promise<string> {
-  try {
-    const result = await complete({
+  const result = await askFirstModel(
+    buildTaskTitlePlan(opts.env),
+    {
       zodSchema: TaskTitleZodSchema,
       toolSchema: TaskTitleToolSchema,
       toolName: TASK_TITLE_TOOL_NAME,
       toolDescription: "Record the title for this task.",
       systemPrompt: TASK_TITLE_SYSTEM_PROMPT,
-      userPrompt: `Task request:\n\n${attempt.text}`,
-      env: attempt.env,
-      retries: 1,
-      signal: attempt.signal,
-      callerTag: `${attempt.callerTag}:${attempt.model}`,
-      _credentialOverride: { ...attempt.cred, modelDefault: attempt.model },
-    });
-    return result ? normalizeTaskTitle(result.data.title) : "";
-  } catch (error) {
-    // Provider errors can echo request fragments; scrub before logging.
-    console.error(
-      scrubSecrets(
-        `[task-title] ${attempt.model} threw: ${error instanceof Error ? error.message : String(error)}`,
-      ),
-    );
-    return "";
-  }
+      userPrompt: `Task request:\n\n${text}`,
+    },
+    ({ title }) => normalizeTaskTitle(title) || null,
+    { ...opts, callerTag: opts.callerTag ?? "task-title" },
+  );
+  if (!result.ok) return result;
+  return { ok: true, title: result.value, model: result.model, kind: result.kind };
 }

@@ -8,7 +8,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { resetAzureDevOpsBotIdCache } from "../azure-devops/api";
-import { AZURE_DEVOPS_BOT_NAME, resetAzureDevOps } from "../azure-devops/auth";
+import { getAzureDevOpsBotName, resetAzureDevOps } from "../azure-devops/auth";
 import { handleWorkItemCreated } from "../azure-devops/boards-sync";
 import { handlePullRequestCommented } from "../azure-devops/handlers";
 import type { PullRequestCommentedEvent, WorkItemCreatedEvent } from "../azure-devops/types";
@@ -144,7 +144,7 @@ function azureComment(uniqueName: string): PullRequestCommentedEvent {
   const { comment, pullRequest } = event.resource;
   pullRequest.pullRequestId = id;
   comment.id = id;
-  comment.content = `@${AZURE_DEVOPS_BOT_NAME} please look`;
+  comment.content = `@${getAzureDevOpsBotName()} please look`;
   comment.lastContentUpdatedDate = comment.publishedDate;
   comment.author = { ...comment.author, id: `id-${uniqueName}`, uniqueName };
   return event;
@@ -156,7 +156,7 @@ function azureWorkItem(changedBy: string): WorkItemCreatedEvent {
   event.id = `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`;
   event.resource.id = id;
   event.resource.fields["System.ChangedBy"] = changedBy;
-  event.resource.fields["System.Description"] = `@${AZURE_DEVOPS_BOT_NAME} please look`;
+  event.resource.fields["System.Description"] = `@${getAzureDevOpsBotName()} please look`;
   return event;
 }
 

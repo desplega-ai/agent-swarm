@@ -15,6 +15,7 @@ Most settings correspond to environment variables that the API server applies af
 Precedence rules:
 
 - **Stored values win**, at boot and after a save or reload: the server injects global config over the process environment, so a value saved here overrides the same variable set in the deployment environment. Reserved keys (`API_KEY`, `SECRETS_ENCRYPTION_KEY`) are never stored and always come from the environment.
+- **`AGENT_FS_API_URL` is the exception**: when the API server's deployment environment sets it, that value wins and the server ignores a stored global row. To move agent-fs, change the deployment environment and restart the API. A stored row applies only when the environment sets no value.
 - To fall back to the environment value, delete the stored row; the server restores the original environment value on the next reload.
 - Settings marked with a **Restart required** badge are only read at server startup — saving them stores the value, but it takes effect on the next restart.
 
