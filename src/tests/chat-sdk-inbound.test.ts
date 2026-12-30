@@ -945,7 +945,7 @@ describe("Chat SDK inbound voice notes and size limit", () => {
     }
 
     expect(requests).toEqual([
-      { auth: "Bearer stt-test-key", model: "whisper-1", filename: "audio-1.ogg" },
+      { auth: "Bearer stt-test-key", model: "gpt-transcribe", filename: "audio-1.ogg" },
     ]);
     const tasks = await chatTasks(2101);
     expect(tasks).toHaveLength(1);

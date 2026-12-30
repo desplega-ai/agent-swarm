@@ -3,8 +3,7 @@
  * shape:
  *
  * - `openai`: `POST <base>/audio/transcriptions`, `Authorization: Bearer`, form
- *   field `model`. OpenAI Whisper and self-hosted whisper servers speak this
- *   shape.
+ *   field `model`. OpenAI and self-hosted whisper servers speak this shape.
  * - `groq`: the `openai` shape against Groq's OpenAI-compatible endpoint.
  * - `elevenlabs`: `POST <base>/speech-to-text`, `xi-api-key` header, form
  *   field `model_id`.
@@ -48,7 +47,7 @@ const PROVIDERS = {
   openai: {
     keyEnv: "OPENAI_API_KEY",
     defaultBaseUrl: "https://api.openai.com/v1",
-    defaultModel: "whisper-1",
+    defaultModel: "gpt-transcribe",
     ...openAIShape,
   },
   groq: {
