@@ -258,6 +258,7 @@ opencode checks credentials in this priority order:
 | **NaN API key** | `NAN_API_KEY` (alias `HELMCODE_API_NAN`) | Flat-rate NaN models. See [NaN and Helmcode](#nan-and-helmcode) |
 | **Helmcode API key** | `HELMCODE_API_KEY` | Flat-rate Helmcode models. See [NaN and Helmcode](#nan-and-helmcode) |
 | **Z.ai API key** | `ZAI_API_KEY` | Flat-rate GLM Coding Plan models. See [Z.ai Coding Plan](#zai-coding-plan) |
+| **IO Intelligence API key** | `IONET_API_KEY` | Open-weight models on IO Intelligence. See [IO Intelligence](#io-intelligence) |
 | **Auth file** | `~/.local/share/opencode/auth.json` | Native opencode CLI auth file |
 
 At least one credential source is required. The Docker entrypoint validates this on startup.
@@ -319,6 +320,7 @@ pi-mono supports several authentication methods depending on which model provide
 | **NaN** | `NAN_API_KEY` (alias `HELMCODE_API_NAN`) | Flat-rate NaN models. See [NaN and Helmcode](#nan-and-helmcode) |
 | **Helmcode** | `HELMCODE_API_KEY` | Flat-rate Helmcode models. See [NaN and Helmcode](#nan-and-helmcode) |
 | **Z.ai** | `ZAI_API_KEY` | Flat-rate GLM Coding Plan models. See [Z.ai Coding Plan](#zai-coding-plan) |
+| **IO Intelligence** | `IONET_API_KEY` | Open-weight models on IO Intelligence. See [IO Intelligence](#io-intelligence) |
 | **Auth file** | `~/.pi/agent/auth.json` | Pre-configured auth file |
 
 At least one of these must be available. The Docker entrypoint validates this on startup. When `MODEL_OVERRIDE` starts with a provider prefix, only the matching key is required; when it's unset, any one of `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` suffices.
@@ -465,6 +467,22 @@ Nothing else changes. These surfaces derive from the entry: credential routing a
 - **Catalog**: models.dev lists the plan (`zai-coding-plan` section); the picker shows its tool-calling chat models. The endpoint itself serves a few more ids — the newer `glm-5.3-flashx` pair and the 4.x generation — which stay out of the picker until models.dev lists them, and the section's `*-highspeed` ids are not served and are excluded.
 - **Pricing**: plan billing is flat. models.dev lists every plan model at cost 0, so sessions record $0 with `costSource: "pricing-table"`. See [Cost and context computation](/docs/guides/cost-and-context-computation).
 - **Default harness**: when `HARNESS_PROVIDER` is unset and a Z.ai key is the worker's only LLM credential, the worker defaults to `pi`. Set `MODEL_OVERRIDE=zai-coding-plan/glm-5.3-flash` on those agents, or retarget the tier config keys (`MODEL_TIER_PI_*`, `MODEL_TIER_OPENCODE_*`) as in the NaN and Helmcode section above.
+
+---
+
+## IO Intelligence
+
+[IO Intelligence](https://io.net/docs/guides/intelligence/io-intelligence-apis) serves open-weight chat and reasoning models on the **pi** and **opencode** harnesses through io.net's OpenAI-compatible endpoint. The `claude` and `codex` harnesses reject `io-net/*` models with the usual harness mismatch error.
+
+| | |
+|----------|---------|
+| Env var | `IONET_API_KEY` |
+| Base URL | `https://api.intelligence.io.solutions/api/v1` (override with `IO_NET_BASE_URL`) |
+| Models | Tool-calling chat models from models.dev's `io-net` section (for example `io-net/openai/gpt-oss-20b`, `io-net/deepseek-ai/DeepSeek-R1-0528`) |
+
+- **Entering keys**: use the IO Intelligence card on the dashboard Connect → AI providers page, or set `IONET_API_KEY` on the worker. A key saved on the dashboard needs no restart.
+- **Catalog**: models.dev lists the provider under `io-net`; the picker shows its tool-calling chat models.
+- **Default harness**: when `HARNESS_PROVIDER` is unset and `IONET_API_KEY` is the worker's only LLM credential, the worker defaults to `pi`. Set `MODEL_OVERRIDE` to an `io-net/<vendor>/<model>` id, or retarget the tier config keys (`MODEL_TIER_PI_*`, `MODEL_TIER_OPENCODE_*`).
 
 ---
 

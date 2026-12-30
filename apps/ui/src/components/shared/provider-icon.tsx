@@ -91,6 +91,17 @@ function ZaiCodingPlanIcon(props: IconProps) {
   );
 }
 
+function IoNetIcon(props: IconProps) {
+  return (
+    // biome-ignore lint/a11y/noSvgWithoutTitle: decorative icon, provider label provides accessible name
+    <svg aria-hidden {...ICON_BASE} {...props}>
+      {/* Initials "io" fallback mark — no official brand glyph in the icon set. */}
+      <rect x="4" y="5" width="2.5" height="14" rx="1" />
+      <path d="M14.5 5a7 7 0 1 1 0 14a7 7 0 1 1 0-14zm0 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9z" />
+    </svg>
+  );
+}
+
 function VercelIcon(props: IconProps) {
   return (
     // biome-ignore lint/a11y/noSvgWithoutTitle: decorative icon, provider label provides accessible name
@@ -123,6 +134,7 @@ const ICON_BY_PROVIDER: Record<ProviderIconKey, (p: IconProps) => ReactElement> 
   nan: NanIcon,
   helmcode: HelmcodeIcon,
   "zai-coding-plan": ZaiCodingPlanIcon,
+  "io-net": IoNetIcon,
 };
 
 export interface ProviderIconProps extends IconProps {

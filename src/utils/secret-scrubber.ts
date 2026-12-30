@@ -65,11 +65,12 @@ import { GITLEAKS_RULES } from "./secret-rules.generated";
  * overlapping hits into one marker, so a value that overlaps another one no
  * longer leaves the other's tail behind.
  * v18 = pass 2 redacts extension run credentials (`aseext_` and 64 hex).
+ * v19 = adds `IONET_API_KEY` from the OpenAI-compatible provider registry.
  * Forward-only, on purpose without a bump: `envSecrets` and the `_BEARER` and
  * `_ENCRYPTION_KEY` suffixes apply to new writes. The next bump also re-scrubs
  * stored rows with them.
  */
-export const SCRUBBER_RULES_VERSION = 18;
+export const SCRUBBER_RULES_VERSION = 19;
 
 /** Env-var names that are always considered secrets, even without suffix hints. */
 const SENSITIVE_KEY_EXACT = new Set<string>([

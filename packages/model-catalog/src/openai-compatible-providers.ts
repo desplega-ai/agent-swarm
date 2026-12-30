@@ -337,6 +337,20 @@ export const OPENAI_COMPATIBLE_PROVIDERS = {
     models: [],
     modelsFromCatalog: true,
   },
+  "io-net": {
+    id: "io-net",
+    displayName: "IO Intelligence",
+    description:
+      "Open-weight chat and reasoning models on IO Intelligence (io.net) for the pi and opencode harnesses.",
+    baseUrl: "https://api.intelligence.io.solutions/api/v1",
+    docsUrl: "https://io.net/docs/guides/intelligence/io-intelligence-apis",
+    envVar: "IONET_API_KEY",
+    aliasEnvVars: [],
+    catalog: "models.dev",
+    npm: "@ai-sdk/openai-compatible",
+    models: [],
+    modelsFromCatalog: true,
+  },
 } satisfies Record<string, OpenAICompatibleProvider>;
 
 /** Registry ids (`"nan" | "helmcode" | "vercel"`); a new entry extends this union. */
