@@ -249,7 +249,7 @@ RUN mkdir -p /home/worker/.codex && \
 # build). The CLI, needed only by the ACP target, must run its postinstall to
 # fetch its platform binary, so it installs as `worker` into ~/.opencode.
 # One version for both: they ship from the same release.
-ARG OPENCODE_VERSION=2.6.7
+ARG OPENCODE_VERSION=2.7.0
 RUN NPM_CONFIG_CACHE=/tmp/npm-cache-worker \
     npm install -g --prefix /home/worker/.opencode @opencode/cli@${OPENCODE_VERSION} \
     && rm -rf /tmp/npm-cache-worker /home/worker/.npm \
@@ -775,10 +775,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.6.5
-ARG AGY_BUILD=6320729260687360
-ARG AGY_SHA512_AMD64=3b9749fb83e1b10b22aa168449467d417b216a1dac595d574453f86c7f8022c46004381f9d5bf8898b44dd5bbc6cbacc9abc3c4b338dbcafb02f4962f36bb1f8
-ARG AGY_SHA512_ARM64=e9133262ff02b247489eca683d912334033875cc86e59300fcaa237b84696d7b66de345a69abdec01fa15a7fd4876abbd4d87347f06a8128ff891e89c664984e
+ARG AGY_VERSION=1.6.6
+ARG AGY_BUILD=5246849309868032
+ARG AGY_SHA512_AMD64=c094bc26f28e5fe1808ad9dc68362cb1e3d3baa02ddbc7431da85aee76a240887556cb34f412810cc953851b32e5cb9667013795d574b1bcfbb637c89f49c96a
+ARG AGY_SHA512_ARM64=cadbc20a94043e7fd7d0c5441bdb98f8545171e8f9aa4f6cd68656278e12d6a9b1853928e26e334133bd6f0ecf25aaa74622f2f76960ee92f308c342e648e900
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -869,8 +869,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.4.0-rc.1
-ARG DSH_SHA512=676e7911e7821eb500edbff85a9da747436f969a8dfeb1b661ddc0c5c8b8ffb75d9ef19dfe0b232dc9c68d5488103a74ede6afe5945c8b7835ea148e9876c97d
+ARG DSH_VERSION=0.4.1-alpha.1
+ARG DSH_SHA512=73a8e1f3991f751161e7badf0497692f1296591d6d1437c0f5b9f7f28b081ea49aaf58f60a895cd898be9a6460dcd9f6d0c6307951527723e4842c69675ad4b4
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -934,8 +934,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.34.0), so none run as root.
-ARG QWEN_CODE_VERSION=0.34.0
+# scripts are not needed for ACP (verified on 0.35.0), so none run as root.
+ARG QWEN_CODE_VERSION=0.35.0
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -949,9 +949,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1798502459-gb9954b
-ARG AMP_SHA512_AMD64=aceb22584c27fc37169e361d71d0ceca034122adbbf74fc57829712a3f862ba3e221f99f2e3f2d01169596cc7670652222a8f4ad64ca07494b1a2d1e1f471645
-ARG AMP_SHA512_ARM64=f7545deee68466210950c71fbe36b16d2bea3d44872d7a70ed236540327c946ac86653666b89a23af99b6672e15ff7b039dd1452179d1cf80a5aa9f728fa1620
+ARG AMP_VERSION=0.0.1798603250-g39e867
+ARG AMP_SHA512_AMD64=70b9741b3ca206ea8df12d9f5995be2decc2ac54e8bad8c182289de95f9c9e0ebd1eda20fa51bf28d02b2623005aa0ec2252e255a8d337e6dc30d9932aa77271
+ARG AMP_SHA512_ARM64=eddd1b0864bd4b8dd43baeba2d7c82a4a30f9d47199d3e8fcdf8dc7f60d974ec83a41935ec9fc24d5b91371a61bdb0789ab4ba6df99b902e60fb11238b7c0f1e
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
