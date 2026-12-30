@@ -32,8 +32,8 @@ const FIXTURES: Array<{ rule: QuickJSCompatRule; flagged: string; clean: string 
   },
   {
     rule: "cryptoSubtle",
-    flagged: wrap("return crypto.subtle.digest('SHA-256', new Uint8Array());"),
-    clean: wrap("return crypto.randomUUID();"),
+    flagged: wrap("return crypto.subtle.digest('SHA-1', new Uint8Array());"),
+    clean: wrap("return crypto.subtle.digest('SHA-256', new Uint8Array());"),
   },
   {
     rule: "responseBody",
