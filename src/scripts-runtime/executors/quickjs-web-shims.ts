@@ -1161,7 +1161,7 @@ class BoundedDateTimeFormat {
       const byType = Object.fromEntries(dateTokens);
       const present = ordered.filter((t) => byType[t] !== undefined);
       present.forEach((t, idx) => {
-        if (idx > 0) add("literal", numericOnly ? "/" : this._locale === "en-GB" ? " " : t === "year" ? ", " : " ");
+        if (idx > 0) add("literal", numericOnly ? "/" : this._locale === "en-GB" ? " " : t === "year" && byType.day !== undefined ? ", " : " ");
         add(t, byType[t]);
       });
     }
@@ -1172,8 +1172,8 @@ class BoundedDateTimeFormat {
       const h = use12 ? (rawH % 12 || 12) : rawH;
       const timeTokens = [];
       if (opts.hour !== undefined) timeTokens.push(["hour", opts.hour === "2-digit" ? pad2(h) : String(h)]);
-      if (opts.minute !== undefined) timeTokens.push(["minute", opts.minute === "2-digit" ? pad2(date.getUTCMinutes()) : String(date.getUTCMinutes())]);
-      if (opts.second !== undefined) timeTokens.push(["second", opts.second === "2-digit" ? pad2(date.getUTCSeconds()) : String(date.getUTCSeconds())]);
+      if (opts.minute !== undefined) timeTokens.push(["minute", opts.minute === "2-digit" || opts.hour !== undefined || opts.second !== undefined ? pad2(date.getUTCMinutes()) : String(date.getUTCMinutes())]);
+      if (opts.second !== undefined) timeTokens.push(["second", opts.second === "2-digit" || opts.hour !== undefined || opts.minute !== undefined ? pad2(date.getUTCSeconds()) : String(date.getUTCSeconds())]);
       timeTokens.forEach(([t, v], idx) => {
         if (idx > 0) add("literal", ":");
         add(t, v);
@@ -1217,10 +1217,21 @@ class BoundedNumberFormat {
         throw new RangeError("quickjs Intl.NumberFormat: unsupported currency " + JSON.stringify(opts.currency));
       }
     }
-    const minFrac = opts.minimumFractionDigits === undefined ? (style === "currency" ? 2 : 0) : Number(opts.minimumFractionDigits);
-    const maxFrac = opts.maximumFractionDigits === undefined
-      ? (style === "currency" ? 2 : style === "percent" ? Math.max(0, minFrac) : Math.max(3, minFrac))
-      : Number(opts.maximumFractionDigits);
+    const hasMin = opts.minimumFractionDigits !== undefined;
+    const hasMax = opts.maximumFractionDigits !== undefined;
+    const maxRaw = hasMax ? Number(opts.maximumFractionDigits) : undefined;
+    const minFrac = hasMin
+      ? Number(opts.minimumFractionDigits)
+      : style === "currency"
+        ? (hasMax ? Math.min(2, maxRaw) : 2)
+        : 0;
+    const maxFrac = hasMax
+      ? maxRaw
+      : style === "currency"
+        ? Math.max(2, minFrac)
+        : style === "percent"
+          ? Math.max(0, minFrac)
+          : Math.max(3, minFrac);
     if (!Number.isInteger(minFrac) || !Number.isInteger(maxFrac) || minFrac < 0 || maxFrac < minFrac || maxFrac > 20) {
       throw new RangeError("quickjs Intl.NumberFormat: invalid fraction digit bounds");
     }
