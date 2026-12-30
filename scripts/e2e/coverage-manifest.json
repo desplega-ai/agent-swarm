@@ -1091,6 +1091,10 @@
       "description": "A failed workflow run and its failed steps leave GET /api/inbox when a newer run of the workflow did the same work: for the same schedule, with the same input, or on the same PR, and each node that failed ran in it and worked; a retry in the same run counts too; GET /api/inbox/history has them with `repaired` and the end of that run; other work, a node or a fan-out item that failed again, a branch that was not taken, also inside of a sub-workflow, and an item or a node that is not there any more repair nothing; Back holds after more good runs, and Later and Done of the person win",
       "scenarios": ["inbox-repaired"]
     },
+    "inbox-ask": {
+      "description": "A small model reads each finished result of a person's session once, and the swarm stores what the result needs from the person; a question at the end of the result is an ask whatever the model says, but not one in a quote, a heading or a code block; without the flag AS_FF_NEW_INBOX, the setting INBOX_ASK_ENABLED, a key or an answer of the model nothing is stored, and a change of the flag or the setting works without a restart; generic key-value reads and writes of the store are refused, and the log has no text of an ask",
+      "scenarios": ["inbox-ask"]
+    },
     "links-by-hand": {
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",
       "scenarios": ["links-by-hand"]

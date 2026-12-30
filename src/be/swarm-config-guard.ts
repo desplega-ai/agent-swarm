@@ -877,6 +877,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     "COMB_ENABLED",
     "AGENT_FS_PROXY",
     "TASK_AUTO_TITLE_ENABLED",
+    "INBOX_ASK_ENABLED",
   ]),
   TASK_AUTO_TITLE_MODEL: validateTaskAutoTitleModel,
   ...enumValidator("INTERNAL_LLM_PROVIDER", ["", ...INTERNAL_LLM_PROVIDER_OPTIONS]),

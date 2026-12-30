@@ -29,3 +29,10 @@ export type SessionViewer = {
  */
 export const MACHINE_SESSION_SOURCES = ["workflow", "schedule", "system"] as const;
 export const HUMAN_SYSTEM_TASK_TYPES = ["kapso-inbound"] as const;
+
+/** The rule above for one root task. */
+export function isStartedByPerson(root: { source: string; taskType?: string | null }): boolean {
+  return root.source === "system"
+    ? (HUMAN_SYSTEM_TASK_TYPES as readonly string[]).includes(root.taskType ?? "")
+    : !(MACHINE_SESSION_SOURCES as readonly string[]).includes(root.source);
+}
