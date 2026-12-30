@@ -62,9 +62,18 @@ describe("QuickJS bounded Intl subset", () => {
     expect(() => new BoundedIntl.DateTimeFormat("en-US", { timeZone: "Europe/Madrid" })).toThrow(
       RangeError,
     );
-    expect(() => new BoundedIntl.NumberFormat("en-US", { style: "currency", currency: "JPY" })).toThrow(
+    expect(
+      () => new BoundedIntl.NumberFormat("en-US", { style: "currency", currency: "JPY" }),
+    ).toThrow(RangeError);
+    expect(() => new BoundedIntl.NumberFormat("en-US", { notation: "compact" })).toThrow(
       RangeError,
     );
-    expect(() => new BoundedIntl.NumberFormat("en-US", { notation: "compact" })).toThrow(RangeError);
+    expect(() => new BoundedIntl.DateTimeFormat("constructor")).toThrow(RangeError);
+    expect(() => new BoundedIntl.DateTimeFormat("en-US", { timeZone: "constructor" })).toThrow(
+      RangeError,
+    );
+    expect(
+      () => new BoundedIntl.DateTimeFormat("en-US", { constructor: "numeric" } as never),
+    ).toThrow(RangeError);
   });
 });

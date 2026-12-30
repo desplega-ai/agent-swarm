@@ -1031,20 +1031,20 @@ function atob(data) {
 
 // ── bounded Intl subset (pure JS, no host access) ──
 const INTL_MAX_OUTPUT_CHARS = 256;
-const INTL_SUPPORTED_LOCALES = {
+const INTL_SUPPORTED_LOCALES = Object.assign(Object.create(null), {
   en: "en-US",
   "en-us": "en-US",
   "en-gb": "en-GB",
-};
-const INTL_SUPPORTED_TIMEZONES = {
+});
+const INTL_SUPPORTED_TIMEZONES = Object.assign(Object.create(null), {
   utc: "UTC",
   "etc/utc": "UTC",
-};
-const INTL_SUPPORTED_CURRENCIES = {
+});
+const INTL_SUPPORTED_CURRENCIES = Object.assign(Object.create(null), {
   USD: "$",
   EUR: "\u20ac",
   GBP: "\u00a3",
-};
+});
 const INTL_MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const INTL_MONTHS_LONG = [
   "January", "February", "March", "April", "May", "June",
@@ -1052,7 +1052,7 @@ const INTL_MONTHS_LONG = [
 ];
 const INTL_WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const INTL_WEEKDAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const INTL_DT_OPTION_KEYS = {
+const INTL_DT_OPTION_KEYS = Object.assign(Object.create(null), {
   year: ["numeric", "2-digit"],
   month: ["numeric", "2-digit", "short", "long"],
   day: ["numeric", "2-digit"],
@@ -1061,7 +1061,7 @@ const INTL_DT_OPTION_KEYS = {
   minute: ["numeric", "2-digit"],
   second: ["numeric", "2-digit"],
   timeZoneName: ["short", "long"],
-};
+});
 const INTL_NF_OPTION_KEYS = new Set([
   "style", "currency", "useGrouping", "minimumFractionDigits", "maximumFractionDigits",
 ]);
