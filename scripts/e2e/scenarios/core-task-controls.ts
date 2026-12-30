@@ -634,16 +634,17 @@ async function drafts(ctx: ScenarioContext, agentId: string) {
 }
 
 /**
- * A runner that polled an offer (now `reviewing`) and failed to prepare or spawn it posts
- * `failed` to /finish. The offer goes back to the pool instead of holding the worker's capacity.
+ * A runner exiting during review without accepting or rejecting the offer must
+ * release it back to the pool, whether the harness failed to start or exited cleanly.
  */
-async function offerStartFailure(ctx: ScenarioContext) {
+async function offerReviewExit(ctx: ScenarioContext, status: "failed" | "completed") {
   // With a lead online: a task without an agentId defaults to the lead, an offer must not.
-  const leadId = await registerLead(ctx, "offer-start");
-  const workerId = await registerWorker(ctx, "offer-start");
+  const label = `offer-review-exit-${status}`;
+  const leadId = await registerLead(ctx, label);
+  const workerId = await registerWorker(ctx, label);
   const offered = await ctx.api("POST", "/api/tasks", {
     body: {
-      task: `offer start failure ${ctx.nonce}`,
+      task: `offer review exit ${status} ${ctx.nonce}`,
       offeredTo: workerId,
       routingReason: "human_pinned",
       source: "api",
@@ -660,18 +661,46 @@ async function offerStartFailure(ctx: ScenarioContext) {
   );
   expect((await readTask(ctx, taskId)).status === "reviewing", "A polled offer is not reviewing");
 
+  const body =
+    status === "failed"
+      ? { status, failureReason: "Prep failed: boom" }
+      : { status, output: "Review finished without a decision" };
   const finished = await ctx.api("POST", `/api/tasks/${taskId}/finish`, {
     agentId: workerId,
-    body: { status: "failed", failureReason: "Prep failed: boom" },
+    body,
   });
-  await retireAgent(ctx, leadId);
-  expectStatus(finished, [200], "fail the offer the runner could not start");
+  expectStatus(finished, [200], "finish the review without accepting");
+  expect(asRecord(finished.json).success === true, "Review exit did not succeed");
   const task = await readTask(ctx, taskId);
   expect(
-    task.status === "unassigned" && task.offeredTo == null,
-    `A failed start left the offer ${String(task.status)}, offered to ${String(task.offeredTo)}`,
+    task.status === "unassigned" && task.offeredTo == null && task.agentId == null,
+    `A ${status} runner exit left the offer ${String(task.status)}, offered to ${String(task.offeredTo)}`,
   );
-  expect(task.rejectionReason === "Prep failed: boom", "The failure reason was not kept");
+  expect(
+    typeof task.rejectionReason === "string" && task.rejectionReason.length > 0,
+    "The reason for releasing the offer was not kept",
+  );
+  if (status === "failed") {
+    expect(task.rejectionReason === "Prep failed: boom", "The failure reason was not kept");
+  }
+  expect(task.output == null, "Review output became a completed task result");
+  const worker = asRecord((await ctx.api("GET", `/api/agents/${workerId}`)).json);
+  expect(
+    asRecord(worker.capacity).current === 0 && worker.status === "idle",
+    "Exiting a review did not release the worker's capacity",
+  );
+
+  const replay = await ctx.api("POST", `/api/tasks/${taskId}/finish`, {
+    agentId: workerId,
+    body,
+  });
+  expectStatus(replay, [200], "replay the review exit");
+  const afterReplay = await readTask(ctx, taskId);
+  expect(
+    afterReplay.status === "unassigned" && afterReplay.rejectionReason === task.rejectionReason,
+    "Replaying the review exit changed the released offer",
+  );
+  await retireAgent(ctx, leadId);
   await cancelQuietly(ctx, taskId);
 }
 
@@ -718,7 +747,8 @@ export const coreTaskControls: Scenario = {
     await pauseAndResume(ctx, agentId, otherId);
     await supersede(ctx, agentId, otherId);
     await drafts(ctx, agentId);
-    await offerStartFailure(ctx);
+    await offerReviewExit(ctx, "failed");
+    await offerReviewExit(ctx, "completed");
     await parkForStateGate(ctx, agentId);
   },
 };
