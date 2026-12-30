@@ -388,6 +388,7 @@ async function createWorkItemTask(
       source: "azure-devops",
       taskType: "azure-devops-work-item",
       requestedByUserId: opts.requestedByUserId,
+      inheritParentRequester: false,
       parentTaskId: opts.parentTaskId,
       contextKey: azureDevOpsWorkItemContextKey({
         organization: organizationOf(ctx.org.url),

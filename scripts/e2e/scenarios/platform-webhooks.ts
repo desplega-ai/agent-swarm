@@ -11,7 +11,13 @@ import {
   putConfig,
   reloadConfig,
 } from "./platform-helpers";
-import { registerLead, registerWorker, retireAgent } from "./platformb-helpers";
+import {
+  callTool,
+  expectToolOk,
+  registerLead,
+  registerWorker,
+  retireAgent,
+} from "./platformb-helpers";
 import { triggerWorkflow } from "./workflow-helpers";
 
 // Inbound provider webhooks. Every provider is off in the test SUT, so each route must first
@@ -270,6 +276,216 @@ async function checkAgentMailSenders(
   }
 }
 
+/**
+ * A mention on an entity with an open task opens a follow-up task under it. The follow-up
+ * belongs to the person who wrote the mention: an accepted sender with no linked user leaves
+ * it without a requester, whoever asked for the open task.
+ */
+async function checkMentionFollowUps(
+  ctx: ScenarioContext,
+  secret: (name: string) => string,
+  guest: string,
+  azureCommentEvent: string,
+): Promise<void> {
+  const owner = `followup-owner-${ctx.nonce}`;
+  const kinds = ["github", "gitlab", "bitbucket", "azure-devops"];
+  const ownerUser = await createUser(ctx, "mention owner", {
+    identities: kinds.map((kind) => ({ kind, externalId: owner })),
+  });
+  const opened: string[] = [];
+  const deliver = async (
+    provider: string,
+    body: Record<string, unknown>,
+    headers: (raw: string) => Record<string, string>,
+  ) => {
+    const raw = JSON.stringify(body);
+    const response = await ctx.api("POST", `/api/${provider}/webhook`, {
+      apiKey: null,
+      rawBody: raw,
+      headers: headers(raw),
+    });
+    expectStatus(response, [200], `${provider} mention`);
+    const { created, taskId } = asRecord(response.json);
+    expect(created === true, `${provider}: the mention opens a task, got ${response.text}`);
+    opened.push(String(taskId));
+    return String(taskId);
+  };
+  const azureAuth = () => ({
+    Authorization: `Basic ${Buffer.from(`hook:${secret("azure")}`).toString("base64")}`,
+  });
+
+  let id = 8_000_000;
+  const entity = 4_242;
+  const mentions: Record<string, (sender: string) => Promise<string>> = {
+    "gitlab merge request": (sender) => {
+      const noteId = id++;
+      const url = `https://gitlab.example.test/acme/app/-/merge_requests/${entity}`;
+      return deliver(
+        "gitlab",
+        {
+          object_kind: "note",
+          event_type: "note",
+          user: { id: 1, name: sender, username: sender, avatar_url: "", email: "" },
+          project: {
+            id: 1,
+            name: "app",
+            path_with_namespace: "acme/app",
+            web_url: "https://gitlab.example.test/acme/app",
+            default_branch: "main",
+          },
+          object_attributes: {
+            id: noteId,
+            note: "@swarm.bot please look",
+            noteable_type: "MergeRequest",
+            noteable_id: entity,
+            url: `${url}#note_${noteId}`,
+            author_id: 1,
+            type: null,
+          },
+          merge_request: { id: entity, iid: entity, title: "MR", state: "opened", url },
+        },
+        () => ({ "X-Gitlab-Token": secret("gitlab") }),
+      );
+    },
+    "bitbucket pull request": (sender) => {
+      const account = { type: "user", display_name: sender, account_id: sender };
+      return deliver(
+        "bitbucket",
+        {
+          actor: account,
+          repository: { full_name: "acme/app", name: "app", uuid: `{repo-${ctx.nonce}}` },
+          pullrequest: { id: entity, title: "PR", description: "", author: account },
+          comment: { id: id++, content: { raw: "@swarm.bot please look" }, user: account },
+        },
+        (raw) => ({
+          "X-Event-Key": "pullrequest:comment_created",
+          "X-Hub-Signature": hmacSignature(secret("bitbucket"), raw),
+        }),
+      );
+    },
+    "azure devops pull request": (sender) => {
+      const event = JSON.parse(azureCommentEvent);
+      event.id = `comment-followup-${id}`;
+      event.resource.comment.id = id++;
+      event.resource.comment.author = { id: sender, displayName: sender, uniqueName: sender };
+      event.resource.pullRequest.pullRequestId = entity;
+      return deliver("azure-devops", event, azureAuth);
+    },
+    "azure devops work item": (sender) =>
+      deliver(
+        "azure-devops",
+        {
+          id: `work-item-followup-${id}`,
+          eventType: "workitem.commented",
+          publisherId: "tfs",
+          resource: {
+            id: entity,
+            rev: 2,
+            fields: {
+              "System.TeamProject": "project",
+              "System.WorkItemType": "Task",
+              "System.State": "To Do",
+              "System.Title": `Work item ${ctx.nonce}`,
+              "System.ChangedBy": `${sender} <${sender}>`,
+              "System.History": "<div>@swarm.azure.bot please look</div>",
+            },
+            commentVersionRef: { commentId: id++, version: 1 },
+            url: `https://dev.azure.com/example/_apis/wit/workItems/${entity}`,
+          },
+          resourceContainers: {
+            account: { id: "account", baseUrl: "https://dev.azure.com/example" },
+          },
+        },
+        azureAuth,
+      ),
+    "github issue": (sender) => {
+      const url = `https://github.com/e2e/repo/issues/${entity}`;
+      const repo = `e2e/repo-${ctx.nonce}`;
+      const commentId = id++;
+      return deliver(
+        "github",
+        {
+          action: "created",
+          comment: {
+            id: commentId,
+            body: `@${ctx.sutEnv.GITHUB_BOT_NAME || "agent-swarm-bot"} please look`,
+            html_url: `${url}#issuecomment-${commentId}`,
+            user: { login: sender },
+            author_association: "COLLABORATOR",
+          },
+          issue: { number: entity, title: "e2e", html_url: url },
+          repository: { full_name: repo, html_url: `https://github.com/${repo}` },
+          sender: { login: sender },
+        },
+        (raw) => ({
+          "X-GitHub-Event": "issue_comment",
+          "X-Hub-Signature-256": hmacSignature(secret("github"), raw),
+        }),
+      );
+    },
+  };
+  const taskOf = (taskId: string) =>
+    ctx.db.get<{
+      parentTaskId: string | null;
+      requestedByUserId: string | null;
+      slackUserId: string | null;
+    }>(
+      sql`SELECT "parentTaskId", "requestedByUserId", "slackUserId" FROM agent_tasks WHERE id = ${taskId}`,
+    );
+
+  // GitHub continues an open task only on the lead that holds it.
+  const leadId = await registerLead(ctx, `e2e-mention-lead-${ctx.nonce}`);
+  try {
+    for (const [label, mention] of Object.entries(mentions)) {
+      const first = await mention(owner);
+      expect(taskOf(first)?.requestedByUserId === ownerUser.id, `${label}: the owner asked first`);
+      const followUp = taskOf(await mention(guest));
+      expect(followUp?.parentTaskId === first, `${label}: the mention continues the open task`);
+      expect(
+        followUp?.requestedByUserId === null,
+        `${label}: a sender with no linked user leaves no requester, got ${followUp?.requestedByUserId}`,
+      );
+      const again = taskOf(await mention(owner));
+      expect(again?.parentTaskId !== null, `${label}: the owner's next mention is a follow-up`);
+      expect(again?.requestedByUserId === ownerUser.id, `${label}: a linked sender is kept`);
+      for (const taskId of opened) {
+        await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
+      }
+    }
+
+    // The Slack user of the open task names a requester too, so it is not carried over either.
+    const first = await mentions["github issue"]!(owner);
+    const lead = await ctx.connectMcp(leadId);
+    try {
+      const delegated = expectToolOk(
+        await callTool(lead, "send-task", {
+          task: `delegated from a mention ${ctx.nonce}`,
+          parentTaskId: first,
+          slackUserId: `U${ctx.nonce}`,
+        }),
+        "delegate from the mention task",
+      );
+      const childId = String(asRecord(delegated.data.task).id);
+      opened.push(childId);
+      expect(taskOf(childId)?.slackUserId === `U${ctx.nonce}`, "the open task has a Slack user");
+      await ctx.api("POST", `/api/tasks/${first}/cancel`, { body: {} });
+      const followUp = taskOf(await mentions["github issue"]!(guest));
+      expect(followUp?.parentTaskId === childId, "the mention continues the delegated task");
+      expect(
+        followUp?.requestedByUserId === null && followUp.slackUserId === null,
+        "a sender with no linked user takes neither requester field of the open task",
+      );
+    } finally {
+      await lead.close();
+    }
+  } finally {
+    for (const taskId of opened) {
+      await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} }).catch(() => undefined);
+    }
+    await retireAgent(ctx, leadId);
+  }
+}
+
 async function expectDisabled(ctx: ScenarioContext, label: string) {
   for (const path of WEBHOOKS) {
     const response = await ctx.api("POST", path, { apiKey: null, body: { ping: label } });
@@ -324,7 +540,11 @@ export const platformWebhooks: Scenario = {
       await set("GITLAB_WEBHOOK_SECRET", secret("gitlab"), true);
       await set("GITLAB_BOT_NAME", "swarm.bot");
       await set("AZURE_DEVOPS_BOT_NAME", "swarm.azure.bot");
-      await set("AZURE_DEVOPS_ALLOWED_ACTORS", `azure-e2e-${ctx.nonce}`);
+      const guest = `followup-guest-${ctx.nonce}`;
+      await set("GITLAB_ALLOWED_SENDERS", guest);
+      await set("BITBUCKET_ALLOWED_SENDERS", guest);
+      await set("BITBUCKET_BOT_NAME", "swarm.bot");
+      await set("AZURE_DEVOPS_ALLOWED_ACTORS", `azure-e2e-${ctx.nonce},${guest}`);
       await set("BITBUCKET_WEBHOOK_SECRET", secret("bitbucket"), true);
       await set("AZURE_DEVOPS_WEBHOOK_SECRET", secret("azure"), true);
       await set("GITHUB_DISABLE", "false");
@@ -745,6 +965,8 @@ export const platformWebhooks: Scenario = {
         [413],
         "bitbucket with a body over 1 MiB",
       );
+
+      await checkMentionFollowUps(ctx, secret, guest, commentEvent);
 
       // ── AgentMail (Svix) ───────────────────────────────────────────────────
       const mail = JSON.stringify({

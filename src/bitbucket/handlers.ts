@@ -288,6 +288,7 @@ async function createBitbucketTask(
       vcsCommentId: fields.vcsCommentId,
       vcsAuthor: externalIdOf(fields.author) ?? undefined,
       requestedByUserId: fields.requestedByUserId,
+      inheritParentRequester: false,
       vcsUrl: pullRequestWebUrl(repository.full_name, pr),
       parentTaskId: fields.parentTaskId,
       contextKey: contextKeyOf(event),
