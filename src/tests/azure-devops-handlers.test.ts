@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { resetAzureDevOpsBotIdCache } from "../azure-devops/api";
-import { AZURE_DEVOPS_BOT_NAME, initAzureDevOps, resetAzureDevOps } from "../azure-devops/auth";
+import { getAzureDevOpsBotName, initAzureDevOps, resetAzureDevOps } from "../azure-devops/auth";
 import {
   detectMention,
   handlePullRequestCommented,
@@ -19,12 +19,14 @@ import {
 } from "../be/db";
 import { findUserByExternalId, linkIdentity } from "../be/users";
 import { parseContextKey } from "../tasks/context-key";
+import { swarmNamesAt } from "../vcs/bot-names";
 import commentedSample from "./fixtures/azure-devops/pull-request-commented.json";
 import createdSample from "./fixtures/azure-devops/pull-request-created.json";
 
 // Fixtures are the verbatim sample payloads from
 // https://learn.microsoft.com/azure/devops/service-hooks/events
 const TEST_DB_PATH = "./test-azure-devops-handlers.sqlite";
+const AZURE_DEVOPS_BOT_NAME = getAzureDevOpsBotName();
 const BOT_ID = "6f1a4e2b-0c3d-4e5f-8a9b-0c1d2e3f4a5b";
 const ENV_KEYS = [
   "AZURE_DEVOPS_WEBHOOK_SECRET",
@@ -33,6 +35,7 @@ const ENV_KEYS = [
   "AZURE_DEVOPS_BOT_ID",
   "AZURE_DEVOPS_DISABLE",
   "AZURE_DEVOPS_ALLOWED_ACTORS",
+  "AZURE_DEVOPS_BOT_NAME",
 ] as const;
 // The fixture PR author and commenter; mentions need a known or allowed actor.
 const FIXTURE_ACTOR = "fabrikamfiber4@hotmail.com";
@@ -176,6 +179,13 @@ describe("handlePullRequestCreated", () => {
     ]) {
       expect(detectMention(text, null)).toBe(true);
     }
+    // The name from swarm_config arrives after the modules are loaded.
+    process.env.AZURE_DEVOPS_BOT_NAME = "custom-swarm-bot";
+    expect(detectMention("@custom-swarm-bot please review", null)).toBe(true);
+    expect(detectMention("@agent-swarm-bot please review", null)).toBe(false);
+    expect(swarmNamesAt("azure-devops")).toEqual(["custom-swarm-bot"]);
+    process.env.AZURE_DEVOPS_BOT_NAME = "";
+    expect(swarmNamesAt("azure-devops")).toEqual(["agent-swarm-bot"]);
   });
 
   test("skips a PR opened by the bot itself", async () => {

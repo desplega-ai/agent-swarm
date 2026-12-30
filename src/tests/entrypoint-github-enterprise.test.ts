@@ -50,7 +50,9 @@ async function runBlock(githubUrl?: string, ghVersion = "2.103.3") {
     join(bin, "gh"),
     `#!/bin/sh\nif [ "$1" = --version ]; then echo "gh version ${ghVersion} (2026-01-01)"; exit 0; fi\necho "$*" >> "${ghLog}"\n`,
   );
-  chmodSync(join(bin, "gh"), 0o755);
+  // gosu stub: drop the user argument and run the rest as this user.
+  writeFileSync(join(bin, "gosu"), `#!/bin/sh\nshift\nexec "$@"\n`);
+  for (const name of ["gh", "gosu"]) chmodSync(join(bin, name), 0o755);
 
   const env: Record<string, string> = {
     PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,

@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
 /**
- * `glab auth login` runs as root with HOME=/home/worker, so its config directory
- * is root-owned and every glab call by the worker user fails until it is reclaimed.
+ * A `glab` call that runs as root with HOME=/home/worker leaves a root-owned config
+ * directory, and every glab call by the worker user fails until it is reclaimed.
  * Runs the real reclaim section of docker-entrypoint.sh with chown stubbed to a log.
  */
 const entrypoint = readFileSync(`${import.meta.dir}/../../docker-entrypoint.sh`, "utf8");
@@ -38,7 +38,7 @@ describe("docker-entrypoint.sh: glab config ownership", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test("reclaims after the root login and before dropping to worker", () => {
+  test("reclaims after the login and before dropping to worker", () => {
     expect(entrypoint.lastIndexOf("glab auth login --hostname")).toBeLessThan(reclaimStart);
     expect(entrypoint.lastIndexOf("gosu worker")).toBeGreaterThan(reclaimEnd);
   });

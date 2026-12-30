@@ -106,6 +106,11 @@ export const workflowEngineAsyncNodes: Scenario = {
             scope: "run",
             timeoutMs: 120_000,
           },
+          validation: {
+            executor: "property-match",
+            config: { conditions: [{ field: "n-wait-run.payload.kind", op: "eq", value: "go" }] },
+            mustPass: true,
+          },
           next: { event: "n-after-run", timeout: "n-run-timeout" },
         },
         {
@@ -574,5 +579,66 @@ export const workflowEngineAsyncNodes: Scenario = {
     );
 
     await sim.stop();
+
+    // A successful async result can still fail the enclosing node's checks.
+    const gates: WorkflowDef["nodes"] = [
+      {
+        id: "gate",
+        type: "wait",
+        config: { mode: "time", durationMs: 1000 },
+        validation: {
+          executor: "property-match",
+          config: { conditions: [{ field: "gate.mode", op: "eq", value: "event" }] },
+          mustPass: true,
+        },
+        next: "after",
+      },
+      {
+        id: "gate",
+        type: "human-in-the-loop",
+        config: { title: marker, questions: approvalQuestions, approvers: { policy: "any" } },
+        outputSchema: { type: "object", required: ["missing"] },
+        next: { approved: "after" },
+      },
+      {
+        id: "gate",
+        type: "sub-workflow",
+        config: { workflowId: childId, inputs: { value: marker } },
+        outputSchema: { type: "object", required: ["missing"] },
+        next: { success: "after" },
+      },
+    ];
+    const failures: string[] = [];
+    for (const gate of gates) {
+      const after = { id: "after", type: "notify", config: { channel: "swarm", template: marker } };
+      const id = await createWorkflow(
+        ctx,
+        `checked-${gate.type}`,
+        { nodes: [gate, after] },
+        {},
+        workerId,
+      );
+      const run = await triggerWorkflow(ctx, id, {}, { agentId: workerId });
+      if (gate.type === "human-in-the-loop") {
+        const pending = await waitForApproval(ctx, run.runId);
+        await respondApproval(ctx, String(pending.id), { go: { approved: true } });
+      }
+      const result = await waitForRun(ctx, run.runId, ["completed", "failed"]);
+      const step = stepOf(result, "gate");
+      const error = gate.validation
+        ? "Validation failed (mustPass)"
+        : "Output schema validation failed";
+      if (
+        result.run.status !== "failed" ||
+        step.status !== "failed" ||
+        !String(step.error).includes(error) ||
+        hasStep(result, "after")
+      ) {
+        failures.push(
+          `${gate.type}: run=${result.run.status} step=${step.status} error=${step.error} successor=${hasStep(result, "after")}`,
+        );
+      }
+    }
+    expect(failures.length === 0, `Expected failed checks before routing: ${failures.join(", ")}`);
   },
 };

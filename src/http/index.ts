@@ -759,6 +759,12 @@ try {
   );
 }
 
+// Before the config load, which reads it, and before any embed: the provider
+// exempts only the deployment env's base URL from the SSRF check, and it fixes
+// that choice when it builds its client.
+// The startup copy, not the live env: stored config and seeders write the live env.
+setDeploymentEnvReader(startupEnvValue);
+
 let startupConfigsInjected: string[] = [];
 try {
   startupConfigsInjected = await loadGlobalConfigsIntoEnv(true);
@@ -768,10 +774,6 @@ try {
   throw err;
 }
 warnIfCorsAllowsAnyOrigin();
-// Before any embed: the provider exempts only the deployment env's base URL
-// from the SSRF check, and it fixes that choice when it builds its client.
-// The startup copy, not the live env: stored config and seeders write the live env.
-setDeploymentEnvReader(startupEnvValue);
 
 // Register every stored secret (config secrets of all scopes, OAuth and MCP
 // OAuth credentials, script API tokens) with the scrubber before listen, so

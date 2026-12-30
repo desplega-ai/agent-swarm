@@ -343,23 +343,24 @@ export const inboxPeople: Scenario = {
       await expectNone(fileSeed, "Ana's answer on the file");
 
       // ── A workflow that fails, fails again, and works again: one item, one item, none. ──
-      const nightly = await createWorkflow(ctx, "nightly", {
-        nodes: [
-          {
-            id: "a",
-            type: "script",
-            config: { runtime: "bash", script: "echo hi" },
-            inputSchema: {
-              type: "object",
-              required: ["trigger"],
-              properties: { trigger: { type: "object", required: ["ready"] } },
-            },
-          },
-        ],
-      });
+      const inputSchema = {
+        type: "object",
+        required: ["trigger"],
+        properties: { trigger: { type: "object", required: ["ready"] } },
+      };
+      const node = {
+        id: "a",
+        type: "script",
+        config: { runtime: "bash", script: "echo hi" },
+      };
+      const nightly = await createWorkflow(ctx, "nightly", { nodes: [node] });
       const flow = `workflow:${nightly}`;
+      /** Each run has the same input. A person repairs the workflow, or breaks it again. */
       const run = async (works: boolean) => {
-        const { runId } = await triggerWorkflow(ctx, nightly, works ? { ready: true } : {});
+        const definition = { nodes: [works ? node : { ...node, inputSchema }] };
+        const edit = await ctx.api("PUT", `/api/workflows/${nightly}`, { body: { definition } });
+        expectStatus(edit, [200], "change the workflow");
+        const { runId } = await triggerWorkflow(ctx, nightly, {});
         await expectRunStatus(ctx, runId, works ? "completed" : "failed");
         return runId;
       };

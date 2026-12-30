@@ -5,6 +5,7 @@ import {
   cancelQuietly,
   claimTask,
   createAssignedTask,
+  expectToolOk,
   readTask,
   registerWorker,
   retireAgent,
@@ -521,6 +522,157 @@ async function runtimeSecretProbeAudit(ctx: ScenarioContext): Promise<void> {
   expectStatus(await ctx.api("DELETE", `/api/config/${configId}`), [200, 204], "delete secret");
 }
 
+/** A scoped runner can inspect an offer before making the explicit acceptance decision. */
+async function reviewingOfferBootstrap(ctx: ScenarioContext): Promise<void> {
+  const agentId = await registerWorker(ctx, "review-bootstrap");
+  const otherId = await registerWorker(ctx, "review-bootstrap-other");
+  const mint = async (id: string) => {
+    const response = await ctx.api("POST", "/api/sessions/tokens", {
+      body: { agentId: id, runtimeId: `review-runtime-${id}` },
+    });
+    expectStatus(response, [200], "mint a reviewing worker's runtime token");
+    const result = asRecord(response.json);
+    return { apiKey: String(result.plaintext), tokenId: String(result.tokenId) };
+  };
+  const worker = await mint(agentId);
+  const other = await mint(otherId);
+  const key = `E2E_REVIEW_SECRET_${ctx.nonce.toUpperCase()}`;
+  const value = `review-value-${ctx.nonce}`;
+  const stored = await ctx.api("PUT", "/api/config", {
+    body: { key, value, scope: "agent", scopeId: agentId, isSecret: true },
+  });
+  expectStatus(stored, [200], "store agent-scoped configuration");
+  const configId = String(asRecord(stored.json).id);
+  const offered = await ctx.api("POST", "/api/tasks", {
+    body: {
+      task: `review bootstrap ${ctx.nonce}`,
+      offeredTo: agentId,
+      routingReason: "human_pinned",
+      source: "api",
+    },
+  });
+  expectStatus(offered, [201], "offer a task");
+  const taskId = String(asRecord(offered.json).id);
+  const headers = { "X-Source-Task-Id": taskId };
+  const configPath = `/api/config/resolved?agentId=${agentId}&includeSecrets=true&key=${key}`;
+  const refuseMcpBootstrap = async (apiKey: string, label: string) => {
+    const response = await ctx.api("POST", "/mcp", {
+      apiKey,
+      headers: { ...headers, Accept: "application/json, text/event-stream" },
+      body: {
+        jsonrpc: "2.0",
+        method: "initialize",
+        id: 1,
+        params: {
+          protocolVersion: "2025-03-26",
+          clientInfo: { name: "offer-review", version: "1" },
+          capabilities: {},
+        },
+      },
+    });
+    expectStatus(response, [403], label);
+    expect(
+      asRecord(response.json).error === "X-Source-Task-Id does not belong to token agent",
+      `${label}: refused for a reason other than the source-task binding`,
+    );
+  };
+  // An offer that the runner has not yet polled cannot bootstrap a review.
+  expectStatus(
+    await ctx.api("GET", configPath, { apiKey: worker.apiKey, headers }),
+    [403],
+    "bootstrap an unpolled offer",
+  );
+  await refuseMcpBootstrap(worker.apiKey, "unpolled offer cannot initialize MCP");
+  const poll = await ctx.api("GET", "/api/poll", { apiKey: worker.apiKey });
+  expectStatus(poll, [200], "poll with the runtime token");
+  const trigger = asRecord(asRecord(poll.json).trigger);
+  expect(
+    trigger.type === "task_offered" && trigger.taskId === taskId,
+    "The runner did not receive its offer",
+  );
+  const original = await readTask(ctx, taskId);
+  expect(original.status === "reviewing" && original.agentId == null, "Offer was not in review");
+
+  const config = await ctx.api("GET", configPath, { apiKey: worker.apiKey, headers });
+  expectStatus(config, [200], "load the reviewing worker's own resolved configuration");
+  const withoutOffer = await ctx.api("GET", configPath, { apiKey: worker.apiKey });
+  expectStatus(withoutOffer, [200], "load the worker's unbound configuration");
+  expect(
+    asRecords(config.json, "configs").some((row) => row.key === key && row.value === value),
+    "Review bootstrap cannot read the worker's own configuration",
+  );
+  expect(
+    JSON.stringify(asRecord(config.json).configs) ===
+      JSON.stringify(asRecord(withoutOffer.json).configs),
+    "Review bootstrap changed the worker's config scope",
+  );
+  expectStatus(
+    await ctx.api("GET", configPath, { apiKey: other.apiKey, headers }),
+    [403],
+    "another worker cannot bootstrap this review",
+  );
+  await refuseMcpBootstrap(other.apiKey, "another worker cannot initialize this review");
+  expectStatus(
+    await ctx.api("GET", `/api/config/resolved?agentId=${otherId}`, {
+      apiKey: worker.apiKey,
+      headers,
+    }),
+    [403],
+    "review cannot bootstrap another worker's configuration",
+  );
+  expectStatus(
+    await ctx.api("GET", "/api/config", { apiKey: worker.apiKey, headers }),
+    [403],
+    "review is not a source task on ordinary HTTP routes",
+  );
+
+  const review = await ctx.connectMcp(agentId, { apiKey: worker.apiKey, headers });
+  try {
+    // A non-chat task-owned MCP session excludes chat-reply; the review must be
+    // unbound until acceptance, so its general worker tool surface stays intact.
+    expect(
+      (await review.listTools()).some((tool) => tool.name === "chat-reply"),
+      "The reviewing session was incorrectly bound to the offer",
+    );
+    await expectToolOk(review, "get-task-details", { taskId });
+    const stillReviewing = await readTask(ctx, taskId);
+    expect(
+      stillReviewing.status === "reviewing" && stillReviewing.agentId == null,
+      "Initializing and inspecting the offer implicitly accepted it",
+    );
+    await expectToolOk(review, "task-action", { action: "accept", taskId });
+  } finally {
+    await review.close();
+  }
+  const accepted = await readTask(ctx, taskId);
+  expect(
+    accepted.status === "pending" && accepted.agentId === agentId,
+    "Explicit acceptance did not assign the task",
+  );
+  expectStatus(
+    await ctx.api("GET", configPath, { apiKey: worker.apiKey, headers }),
+    [200],
+    "load configuration after acceptance",
+  );
+  const assigned = await ctx.connectMcp(agentId, { apiKey: worker.apiKey, headers });
+  try {
+    expect(
+      !(await assigned.listTools()).some((tool) => tool.name === "chat-reply"),
+      "The accepted, non-chat task lost its source-task binding",
+    );
+  } finally {
+    await assigned.close();
+  }
+
+  await cancelQuietly(ctx, taskId);
+  expectStatus(await ctx.api("DELETE", `/api/config/${configId}`), [200, 204], "delete config");
+  for (const token of [worker, other]) {
+    expectStatus(await ctx.api("DELETE", `/api/sessions/tokens/${token.tokenId}`), [204], "revoke");
+  }
+  await retireAgent(ctx, agentId);
+  await retireAgent(ctx, otherId);
+}
+
 export const coreAgentAccess: Scenario = {
   name: "core-agent-access",
   order: 205,
@@ -530,5 +682,6 @@ export const coreAgentAccess: Scenario = {
     await agentCreatedWithToken(ctx);
     await sessionTokens(ctx);
     await runtimeSecretProbeAudit(ctx);
+    await reviewingOfferBootstrap(ctx);
   },
 };

@@ -323,6 +323,8 @@ export const platformWebhooks: Scenario = {
       const agentmailSecret = `whsec_${Buffer.from(`e2e-agentmail-secret-${ctx.nonce}`).toString("base64")}`;
       await set("GITLAB_WEBHOOK_SECRET", secret("gitlab"), true);
       await set("GITLAB_BOT_NAME", "swarm.bot");
+      await set("AZURE_DEVOPS_BOT_NAME", "swarm.azure.bot");
+      await set("AZURE_DEVOPS_ALLOWED_ACTORS", `azure-e2e-${ctx.nonce}`);
       await set("BITBUCKET_WEBHOOK_SECRET", secret("bitbucket"), true);
       await set("AZURE_DEVOPS_WEBHOOK_SECRET", secret("azure"), true);
       await set("GITHUB_DISABLE", "false");
@@ -625,6 +627,67 @@ export const platformWebhooks: Scenario = {
       expect(
         asRecord(azureOk.json).created === false,
         "an unsupported azure event creates no task",
+      );
+
+      const commentEvent = JSON.stringify({
+        id: "comment-e2e",
+        eventType: "ms.vss-code.git-pullrequest-comment-event",
+        publisherId: "tfs",
+        resource: {
+          comment: {
+            id: 291,
+            parentCommentId: 0,
+            author: {
+              id: "azure-e2e",
+              displayName: "Azure E2E",
+              uniqueName: `azure-e2e-${ctx.nonce}`,
+            },
+            content: "Please review, @swarm.azure.bot",
+            publishedDate: "2026-12-29T00:00:00Z",
+            commentType: "text",
+            _links: {
+              threads: {
+                href: "https://dev.azure.com/example/project/_apis/git/repositories/repo/pullRequests/7/threads/4",
+              },
+            },
+          },
+          pullRequest: {
+            repository: {
+              id: "repo",
+              name: "app",
+              url: "https://dev.azure.com/example/project/_apis/git/repositories/repo",
+              remoteUrl: "https://dev.azure.com/example/project/_git/app",
+              project: { id: "project", name: "project" },
+            },
+            pullRequestId: 7,
+            status: "active",
+            createdBy: { id: "author", displayName: "Author", uniqueName: "author@example.test" },
+            title: "E2E Azure DevOps mention",
+            sourceRefName: "refs/heads/feature",
+            targetRefName: "refs/heads/main",
+            url: "https://dev.azure.com/example/project/_apis/git/repositories/repo/pullRequests/7",
+            _links: {
+              web: { href: "https://dev.azure.com/example/project/_git/app/pullrequest/7" },
+            },
+          },
+        },
+        resourceContainers: {
+          account: { id: "account", baseUrl: "https://dev.azure.com/example" },
+        },
+      });
+      const mentionComment = await azure(commentEvent, basic(secret("azure")));
+      expectStatus(mentionComment, [200], "Azure DevOps bot-name mention comment");
+      const azureTaskId = asRecord(mentionComment.json).taskId;
+      expect(
+        asRecord(mentionComment.json).created === true && typeof azureTaskId === "string",
+        `saved Azure DevOps bot name creates a task: ${mentionComment.text}`,
+      );
+      const azureTask = ctx.db.get<{ task: string }>(
+        sql`SELECT task FROM agent_tasks WHERE id = ${String(azureTaskId)}`,
+      );
+      expect(
+        azureTask?.task.includes("Please review") === true,
+        "Azure DevOps mention creates task with comment context",
       );
       expectStatus(
         await azure("not json", basic(secret("azure"))),

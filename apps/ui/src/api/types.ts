@@ -1360,6 +1360,8 @@ export interface InboxItem {
     by: string | null;
     /** The label of the picked answer, or the text. */
     answer: string | null;
+    /** A newer run of the workflow did the work of this failure. An older server does not send it. */
+    repaired?: boolean;
   };
 }
 

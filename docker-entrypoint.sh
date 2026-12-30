@@ -7,6 +7,12 @@ set -e
 WORKER_PATH="$PATH"
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+# The image HOME is the worker's too. Root tools (curl, jq, bun, gh) read their
+# per-user config from root's own home. Anything that sets up a tool for the worker
+# runs through `gosu worker`, which sets HOME to the worker's home.
+WORKER_HOME="/home/worker"
+export HOME="/root"
+
 # ─── Boot model ──────────────────────────────────────────────────────────────
 # Harness-credential validation is intentionally NON-FATAL here. The worker
 # process runs a TS-level wait loop (`src/commands/credential-wait.ts`) that
@@ -142,7 +148,7 @@ if [ "$HARNESS_PROVIDER" = "pi" ]; then
             echo "pi provider: MODEL_OVERRIDE=${MODEL_OVERRIDE} — AWS SDK will resolve Bedrock credentials at runtime (env, ~/.aws/*, SSO, IMDS)."
             ;;
         *)
-            if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ] && [ -z "${NAN_API_KEY:-}" ] && [ -z "${HELMCODE_API_NAN:-}" ] && [ -z "${HELMCODE_API_KEY:-}" ] && [ -z "${ZAI_API_KEY:-}" ] && [ -z "${TRUSTEDROUTER_API_KEY:-}" ] && [ ! -f "$HOME/.pi/agent/auth.json" ]; then
+            if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ] && [ -z "${NAN_API_KEY:-}" ] && [ -z "${HELMCODE_API_NAN:-}" ] && [ -z "${HELMCODE_API_KEY:-}" ] && [ -z "${ZAI_API_KEY:-}" ] && [ -z "${TRUSTEDROUTER_API_KEY:-}" ] && [ ! -f "$WORKER_HOME/.pi/agent/auth.json" ]; then
                 echo "Warning: pi provider has no credentials yet (ANTHROPIC_API_KEY / OPENROUTER_API_KEY / NAN_API_KEY / HELMCODE_API_NAN / HELMCODE_API_KEY / ZAI_API_KEY / TRUSTEDROUTER_API_KEY / ~/.pi/agent/auth.json). Worker will park in credential-wait until creds appear in swarm_config."
             fi
             ;;
@@ -178,7 +184,7 @@ elif [ "$HARNESS_PROVIDER" = "opencode" ]; then
     # opencode auth: OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY,
     # NAN_API_KEY (or its HELMCODE_API_NAN alias), HELMCODE_API_KEY,
     # ZAI_API_KEY, TRUSTEDROUTER_API_KEY, or auth.json must exist
-    OPENCODE_AUTH_FILE="${HOME}/.local/share/opencode/auth.json"
+    OPENCODE_AUTH_FILE="${WORKER_HOME}/.local/share/opencode/auth.json"
     if [ -z "$OPENROUTER_API_KEY" ] && [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$OPENAI_API_KEY" ] && [ -z "${NAN_API_KEY:-}" ] && [ -z "${HELMCODE_API_NAN:-}" ] && [ -z "${HELMCODE_API_KEY:-}" ] && [ -z "${ZAI_API_KEY:-}" ] && [ -z "${TRUSTEDROUTER_API_KEY:-}" ] && [ ! -f "$OPENCODE_AUTH_FILE" ]; then
         echo "Warning: opencode provider has no credentials yet (OPENROUTER_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / NAN_API_KEY / HELMCODE_API_NAN / HELMCODE_API_KEY / ZAI_API_KEY / TRUSTEDROUTER_API_KEY / ${OPENCODE_AUTH_FILE}). Worker will park in credential-wait until creds appear in swarm_config."
     fi
@@ -564,7 +570,7 @@ fi
 # BEGIN configure_mcp_config (shell shim exercised by src/tests/entrypoint-mcp-config.test.ts)
 configure_mcp_config() {
     printf '%s' "$API_KEY" | /usr/local/bin/bun --no-orphans \
-        /usr/local/lib/agent-swarm/entrypoint-mcp-config.ts "$HOME" "/workspace" "$MCP_URL"
+        /usr/local/lib/agent-swarm/entrypoint-mcp-config.ts "$WORKER_HOME" "/workspace" "$MCP_URL"
 }
 # END configure_mcp_config
 
@@ -627,24 +633,24 @@ if [ -n "$GITHUB_TOKEN" ] || [ -n "$GITHUB_APP_AUTH" ]; then
         # git: env-reading helper (same as GitLab below) in place of
         # `gh auth setup-git`, scoped to the GHES host; the token never lands in ~/.gitconfig.
         if [ -n "$GITHUB_APP_AUTH" ]; then
-            git config --global --replace-all "credential.${GITHUB_WEB_URL%%://*}://${GITHUB_HOST_BARE}.helper" \
+            gosu worker git config --global --replace-all "credential.${GITHUB_WEB_URL%%://*}://${GITHUB_HOST_BARE}.helper" \
                 "!$SWARM_GITHUB_TOKEN_BIN git-credential"
             # git passes the repo path to the helper only with useHttpPath; the
             # helper needs it to ask for that repository's installation.
-            git config --global "credential.${GITHUB_WEB_URL%%://*}://${GITHUB_HOST_BARE}.useHttpPath" true
+            gosu worker git config --global "credential.${GITHUB_WEB_URL%%://*}://${GITHUB_HOST_BARE}.useHttpPath" true
         else
-            git config --global --replace-all "credential.${GITHUB_WEB_URL%%://*}://${GITHUB_HOST_BARE}.helper" \
+            gosu worker git config --global --replace-all "credential.${GITHUB_WEB_URL%%://*}://${GITHUB_HOST_BARE}.helper" \
                 '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=${GH_ENTERPRISE_TOKEN}"; }; f'
         fi
         echo "GitHub Enterprise auth configured (host: $GH_HOST)"
     elif [ -n "$GITHUB_APP_AUTH" ]; then
-        git config --global --replace-all "credential.https://github.com.helper" \
+        gosu worker git config --global --replace-all "credential.https://github.com.helper" \
             "!$SWARM_GITHUB_TOKEN_BIN git-credential"
-        git config --global "credential.https://github.com.useHttpPath" true
+        gosu worker git config --global "credential.https://github.com.useHttpPath" true
     else
         # gh CLI will automatically use GITHUB_TOKEN env var for API calls
         # Just need to configure git to use gh as credential helper
-        gh auth setup-git
+        gosu worker gh auth setup-git
     fi
     if [ -n "$GITHUB_APP_AUTH" ]; then
         # gh reads only env or hosts.yml, so a wrapper ahead of /usr/bin/gh hands it a current token.
@@ -655,8 +661,8 @@ if [ -n "$GITHUB_TOKEN" ] || [ -n "$GITHUB_APP_AUTH" ]; then
     # Set git user config for commits (use env vars or defaults)
     GIT_EMAIL="${GITHUB_EMAIL:-worker-agent@desplega.ai}"
     GIT_NAME="${GITHUB_NAME:-Worker Agent}"
-    git config --global user.email "$GIT_EMAIL"
-    git config --global user.name "$GIT_NAME"
+    gosu worker git config --global user.email "$GIT_EMAIL"
+    gosu worker git config --global user.name "$GIT_NAME"
 
     # Pin the identity at the environment level so repo-local config and
     # session-level `git config` writes cannot change commit identity.
@@ -684,7 +690,7 @@ elif [ -n "$GITLAB_TOKEN" ]; then
     GITLAB_HOST="${GITLAB_URL:-https://gitlab.com}"
     # Strip protocol for glab host config
     GITLAB_HOST_BARE=$(echo "$GITLAB_HOST" | sed 's|https\?://||')
-    echo "$GITLAB_TOKEN" | glab auth login --hostname "$GITLAB_HOST_BARE" --stdin 2>/dev/null || true
+    echo "$GITLAB_TOKEN" | gosu worker glab auth login --hostname "$GITLAB_HOST_BARE" --stdin 2>/dev/null || true
 
     # git: glab auth login stores no git credentials, so a plain git clone/push
     # over HTTPS to this host would have none. Same env-reading helper as Azure
@@ -692,7 +698,7 @@ elif [ -n "$GITLAB_TOKEN" ]; then
     # GitLab accepts any non-empty username with a PAT as the password.
     # --replace-all: a restart or a startup hook's reset + helper pair can leave
     # several values for this origin, and a plain set fails on those under set -e.
-    git config --global --replace-all "credential.${GITLAB_HOST%/}.helper" \
+    gosu worker git config --global --replace-all "credential.${GITLAB_HOST%/}.helper" \
         '!f() { test "$1" = get || exit 0; echo username=oauth2; echo "password=${GITLAB_TOKEN}"; }; f'
 
     # Set git user config for GitLab commits (use GitLab-specific env vars or fall back to GitHub ones)
@@ -700,8 +706,8 @@ elif [ -n "$GITLAB_TOKEN" ]; then
     GITLAB_GIT_NAME="${GITLAB_NAME:-${GITHUB_NAME:-Worker Agent}}"
     # Only override git config if GitHub didn't set it already
     if [ -z "$GITHUB_TOKEN" ] && [ -z "${GITHUB_APP_AUTH:-}" ]; then
-        git config --global user.email "$GITLAB_GIT_EMAIL"
-        git config --global user.name "$GITLAB_GIT_NAME"
+        gosu worker git config --global user.email "$GITLAB_GIT_EMAIL"
+        gosu worker git config --global user.name "$GITLAB_GIT_NAME"
         export GIT_AUTHOR_NAME="$GITLAB_GIT_NAME"
         export GIT_AUTHOR_EMAIL="$GITLAB_GIT_EMAIL"
         export GIT_COMMITTER_NAME="$GITLAB_GIT_NAME"
@@ -726,7 +732,7 @@ elif [ -n "$AZURE_DEVOPS_TOKEN" ]; then
     # asks, so the token never lands in ~/.gitconfig or a credential store.
     # Azure Repos accept any username with a PAT as the password.
     for AZDO_URL in "https://dev.azure.com" "https://*.visualstudio.com"; do
-        git config --global "credential.${AZDO_URL}.helper" \
+        gosu worker git config --global "credential.${AZDO_URL}.helper" \
             '!f() { test "$1" = get || exit 0; echo username=azure-devops; echo "password=${AZURE_DEVOPS_TOKEN}"; }; f'
     done
 
@@ -748,8 +754,8 @@ elif [ -n "$AZURE_DEVOPS_TOKEN" ]; then
     AZDO_GIT_NAME="${AZURE_DEVOPS_NAME:-${GITHUB_NAME:-Worker Agent}}"
     # Only override git config if GitHub/GitLab didn't set it already
     if [ -z "$GITHUB_TOKEN" ] && [ -z "${GITHUB_APP_AUTH:-}" ] && [ -z "$GITLAB_TOKEN" ]; then
-        git config --global user.email "$AZDO_GIT_EMAIL"
-        git config --global user.name "$AZDO_GIT_NAME"
+        gosu worker git config --global user.email "$AZDO_GIT_EMAIL"
+        gosu worker git config --global user.name "$AZDO_GIT_NAME"
         export GIT_AUTHOR_NAME="$AZDO_GIT_NAME"
         export GIT_AUTHOR_EMAIL="$AZDO_GIT_EMAIL"
         export GIT_COMMITTER_NAME="$AZDO_GIT_NAME"
@@ -774,7 +780,7 @@ elif [ -n "$BITBUCKET_TOKEN" ]; then
     # never lands in ~/.gitconfig or a credential store. Bitbucket Cloud takes
     # the static username x-token-auth with an API token or an access token.
     # There is no Bitbucket CLI: REST calls use curl or fetch with a Bearer header.
-    git config --global "credential.https://bitbucket.org.helper" \
+    gosu worker git config --global "credential.https://bitbucket.org.helper" \
         '!f() { test "$1" = get || exit 0; echo username=x-token-auth; echo "password=${BITBUCKET_TOKEN}"; }; f'
 
     # Set git user config for Bitbucket commits (fall back like GitLab does)
@@ -782,8 +788,8 @@ elif [ -n "$BITBUCKET_TOKEN" ]; then
     BITBUCKET_GIT_NAME="${BITBUCKET_NAME:-${GITHUB_NAME:-Worker Agent}}"
     # Only override git config if GitHub/GitLab/Azure DevOps didn't set it already
     if [ -z "$GITHUB_TOKEN" ] && [ -z "${GITHUB_APP_AUTH:-}" ] && [ -z "$GITLAB_TOKEN" ] && [ -z "$AZURE_DEVOPS_TOKEN" ]; then
-        git config --global user.email "$BITBUCKET_GIT_EMAIL"
-        git config --global user.name "$BITBUCKET_GIT_NAME"
+        gosu worker git config --global user.email "$BITBUCKET_GIT_EMAIL"
+        gosu worker git config --global user.name "$BITBUCKET_GIT_NAME"
         export GIT_AUTHOR_NAME="$BITBUCKET_GIT_NAME"
         export GIT_AUTHOR_EMAIL="$BITBUCKET_GIT_EMAIL"
         export GIT_COMMITTER_NAME="$BITBUCKET_GIT_NAME"
@@ -943,7 +949,8 @@ if [ -n "$AGENT_ID" ]; then
             echo "$GLOBAL_SCRIPT" >> "$GLOBAL_TEMP_FILE"
             chmod +x "$GLOBAL_TEMP_FILE"
             GLOBAL_EXIT_CODE=0
-            "$GLOBAL_TEMP_FILE" || GLOBAL_EXIT_CODE=$?
+            # The operator's script keeps the image HOME: it may set up files for the worker.
+            HOME="$WORKER_HOME" "$GLOBAL_TEMP_FILE" || GLOBAL_EXIT_CODE=$?
             rm -f "$GLOBAL_TEMP_FILE"
             if [ "$GLOBAL_EXIT_CODE" -ne 0 ]; then
                 echo ""
@@ -1070,7 +1077,7 @@ elif [ -n "$AGENT_ID" ] && [ -n "$API_KEY" ] && [ -n "$MCP_BASE_URL" ]; then
 
     if [ -n "$SKILLS_RESPONSE" ]; then
         # Write simple skills to ~/.claude/skills/, ~/.pi/agent/skills/ and ~/.codex/skills/
-        SKILL_HOME=$(realpath -m -- "$HOME")
+        SKILL_HOME=$(realpath -m -- "$WORKER_HOME")
         echo "$SKILLS_RESPONSE" | jq -r '.skills[] | select(.isComplex == false) | select(.content != "") | @base64' 2>/dev/null | while read -r skill_b64; do
             SKILL_NAME=$(echo "$skill_b64" | base64 -d | jq -r '.name')
             SKILL_CONTENT=$(echo "$skill_b64" | base64 -d | jq -r '.content')
@@ -1095,7 +1102,7 @@ elif [ -n "$AGENT_ID" ] && [ -n "$API_KEY" ] && [ -n "$MCP_BASE_URL" ]; then
         # (no sourceRepo, such as every seeded skill) are synced through
         # /api/skills/sync-filesystem, so they need nothing here.
         echo "$SKILLS_RESPONSE" | jq -r '.skills[] | select(.isComplex == true) | (.sourceRepo // "") | select(. != "")' 2>/dev/null | while read -r repo; do
-            npx skills add "$repo" -a claude-code -a pi -a codex -g -y 2>&1 || echo "[entrypoint] Warning: failed to install complex skill from $repo" >&2
+            gosu worker npx skills add "$repo" -a claude-code -a pi -a codex -g -y 2>&1 || echo "[entrypoint] Warning: failed to install complex skill from $repo" >&2
         done
 
         echo "[entrypoint] Skill sync complete"
@@ -1106,8 +1113,8 @@ else
     echo "[entrypoint] Skipping skill sync (missing AGENT_ID, API_KEY, or MCP_BASE_URL)"
 fi
 
-# Reclaim skill directories for the worker user. The entrypoint runs as root
-# with HOME=/home/worker, so mkdir/cp above creates root-owned dirs. Without
+# Reclaim skill directories for the worker user. The entrypoint runs as root,
+# so mkdir and the writes above create root-owned dirs. Without
 # this chown the runner-side skill-fs-writer (running as worker) gets EACCES on
 # every write attempt — ~165 errors per container per day.
 chown -R worker:worker /home/worker/.claude/skills 2>/dev/null || true
@@ -1119,13 +1126,14 @@ chown -R worker:worker /home/worker/.agents/skills 2>/dev/null || true
 echo ""
 
 # Reclaim /home/worker/.local for worker before dropping privileges.
-# This entrypoint runs as root with HOME=/home/worker, so anything root wrote
+# The global setup script runs as root with HOME=/home/worker, so anything it wrote
 # into .local would otherwise block worker-side mkdir into .local/share.
 chown -R worker:worker /home/worker/.local 2>/dev/null || true
 
-# Reclaim the glab config for worker. `glab auth login` above runs as root and
-# creates this directory root-owned (0750, files 0600), so every glab call by
-# worker, even `glab --version`, fails with "permission denied".
+# Reclaim the glab config for worker. A `glab` call in the global setup script, or
+# an older boot on a kept home, leaves this directory root-owned (0750, files 0600),
+# and then every glab call by worker, even `glab --version`, fails with
+# "permission denied".
 chown -R worker:worker /home/worker/.config/glab-cli 2>/dev/null || true
 
 # Reclaim /home/worker/.claude for worker before dropping privileges.
