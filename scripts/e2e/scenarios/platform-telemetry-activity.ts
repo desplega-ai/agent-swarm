@@ -79,7 +79,6 @@ async function addStepApprovals(ctx: ScenarioContext, approval: Record<string, u
     questions: [{ id: "go", type: "approval", label: "Go?" }],
     approvers: { policy: "any" },
     workflowRunId: approval.workflowRunId,
-    workflowRunStepId: approval.workflowRunStepId,
   };
   const batch = 50;
   for (let i = 0; i < EXTRA_APPROVALS; i += batch) {
