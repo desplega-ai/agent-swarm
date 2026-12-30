@@ -46,7 +46,6 @@ const UNSUPPORTED_GLOBALS = new Set([
   "EventTarget",
   "File",
   "FormData",
-  "Intl",
   "ReadableStream",
   "Request",
   "TransformStream",
