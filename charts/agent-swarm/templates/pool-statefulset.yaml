@@ -81,17 +81,19 @@ spec:
             - |
               # AGENT_ID is persisted on the personal PVC. New ordinals (scale-up)
               # mint a UUID on first boot and self-register via join-swarm.
+              # Root runs this on the image PATH, which starts with worker-owned
+              # directories, so name each command by its full path.
               ID_FILE="/workspace/personal/.agent-id"
               if [ -s "$ID_FILE" ]; then
-                AGENT_ID=$(cat "$ID_FILE")
+                AGENT_ID=$(/bin/cat "$ID_FILE")
                 echo "Loaded AGENT_ID from $ID_FILE"
               else
-                AGENT_ID=$(cat /proc/sys/kernel/random/uuid)
+                AGENT_ID=$(/bin/cat /proc/sys/kernel/random/uuid)
                 echo "$AGENT_ID" > "$ID_FILE"
                 echo "Generated new AGENT_ID"
               fi
               export AGENT_ID
-              export AGENT_NAME="${AGENT_NAME:-$(hostname)}"
+              export AGENT_NAME="${AGENT_NAME:-$(/bin/hostname)}"
               echo "{{ $poolName }} identity: AGENT_ID=$AGENT_ID AGENT_NAME=$AGENT_NAME role={{ $role }}"
               exec /docker-entrypoint.sh
           ports:
