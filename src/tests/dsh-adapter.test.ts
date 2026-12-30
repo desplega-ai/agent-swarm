@@ -208,6 +208,9 @@ describe("dsh harness", () => {
       config: { mode: "danger-full-access", workspaceRoot: config.cwd },
     });
     expect(patch).toContainEqual({ id: "approval", config: { policy: "never" } });
+    // Code mode would hide every nested tool call from task progress.
+    expect(patch).toContainEqual({ id: "tool-registry-ptc", disabled: true });
+    expect(patch).toContainEqual({ id: "tool-registry-native", disabled: false });
     const mcp = patch.find((entry: { insert?: unknown[] }) => entry.insert)?.insert;
     expect(mcp).toHaveLength(1);
     expect(mcp[0]).toMatchObject({

@@ -497,6 +497,11 @@ What the patch sets, and why:
   a dsh agent could not write `/workspace/shared` or `/workspace/personal`. The
   patch sets `sandbox-policy` to `danger-full-access` and `approval` to `never`:
   the worker container is the sandbox, as it is for codex.
+- **Native tools.** Since 0.4.1-alpha.1 the headless profile defaults to code
+  mode: the model gets only `run_code`, and the JSON stream reports the outer
+  program, not the tools it calls. The patch disables `tool-registry-ptc` and
+  enables `tool-registry-native`, so each swarm, bash and file call still shows
+  in task progress and telemetry.
 - **Reasoning effort.** `REASONING_EFFORT_OVERRIDE` (Runtime editor) becomes
   `agent-default-model.reasoningEffort`. Levels come from the catalog for the
   model: `low`/`high`/`max` on OpenRouter DeepSeek models (the adapter declares

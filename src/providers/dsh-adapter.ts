@@ -430,6 +430,11 @@ export class DshAdapter implements ProviderAdapter {
             config: { mode: "danger-full-access", workspaceRoot: config.cwd },
           },
           { id: "approval", config: { policy: "never" } },
+          // The headless profile defaults to code mode (PTC): the model gets only
+          // `run_code`, and its nested swarm, bash and file calls never reach the
+          // JSON events. Native tools keep each call visible.
+          { id: "tool-registry-ptc", disabled: true },
+          { id: "tool-registry-native", disabled: false },
           // dsh does not mount its MCP client in the headless profile; insert
           // one for the swarm server, with the same per-task identity headers
           // the other adapters send.
