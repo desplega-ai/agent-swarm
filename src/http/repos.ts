@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { createSwarmRepo, deleteSwarmRepo, getSwarmRepoById, getSwarmRepos } from "../be/db";
 import { execConfigRefusal, updateSwarmRepoChecked } from "../be/repo-checked-update";
+import { clonePathRefusal, defaultClonePath } from "../be/repo-clone-path";
 import { changesMergePolicy } from "../be/repo-merge-policy";
 import { can } from "../rbac";
 import { emitIntegrationConnected } from "../telemetry";
@@ -68,7 +69,7 @@ const createRepo = route({
     400: { description: "Validation error", schema: z.object({ error: z.string() }) },
     403: {
       description:
-        "Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks",
+        "Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks or to use a clonePath that is not a folder directly under /workspace/personal/repos",
       schema: z.object({ error: z.string() }),
     },
     409: { description: "Duplicate repo", schema: z.object({ error: z.string() }) },
@@ -186,11 +187,19 @@ export async function handleRepos(
       jsonError(res, execRefusal, 403);
       return true;
     }
+    const clonePath = parsed.body.clonePath || defaultClonePath(parsed.body.name);
+    // Every worker clones into this path at boot, so the same callers get only a plain folder
+    // under the repos root. The default path is checked too, because it contains the name.
+    const pathRefusal = execRefusal ? clonePathRefusal(clonePath, await getSwarmRepos()) : null;
+    if (pathRefusal) {
+      jsonError(res, pathRefusal, 403);
+      return true;
+    }
     try {
       const repo = await createSwarmRepo({
         url: parsed.body.url,
         name: parsed.body.name,
-        clonePath: parsed.body.clonePath,
+        clonePath,
         defaultBranch: parsed.body.defaultBranch,
         autoClone: parsed.body.autoClone,
         hooks: parsed.body.hooks ?? (execRefusal ? { enabled: false } : undefined),
