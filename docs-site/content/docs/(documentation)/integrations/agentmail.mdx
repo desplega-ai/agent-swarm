@@ -55,6 +55,8 @@ Agents self-register which inboxes they receive mail from using the `register-ag
 - **Emails to a lead's inbox** become inbox messages for triage
 - **Follow-up emails in the same thread** are automatically routed to the same agent
 
+A follow-up task belongs to the person who sent the follow-up, not to whoever started the thread. It has no requester when AgentMail could not authenticate the sender, or when buffered messages (`ADDITIVE_AGENTMAIL=true`) come from more than one sender.
+
 ### Registering an Inbox
 
 ```

@@ -346,6 +346,9 @@ export async function startSut(
     // Slack thread message is flushed after 1.5 s, the value slack-session-auto-share uses.
     CHAT_SDK_BUFFER_MS: "500",
     ADDITIVE_SLACK_BUFFER_MS: "1500",
+    // Read at module load, so set at boot: replies to an open AgentMail task are buffered.
+    ADDITIVE_AGENTMAIL: "true",
+    ADDITIVE_AGENTMAIL_BUFFER_MS: "1500",
     CHAT_SDK_ADAPTERS: "{}",
     CHAT_SDK_API_URL_OVERRIDES: JSON.stringify({
       telegram: `http://127.0.0.1:${chatSdkPort}`,

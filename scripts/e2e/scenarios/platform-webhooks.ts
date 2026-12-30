@@ -11,7 +11,13 @@ import {
   putConfig,
   reloadConfig,
 } from "./platform-helpers";
-import { registerLead, registerWorker, retireAgent } from "./platformb-helpers";
+import {
+  callTool,
+  expectToolOk,
+  registerLead,
+  registerWorker,
+  retireAgent,
+} from "./platformb-helpers";
 import { triggerWorkflow } from "./workflow-helpers";
 
 // Inbound provider webhooks. Every provider is off in the test SUT, so each route must first
@@ -172,7 +178,7 @@ function svixHeaders(secret: string, body: string): Record<string, string> {
 /**
  * Verified AgentMail deliveries reach task routing. The sender is linked to a user only when
  * AgentMail authenticated it. The sender filter reads the mailbox, not the display name, and
- * lets through authenticated senders only.
+ * lets through authenticated senders only. A follow-up in a thread belongs to its own sender.
  */
 async function checkAgentMailSenders(
   ctx: ScenarioContext,
@@ -192,13 +198,14 @@ async function checkAgentMailSenders(
       from: string | string[],
       subject: string,
       labels = eventType.endsWith(".unauthenticated") ? ["unauthenticated"] : [],
+      thread = subject,
     ) => {
       const body = JSON.stringify({
         event_type: eventType,
         event_id: `evt_${subject}`,
         message: {
           inbox_id: `inb_${ctx.nonce}`,
-          thread_id: `thr_${subject}`,
+          thread_id: `thr_${thread}`,
           message_id: `msg_${subject}`,
           from_: Array.isArray(from) ? from : [from],
           to: [`inb_${ctx.nonce}@agentmail.to`],
@@ -265,6 +272,89 @@ async function checkAgentMailSenders(
       `unauthenticated mail shows the address as unknown, got ${task?.task}`,
     );
     expect(merges() === 1, `unauthenticated mail adds no identity event, got ${merges()}`);
+
+    // Follow-ups in the thread of the signed mail, whose first task belongs to the boss.
+    const fromBoss = (subject: string) =>
+      deliver("message.received", `Boss <boss@${domain}>`, `${subject}-${ctx.nonce}`, [], signed);
+    const fromStranger = (subject: string) =>
+      deliver(
+        "message.received.unauthenticated",
+        "Stranger <stranger@elsewhere.test>",
+        `${subject}-${ctx.nonce}`,
+        ["unauthenticated"],
+        signed,
+      );
+    const newestInThread = () =>
+      ctx.db.get<{
+        id: string;
+        taskType: string;
+        parentTaskId: string | null;
+        requestedByUserId: string | null;
+        slackUserId: string | null;
+        task: string;
+      }>(
+        sql`SELECT id, "taskType", "parentTaskId", "requestedByUserId", "slackUserId", task FROM agent_tasks WHERE "agentmailThreadId" = ${`thr_${signed}`} ORDER BY "createdAt" DESC LIMIT 1`,
+      );
+    const waitForReplyTo = async (parentId: string | undefined, label: string) => {
+      const isReply = () => {
+        const newest = newestInThread();
+        return newest?.taskType === "agentmail-reply" && newest.parentTaskId === parentId;
+      };
+      expect(await pollUntil(isReply, 10_000), `${label}: the follow-up task never appeared`);
+      const reply = newestInThread();
+      expect(reply !== null, `${label}: the follow-up task is gone`);
+      return reply;
+    };
+
+    // The earlier task is still open, so the replies are buffered into one follow-up.
+    const original = newestInThread();
+    await fromBoss("mixed-boss");
+    await fromStranger("mixed-stranger");
+    const mixed = await waitForReplyTo(original?.id, "replies from two senders");
+    expect(mixed.task.includes("[2 buffered message(s)]"), "both replies share one follow-up");
+    expect(mixed.requestedByUserId === null, "replies from two senders have no one requester");
+    expect(
+      mixed.task.includes(`email:boss@${domain}`) &&
+        mixed.task.includes("email:stranger@elsewhere.test (unknown user)"),
+      `the follow-up names both senders, got ${mixed.task}`,
+    );
+    await fromBoss("same-1");
+    await fromBoss("same-2");
+    const same = await waitForReplyTo(mixed.id, "replies from one sender");
+    expect(same.task.includes("[2 buffered message(s)]"), "one sender's replies are buffered");
+    expect(same.requestedByUserId === bossId, "replies from one sender belong to that sender");
+
+    // The earlier task is closed, so the reply becomes its own follow-up at once.
+    const lead = await ctx.connectMcp(leadId);
+    try {
+      const delegated = expectToolOk(
+        await callTool(lead, "send-task", {
+          task: `delegated from mail ${ctx.nonce}`,
+          parentTaskId: same.id,
+          slackUserId: `U${ctx.nonce}`,
+        }),
+        "delegate from the mail task",
+      );
+      const childId = String(asRecord(delegated.data.task).id);
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${childId}/cancel`, { body: {} }),
+        [200],
+        "cancel the delegated task",
+      );
+      const child = newestInThread();
+      expect(
+        child?.id === childId && child.requestedByUserId === bossId && child.slackUserId !== null,
+        "the delegated task carries the boss as requester",
+      );
+      await fromStranger("direct");
+      const direct = await waitForReplyTo(childId, "a reply to a closed task");
+      expect(
+        direct.requestedByUserId === null && direct.slackUserId === null,
+        "a reply from an unauthenticated sender has no requester",
+      );
+    } finally {
+      await lead.close();
+    }
   } finally {
     await retireAgent(ctx, leadId);
   }

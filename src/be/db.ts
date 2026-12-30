@@ -1999,7 +1999,13 @@ export async function createTaskExtended(
       if (parent.slackThreadTs && !options.slackThreadTs && !explicitForeignChannel) {
         options.slackThreadTs = parent.slackThreadTs;
       }
-      if (parent.slackUserId && !options.slackUserId && !explicitForeignChannel) {
+      // `slackUserId` also names the requester (see `resolveTaskAuditUserId`).
+      if (
+        parent.slackUserId &&
+        !options.slackUserId &&
+        !explicitForeignChannel &&
+        options.inheritParentRequester !== false
+      ) {
         options.slackUserId = parent.slackUserId;
       }
       if (parent.slackParticipants && !options.slackParticipants && !explicitForeignChannel) {
