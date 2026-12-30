@@ -39,6 +39,7 @@ import {
   type RetryPolicy,
   RetryPolicySchema,
   type WaitStateRow,
+  type Workflow,
   type WorkflowDefinition,
   type WorkflowNode,
   type WorkflowRun,
@@ -79,6 +80,7 @@ import {
   completeTaskStepAndResolveSuccessors,
   failStepAndRunIfWaiting,
   scheduleTaskStepRetry,
+  type TaskStepRoutingResult,
 } from "./task-step-routing";
 import { matchesFilter } from "./wait-filter";
 
@@ -283,11 +285,21 @@ async function resumeFromTaskCompletionUnguarded(
     task.id,
     registry,
   );
+  await continueAfterResume(workflow, run.id, ctx, registry, routing);
+}
+
+export async function continueAfterResume(
+  workflow: Workflow,
+  runId: string,
+  ctx: Record<string, unknown>,
+  registry: ExecutorRegistry,
+  routing: TaskStepRoutingResult,
+): Promise<void> {
   // Another handler already routed this step — routing it twice would create
   // duplicate successor steps.
   if (!routing.claimed || routing.runFailed || routing.retryScheduled) return;
 
-  // Use direct successor-based routing (same as resumeFromApprovalResolution).
+  // Use the selected port. A halted branch still needs the walk to classify the run.
   // findReadyNodes is NOT loop-aware — it excludes nodes with any completed step,
   // which breaks loop workflows where a node needs re-execution on a new iteration.
   // walkGraph handles convergence internally via activeEdges reconstruction.
@@ -297,7 +309,7 @@ async function resumeFromTaskCompletionUnguarded(
     const secretKeys = getSecretInputKeys(workflow.input);
     await walkGraph(
       workflow.definition,
-      run.id,
+      runId,
       ctx,
       successors,
       registry,
@@ -306,7 +318,7 @@ async function resumeFromTaskCompletionUnguarded(
       { successorDebt: routing.successorDebt },
     );
   } else {
-    await finalizeOrWait(run.id);
+    await finalizeOrWait(runId);
   }
 }
 
@@ -904,7 +916,7 @@ export async function cancelWorkflowRunStep(
  * Resume a workflow after a linked approval request is resolved.
  *
  * 1. Verify run and step are in "waiting" state and the stored request is resolved
- * 2. Checkpoint step completion with approval response data
+ * 2. Validate the response before checkpointing step completion
  * 3. Route to the appropriate port (approved/rejected/timeout)
  * 4. Continue the graph walk
  */
@@ -968,41 +980,16 @@ async function resumeFromApprovalResolutionUnguarded(
     },
   );
 
-  // Use port-based routing to determine the correct successors.
-  // findReadyNodes without activeEdges would return ALL structural successors
-  // (e.g. both "success" and "generate-question"), ignoring the port selection.
-  // Instead, compute the port-specific successors and let walkGraph handle
-  // convergence checks via its internal activeEdges reconstruction.
   const routing = await checkpointPortStepAndResolveSuccessors(
     workflow.definition,
     run.id,
-    step.id,
-    step.nodeId,
+    step,
     stepOutput,
     nextPort,
     ctx,
     registry,
   );
-  // Another handler (the recovery sweep) already routed this step — routing
-  // it twice would create duplicate successor steps.
-  if (!routing.claimed) return;
-  const successors = routing.successors;
-
-  if (successors.length > 0) {
-    const secretKeys = getSecretInputKeys(workflow.input);
-    await walkGraph(
-      workflow.definition,
-      run.id,
-      ctx,
-      successors,
-      registry,
-      workflow.id,
-      secretKeys,
-      { successorDebt: routing.successorDebt },
-    );
-  } else {
-    await finalizeOrWait(run.id);
-  }
+  await continueAfterResume(workflow, run.id, ctx, registry, routing);
 }
 
 /**
@@ -1018,8 +1005,7 @@ async function resumeFromApprovalResolutionUnguarded(
  *      (cancelled, failed, or somehow already advanced).
  *   3. Compute the output port (time → `default`, event+fired → `event`,
  *      event+timeout → `timeout`).
- *   4. Checkpoint the step as completed with the wait output, set the run
- *      back to `running`, and walk the successors of the chosen port.
+ *   4. Validate the wait output before checkpointing and walking successors.
  *
  * NOTE: there are intentionally NO `wait.fired` / `wait.timeout` bus events.
  * Resumption is an internal function call — the poller invokes this directly,
@@ -1100,8 +1086,7 @@ async function resumeClaimedWait(
   const routing = await checkpointPortStepAndResolveSuccessors(
     workflow.definition,
     run.id,
-    step.id,
-    step.nodeId,
+    step,
     stepOutput,
     nextPort,
     ctx,
@@ -1116,28 +1101,13 @@ async function resumeClaimedWait(
     pruneWaitFromBus(waitRow.id, waitRow.eventName);
   }
 
-  const successors = routing.successors;
-  if (successors.length > 0) {
-    const secretKeys = getSecretInputKeys(workflow.input);
-    await walkGraph(
-      workflow.definition,
-      run.id,
-      ctx,
-      successors,
-      registry,
-      workflow.id,
-      secretKeys,
-      { successorDebt: routing.successorDebt },
-    );
-  } else {
-    await finalizeOrWait(run.id);
-  }
+  await continueAfterResume(workflow, run.id, ctx, registry, routing);
 }
 
 /**
  * Resume a waiting `sub-workflow` step once its current attempt's child run is
- * terminal: a completed child completes the step, any other end (or a deleted
- * child) fails the step and its run. Returns true when this call claimed the
+ * terminal. A completed child supplies the output for the step's checks.
+ * Other outcomes follow the failure policy. Returns true when this call claimed the
  * step. Safe to call repeatedly: the live event and the recovery sweep both
  * route here, and only the call that claims the step walks its successors.
  */
@@ -1156,12 +1126,12 @@ export async function resumeFromChildRun(
     if (!workflow) return;
 
     const ctx = (run.context ?? {}) as Record<string, unknown>;
-    // The step's attempt, that attempt's child and the claim share one
-    // transaction: a retry that re-parks the step under a newer attempt in
-    // between must not be settled by the previous attempt's child.
-    const routing = await getStorage().transaction(async () => {
+    // A failed child settles in this transaction. For a successful child,
+    // take the output out of the transaction for validation, then recheck
+    // the attempt and its child inside the step claim.
+    const result = await getStorage().transaction(async () => {
       const current = await getWorkflowRunStep(step.id);
-      if (!current || current.status !== "waiting") return null;
+      if (current?.status !== "waiting" || current.retryCount !== step.retryCount) return null;
       // Inside a cancelled tree a child's end settles nothing and queues no retry.
       if (await getRunLineageBlock(run.id)) return null;
       const childId = await getChildWorkflowRunId(step.id, current.retryCount);
@@ -1171,10 +1141,11 @@ export async function resumeFromChildRun(
         ? childRunOutcome(child)
         : { error: `Child workflow run of step ${parentStepId} was deleted`, retryable: false };
       if (!outcome) return null;
+      if ("output" in outcome) return outcome;
       // A retryable end (a failed child) is this attempt failing: the node's
       // retry policy applies exactly as on the executor path. The poller
       // re-executes the step under the next attempt, which starts a new child.
-      if ("error" in outcome && outcome.retryable) {
+      if (outcome.retryable) {
         const policy = childStepRetryPolicy(workflow.definition, step.nodeId);
         if (policy && current.retryCount < policy.maxRetries) {
           await checkpointStepFailure(run.id, step.id, outcome.error, current.retryCount, policy);
@@ -1183,62 +1154,43 @@ export async function resumeFromChildRun(
       }
       // A foreach item's failure settles the item: under `onNodeFailure:
       // "continue"` it can close the join, so it routes like a success.
-      return "error" in outcome
-        ? await failStepAndRunIfWaiting(
+      return failStepAndRunIfWaiting(
+        workflow.definition,
+        step.id,
+        run.id,
+        outcome.error,
+        undefined,
+        { ctx, registry },
+      );
+    });
+    if (!result) return;
+    const routing =
+      "output" in result
+        ? await checkpointPortStepAndResolveSuccessors(
             workflow.definition,
-            step.id,
             run.id,
-            outcome.error,
-            undefined,
-            { ctx, registry },
-          )
-        : await checkpointPortStepAndResolveSuccessors(
-            workflow.definition,
-            run.id,
-            step.id,
-            step.nodeId,
-            outcome.output,
+            step,
+            result.output,
             "success",
             ctx,
             registry,
-          );
-    });
-    if (!routing) return;
-    if (routing === CHILD_RETRY_SCHEDULED) {
-      claimed = true;
-      return;
-    }
-    if (!routing.claimed || routing.runFailed) {
-      claimed = routing.claimed;
-      return;
-    }
-    claimed = true;
-
-    if (routing.successors.length > 0) {
-      const secretKeys = getSecretInputKeys(workflow.input);
-      await walkGraph(
-        workflow.definition,
-        run.id,
-        ctx,
-        routing.successors,
-        registry,
-        workflow.id,
-        secretKeys,
-        { successorDebt: routing.successorDebt },
-      );
-    } else {
-      await finalizeOrWait(run.id);
-    }
+            result.output.runId,
+          )
+        : result;
+    claimed = routing.claimed;
+    await continueAfterResume(workflow, run.id, ctx, registry, routing);
   });
   return claimed;
 }
 
-const CHILD_RETRY_SCHEDULED = {
+const CHILD_RETRY_SCHEDULED: TaskStepRoutingResult = {
   claimed: true,
+  retryScheduled: true,
   runFailed: false,
-  successors: [] as WorkflowNode[],
-  successorDebt: undefined,
-} as const;
+  foreachChild: false,
+  joined: false,
+  successors: [],
+};
 
 /** The `node.retry` of a top-level `sub-workflow` node; foreach items retry through their parent. */
 function childStepRetryPolicy(def: WorkflowDefinition, nodeId: string): RetryPolicy | null {

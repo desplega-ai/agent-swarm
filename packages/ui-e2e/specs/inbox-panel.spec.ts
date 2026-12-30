@@ -958,12 +958,18 @@ test.describe("with a finger", () => {
     await expect(messageBox(item)).toBeFocused();
     await expect(page.locator("body")).toHaveAttribute("data-fields", "DIV ");
     // From letters to signs, and back.
+    const bar = phoneBar(page);
     for (const height of [380, 350, 380, 382]) {
       await keyboard(page, { offsetTop: 0, height });
-      await page.waitForTimeout(100);
+      // The first resize waits for Safari to settle. Check each layout only
+      // once the action bar has reached the requested keyboard edge.
+      await expect(async () => {
+        const actions = await boxOf(bar);
+        expect(Math.round(actions.y + actions.height)).toBe(height);
+        const [line, box] = [await boxOf(end), await boxOf(messageBox(item))];
+        expect(line.y + line.height).toBeLessThanOrEqual(box.y);
+      }).toPass({ timeout: 3_000 });
       await expect(end).toBeInViewport({ ratio: 1 });
-      const [line, box] = [await boxOf(end), await boxOf(messageBox(item))];
-      expect(line.y + line.height).toBeLessThanOrEqual(box.y);
     }
     await sessions.close();
   });
