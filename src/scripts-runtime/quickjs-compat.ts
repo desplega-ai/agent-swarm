@@ -336,6 +336,26 @@ function literalUrl(arg: ts.Expression | undefined, resolve: ConstInitializer): 
   }
 }
 
+function isSha256AlgorithmArg(arg: ts.Expression | undefined): boolean {
+  if (!arg) return false;
+  const node = unwrap(arg);
+  if (ts.isStringLiteralLike(node)) {
+    return node.text.toUpperCase() === "SHA-256";
+  }
+  if (ts.isObjectLiteralExpression(node)) {
+    const nameProp = node.properties.find(
+      (prop): prop is ts.PropertyAssignment =>
+        ts.isPropertyAssignment(prop) &&
+        ((ts.isIdentifier(prop.name) && prop.name.text === "name") ||
+          (ts.isStringLiteralLike(prop.name) && prop.name.text === "name")),
+    );
+    if (!nameProp) return false;
+    const value = unwrap(nameProp.initializer);
+    return ts.isStringLiteralLike(value) && value.text.toUpperCase() === "SHA-256";
+  }
+  return false;
+}
+
 export function checkQuickJSCompat(
   source: string,
   options: { fsMode?: string } = {},
@@ -406,7 +426,20 @@ export function checkQuickJSCompat(
         );
       }
       if (member === "subtle" && owner === "crypto") {
-        add("cryptoSubtle", "crypto.subtle is not available under quickjs", node);
+        const parentCall =
+          ts.isPropertyAccessExpression(node.parent) &&
+          node.parent.name.text === "digest" &&
+          ts.isCallExpression(node.parent.parent) &&
+          node.parent.parent.expression === node.parent
+            ? node.parent.parent
+            : null;
+        if (!parentCall || !isSha256AlgorithmArg(parentCall.arguments[0])) {
+          add(
+            "cryptoSubtle",
+            "only bounded crypto.subtle.digest('SHA-256', data) is available under quickjs",
+            node,
+          );
+        }
       }
       if (
         FS_STDLIB.has(member) &&
