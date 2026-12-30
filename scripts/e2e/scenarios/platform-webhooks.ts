@@ -622,11 +622,19 @@ export const platformWebhooks: Scenario = {
           comment: {
             id: 291,
             parentCommentId: 0,
-            author: { id: "azure-e2e", displayName: "Azure E2E", uniqueName: `azure-e2e-${ctx.nonce}` },
+            author: {
+              id: "azure-e2e",
+              displayName: "Azure E2E",
+              uniqueName: `azure-e2e-${ctx.nonce}`,
+            },
             content: "Please review, @swarm.azure.bot",
             publishedDate: "2026-12-29T00:00:00Z",
             commentType: "text",
-            _links: { threads: { href: "https://dev.azure.com/example/project/_apis/git/repositories/repo/pullRequests/7/threads/4" } },
+            _links: {
+              threads: {
+                href: "https://dev.azure.com/example/project/_apis/git/repositories/repo/pullRequests/7/threads/4",
+              },
+            },
           },
           pullRequest: {
             repository: {
@@ -643,10 +651,14 @@ export const platformWebhooks: Scenario = {
             sourceRefName: "refs/heads/feature",
             targetRefName: "refs/heads/main",
             url: "https://dev.azure.com/example/project/_apis/git/repositories/repo/pullRequests/7",
-            _links: { web: { href: "https://dev.azure.com/example/project/_git/app/pullrequest/7" } },
+            _links: {
+              web: { href: "https://dev.azure.com/example/project/_git/app/pullrequest/7" },
+            },
           },
         },
-        resourceContainers: { account: { id: "account", baseUrl: "https://dev.azure.com/example" } },
+        resourceContainers: {
+          account: { id: "account", baseUrl: "https://dev.azure.com/example" },
+        },
       });
       const mentionComment = await azure(commentEvent, basic(secret("azure")));
       expectStatus(mentionComment, [200], "Azure DevOps bot-name mention comment");
