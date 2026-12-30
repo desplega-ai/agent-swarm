@@ -957,13 +957,24 @@ test.describe("with a finger", () => {
     await phoneBar(page).getByRole("button", { name: "Reply" }).tap();
     await expect(messageBox(item)).toBeFocused();
     await expect(page.locator("body")).toHaveAttribute("data-fields", "DIV ");
-    // From letters to signs, and back.
+    // From letters to signs, and back. The bar moves with the tell, and the scroll of the end
+    // follows a beat later. Wait for both moves: on a loaded runner the two stand apart, and a
+    // fixed sleep sees the field over the keys while the answer has not caught up (CI 2026-12-30).
+    const bar = phoneBar(page);
+    const free = (await boxOf(bar)).height;
     for (const height of [380, 350, 380, 382]) {
       await keyboard(page, { offsetTop: 0, height });
-      await page.waitForTimeout(100);
+      await expect.poll(async () => (await boxOf(bar)).y + free, { timeout: 3_000 }).toBe(height);
       await expect(end).toBeInViewport({ ratio: 1 });
-      const [line, box] = [await boxOf(end), await boxOf(messageBox(item))];
-      expect(line.y + line.height).toBeLessThanOrEqual(box.y);
+      await expect
+        .poll(
+          async () => {
+            const [line, box] = [await boxOf(end), await boxOf(messageBox(item))];
+            return line.y + line.height - box.y;
+          },
+          { timeout: 3_000 },
+        )
+        .toBeLessThanOrEqual(0);
     }
     await sessions.close();
   });
