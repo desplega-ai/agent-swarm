@@ -27,7 +27,12 @@ import {
   type IdentityActor,
   linkIdentity,
 } from "../be/users";
-import { enrichSlackUserEmail, resolveSlackUserId, rewriteSlackMentions } from "../slack/enrich";
+import {
+  enrichSlackUserEmail,
+  resetSlackTeamIdCacheForTesting,
+  resolveSlackUserId,
+  rewriteSlackMentions,
+} from "../slack/enrich";
 
 const SYSTEM_ACTOR: IdentityActor = { kind: "system", id: "test" };
 
@@ -49,13 +54,14 @@ interface MockUsersInfoResponse {
 }
 
 /**
- * Minimal WebClient stub — only the `users.info` method is exercised by the
- * code under test. Counts calls per user so cache-hit assertions can be
+ * Minimal WebClient stub: `users.info`, where every user is on our own team, and
+ * `auth.test`. Counts `users.info` calls per user so cache-hit assertions can be
  * unambiguous.
  */
 function makeMockClient(byUserId: Record<string, MockUsersInfoResponse | "throw">) {
   const callCounts: Record<string, number> = {};
   const client = {
+    auth: { test: async () => ({ ok: true, team_id: "T_OURS" }) },
     users: {
       info: async ({ user }: { user: string }) => {
         callCounts[user] = (callCounts[user] ?? 0) + 1;
@@ -66,7 +72,7 @@ function makeMockClient(byUserId: Record<string, MockUsersInfoResponse | "throw"
         if (!fixture) {
           throw new Error(`No fixture for user ${user}`);
         }
-        return fixture;
+        return { ...fixture, user: { team_id: "T_OURS", ...fixture.user } };
       },
     },
   };
@@ -107,6 +113,7 @@ afterAll(() => {
 beforeEach(async () => {
   // Wipe state between tests — full isolation. Identity-related tables only;
   // leave the schema and seeded singletons untouched.
+  resetSlackTeamIdCacheForTesting();
   const db = getDbClient();
   await db.run("DELETE FROM user_identity_events");
   await db.run("DELETE FROM user_external_ids");

@@ -18,6 +18,7 @@ process.env.SLACK_RENDER_V2 = "false";
 
 import { linkIdentity } from "../be/users";
 import * as slackApp from "../slack/app";
+import { resetSlackTeamIdCacheForTesting } from "../slack/enrich";
 import { routeMessage } from "../slack/router";
 import { formatSlackSteeringAck, requestSlackThreadSteering } from "../slack/steering";
 import { bufferThreadMessage, instantFlush } from "../slack/thread-buffer";
@@ -239,13 +240,16 @@ describe("Slack thread steering", () => {
     await linkIdentity(other.id, "slack", "U_OTHER_STEER", { kind: "system", id: "test" });
     // Taras has no Slack alias yet: exercise the same email cascade as task creation.
     const infoUsers: string[] = [];
+    resetSlackTeamIdCacheForTesting();
     const appSpy = spyOn(slackApp, "getSlackApp").mockReturnValue({
       client: {
+        auth: { test: async () => ({ ok: true, team_id: "T_OURS" }) },
         users: {
           info: async ({ user }: { user: string }) => {
             infoUsers.push(user);
             return {
               user: {
+                team_id: "T_OURS",
                 tz: user === "U_OTHER_STEER" ? "Asia/Tokyo" : undefined,
                 profile: user === "U_TARAS_STEER" ? { email: taras.email } : {},
               },
@@ -299,6 +303,7 @@ describe("Slack thread steering", () => {
       expect(await getChildTasks(task.id)).toEqual([]);
     } finally {
       appSpy.mockRestore();
+      resetSlackTeamIdCacheForTesting();
     }
   });
 

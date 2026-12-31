@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asString, expect, pollUntil } from "../http";
+import { asRecords, asString, expect, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { postSigned } from "../slack-http";
 import { createUser } from "./platform-helpers";
@@ -56,10 +56,21 @@ function slackAliasOwner(ctx: ScenarioContext, slackUserId: string): string | nu
   );
 }
 
+/** The trust level of `slackUserId` in the participants stored on the thread's task. */
+function participantTrust(ctx: ScenarioContext, threadTs: string, slackUserId: string): unknown {
+  const row = ctx.db.get<{ slackParticipants: string | null }>(
+    sql`SELECT "slackParticipants" FROM agent_tasks WHERE source = 'slack' AND "slackThreadTs" = ${threadTs}`,
+  );
+  return asRecords(JSON.parse(row?.slackParticipants ?? "{}"), "people").find(
+    (person) => person.slackUserId === slackUserId,
+  )?.trust;
+}
+
 /**
  * The Slack profile email links a sender to the swarm user with that email only when the
  * sender is on this Slack team. A sender from another team (a Slack Connect partner) whose
- * profile carries the same email gets a task with no requester and no Slack alias.
+ * profile carries the same email gets a task with no requester and no Slack alias. The same
+ * holds when the event and the thread history name no team: `users.info` then decides.
  */
 export const slackHttpCrossTeamIdentity: Scenario = {
   name: "slack-http-cross-team-identity",
@@ -123,6 +134,41 @@ export const slackHttpCrossTeamIdentity: Scenario = {
         slackAliasOwner(ctx, partner.id) === null,
         `A sender from another Slack team got a Slack alias on user ${slackAliasOwner(ctx, partner.id)}`,
       );
+
+      // The mock's own events and `conversations.replies` carry no `user_team`. A guest from
+      // another team starts a thread, then a person on this team mentions the bot in it.
+      const asker = await createUser(ctx, "cross-team asker", { email: `asker-${n}@corp.test` });
+      const host = await createUser(ctx, "cross-team host", { email: `host-${n}@corp.test` });
+      const inTeamAsker = flip.mock.addUser({ name: `asker-${n}`, email: asker.email as string });
+      const guest = flip.mock.addUser({ name: `guest-${n}`, email: host.email as string });
+      guest.team_id = OTHER_TEAM; // The mock's stored user: `users.info` now names the other team.
+      const root = await flip.mock.postMessage({
+        channel: GENERAL_CHANNEL,
+        user: guest.id,
+        text: `guest context ${n}`,
+      });
+      await flip.mock.postMessage({
+        channel: GENERAL_CHANNEL,
+        user: inTeamAsker.id,
+        thread_ts: root.ts,
+        text: `<@${flip.mock.bot.userId}> swarm#${leadId} no team on the message`,
+      });
+      expect(
+        await pollUntil(() => requesterOf(ctx, root.ts).found, 30_000),
+        "No Slack task for the mention in the guest's thread within 30 seconds",
+      );
+      // Control: the profile names this team, so the asker is linked.
+      const askerRequester = requesterOf(ctx, root.ts).userId;
+      expect(
+        askerRequester === asker.id,
+        `Requester without a team on the event was ${askerRequester}, expected ${asker.id}`,
+      );
+      expect(
+        slackAliasOwner(ctx, guest.id) === null,
+        `A thread author from another Slack team got a Slack alias on user ${slackAliasOwner(ctx, guest.id)}`,
+      );
+      const guestTrust = participantTrust(ctx, root.ts, guest.id);
+      expect(guestTrust === "external", `The guest's trust was ${guestTrust}, expected external`);
     } finally {
       await flip.undo();
     }
