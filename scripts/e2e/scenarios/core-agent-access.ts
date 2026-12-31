@@ -635,10 +635,20 @@ async function reviewingOfferBootstrap(ctx: ScenarioContext): Promise<void> {
       "The reviewing session was incorrectly bound to the offer",
     );
     await expectToolOk(review, "get-task-details", { taskId });
+    // The runner reports every tool call as progress. Losing `reviewing` here
+    // would refuse the session's next MCP call and its accept.
+    expectStatus(
+      await ctx.api("POST", `/api/tasks/${taskId}/progress`, {
+        apiKey: worker.apiKey,
+        body: { progress: "Reviewing task details" },
+      }),
+      [200],
+      "report progress during the review",
+    );
     const stillReviewing = await readTask(ctx, taskId);
     expect(
       stillReviewing.status === "reviewing" && stillReviewing.agentId == null,
-      "Initializing and inspecting the offer implicitly accepted it",
+      "Initializing, inspecting or reporting progress on the offer implicitly accepted it",
     );
     await expectToolOk(review, "task-action", { action: "accept", taskId });
   } finally {
