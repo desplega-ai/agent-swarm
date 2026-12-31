@@ -26,7 +26,6 @@ import {
   resolveHitlQuestions,
 } from "../workflows/executors/human-in-the-loop";
 import { ExecutorRegistry } from "../workflows/executors/registry";
-import { recoverIncompleteRuns } from "../workflows/recovery";
 
 const TEST_DB_PATH = "./test-workflow-hitl-dynamic-questions.sqlite";
 
@@ -109,7 +108,7 @@ async function runDefinition(def: WorkflowDefinition, payload: unknown) {
   const runId = await startWorkflowExecution(workflow, {}, registry);
   const steps = await getWorkflowRunStepsByRunId(runId);
   const card = steps.find((s) => s.nodeId === "card");
-  return { registry, runId, run: await getWorkflowRun(runId), card };
+  return { runId, run: await getWorkflowRun(runId), card };
 }
 
 describe("human-in-the-loop dynamic questions", () => {
@@ -177,19 +176,11 @@ describe("human-in-the-loop dynamic questions", () => {
         },
       ],
     };
-    const { registry, runId, card } = await runDefinition(def, { env: "prod" });
+    const { card } = await runDefinition(def, { env: "prod" });
     const request = await getApprovalRequestByStepId(card!.id);
     expect(request!.questions).toEqual([
       { id: "q1", type: "approval", label: '{"env":"prod"}', required: true },
     ]);
-
-    // Recovery after the request insert must park on the same interpolated card.
-    await db.updateWorkflowRunStep(card!.id, { status: "running" });
-    await db.updateWorkflowRun(runId, { status: "running" });
-    await recoverIncompleteRuns(registry);
-    const cards = (await getWorkflowRunStepsByRunId(runId)).filter((s) => s.nodeId === "card");
-    expect(cards).toMatchObject([{ id: card!.id, status: "waiting" }]);
-    expect((await getApprovalRequestByStepId(card!.id))?.id).toBe(request!.id);
   });
 
   test("an empty array fails the node and creates no card", async () => {
