@@ -1,7 +1,7 @@
 ---------------------------- MODULE Heartbeat ----------------------------
 (***************************************************************************)
 (* Server-side heartbeat + the task lifecycle it races with, as the code   *)
-(* behaves on main @ 3f508178. Every action maps to file:line and the SQL  *)
+(* behaves on main @ 071284ae. Every action maps to file:line and the SQL  *)
 (* guard it models in ACTIONS.md. Time is abstracted: `stale[t]` means     *)
 (* "lastUpdatedAt older than the stall threshold", and `Age` sets it.     *)
 (*                                                                         *)
@@ -34,6 +34,7 @@ CONSTANTS
     RUNTIME_POOLS,      \* RUNTIME_POOLS_ENABLED (#2045, default off): pool routing, wake release, runtime recovery
     WORKFLOW_STEP,      \* the root task is a workflow agent-task step: a cut fails back to the engine (#2262)
     G_STEP_CUT_FILTER,  \* repair and boot-triage read: AND failureReason IS NOT 'superseded_workflow_task' (#2892)
+    G_PROGRESS_STATUS,  \* updateTaskProgress: only a pending or paused row moves to in_progress (#4718)
     FIX_REOPEN_CHILD    \* proposed: reopen refuses a failed task that already has an active child
 
 None == "none"
@@ -176,7 +177,9 @@ AcceptWrite(w) ==
     /\ UNCHANGED <<offTo, par, gen, pin, ver, stale, sess, touched, running,
                    alive, cl, hb, rb, apiUp, wc, ac, liveKill, bt, cut, ro>>
 
-\* rejectTask, and releaseStaleOfferedTasksForOfflineAgents (same write).
+\* rejectTask, and releaseStaleOfferedTasksForOfflineAgents (same write). The
+\* runner's /finish on an offer still in review is a rejectTask too: `failed`
+\* since #3867, `completed` (the session ended with no answer) since #4696.
 Reject(t) ==
     /\ apiUp /\ st[t] = "offered"
     /\ st' = [st EXCEPT ![t] = "unassigned"]
@@ -237,13 +240,29 @@ SessionBeat(w, t) ==
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, ver, stale, touched, running,
                    alive, cl, acc, hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
-\* updateTaskProgress: no status guard; bumps lastUpdatedAt unconditionally.
+\* updateTaskProgress by the runner of t: bumps lastUpdatedAt with no WHERE on
+\* the status. A task that runs is in_progress or terminal, and keeps that.
 Progress(w, t) ==
     /\ apiUp /\ alive[w] /\ t \in running[w] /\ ver[t] < MaxVer
     /\ ver' = [ver EXCEPT ![t] = @ + 1]
     /\ stale' = [stale EXCEPT ![t] = FALSE]
     /\ touched' = [touched EXCEPT ![t] = TRUE]
     /\ UNCHANGED <<st, own, offTo, par, gen, pin, sess, running, alive, cl, acc,
+                   hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
+
+\* The same write on a task nobody owns: an offer in review (the runner posts
+\* each tool call as progress) or a pool task (a post that lands after the
+\* offer went back). The route lets any agent write while agentId is NULL. The
+\* CASE moves only a pending or paused row to in_progress (#4718), so the row
+\* keeps its status, and lastUpdatedAt is read by no modeled guard here: a
+\* stuttering step. Before #4718 (G_PROGRESS_STATUS off) every non-terminal row
+\* moved to in_progress, with no owner. The pending arm, a session that accepts
+\* its offer and works on, is PollStart by the owner.
+UnownedProgress(t) ==
+    /\ apiUp /\ st[t] \in {"offered", "unassigned"} /\ own[t] = None
+    /\ st' = [st EXCEPT ![t] = IF G_PROGRESS_STATUS THEN @ ELSE "in_progress"]
+    /\ touched' = [touched EXCEPT ![t] = IF G_PROGRESS_STATUS THEN @ ELSE TRUE]
+    /\ UNCHANGED <<own, offTo, par, gen, pin, ver, stale, sess, running, alive, cl, acc,
                    hb, rb, apiUp, wc, ac, liveKill, badAcc, bt, cut, ro>>
 
 \* completeTask: WHERE status NOT IN terminal; worker then drops the session.
@@ -260,7 +279,7 @@ Complete(w, t) ==
 
 \* The runner aborts any task the server holds as terminal (#1820,
 \* reconcileActiveTasks, runner.ts:6760): cancelled on every poll via
-\* /cancelled-tasks (core.ts:801), failed/superseded on a 30 s status read.
+\* /cancelled-tasks (core.ts:833), failed/superseded on a 30 s status read.
 \* The 30 s interval and the 10 s abort grace are abstracted away.
 AbortTerminal(w, t) ==
     /\ apiUp /\ alive[w] /\ t \in running[w] /\ st[t] \in Terminal
@@ -547,12 +566,13 @@ StepRetryQueue(t) ==
 
 \* completeTaskStepAndResolveSuccessors on a completed task (#4404): the node's
 \* validation asks for a retry. The validator runs outside the transaction;
-\* one transaction then re-checks that the step is still `waiting`, bound to
-\* this task and the task still `completed`, detaches the task and queues the
-\* step's retry. The task row keeps its status. A `skipped` task is never
-\* checked. The step's retryCount (bounded by validation.retry.maxRetries) is
-\* carried in `gen`, as for a cut. A pass, a halt, an error or spent retries
-\* start no new task for the step: no action.
+\* one transaction then re-checks that the step is still `waiting`, on the same
+\* attempt (retryCount, #4691), bound to this task and the task still
+\* `completed`, detaches the task and queues the step's retry. The attempt is
+\* not a variable: its check only removes behaviors. The task row keeps its
+\* status. A `skipped` task is never checked. The step's retryCount (bounded by
+\* validation.retry.maxRetries) is carried in `gen`, as for a cut. A pass, a
+\* halt, an error or spent retries start no new task for the step: no action.
 StepCheckRetry(t) ==
     /\ WORKFLOW_STEP /\ apiUp /\ st[t] = "completed" /\ cut[t] = "step" /\ gen[t] < MaxGen
     /\ cut' = [cut EXCEPT ![t] = "queued"]
@@ -687,7 +707,7 @@ Next ==
          \/ SessionBeat(w, t) \/ Progress(w, t) \/ Complete(w, t) \/ AbortTerminal(w, t) \/ ReOffer(t, w)
          \/ AutoAssign(t, w) \/ DrainHandoff(w, t)
     \/ \E w \in Workers : ClaimWrite(w) \/ AcceptWrite(w) \/ WorkerCrash(w) \/ WorkerRestart(w)
-    \/ \E t \in Tasks : Reject(t) \/ Age(t) \/ HbRead(t) \/ HbRepair(t) \/ Reaper(t)
+    \/ \E t \in Tasks : Reject(t) \/ UnownedProgress(t) \/ Age(t) \/ HbRead(t) \/ HbRepair(t) \/ Reaper(t)
          \/ CleanupSession(t) \/ RebootFail(t)
          \/ WakeRelease(t) \/ ProvisionFail(t) \/ RuntimeRecover(t)
          \/ StepRetryQueue(t) \/ StepCheckRetry(t) \/ StepRetryTask(t) \/ StepAbsorb(t) \/ Reopen(t)
@@ -738,6 +758,10 @@ SupersededHasResume ==
 
 \* S5: accept only takes an offer made to the accepting worker.
 AcceptOwnOffer == ~badAcc
+
+\* S8 (#4718): a task that runs has an owner. Accept, claim and the stall sweep
+\* all pass over an in_progress row with no agentId.
+RunningOwned == \A t \in Tasks : st[t] = "in_progress" => own[t] # None
 
 \* S6 (action): terminal is absorbing, but for two exits: since #2892 the
 \* workflow engine moves a `failed` supersede cut to `superseded`, and since
