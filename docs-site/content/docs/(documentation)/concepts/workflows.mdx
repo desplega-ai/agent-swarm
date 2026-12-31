@@ -729,6 +729,8 @@ The `validate` executor runs after a step to check output quality. It can:
 
 To check one node, add a `validation` block to it. `validation.executor` names the validator (default `validate`), and `validation.config` is its config. Saving a workflow checks that config against the validator and refuses an unknown executor or a config that cannot run. Fields that hold a `{{token}}` are checked when the step runs. When a check fails, the step error starts with `Validation failed` and then gives the validator's own error, if it has one.
 
+The `validation` block and a node-level `outputSchema` also apply to nodes that pause the run: `wait`, `human-in-the-loop` and `sub-workflow`. The check runs when the wait ends, the person answers or the child run completes, before the next node starts. The step fails when its output does not match the `outputSchema`, or when a validator with `mustPass: true` fails.
+
 ### Cross-Node Data Access (`inputs` Mapping)
 
 By default, upstream step outputs are **not** available for interpolation. Built-in `trigger`, `input`, `workflow`, `swarm`, and `run` context remains available for ordinary config values. To access another node's output, declare an `inputs` mapping on the node:
