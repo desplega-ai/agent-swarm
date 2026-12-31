@@ -27,6 +27,7 @@ handlers, user cancel, user retry, crash). Code map: `ACTIONS.md`. Calibration: 
 | Closed by #4167 (CX8, CX12, CX15, CX18, CX19, CX9's residual) | **6** |
 | Open counterexamples on `main` @ `e0761bcd9` (CX20, pre-existing) | **1**, no repro test yet |
 | Open counterexamples on `main` @ `0408c96340` (CX21, pre-existing) | **1**, no repro test yet |
+| Open counterexamples on `main` @ `071284aee1` (CX22, pre-existing since #4404) | **1**, no repro test yet |
 | Dropped as model drift | **0** (false-positive rate 0 / 7) |
 
 CX1-CX7 each have a repro in `src/tests/workflow-tla-races.test.ts`. The tests call the
@@ -2159,3 +2160,109 @@ re-run, so it has no verdict this sync. The same 13 workflow test files, with #4
 `workflow-agent-task-retry`: 208 pass / 0 fail / 0 `test.failing`; `workflow-engine-v2`,
 `workflow-convergence`, `workflow-retry-validation` and `workflow-validation-port-routing`: 68 pass;
 #4672's `workflow-script-identity`: 22 pass / 3 skip.
+
+## Sync with #4691 and #4710 (`main` @ `071284aee1`)
+
+#4691 runs a node's `outputSchema` and `validation` on a finished approval, a finished wait and a
+completed child run before the step settles. #4404 had done this for agent tasks only, so these three
+routed their successors unchecked. All four kinds now share `validateAndSettle`, `checkStepResult`,
+`settleStep` and `continueAfterResume`.
+
+Three guards or orderings change:
+
+- **A completed child settles in a second transaction.** `resumeFromChildRun` read the child and
+  claimed the step in one transaction. Now the first one (`EC`, `HC`) settles only a failed child. A
+  completed child's output leaves it, the checks run, and `settleStep` claims (`ES`, `HS`, then `E2V`
+  or `H8V` for a checked node). A cancel, a sweep or a crash can land in between. The second
+  transaction re-reads the step, its attempt, the run and the child, so a stale caller claims nothing.
+- **The claim is also fenced on `retryCount`**, and the in-flight set is keyed by step and attempt
+  when no task owns the step.
+- **The approval sweep commits the timeout before it claims the step.** One transaction did both. A
+  crash in between leaves a resolved approval on a waiting step, which the next sweep selects again.
+
+The model gets the actions `ES` and `HS`, `TaskChecks` for sub-workflow branches, and the constant
+`PortBranches`: every async branch is an approval or a wait, which always ends with a port and keeps
+its request row when a check asks for a retry. Only the checked claim of these two kinds is modelled.
+
+This sync also corrects the model. A sub-workflow row that queued a retry from the walk or the poller
+kept its old child as the bound "task". The code looks a child up by attempt, so the next attempt has
+none (`NextTask`).
+
+#4710 changes the default folder of a repo clone. No workflow guard reads it; it moves every cited
+`db.ts` line by one. #4724 merged after `071284aee1`, so its change to `claimStep` is left for the
+next sync.
+
+New configs:
+
+- `Probe-child-checks.cfg`: join graph of sub-workflow branches, all four verdicts, user cancel.
+- `Probe-child-checks-sweep.cfg`: one leaf, the live event against two heartbeat sweeps.
+- `Probe-child-checks-crash.cfg`: one branch and its successor, one crash, also between the two
+  transactions. `CompletedRunQuiescent` is left out as in `Probe-task-checks-crash.cfg`, and
+  `CompletedRunReachedEnd` because of CX22. `Probe-child-checks-crash-end.cfg` checks the latter
+  without the `halt` verdict.
+- `Probe-port-checks.cfg`, `Probe-port-checks-sweep.cfg`, `Probe-port-checks-halt-sweep.cfg`: the same
+  shapes as their `Probe-task-checks*` counterparts, with approval or wait branches.
+- `Probe-check-halt-retry.cfg`: CX22 below.
+
+### CX22 (pre-existing since #4404, found during this sync): the sweep completes a run whose only branch halted its check
+
+`A`'s first attempt fails in the walk and queues a retry, so the run stays `running`. The heartbeat
+sweep reads the steps, leaves `A` to the retry poller, and finds nothing else to walk. Before it opens
+its `completeIfSettled` transaction, the poller runs the second attempt, `A` parks, its task finishes,
+and the check halts. `settleStep` then marks `A` failed for good and leaves the run `running` for the
+walk that classifies it. That walk has not started and a halt with no successors takes no hold, so
+`completeIfSettled` sees no live row, no queued retry and no hold. It writes `completed` with no error.
+The walk's finalizer then finds a terminal run and stops.
+
+- Invariant: `CompletedRunReachedEnd` (Inv3f). `Probe-check-halt-retry.cfg`: agent-task branch, one
+  sweep, no crash; 9,076 distinct states, trace 31.
+  Trace: `… XFail (A, retry queued) → WFinal (run running) → H1 → H2 → P4 → P5 → P8 (A waiting) → PRel → H3 → TaskFinish → E1 → E2C → E2V (halt, A failed) → H4 (run completed)`.
+- It needs #4404's halt, not #4691: the config has no child run and no approval. #4691 makes it
+  reachable for sub-workflow, approval and wait steps too. With a sub-workflow branch, a crash before
+  the park also reaches it: the re-claimed row queues the retry in the walk (trace 46).
+- Replayed against `recoverIncompleteRuns`, the retry poller and `settleStep` with a scratch test (not
+  committed) that holds the sweep at its `completeIfSettled` transaction. The run ends `completed` with
+  no error. The same steps without the sweep end `failed`, "All branches failed. Failed nodes: A". No
+  repro test in the suite yet.
+- The window is narrow: the whole second attempt has to fit between the sweep's step read and its
+  transaction. `completeIfSettled` could write `settledRunOutcome`, as the walk finalizer and, since
+  #4236, the poller do. Then it does not matter which finalizer gets there first.
+
+### Results
+
+Re-run with tla2tools 2026.12.16, BFS, `-deadlock`, `-workers 4` (`-workers 12` for
+`Probe-child-run.cfg`, `Probe-join-retry.cfg`, `Probe-join-retry-sweep.cfg`, `Probe-task-checks.cfg`,
+`Probe-task-checks-halt-sweep.cfg`, `Probe-task-checks-user.cfg`, `Probe-task-skip-sweep.cfg`,
+`Probe-no-retry.cfg` and `Probe-task-retry.cfg`). The `.tla` changed, so no verdict comes from an
+earlier sync's cache (72 configs, 8 new; `Long.cfg` not re-run, no verdict this sync).
+
+All 64 earlier configs keep their verdicts from the #4404 / #4406 table. Every one of them that holds
+keeps its distinct-state count, except the four with sub-workflow branches: their state space grows
+because a completed child settles in a second action. Counts and trace lengths at a violation vary
+with worker scheduling.
+
+All 66 `workflow*.test.ts` files: 1003 pass / 3 skip / 0 fail / 0 `test.failing`. Of those, the usual
+13 files, with #4691's new case in `workflow-parallel-park`: 209 pass; `workflow-engine-v2`,
+`workflow-convergence`, `workflow-retry-validation` and `workflow-validation-port-routing`: 68 pass;
+`workflow-script-identity`: 22 pass / 3 skip.
+
+| Config | Result | Distinct states | Trace |
+|---|---|---|---|
+| `Probe-child-checks.cfg` (new) | holds | 2,023,541 | - |
+| `Probe-child-checks-sweep.cfg` (new) | holds | 109,261 | - |
+| `Probe-child-checks-crash.cfg` (new) | holds | 387,982 | - |
+| `Probe-child-checks-crash-end.cfg` (new) | holds | 262,514 | - |
+| `Probe-port-checks.cfg` (new) | holds | 400,659 | - |
+| `Probe-port-checks-sweep.cfg` (new) | holds | 4,128 | - |
+| `Probe-port-checks-halt-sweep.cfg` (new) | holds | 97,016 | - |
+| `Probe-check-halt-retry.cfg` (new) | `CompletedRunReachedEnd` violated (CX22) | 9,076 | 31 |
+| `Probe-child-run.cfg` | holds | 17,570,352 (was 6,425,346) | - |
+| `Probe-child-run-crash.cfg` / control | holds / #2364 bug | 21,412 (was 10,704) / 319 | - / 18 |
+| `Probe-child-run-refusal.cfg` | holds | 27,862 (was 16,395) | - |
+| `Probe-orphan-sweep.cfg` | holds | 13,067 (was 8,631) | - |
+| `Workflows.cfg` | `JoinWaitsForBranches` violated (CX20) | 192,676 | 28 |
+| `Probe-join-retry-user.cfg` / control | CX20 window / found | 1,432,231 / 1,076,193 | 34 / 32 |
+| `Probe-join-retry-sweep.cfg` | holds | 156,259,430 | - |
+| `Probe-crash-fanout.cfg` | `CompletedRunRouted` violated (CX21) | 990 | 17 |
+| `Probe-child-run-unreadable.cfg`, `Probe-replay-unreadable.cfg` | CX14 (`TerminalNeverFails`) | 1,256 / 1,216 | 19 / 19 |
+| `Cal-*`, `Ctl-*`, `Fix-CX*` and every other `Probe-*` config | verdict and holding count as in the earlier tables | - | - |
