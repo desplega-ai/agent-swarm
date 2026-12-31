@@ -992,46 +992,28 @@ async function resumeFromApprovalResolutionUnguarded(
   await continueAfterResume(workflow, run.id, ctx, registry, routing);
 }
 
-/**
- * Resume a paused `wait` node. Single entry-point shared by the wait poller
- * (Phase 2 — time mode + event-mode timeout) and, in Phase 3, the bus listener
- * for event-mode signal arrival.
- *
- * Flow:
- *   1. Atomically resolve the `wait_states` row (`pending → fired|timeout`).
- *      Race-safe: `resolveWaitState` returns `{updated: false}` when a
- *      concurrent caller already won — we bail without further side-effects.
- *   2. Reload the run + step. Bail if the step is no longer in `waiting`
- *      (cancelled, failed, or somehow already advanced).
- *   3. Compute the output port (time → `default`, event+fired → `event`,
- *      event+timeout → `timeout`).
- *   4. Validate the wait output before checkpointing and walking successors.
- *
- * NOTE: there are intentionally NO `wait.fired` / `wait.timeout` bus events.
- * Resumption is an internal function call — the poller invokes this directly,
- * and the Phase 3 bus listener will too.
- */
+/** Only the first signal or timeout can claim a pending wait. */
+async function claimWaitState(
+  waitId: string,
+  status: "fired" | "timeout",
+  firedPayload: unknown,
+): Promise<WaitStateRow | null> {
+  const result = await resolveWaitState(waitId, { status, firedPayload });
+  if (!result.updated || !result.row) return null;
+  // Share the capped payload across a broadcast instead of retaining a parsed
+  // copy per subscriber. Live timers also keep their undefined payload.
+  return { ...result.row, firedPayload };
+}
+
+/** Resolve and resume one wait. Broadcasts claim all matches before resuming any. */
 export async function resumeWaitState(
   waitId: string,
   status: "fired" | "timeout",
   payload: unknown,
   registry: ExecutorRegistry,
 ): Promise<void> {
-  // 1. Cap firedPayload at 64KB (DB-write boundary). Webhook payloads can be
-  // 50KB+ — anything bigger is replaced with a marker so we don't bloat the
-  // row. The same truncated form is also what the workflow sees in
-  // `output.payload` so authors aren't surprised by stored vs delivered
-  // diverging.
-  const cappedPayload = capPayload(payload);
-
-  // 2. Atomic state transition. Only the first caller proceeds.
-  const result = await resolveWaitState(waitId, { status, firedPayload: cappedPayload });
-  if (!result.updated || !result.row) return;
-
-  const waitRow = result.row;
-  await failClosedOnUnreadableReplay(waitRow.workflowRunId, waitRow.workflowRunStepId, () =>
-    resumeClaimedWait(waitRow, status, cappedPayload, registry),
-  );
+  const row = await claimWaitState(waitId, status, capPayload(payload));
+  if (row) await resumeResolvedWait(row, registry);
 }
 
 /** Finish a wait resolution that committed before its step was checkpointed. */
@@ -1039,24 +1021,29 @@ export async function recoverResolvedWaitState(
   waitId: string,
   registry: ExecutorRegistry,
 ): Promise<void> {
-  const waitRow = await getWaitStateById(waitId);
-  if (!waitRow) return;
+  const row = await getWaitStateById(waitId);
+  if (row) await resumeResolvedWait(row, registry);
+}
+
+async function resumeResolvedWait(
+  waitRow: WaitStateRow,
+  registry: ExecutorRegistry,
+): Promise<void> {
   const status = waitRow.status;
   if (status !== "fired" && status !== "timeout") return;
 
-  // Replay the durable result; the step checkpoint arbitrates concurrent resumes.
+  // The step checkpoint arbitrates concurrent live and recovery resumes.
   await failClosedOnUnreadableReplay(waitRow.workflowRunId, waitRow.workflowRunStepId, () =>
-    resumeClaimedWait(waitRow, status, waitRow.firedPayload, registry),
+    resumeClaimedWait(waitRow, status, registry),
   );
 }
 
 async function resumeClaimedWait(
   waitRow: WaitStateRow,
   status: "fired" | "timeout",
-  cappedPayload: unknown,
   registry: ExecutorRegistry,
 ): Promise<void> {
-  // 2. Load the surrounding run + step. If anything has moved on (cancelled,
+  // Load the surrounding run + step. If anything has moved on (cancelled,
   // failed, retried, etc.), stay quiet.
   const run = await getWorkflowRun(waitRow.workflowRunId);
   if (!run || (run.status !== "waiting" && run.status !== "running")) return;
@@ -1067,20 +1054,18 @@ async function resumeClaimedWait(
   const workflow = await getRenderedRunWorkflow(run);
   if (!workflow) return;
 
-  // 3. Pick the output port.
   const nextPort = computeNextPort(waitRow.mode, status);
 
-  // 4. Build step output, checkpoint, transition run, walk successors.
   const ctx = (run.context ?? {}) as Record<string, unknown>;
   const stepOutput = {
     waitId: waitRow.id,
     mode: waitRow.mode,
     firedAt: waitRow.resolvedAt,
-    payload: cappedPayload === undefined ? undefined : cappedPayload,
+    payload: waitRow.firedPayload,
   };
 
   // The `waiting` checks above ran before the workflow was loaded. The wait-state
-  // claim only arbitrates two resumeWaitState callers, not a user cancel
+  // claim only arbitrates competing signals and timeouts, not a user cancel
   // landing in that window (cancelWorkflowRun never touches wait_states), so
   // the authoritative claim is the in-transaction re-read of the step.
   const routing = await checkpointPortStepAndResolveSuccessors(
@@ -1094,9 +1079,6 @@ async function resumeClaimedWait(
   );
   if (!routing.claimed) return;
 
-  // 5. Bus listener bookkeeping: this wait is no longer pending, so drop it
-  // from the per-event subscription set. If the set empties out, unwire the
-  // bus listener.
   if (waitRow.mode === "event" && waitRow.eventName) {
     pruneWaitFromBus(waitRow.id, waitRow.eventName);
   }
@@ -1324,18 +1306,27 @@ function pruneWaitFromBus(waitId: string, eventName: string): void {
   }
 }
 
-/**
- * Bus listener body. Walks the per-event waitId set, applies scope + filter,
- * resolves on match. Race-safety lives inside `resumeWaitState`.
- */
+// Bound the graph walks from one broadcast, even for a widely used event.
+const MAX_CONCURRENT_BROADCAST_RUNS = 4;
+
 async function processBusEvent(eventName: string, payload: unknown): Promise<void> {
   const set = waitsByEvent.get(eventName);
   if (!set || set.size === 0) return;
-  if (!busRegistry) return; // Pre-init — drop the event silently.
+  const registry = busRegistry;
+  if (!registry) return; // Pre-init — drop the event silently.
 
-  // Snapshot the set so we can mutate (prune) during iteration.
-  const waitIds = [...set];
-  for (const waitId of waitIds) {
+  const reportFailure = (waitId: string, err: unknown) => {
+    console.error(
+      `[workflows] Wait bus listener failed for wait=${waitId} event=${eventName}:`,
+      scrubSecrets(err instanceof Error ? err.message : String(err)),
+    );
+  };
+
+  // Claim the snapshot before walking any successors. A slow branch must
+  // not leave later matches pending for the timeout poller to take.
+  const claimed: WaitStateRow[] = [];
+  let cappedPayload: unknown;
+  for (const waitId of [...set]) {
     try {
       const row = await getWaitStateById(waitId);
       if (!row || row.status !== "pending") {
@@ -1354,15 +1345,32 @@ async function processBusEvent(eventName: string, payload: unknown): Promise<voi
       const ok = await matchesFilter(payload, row.eventFilter ?? undefined);
       if (!ok) continue;
 
-      // Resolve via the shared helper. Race-safe: only the first caller wins.
-      await resumeWaitState(waitId, "fired", payload, busRegistry);
+      cappedPayload ??= capPayload(payload);
+      const claim = await claimWaitState(waitId, "fired", cappedPayload);
+      if (claim) claimed.push(claim);
     } catch (err) {
-      console.error(
-        `[workflows] Wait bus listener failed for wait=${waitId} event=${eventName}:`,
-        err,
-      );
+      reportFailure(waitId, err);
     }
   }
+
+  // Preserve delivery order within each run. Independent runs can progress
+  // together, with each worker taking the next group from a shared iterator.
+  const runs = Map.groupBy(claimed, (wait) => wait.workflowRunId);
+  const pendingRuns = runs.values();
+  const worker = async () => {
+    for (const waits of pendingRuns) {
+      for (const wait of waits) {
+        try {
+          await resumeResolvedWait(wait, registry);
+        } catch (err) {
+          reportFailure(wait.id, err);
+        }
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(runs.size, MAX_CONCURRENT_BROADCAST_RUNS) }, worker),
+  );
 
   // Resuming can replace this set with a new wait for the same event. Only
   // clean up the set this handler processed, never its replacement.

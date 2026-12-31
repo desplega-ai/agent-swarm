@@ -1,11 +1,20 @@
 import { asRecord, expect, expectStatus, pollUntil } from "../http";
-import type { Scenario } from "../run";
-import { createWorkflow, getRunDetail, triggerWorkflow, waitForRun } from "./workflow-helpers";
+import type { Scenario, ScenarioContext } from "../run";
+import {
+  createWorkflow,
+  getRunDetail,
+  outputOf,
+  stepOf,
+  triggerWorkflow,
+  waitForRun,
+  waitForStep,
+} from "./workflow-helpers";
 
 export const workflowWaitEventLoop: Scenario = {
   name: "workflow-wait-event-loop",
   order: 321,
   async run(ctx) {
+    await broadcastWhileBlocked(ctx);
     const eventName = `e2e.wait.loop.${ctx.nonce}`;
     const workflowId = await createWorkflow(ctx, "wait-event-loop", {
       nodes: [
@@ -79,3 +88,57 @@ export const workflowWaitEventLoop: Scenario = {
     );
   },
 };
+
+// A broadcast must reach a second run even if the first one is still
+// waiting for its successor's model response.
+async function broadcastWhileBlocked(ctx: ScenarioContext) {
+  const eventName = `e2e.wait.broadcast.${ctx.nonce}`;
+  const start = async (slow: boolean) => {
+    const workflowId = await createWorkflow(ctx, slow ? "wait-slow" : "wait-fast", {
+      nodes: [
+        {
+          id: "wait",
+          type: "wait",
+          config: { mode: "event", eventName, scope: "global", timeoutMs: 60_000 },
+          next: { event: "done" },
+        },
+        slow
+          ? { id: "done", type: "raw-llm", config: { prompt: eventName } }
+          : { id: "done", type: "notify", config: { channel: "swarm", template: "received" } },
+      ],
+    });
+    const { runId } = await triggerWorkflow(ctx, workflowId);
+    await waitForStep(ctx, runId, "wait", "waiting");
+    return runId;
+  };
+
+  const first = await start(true);
+  const second = await start(false);
+  const release = Promise.withResolvers<string>();
+  let held = false;
+  ctx.llm.setChatResponder((request) => {
+    if (!JSON.stringify(request).includes(eventName)) return;
+    held = true;
+    return release.promise;
+  });
+  try {
+    const sent = await ctx.api("POST", "/api/workflow-events", {
+      body: { name: eventName, payload: { sequence: 42 } },
+    });
+    expectStatus(sent, [200], "broadcast to both waits");
+    expect(await pollUntil(() => held, 10_000), "first successor reached the model");
+    const fast = await waitForRun(
+      ctx,
+      second,
+      "completed",
+      5_000,
+      "second subscriber while first is held",
+    );
+    expect(stepOf(fast, "wait").nextPort === "event", "second run took its event port");
+    expect(asRecord(outputOf(fast, "wait").payload).sequence === 42, "original broadcast arrived");
+  } finally {
+    release.resolve("ready");
+    ctx.llm.setChatResponder(undefined);
+  }
+  await waitForRun(ctx, first, "completed");
+}
