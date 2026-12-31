@@ -11,6 +11,7 @@ import {
   getWorkflowRunStepsByRunId,
   initDb,
   resolveApprovalRequest,
+  updateWorkflowRun,
   updateWorkflowRunStep,
 } from "../be/db";
 import type { ApprovalRequest, WorkflowDefinition, WorkflowNode } from "../types";
@@ -633,6 +634,16 @@ describe("recovery and re-execution", () => {
           dryRun: false,
         },
       });
+
+    // The request committed, but the API stopped before checkpointStepWaiting.
+    // Exercise the engine's choice of step id as well as the executor's replay.
+    await updateWorkflowRunStep(step.id, { status: "running" });
+    await updateWorkflowRun(runId, { status: "running" });
+    await recoverIncompleteRuns(registry);
+    expect(calls()).toBe(1);
+    expect(await getWorkflowRunStepsByRunId(runId)).toMatchObject([
+      { id: step.id, status: "waiting" },
+    ]);
 
     const again = await rerun();
     expect(again).toMatchObject({ status: "success", async: true, correlationId: approval.id });
