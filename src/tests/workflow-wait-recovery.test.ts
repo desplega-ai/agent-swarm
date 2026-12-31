@@ -51,6 +51,7 @@ async function makeResolvedWait(
   mode: "time" | "event",
   status: "fired" | "timeout",
   nextPort: string,
+  stepStatus: "running" | "waiting" = "waiting",
 ) {
   const wf = await makeWorkflow("wait-recovery-resolved", {
     nodes: [
@@ -67,14 +68,14 @@ async function makeResolvedWait(
     ],
   });
   const run = await createWorkflowRun({ id: crypto.randomUUID(), workflowId: wf.id });
-  await updateWorkflowRun(run.id, { status: "waiting" });
+  await updateWorkflowRun(run.id, { status: stepStatus });
   const step = await createWorkflowRunStep({
     id: crypto.randomUUID(),
     runId: run.id,
     nodeId: "w1",
     nodeType: "wait",
   });
-  await updateWorkflowRunStep(step.id, { status: "waiting" });
+  await updateWorkflowRunStep(step.id, { status: stepStatus });
   const future = new Date(Date.now() + 60_000).toISOString();
   const wait = await createWaitState({
     id: crypto.randomUUID(),
@@ -118,17 +119,24 @@ afterAll(async () => {
 
 describe("WaitExecutor — recovery on startup", () => {
   test.each([
-    ["time", "fired", "default"],
-    ["event", "fired", "event"],
-    ["event", "timeout", "timeout"],
-  ] as const)("recovers a persisted %s/%s resolution after restart via '%s' exactly once", async (mode, status, nextPort) => {
+    ["time", "fired", "default", "waiting"],
+    ["event", "fired", "event", "waiting"],
+    ["event", "timeout", "timeout", "waiting"],
+    // An event can arrive after the wait insert but before the step parks.
+    ["event", "fired", "event", "running"],
+  ] as const)("recovers %s/%s via '%s' exactly once from a %s step", async (mode, status, nextPort, stepStatus) => {
     const registry = createExecutorRegistry(deps);
-    const { run, step, wait, payload, resolution } = await makeResolvedWait(mode, status, nextPort);
+    const { run, step, wait, payload, resolution } = await makeResolvedWait(
+      mode,
+      status,
+      nextPort,
+      stepStatus,
+    );
 
-    // Reopen after the resolution commits, before the waiting step is checkpointed.
+    // Reopen after the resolution commits, before the step is checkpointed.
     closeDb();
     initDb(TEST_DB_PATH);
-    expect((await getWorkflowRunStep(step.id))?.status).toBe("waiting");
+    expect((await getWorkflowRunStep(step.id))?.status).toBe(stepStatus);
     expect((await getWaitStateByStepId(step.id))?.status).toBe(status);
     await Promise.all([recoverIncompleteRuns(registry), recoverIncompleteRuns(registry)]);
 
