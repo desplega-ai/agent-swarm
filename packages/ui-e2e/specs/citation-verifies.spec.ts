@@ -304,6 +304,20 @@ test.describe("desktop", () => {
   }) => {
     const id = await finishedSession(api, swarm, seed!.user.id);
     await injectVerification(page, id);
+    // The session read brings the task's first transcript row (the result sent
+    // to the lead). Hold it until the check has focus: that row must not
+    // remount the outcome, which drops the focus.
+    let releaseSession = () => {};
+    const sessionReleased = new Promise<void>((resolve) => {
+      releaseSession = resolve;
+    });
+    await page.route(
+      (url) => url.pathname.startsWith("/api/sessions/"),
+      async (route) => {
+        await sessionReleased;
+        await route.fallback();
+      },
+    );
     await page.goto(`/tasks/${id}`);
     const outcome = page.locator('[data-slot="transcript-outcome"]').filter({ visible: true });
     const check = outcome.getByLabel(`Verified: ${CLAIM}`);
@@ -313,6 +327,9 @@ test.describe("desktop", () => {
       await page.keyboard.press("Tab");
       await expect(check).toBeFocused({ timeout: 1000 });
     }).toPass();
+    releaseSession();
+    await expect(page.getByRole("link", { name: /Result sent to/ })).toBeVisible();
+    await expect(check).toBeFocused();
     const popup = page.waitForEvent("popup");
     await page.keyboard.press("Enter");
     expect((await popup).url()).toBe(EVIDENCE);
