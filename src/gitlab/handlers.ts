@@ -267,6 +267,7 @@ export async function handleMergeRequest(
           vcsNumber: mr.iid,
           vcsAuthor: user.username,
           requestedByUserId,
+          inheritParentRequester: false,
           vcsUrl: mr.url,
           contextKey: gitlabContextKey({
             projectId: String(project.id),
@@ -381,6 +382,7 @@ export async function handleIssue(
           vcsNumber: issue.iid,
           vcsAuthor: user.username,
           requestedByUserId,
+          inheritParentRequester: false,
           vcsUrl: issue.url,
           contextKey: gitlabContextKey({
             projectId: String(project.id),
@@ -498,6 +500,7 @@ export async function handleNote(event: NoteEvent): Promise<{ created: boolean; 
       vcsCommentId: note.id,
       vcsAuthor: user.username,
       requestedByUserId,
+      inheritParentRequester: false,
       vcsUrl: targetUrl,
       parentTaskId: existingTask?.id,
       contextKey: targetNumber

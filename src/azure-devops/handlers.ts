@@ -346,6 +346,7 @@ export async function handlePullRequestCreated(
       vcsNumber: pr.pullRequestId,
       vcsAuthor: externalIdOf(pr.createdBy),
       requestedByUserId: sender.userId,
+      inheritParentRequester: false,
       vcsUrl: prUrl,
       contextKey: azureDevOpsContextKey({
         repositoryId: pr.repository.id,
@@ -450,6 +451,7 @@ export async function handlePullRequestCommented(
       vcsCommentId: comment.id,
       vcsAuthor: externalIdOf(comment.author),
       requestedByUserId: sender.userId,
+      inheritParentRequester: false,
       vcsUrl: prUrl,
       parentTaskId: existingTask?.id,
       contextKey: azureDevOpsContextKey({
