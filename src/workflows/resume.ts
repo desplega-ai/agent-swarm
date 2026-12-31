@@ -1324,7 +1324,7 @@ async function processBusEvent(eventName: string, payload: unknown): Promise<voi
 
   // Claim the snapshot before walking any successors. A slow branch must
   // not leave later matches pending for the timeout poller to take.
-  const claimed: WaitStateRow[] = [];
+  const runs = new Map<string, WaitStateRow[]>();
   let cappedPayload: unknown;
   for (const waitId of [...set]) {
     try {
@@ -1347,7 +1347,10 @@ async function processBusEvent(eventName: string, payload: unknown): Promise<voi
 
       cappedPayload ??= capPayload(payload);
       const claim = await claimWaitState(waitId, "fired", cappedPayload);
-      if (claim) claimed.push(claim);
+      if (!claim) continue;
+      const waits = runs.get(claim.workflowRunId);
+      if (waits) waits.push(claim);
+      else runs.set(claim.workflowRunId, [claim]);
     } catch (err) {
       reportFailure(waitId, err);
     }
@@ -1355,7 +1358,6 @@ async function processBusEvent(eventName: string, payload: unknown): Promise<voi
 
   // Preserve delivery order within each run. Independent runs can progress
   // together, with each worker taking the next group from a shared iterator.
-  const runs = Map.groupBy(claimed, (wait) => wait.workflowRunId);
   const pendingRuns = runs.values();
   const worker = async () => {
     for (const waits of pendingRuns) {
