@@ -653,8 +653,19 @@ access except the host calls below. These are the differences from `native`:
   `ctx.logger`, `console`, `fetch`, `Headers`, `Response`, `setTimeout`,
   `clearTimeout`, `setInterval`, `clearInterval`, `URL`, `URLSearchParams`,
   `TextEncoder`, `TextDecoder` (UTF-8 only), `atob`, `btoa`, `crypto.randomUUID`,
-  `crypto.getRandomValues`, `structuredClone`, and the `zod`, `zod/mini`,
-  `stdlib`, and `swarm-sdk` imports.
+  `crypto.getRandomValues`, `crypto.subtle.digest` (SHA-256 only), a subset of
+  `Intl`, `structuredClone`, and the `zod`, `zod/mini`, `stdlib`, and
+  `swarm-sdk` imports.
+- **`crypto.subtle`:** only `digest("SHA-256", data)`, with at most 16 MiB of
+  input. Another algorithm throws `NotSupportedError`. The other methods, such as
+  `sign` and `importKey`, do not exist.
+- **`Intl`:** only `Intl.DateTimeFormat` and `Intl.NumberFormat`, called with
+  `new`. Locales are `en`, `en-US` and `en-GB`. Dates format in UTC only and take
+  the part options (`year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`,
+  `timeZoneName`, `hour12`), not `dateStyle` or `timeStyle`. Numbers take the
+  `decimal`, `percent` and `currency` styles, with USD, EUR and GBP. Any other
+  locale, time zone, currency or option throws a `RangeError`, so a script that
+  needs local time, such as `Europe/Madrid`, must use `native`.
 - **`structuredClone`:** clones primitives, objects and class instances (as plain
   objects), sparse arrays, boxed primitives, dates, regular expressions, maps,
   sets, built-in errors, `ArrayBuffer`, typed arrays and `DataView`. Cycles and
@@ -669,8 +680,8 @@ access except the host calls below. These are the differences from `native`:
   `status`, `ok`, `headers`, `text()`, and `json()`. Streams, `Blob`,
   `FormData`, `arrayBuffer()`, and `AbortSignal` are not supported.
 - **Not available:** `ctx.stdlib.glob`, `ctx.stdlib.grep`, `process`, `Bun`,
-  `Buffer`, `crypto.subtle`, `Intl` (so `toLocaleString(locale, options)`
-  ignores its arguments), `AbortController`, and `AbortSignal`.
+  `Buffer`, `AbortController`, and `AbortSignal`. `toLocaleString`,
+  `toLocaleDateString` and `toLocaleTimeString` exist, but ignore their arguments.
   The typecheck accepts some of them, so `script-upsert`,
   script API creation, and app writes return a `warnings` list when the source
   uses one. The same list flags a literal `fetch`, `ctx.stdlib.fetch`, or

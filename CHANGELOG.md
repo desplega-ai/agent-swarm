@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.25.4] - 2026-12-31
+
+### Added
+- Scripts: the `quickjs` executor has `crypto.subtle.digest` for SHA-256 (#4707), and `Intl.DateTimeFormat` and `Intl.NumberFormat` for English locales, UTC, and USD, EUR and GBP (#4708).
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default):
+  - The swarm reads what each finished result needs from you (#4713). Results that ask for something come first, and the rest is one card (#4715). `INBOX_ASK_ENABLED=false` turns this off.
+  - A failed run or step leaves the queue by itself when a newer run did the same work (#4680).
+
+### Changed
+- Transcription: the default OpenAI model is `gpt-transcribe`, because `whisper-1` shuts down (#4686). **When you upgrade:** if `TRANSCRIPTION_BASE_URL` names your own server and it does not accept `gpt-transcribe`, set `TRANSCRIPTION_MODEL`.
+- agent-fs pins bumped 0.18.65 -> 0.18.66. SQL queries keep to their memory and size limits, and agent-fs checks drive membership when it stores a share link.
+- Worker image: opencode 2.7.0, dsh 0.4.1-alpha.1, qwen-code 0.35.0, antigravity 1.6.6 and amp 0.0.1798632045-gdea413 (#4701, #4711).
+- Dependencies: patched versions of `hono`, `es-toolkit`, `parse5` and `postcss-selector-parser` (#4699).
+- Docs: what `crypto.subtle` and `Intl` can do under `quickjs`, and which workflow nodes check their output after a pause.
+
+### Fixed
+- Workflows: the `outputSchema` and `validation` of a `wait`, `human-in-the-loop` or `sub-workflow` node are checked before the next node starts (#4691). **When you upgrade:** a run can now fail at such a node, where the check was skipped before.
+- Approvals: `POST /api/approval-requests` refuses a request that names a workflow step with 403. Only the workflow engine creates those (#4677).
+- Task offers: a worker can use its tools while it reviews an offer and still accept or reject it (#4718), a worker with its own token can start the review (#4697), and an offer goes back to the pool when the review ends with no answer (#4696).
+- agent-fs: an `AGENT_FS_API_URL` in the API's deployment environment wins over a stored global row (#4636).
+- Repos: a repo that a non-lead agent token creates must have its clone path directly under `/workspace/personal/repos` (#4710).
+- Azure DevOps: an `AZURE_DEVOPS_BOT_NAME` saved in the swarm config works for mentions (#4633).
+- Chat: task list checkboxes stay in the task text (#4669).
+- Worker containers: the entrypoint's root steps use root's own home folder, not the worker's (#4643).
+- Inbox: the J and K keys work while the next page of Done loads (#4674).
+- CI and tests: the seeded schedules of the E2E database no longer run when a scenario starts (#4712).
+
 ## [2.25.3] - 2026-12-30
 
 ### Changed
