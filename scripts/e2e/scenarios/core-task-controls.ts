@@ -661,6 +661,24 @@ async function offerReviewExit(ctx: ScenarioContext, status: "failed" | "complet
   );
   expect((await readTask(ctx, taskId)).status === "reviewing", "A polled offer is not reviewing");
 
+  // The runner reports each tool call as progress; a harness that failed to start reports none.
+  const reportProgress = async () =>
+    expectStatus(
+      await ctx.api("POST", `/api/tasks/${taskId}/progress`, {
+        agentId: workerId,
+        body: { progress: "Reviewing task details" },
+      }),
+      [200],
+      "report review progress",
+    );
+  if (status === "completed") {
+    await reportProgress();
+    expect(
+      (await readTask(ctx, taskId)).status === "reviewing",
+      "A progress report ended the offer review",
+    );
+  }
+
   const body =
     status === "failed"
       ? { status, failureReason: "Prep failed: boom" }
@@ -690,6 +708,8 @@ async function offerReviewExit(ctx: ScenarioContext, status: "failed" | "complet
     "Exiting a review did not release the worker's capacity",
   );
 
+  // A late progress report must not restart the released task without an owner.
+  await reportProgress();
   const replay = await ctx.api("POST", `/api/tasks/${taskId}/finish`, {
     agentId: workerId,
     body,

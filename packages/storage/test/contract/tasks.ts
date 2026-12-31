@@ -708,6 +708,13 @@ export function tasksContract(engine: ContractEngine): void {
         progress: "half",
       });
       expect(await repo.updateTaskProgress("a", "late")).toMatchObject({ status: "superseded" });
+      for (const status of ["draft", "backlog", "unassigned", "offered", "reviewing"] as const) {
+        await seedTask(storage, { id: status, status });
+        expect(await repo.updateTaskProgress(status, "note")).toMatchObject({
+          status,
+          progress: "note",
+        });
+      }
       expect(await repo.startTask("a")).toBeNull();
       const paused = await repo.pauseTask("b");
       expect(paused).toMatchObject({ status: "paused", was_paused: 1 });
