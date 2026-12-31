@@ -37246,6 +37246,12 @@ export interface components {
                 /** @enum {string} */
                 verified: "true" | "false" | "unchecked";
             }[];
+            /** @description What the finished result in `why` needs from the person, as a small model read it. Only in the lane `review`, and only when the swarm knows it: treat an item without it as one that needs something. */
+            ask?: {
+                needs: boolean;
+                /** @description One line of at most 90 characters */
+                text: string | null;
+            };
             agent: {
                 id: string;
                 name: string;

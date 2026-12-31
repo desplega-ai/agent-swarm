@@ -9,6 +9,7 @@ import {
   KeyRound,
   LayoutGrid,
   LinkIcon,
+  ListChecks,
   type LucideIcon,
   MessageCircleQuestion,
   MessageSquare,
@@ -38,6 +39,7 @@ const PLACES: Record<string, { label: string; icon?: LucideIcon; logo?: string }
   mcp: { label: "Other tools", icon: Terminal },
   page: { label: "Pages", icon: Globe },
   question: { label: "Question", icon: MessageCircleQuestion },
+  results: { label: "Results", icon: ListChecks },
 };
 
 export function sourceLabel(source: string): string {

@@ -119,6 +119,34 @@ describe("cardsOf", () => {
     expect(sizes(cardsOf(list(4, make), []))).toEqual([1, 1, 1, 1]);
   });
 
+  test("what a result asks for is first, and two that ask for nothing are the last card", () => {
+    const asks = (text: string) => ({ ask: { needs: true, text } });
+    const nothing = { ask: { needs: false, text: null } };
+    const items = [
+      result("report", nothing),
+      ...list(3, (n) => answer(`${n}`)),
+      result("plan"),
+      answer("cart", "tool", { ...nothing, main: pr(7) }),
+      answer("offer", "tool", asks("Take the first one?")),
+      stalled(1),
+    ];
+    const cards = cardsOf(items, []);
+    expect(names(cards)).toEqual([
+      "PR stalled: acme/shop#1",
+      "Write offer",
+      "Write plan",
+      "Answers for your other tools",
+      "Nothing to do",
+    ]);
+    expect(cards.at(-1)).toMatchObject({ heading: "2 results need nothing from you", asker: null });
+    // One alone is no stack. The open one stays where the person is.
+    expect(names(cardsOf(items.slice(0, 1), []))).toEqual(["Write report"]);
+    expect(names(cardsOf(items, ["task:report"])).slice(-2)).toEqual([
+      "Write report",
+      "Write cart",
+    ]);
+  });
+
   test("an older server makes no stack, and keeps its order", () => {
     const fields = ["asker", "about", "question", "choice", "endsAt"];
     const items = day(0).map(

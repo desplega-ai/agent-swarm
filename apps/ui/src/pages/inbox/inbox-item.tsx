@@ -23,6 +23,7 @@ import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
 import {
   askerOf,
+  askOf,
   endsSoon,
   hasTime,
   needOf,
@@ -105,6 +106,9 @@ export function Item({
   const form = useSessionApprovalRequest((!item.ended && item.approval?.id) || "");
   const isOne = form.data ? form.data.questions.length === 1 : item.choice || !form.isLoading;
   const why = isOne ? item.why : null;
+  const readable = useInboxPlainText();
+  // An answer can ask at its end. One that starts with a question says it itself.
+  const ask = why?.split(/\n\s*\n/)[0]?.includes("?") ? null : askOf(item);
   return (
     <div className="flex flex-col gap-3 max-md:gap-2">
       <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
@@ -169,6 +173,7 @@ export function Item({
       <h1 className="text-2xl font-semibold text-balance wrap-anywhere max-md:text-xl max-md:leading-snug">
         {item.title}
       </h1>
+      {ask ? <p className="text-[15px] leading-6 font-medium">{plainText(readable(ask))}</p> : null}
       {/* The line above names the main thing already. */}
       {why && why !== item.main?.title ? <Prose text={why} citations={item.citations} /> : null}
       {asked && !saysTheSame(`${item.title}\n${item.why ?? ""}`, asked) ? (

@@ -47,6 +47,7 @@ import { type InboxItemState, InboxItemTypeSchema } from "../types";
 import { citedIndices, type TaskCitation } from "../utils/task-citations";
 import { z } from "../utils/zod-openapi";
 import { ontologyRunReadError } from "../workflows/ontology-access";
+import { asksOf } from "./asks";
 import { groupByMain, isVcsObject, objectKey, sourceOfObject } from "./threads";
 
 /** The most rows one read of the inbox loads per kind of need. */
@@ -103,6 +104,15 @@ export const InboxItemSchema = z
       .optional()
       .describe(
         "What the `[citation:N]` markers in `why` cite. Only there when it cites something.",
+      ),
+    ask: z
+      .object({
+        needs: z.boolean(),
+        text: z.string().nullable().describe("One line of at most 90 characters"),
+      })
+      .optional()
+      .describe(
+        "What the finished result in `why` needs from the person, as a small model read it. Only in the lane `review`, and only when the swarm knows it: treat an item without it as one that needs something.",
       ),
     agent: z.object({ id: z.string(), name: z.string() }).nullable(),
     asker: z
@@ -246,6 +256,8 @@ export type Thread = {
   text?: Pick<InboxItem, "title" | "why" | "failedTaskId">;
   /** What a person said about `main`. Done and Later are then on `main`, and not on its sessions. */
   said?: PersonEvent;
+  /** Its lead is a finished result, and no person wrote about `main` since the viewer looked. */
+  mayAsk?: boolean;
   /** When the thread comes back, if its own needs do not tell it. */
   wakesAt?: string;
   ended?: Ended;
@@ -578,6 +590,11 @@ function threadOf(
 
   const finished = open.find(({ row }) => row && isFinished(row));
   const news = main && said ? saidThread(group, main, said, marks) : null;
+  // What a person wrote can answer what the result asks.
+  const review = (lead: Need): Thread => ({
+    ...thread("queue", "review", lead),
+    mayAsk: news?.lane !== "outside",
+  });
   if (closed) {
     const back = marks.get(objectKey(main));
     const takenBack = back?.status === "open" && back.lastUpdatedAt > closed;
@@ -586,7 +603,7 @@ function threadOf(
       ({ row }) => row && isFinished(row) && (row.__lastHumanAt ?? "") > closed,
     );
     const shown = answer ?? (takenBack ? finished : undefined);
-    if (shown) return thread("queue", "review", shown);
+    if (shown) return review(shown);
     if (news) return news;
     const left = finished ?? group.find(isQuiet);
     if (left && closed > daysAgo(CLOSED_DAYS)) return thread("closed", null, left, closed);
@@ -597,7 +614,7 @@ function threadOf(
       const text = { title, why: main.title, failedTaskId: null };
       return { ...thread("queue", "problem", own, main.checksFailedAt), text };
     }
-    if (finished) return thread("queue", "review", finished);
+    if (finished) return review(finished);
   }
   if (news) return news;
   if (later[0]) return thread("later", null, later[0]);
@@ -679,9 +696,12 @@ export async function threadItems(viewer: InboxViewer, threads: Thread[]): Promi
     return (cites && outputTaskId) || [];
   });
   const askers = threads.flatMap(({ lead }) => lead.row?.creatorAgentId ?? []);
-  const [names, citations] = await Promise.all([
+  const askTaskOf = ({ mayAsk, lead }: Thread) =>
+    (mayAsk && tasks.get(lead.id)?.outputTaskId) || undefined;
+  const [names, citations, asks] = await Promise.all([
     getAgentNamesByIds([...newest.flatMap((task) => task.agentId ?? []), ...askers]),
     getTaskCitationsForTasks(citing),
+    asksOf(threads.flatMap((thread) => askTaskOf(thread) ?? [])),
   ]);
 
   return threads.map((thread): InboxItem => {
@@ -695,9 +715,11 @@ export async function threadItems(viewer: InboxViewer, threads: Thread[]): Promi
     if (main && (said || (isBack && (text || closedAt(main))))) {
       marks.push(sessionMark(objectKey(main)));
     }
+    const ask = asks.get(askTaskOf(thread) ?? "");
     return {
       ...item,
       ...text,
+      ...(ask ? { ask } : {}),
       lane,
       at,
       source: (main && sourceOfObject(main)) ?? item.source,
