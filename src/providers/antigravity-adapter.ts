@@ -1122,8 +1122,11 @@ export class AntigravityAdapter implements ProviderAdapter {
         `${JSON.stringify(mcpConfig, null, 2)}\n`,
       );
 
-      // 3. Link worker's global skills (and gcloud ADC dir when enabled) into the isolated HOME.
+      // 3. Link worker's git config, global skills (and gcloud ADC dir when enabled) into the isolated HOME.
       if (workerHome) {
+        // The entrypoint writes the credential helpers and commit identity here. A link, not
+        // GIT_CONFIG_GLOBAL: that variable would follow any child that sets its own HOME.
+        await linkIfExists(join(workerHome, ".gitconfig"), join(sessionHome, ".gitconfig"));
         await linkIfExists(
           join(workerHome, ".gemini", "config", "skills"),
           join(sessionHome, ".gemini", "config", "skills"),

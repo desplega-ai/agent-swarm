@@ -83,6 +83,9 @@ const capture = {
   tokenMode: existsSync(tokenPath) ? statSync(tokenPath).mode & 0o777 : null,
   settings: existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, "utf8")) : null,
   mcp: existsSync(mcpPath) ? JSON.parse(readFileSync(mcpPath, "utf8")) : null,
+  gitHelper: (await new Response(
+    Bun.spawn(["git", "config", "--global", "--get", "credential.https://github.com.helper"]).stdout,
+  ).text()).trim(),
   turns: [],
 };
 
@@ -684,6 +687,49 @@ describe("AntigravityAdapter end-to-end session execution", () => {
     const capture = JSON.parse(readFileSync(capturePath, "utf8"));
     expect(capture.tokenExists).toBe(false);
     expect(capture.settings).toBeNull();
+  });
+
+  test.each([
+    { name: "reads the worker's git config", worker: true, caller: false, helper: "worker-helper" },
+    { name: "starts without a worker git config", worker: false, caller: false, helper: "" },
+    {
+      name: "keeps a caller's GIT_CONFIG_GLOBAL",
+      worker: true,
+      caller: true,
+      helper: "caller-helper",
+    },
+  ])("git in the session HOME $name", async ({ worker, caller, helper }) => {
+    const dir = makeTempDir();
+    const writeConfig = (file: string, value: string) =>
+      Bun.write(join(dir, file), `[credential "https://github.com"]\n\thelper = ${value}\n`);
+    if (worker) await writeConfig(".gitconfig", "worker-helper");
+    if (caller) await writeConfig("caller.gitconfig", "caller-helper");
+    const { binPath, capturePath } = await createFakeAgyBinary(dir, "normal");
+    const adapter = new AntigravityAdapter({ binary: binPath, home: dir });
+
+    const ambient = process.env.GIT_CONFIG_GLOBAL;
+    delete process.env.GIT_CONFIG_GLOBAL;
+    try {
+      const session = await adapter.createSession(
+        baseSessionConfig({
+          env: {
+            PATH: process.env.PATH ?? "",
+            GEMINI_API_KEY: "AIza-test-gemini-key",
+            ...(caller && { GIT_CONFIG_GLOBAL: join(dir, "caller.gitconfig") }),
+          },
+        }),
+      );
+      expect((await session.waitForCompletion()).isError).toBe(false);
+    } finally {
+      if (ambient !== undefined) process.env.GIT_CONFIG_GLOBAL = ambient;
+    }
+
+    const capture = JSON.parse(readFileSync(capturePath, "utf8"));
+    expect(capture.home).not.toBe(dir);
+    expect(capture.gitHelper).toBe(helper);
+    // Session cleanup removes the link, never the worker's file.
+    expect(existsSync(capture.home)).toBe(false);
+    expect(existsSync(join(dir, ".gitconfig"))).toBe(worker);
   });
 
   test("queued steering delivers follow-up user turn after first result", async () => {
