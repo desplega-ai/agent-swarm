@@ -668,9 +668,17 @@ access except the host calls below. These are the differences from `native`:
   larger request fails before it is sent. A response exposes
   `status`, `ok`, `headers`, `text()`, and `json()`. Streams, `Blob`,
   `FormData`, `arrayBuffer()`, and `AbortSignal` are not supported.
+- **`Intl`:** only `Intl.DateTimeFormat` (`format`, `formatToParts`) and
+  `Intl.NumberFormat` (`format`), for the locales `en`, `en-US` and `en-GB`, the
+  UTC time zone, and USD, EUR and GBP. The output is the same text as the native
+  executor. Any other locale, time zone, currency or option throws a
+  `RangeError`, and so do option combinations with no regular layout: `year` and
+  `day` without `month`, `weekday` and `month` alone, and `hour` and `second`
+  without `minute`.
 - **Not available:** `ctx.stdlib.glob`, `ctx.stdlib.grep`, `process`, `Bun`,
-  `Buffer`, `crypto.subtle`, `Intl` (so `toLocaleString(locale, options)`
-  ignores its arguments), `AbortController`, and `AbortSignal`.
+  `Buffer`, `crypto.subtle`, other `Intl` members such as
+  `Intl.RelativeTimeFormat`, `AbortController`, and `AbortSignal`.
+  `toLocaleString(locale, options)` ignores its arguments.
   The typecheck accepts some of them, so `script-upsert`,
   script API creation, and app writes return a `warnings` list when the source
   uses one. The same list flags a literal `fetch`, `ctx.stdlib.fetch`, or

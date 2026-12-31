@@ -388,7 +388,6 @@ const PARITY_PROBES: Record<string, string> = {
   };
 }`,
   "Intl.NumberFormat and Intl.DateTimeFormat": `async () => {
-  const norm = (s) => s.replace(/\u202f/g, " ");
   const sample = new Date("2026-03-15T14:05:09Z");
   const badBounds = [];
   for (const opts of [
@@ -407,9 +406,11 @@ const PARITY_PROBES: Record<string, string> = {
     badBounds,
     monthYear: new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" }).format(sample),
     monthDayYear: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(sample),
-    hms: norm(new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", second: "numeric", timeZone: "UTC" }).format(sample)),
-    hm: norm(new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", timeZone: "UTC" }).format(sample)),
+    hms: new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", second: "numeric", timeZone: "UTC" }).format(sample),
+    hm: new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", timeZone: "UTC" }).format(sample),
     ms: new Intl.DateTimeFormat("en-US", { minute: "numeric", second: "numeric", timeZone: "UTC" }).format(sample),
+    gbDateTime: Intl.DateTimeFormat("en-GB", { dateStyle: undefined, year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "numeric", hour12: true, timeZone: "UTC", timeZoneName: "short" }).formatToParts(sample),
+    halfCents: [1.005, 0.995, -1.005, -0, NaN, 1e21, 12345678901234567890n, "1.005"].map(Intl.NumberFormat("en-GB", { style: "currency", currency: "USD" }).format),
   };
 }`,
 };

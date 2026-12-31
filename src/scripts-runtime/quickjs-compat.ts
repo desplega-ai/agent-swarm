@@ -57,6 +57,8 @@ const UNSUPPORTED_GLOBALS = new Set([
   "queueMicrotask",
   "setImmediate",
 ]);
+// The Intl members quickjs-web-shims.ts defines; reading any other one gives undefined.
+const SUPPORTED_INTL_MEMBERS = new Set(["DateTimeFormat", "NumberFormat"]);
 const RESPONSE_BODY_METHODS = new Set(["arrayBuffer", "blob", "formData", "bytes"]);
 const LOCALE_METHODS = new Set(["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]);
 const FS_STDLIB = new Set(["glob", "grep"]);
@@ -394,6 +396,11 @@ export function checkQuickJSCompat(
     }
   };
 
+  const reportIntlMember = (name: string, node: ts.Node) => {
+    if (SUPPORTED_INTL_MEMBERS.has(name)) return;
+    add("unsupportedGlobal", `Intl.${name} is not available under quickjs`, node);
+  };
+
   const visit = (node: ts.Node) => {
     if (isTypeOnly(node)) return;
 
@@ -409,6 +416,7 @@ export function checkQuickJSCompat(
     if (ts.isPropertyAccessExpression(node)) {
       const member = node.name.text;
       const owner = globalName(node.expression, isLocal);
+      if (owner === "Intl" && !ts.isTypeOfExpression(node.parent)) reportIntlMember(member, node);
       if (isGlobalThis(node.expression) && !ts.isTypeOfExpression(node.parent)) {
         reportGlobal(member, node);
       }
@@ -470,6 +478,18 @@ export function checkQuickJSCompat(
       }
     }
 
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer &&
+      globalName(node.initializer, isLocal) === "Intl"
+    ) {
+      for (const element of node.name.elements) {
+        if (element.dotDotDotToken) continue;
+        reportIntlMember((element.propertyName ?? element.name).getText(sourceFile), node);
+      }
+    }
+
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
       const fetchName = fetchCallName(callee);
@@ -500,7 +520,7 @@ export function checkQuickJSCompat(
         if (LOCALE_METHODS.has(method) && node.arguments.length > 0) {
           add(
             "localeFormat",
-            `${method}(locale, options) ignores its arguments under quickjs (no Intl)`,
+            `${method}(locale, options) ignores its arguments under quickjs; use Intl.DateTimeFormat or Intl.NumberFormat`,
             node,
           );
         }
