@@ -29,7 +29,7 @@ import {
   copilotInstructionsDir,
   resolveAcpTarget,
 } from "../providers/acp-targets";
-import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
+import type { CostData, ProviderEvent, ProviderSessionConfig } from "../providers/types";
 import { ACP_SDK_PATH, serveFakeAcpAgent } from "./acp-fake-agent";
 import { listenOnFreePort } from "./test-net";
 
@@ -1523,6 +1523,136 @@ ${serveFakeAcpAgent("FakeAgent")}
         await new Promise<void>((resolve) => server.close(() => resolve()));
         closeDb();
       }
+    } finally {
+      await closeTokenStub();
+    }
+  });
+
+  // Updates carry new tokens only, and their input includes the cache. The old
+  // turn `usage` (OpenCode 2.7.0) counts input without the cache.
+  const legacyUsage = {
+    totalTokens: 1_350,
+    inputTokens: 300,
+    outputTokens: 50,
+    cachedReadTokens: 900,
+    cachedWriteTokens: 100,
+  };
+  const tokenUpdates = [
+    {
+      sessionId: "usage-session-1",
+      usage: { totalTokens: 630, inputTokens: 600, outputTokens: 30, cachedReadTokens: 400 },
+    },
+    {
+      sessionId: "usage-session-1",
+      usage: {
+        totalTokens: 710,
+        inputTokens: 700,
+        outputTokens: 10,
+        cachedReadTokens: 500,
+        cachedWriteTokens: 100,
+      },
+    },
+    {
+      sessionId: "child-session-1",
+      usage: { totalTokens: 55, inputTokens: 50, outputTokens: 5 },
+    },
+  ];
+  const legacyCounts = {
+    inputTokens: 300,
+    outputTokens: 50,
+    cacheReadTokens: 900,
+    cacheWriteTokens: 100,
+  };
+  const updateCounts = {
+    inputTokens: 350,
+    outputTokens: 45,
+    cacheReadTokens: 900,
+    cacheWriteTokens: 100,
+  };
+  test.each<{
+    name: string;
+    updates: Array<{ sessionId: string; usage: Usage }>;
+    usage: Usage | null;
+    expected: Partial<CostData>;
+  }>([
+    {
+      name: "the old turn usage alone",
+      updates: [],
+      usage: legacyUsage,
+      expected: legacyCounts,
+    },
+    {
+      name: "token_usage updates alone, child sessions included",
+      updates: tokenUpdates,
+      usage: null,
+      expected: updateCounts,
+    },
+    {
+      name: "both without counting twice",
+      updates: tokenUpdates,
+      usage: legacyUsage,
+      expected: updateCounts,
+    },
+    {
+      name: "the old turn usage when an update has only a total",
+      updates: [{ sessionId: "usage-session-1", usage: { totalTokens: 1_350 } }],
+      usage: legacyUsage,
+      expected: legacyCounts,
+    },
+  ])("records tokens from $name", async ({ updates, usage, expected }) => {
+    const cwd = makeTempDir();
+    const agentPath = join(cwd, "fake-acp-usage-agent.ts");
+    await Bun.write(
+      agentPath,
+      `
+import { Readable, Writable } from "node:stream";
+import { PROTOCOL_VERSION, agent, methods, ndJsonStream } from "${ACP_SDK_PATH}";
+class FakeAgent {
+  constructor(connection) { this.connection = connection; }
+  async initialize(params) {
+    // Agents must not send token_usage to a client that does not advertise it.
+    this.sendsUpdates = params.clientCapabilities?.session?.tokenUsage != null;
+    return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: { loadSession: false } };
+  }
+  async newSession() { return { sessionId: "usage-session-1" }; }
+  async prompt() {
+    for (const { sessionId, usage } of this.sendsUpdates ? ${JSON.stringify(updates)} : []) {
+      await this.connection.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: "token_usage", model: "fake-model", usage },
+      });
+    }
+    return ${JSON.stringify({ stopReason: "end_turn", ...(usage ? { usage } : {}) })};
+  }
+  async cancel() {}
+}
+${serveFakeAcpAgent("FakeAgent")}
+`,
+    );
+    const { close: closeTokenStub, apiUrl } = await startTokenStubServer(
+      "stub-token-id",
+      "aseph_stubtokenfortest1234567890",
+    );
+    try {
+      const session = await new ACPAdapter().createSession(
+        baseConfig({
+          cwd,
+          apiUrl,
+          env: {
+            PATH: process.env.PATH ?? "",
+            HOME: process.env.HOME ?? "",
+            ACP_TARGET_COMMAND: "bun",
+            ACP_TARGET_ARGS: JSON.stringify([agentPath]),
+          },
+        }),
+      );
+      const { cost } = await session.waitForCompletion();
+      expect({
+        inputTokens: cost?.inputTokens,
+        outputTokens: cost?.outputTokens,
+        cacheReadTokens: cost?.cacheReadTokens,
+        cacheWriteTokens: cost?.cacheWriteTokens,
+      }).toEqual(expected as Required<typeof expected>);
     } finally {
       await closeTokenStub();
     }

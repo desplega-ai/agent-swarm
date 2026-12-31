@@ -4,7 +4,7 @@ import type {
   SessionUpdate,
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk/unstable";
-import type { ProviderEvent } from "./types";
+import type { CostData, ProviderEvent } from "./types";
 
 function contentToText(content: ContentBlock): string {
   if (content.type === "text") return content.text;
@@ -133,6 +133,35 @@ export function acpReportedCostUsd(update: SessionUpdate): number | null {
   if (typeof currency !== "string" || currency.trim().toUpperCase() !== "USD") return null;
   if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) return null;
   return amount;
+}
+
+/**
+ * Adds a `token_usage` update to the running counts. Each update reports new
+ * tokens only, so they add up. ACP counts cache reads and writes inside
+ * `inputTokens` here, and cost rows keep them apart, so they are subtracted.
+ * A count that no update reported stays undefined.
+ * shortcut: `usage_update.cumulativeUsage` is not read, add it as a fallback when an agent sends it without `token_usage`.
+ */
+export function addAcpTokenUsage(
+  counts: Partial<CostData> | null,
+  update: SessionUpdate,
+): Partial<CostData> | null {
+  if (update.sessionUpdate !== "token_usage") return counts;
+  const { inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens } = update.usage;
+  // `totalTokens` alone cannot be split into the counts a cost row prices.
+  if (inputTokens == null && outputTokens == null) return counts;
+  const uncached =
+    inputTokens == null
+      ? null
+      : Math.max(0, inputTokens - (cachedReadTokens ?? 0) - (cachedWriteTokens ?? 0));
+  const add = (sum: number | undefined, value: number | null | undefined) =>
+    value == null ? sum : (sum ?? 0) + value;
+  return {
+    inputTokens: add(counts?.inputTokens, uncached),
+    outputTokens: add(counts?.outputTokens, outputTokens),
+    cacheReadTokens: add(counts?.cacheReadTokens, cachedReadTokens),
+    cacheWriteTokens: add(counts?.cacheWriteTokens, cachedWriteTokens),
+  };
 }
 
 export function translateAcpSessionNotification(
