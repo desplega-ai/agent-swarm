@@ -1,7 +1,7 @@
 /**
  * Anonymized telemetry for agent-swarm.
  *
- * - Opt-out via ANONYMIZED_TELEMETRY=false
+ * - Opt-in via ANONYMIZED_TELEMETRY=true (off by default)
  * - Fire-and-forget: never throws, never blocks
  * - No DB and no external services (global fetch + built-in APIs only)
  * - Importable from both API server and workers
@@ -110,9 +110,9 @@ let cachedHasEmailChannel = false;
 let cachedInstallMethod = "manual";
 let cachedInstallPreset: string | undefined;
 
-/** Effective opt-out state: `ANONYMIZED_TELEMETRY` (default on). Read at call time. */
+/** Effective opt-in state: `ANONYMIZED_TELEMETRY` (default off). Read at call time. */
 export function isTelemetryEnabled(): boolean {
-  return isEnvFlagEnabled("ANONYMIZED_TELEMETRY", true);
+  return isEnvFlagEnabled("ANONYMIZED_TELEMETRY", false);
 }
 
 /**

@@ -36,7 +36,7 @@ export function rankingUsageProps(
   session: { model: string; provider: string },
   env: NodeJS.ProcessEnv = process.env,
 ): RankingUsageProps | null {
-  if (!isEnvFlagEnabled("ANONYMIZED_TELEMETRY", true, env)) return null;
+  if (!isEnvFlagEnabled("ANONYMIZED_TELEMETRY", false, env)) return null;
   if (!isEnvFlagEnabled("PUBLIC_RANKING_ENABLED", false, env)) return null;
   const identity = { SWARM_ORG_NAME: env.SWARM_ORG_NAME, SWARM_ORG_WEBSITE: env.SWARM_ORG_WEBSITE };
   if (!orgIdentityStatus(identity).ok) return null;

@@ -70,3 +70,23 @@ describe("generateEnv bind address forwarding", () => {
     expect(env).toContain("\nAGENT_SWARM_BIND_ADDRESS=127.0.0.1\n");
   });
 });
+
+describe("generateEnv telemetry opt-in", () => {
+  test("writes ANONYMIZED_TELEMETRY=true when telemetryEnabled is true", () => {
+    const env = generateEnv(makeState({ telemetryEnabled: true }), {});
+    expect(env).toContain("\nANONYMIZED_TELEMETRY=true\n");
+  });
+
+  test("writes ANONYMIZED_TELEMETRY=false when telemetryEnabled is false", () => {
+    const env = generateEnv(makeState({ telemetryEnabled: false }), {});
+    expect(env).toContain("\nANONYMIZED_TELEMETRY=false\n");
+  });
+
+  test("prefers installer env ANONYMIZED_TELEMETRY over wizard state", () => {
+    const env = generateEnv(makeState({ telemetryEnabled: true }), {
+      ANONYMIZED_TELEMETRY: "false",
+    });
+    expect(env).toContain("\nANONYMIZED_TELEMETRY=false\n");
+    expect(env).not.toContain("\nANONYMIZED_TELEMETRY=true\n");
+  });
+});
