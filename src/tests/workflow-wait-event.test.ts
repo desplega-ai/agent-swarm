@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import * as db from "../be/db";
 import {
@@ -388,7 +388,7 @@ describe("WaitExecutor — event mode end-to-end", () => {
     expect(noStep?.status).toBe("completed");
   });
 
-  test("fan-out: a single bus event resolves N concurrent waits subscribed to the same name", async () => {
+  test("fan-out: a slow successor cannot cost another wait its event", async () => {
     const registry = createExecutorRegistry(deps);
 
     const makeFanoutWorkflow = (id: string) => {
@@ -397,7 +397,12 @@ describe("WaitExecutor — event mode end-to-end", () => {
           {
             id: "w1",
             type: "wait",
-            config: { mode: "event", eventName: "fanout.signal", scope: "global" },
+            config: {
+              mode: "event",
+              eventName: "fanout.signal",
+              scope: "global",
+              timeoutMs: 60_000,
+            },
             next: { event: "done" },
           },
           { id: "done", type: "notify", config: { channel: "swarm", template: id } },
@@ -425,15 +430,30 @@ describe("WaitExecutor — event mode end-to-end", () => {
 
     await initWaitBusSubscriptions(registry);
 
-    // Single emit — both waits should resolve.
-    workflowEventBus.emit("fanout.signal", { broadcast: true, sequence: 42 });
-
-    await waitFor(
-      async () =>
-        (await getWaitStateByStepId(w1A!.id))?.status === "fired" &&
-        (await getWaitStateByStepId(w1B!.id))?.status === "fired",
-      2000,
-    );
+    const waitB = await getWaitStateByStepId(w1B!.id);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const notify = registry.get("notify");
+    const run = notify.run.bind(notify);
+    const slow = spyOn(notify, "run").mockImplementation(async (input) => {
+      if (input.meta.runId === runIdA) {
+        entered.resolve();
+        await release.promise;
+      }
+      return run(input);
+    });
+    try {
+      workflowEventBus.emit("fanout.signal", { broadcast: true, sequence: 42 });
+      await entered.promise;
+      // Model the poller's timeout attempt while A's successor is still running.
+      await resumeWaitState(waitB!.id, "timeout", undefined, registry);
+      expect((await getWaitStateByStepId(w1B!.id))?.status).toBe("fired");
+      await waitForEventPortWalk(runIdB);
+    } finally {
+      release.resolve();
+      slow.mockRestore();
+      await waitForEventPortWalk(runIdA);
+    }
 
     // Both wait_states flipped to fired with firedPayload populated.
     for (const stepId of [w1A!.id, w1B!.id]) {
@@ -445,10 +465,6 @@ describe("WaitExecutor — event mode end-to-end", () => {
       expect(fired?.resolvedAt).toBeTruthy();
     }
 
-    // Fired is recorded before the listener walks each event port.
-    await waitForEventPortWalk(runIdA);
-    await waitForEventPortWalk(runIdB);
-
     // Both runs advanced via the `event` port and the downstream notify ran.
     for (const runId of [runIdA, runIdB]) {
       await waitForRunStatus(runId, "completed");
@@ -456,8 +472,9 @@ describe("WaitExecutor — event mode end-to-end", () => {
       const w1After = finalSteps.find((s) => s.nodeId === "w1");
       expect(w1After?.status).toBe("completed");
       expect(w1After?.nextPort).toBe("event");
-      const doneStep = finalSteps.find((s) => s.nodeId === "done");
-      expect(doneStep?.status).toBe("completed");
+      expect(finalSteps.filter((s) => s.nodeId === "done")).toMatchObject([
+        { status: "completed" },
+      ]);
     }
   });
 
