@@ -10,9 +10,9 @@ on:
   # https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#triggering-merge-group-checks-with-github-actions
   merge_group:
 
-# A new push to a PR cancels that PR's superseded gate run. merge_group runs are
-# never cancelled: each queue entry has its own gh-readonly-queue ref, and
-# cancelling one would drop the PR from the queue.
+# A new push to a PR cancels that PR's superseded gate run. Concurrency never cancels
+# merge_group runs: each queue group has its own gh-readonly-queue ref, and cancelling a
+# live one would drop the PR from the queue. The cancel-superseded job stops dead groups.
 # The new run starts when every job of the cancelled one has stopped. A job with `if: always()`
 # ignores the cancel: it waits for a runner and runs to its end. Use `!cancelled()` instead.
 concurrency:
@@ -20,6 +20,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # When the queue rebuilds its groups (an entry ahead failed or left), GitHub leaves the
+  # run of each dead group running, and it holds runners the new groups need. This stops
+  # the older runs of the same PR: a PR has one queue entry, so only the newest is live.
+  # Not in Merge Gate's needs: a failure here never blocks the queue.
+  cancel-superseded:
+    name: Cancel Superseded Queue Runs
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    # No checkout, so no code of the group runs with this token.
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel older runs of this queue entry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          RUN_ID: ${{ github.run_id }}
+        # src/tests/merge-gate-detect-changes.test.ts runs this step.
+        run: |
+          set -euo pipefail
+          # refs/heads/gh-readonly-queue/<base>/pr-<number>-<base sha>, without the sha.
+          BRANCH="${HEAD_REF#refs/heads/}"
+          export PREFIX="${BRANCH%-*}-"
+          # Older ids only: a re-run of a dead group's run must not stop the live one.
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/merge-gate.yml/runs?event=merge_group&per_page=100" \
+            --jq '.workflow_runs[] | select(.status != "completed" and .id < (env.RUN_ID | tonumber) and (.head_branch | startswith(env.PREFIX))) | .id' |
+          while read -r id; do
+            echo "Cancel superseded run $id"
+            # The run can finish between the list and this call.
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" --silent || echo "::warning::Could not cancel run $id"
+          done
+
   detect-changes:
     name: Detect Changes
     runs-on: ubuntu-latest
