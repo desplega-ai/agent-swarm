@@ -22,7 +22,7 @@ export const grokBuildAuth: Scenario = {
   order: 692.7,
   async run(ctx) {
     const provider = { approved: false, plan: true };
-    const mintedKey = `grok-build-${ctx.nonce}-minted`;
+    const mintedKey = `grok_${ctx.nonce}_minted`;
     const jwtPart = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
     const exp = Math.floor(Date.now() / 1_000) + 3_600;
     const session = `${jwtPart({ alg: "none" })}.${jwtPart({ sub: "e2e", exp })}.e2e`;
@@ -32,7 +32,7 @@ export const grokBuildAuth: Scenario = {
           ? jsonResponse({ accessToken: session, refreshToken: session })
           : jsonResponse({ error: "pending" }, 404);
       }
-      if (request.path.endsWith("/CreateUserApiKey")) return protoString(1, mintedKey);
+      if (request.path.endsWith("/CreateServiceToken")) return protoString(1, mintedKey);
       if (request.path.endsWith("/GetMe")) return protoString(3, "plan-owner@example.com");
       if (request.path === "/v1/models") {
         return provider.plan
