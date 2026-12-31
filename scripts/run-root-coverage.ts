@@ -105,7 +105,8 @@ if (import.meta.main) {
               "test",
               `./${file.replace(/^\.\//, "")}`,
               "--timeout",
-              "10000",
+              // Match test:storage:postgres for scratch database setup under coverage.
+              file.startsWith("packages/storage-postgres/") ? "30000" : "10000",
             ],
             // ROOT_COVERAGE_RUN lets timing budgets skip under instrumentation.
             {
