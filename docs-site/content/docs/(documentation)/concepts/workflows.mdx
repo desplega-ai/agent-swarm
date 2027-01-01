@@ -619,7 +619,9 @@ When a workflow triggers:
 2. The engine's `walkGraph()` finds ready nodes and executes them in parallel
 3. Each node's executor runs and produces output that determines port-based routing via `next`
 4. **Checkpoint durability** — after every step, an atomic DB write saves the step result and execution context
-5. On crash or restart, execution resumes from the last checkpoint
+5. On crash or restart, execution resumes from the last checkpoint. An interrupted step reuses the child run, agent task, approval request or wait that it already saved, so the reviewer keeps one approval card and an event that already arrived still counts
+
+One event can match `wait` nodes in many runs. The engine records the event for every match before any of those runs continues, so a slow run does not make another one time out.
 
 ### Fan-Out and Convergence
 
