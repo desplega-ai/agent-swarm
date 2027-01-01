@@ -53,7 +53,8 @@ CONSTANTS
   FixThrowSettles,   \* F14 (#3851): with CheckpointThrows, executeStep's catch settles a claimed row whose checkpoint threw (fenced, no retry: step and run failed); off, the row stays `running` with no owner
   FixRetryDisarm,    \* F15 (#4169): the poller drops the queued retry of a failed run instead of reviving it; a user retry disarms every queued retry and resets every failed node it walks to `pending`; a node whose latest row is `pending` holds the join
   FixJoinTrace,      \* F16 (#4167): the join gate reads only the step rows (a branch whose latest row is pending, running, waiting or pending its retry, or that was routed to and has no row, holds it); a walk re-checks reached joins with no row; the step insert memoizes a latest `failed` row; the poller owns its row (executingSteps) from the claim; the poller's checkpoint sets the run `running` when it routes successors
-  FixBranchEnds      \* F17 (#4406): a settled run with a failed row completes only when a branch end (a node with no next target) has a completed latest row; off, any completed non-trigger row was enough
+  FixBranchEnds,     \* F17 (#4406): a settled run with a failed row completes only when a branch end (a node with no next target) has a completed latest row; off, any completed non-trigger row was enough
+  FixPortReclaim     \* F18 (#4724): with PortBranches, an orphaned running approval or wait row is re-claimed like an agent-task row (F13); the executor reuses the request or wait the attempt already stored (found by step id) or creates it when there is none. Off: recovery inserts a second row and a second request
 
 ASSUME MaxRetries >= 1 /\ BranchOutcomes \subseteq {"ok", "fail", "async", "refuse", "halt"}
 \* Both no-retry settles go through the claim fence, so they exist only with F8.
@@ -66,10 +67,10 @@ ASSUME /\ TaskChecks \subseteq {"pass", "error", "retry", "halt"}
        /\ TaskChecks # {} => /\ "pass" \in TaskChecks
                              /\ FixStepFence /\ (FixTaskReclaim \/ ChildRunResume)
                              /\ FixTaskRetry /\ FixCancelTree /\ FixSuccessorDebt /\ FixJoinTrace
-\* PortBranches models only the checked claim. A row orphaned before its park
-\* (a crash, or a throw at xCkWait) is out of its scope.
+\* PortBranches models the checked claim and, since #4724 (F18), a row a crash
+\* orphaned before its park. A throw at xCkWait is out of its scope.
 ASSUME PortBranches => /\ TaskChecks # {} /\ FixTaskReclaim /\ ~ChildRunResume
-                       /\ ~TaskEndNoRetry /\ MaxCrashes = 0 /\ ~CheckpointThrows
+                       /\ ~TaskEndNoRetry /\ ~CheckpointThrows
 ASSUME JoinHalts => FixStepFence /\ Converge
 
 Nodes == {"T"} \cup Branches \cup (IF Converge THEN {"M"} ELSE {})
@@ -344,10 +345,14 @@ XDedup(t) ==
           LET i == CHOOSE j \in OrphanRow(n) : TRUE IN
           /\ SetT(t, [thr[t] EXCEPT !.sid = i, !.rc = steps[i].rc, !.pc = "xChild"])
           /\ UNCHANGED <<steps, execLive>>
-     ELSE IF AgentTaskBranches /\ FixConcurrentJoin /\ n \in Branches /\ OrphanRow(n) # {}
-     THEN \* F13 (#3215) engine.ts:913-928: an orphaned agent-task row is re-claimed
+     ELSE IF /\ AgentTaskBranches /\ (PortBranches => FixPortReclaim)
+             /\ FixConcurrentJoin /\ n \in Branches /\ OrphanRow(n) # {}
+     THEN \* F13 (#3215) engine.ts:1015-1030: an orphaned agent-task row is re-claimed
           \* the same way (same row, same retryCount); XChild runs TaskStart.
           \* With F13 every branch is an agent-task step (AgentTaskBranches).
+          \* F18 (#4724): so is an orphaned approval or wait row (PortBranches):
+          \* `human-in-the-loop`, `wait`, or `system-one-decision` with
+          \* `humanReview`. Before, that row fell through to NewStep.
           LET i == CHOOSE j \in OrphanRow(n) : TRUE IN
           /\ SetT(t, [thr[t] EXCEPT !.sid = i, !.rc = steps[i].rc, !.pc = "xChild"])
           /\ UNCHANGED <<steps, execLive>>
@@ -426,11 +431,18 @@ XTaskIns(t) ==
 \* before either read. The refusal of these node types depends only on who
 \* started the run, so an attempt that already bound a task or child was not
 \* refused and never is: only a row with nothing bound takes this branch.
+\* F18 (#4724), PortBranches: TaskStart is the executor's read by step id
+\* (getApprovalRequestByStepId, getWaitStateByStepId): a resolved request or
+\* wait is a sync success with its port, a pending one parks again. With "ok"
+\* in BranchOutcomes the branch is a `system-one-decision` step: with no request
+\* stored it asks the model again, and the answer may need no review.
 XChild(t) ==
   /\ thr[t].pc = "xChild"
   /\ \/ IF ChildRunResume THEN ChildStart(t, "xCkOk", "xFail", "xCkWait") ELSE TaskStart(t)
      \/ /\ "refuse" \in BranchOutcomes /\ steps[thr[t].sid].task = "none"
         /\ SetT(t, [thr[t] EXCEPT !.pc = "xRefuse"]) /\ UNCHANGED steps
+     \/ /\ PortBranches /\ "ok" \in BranchOutcomes /\ steps[thr[t].sid].task = "none"
+        /\ SetT(t, [thr[t] EXCEPT !.pc = "xCkOk"]) /\ UNCHANGED steps
   /\ UNCHANGED <<run, active, execLive, okCount, hbLeft, crashes>>
 
 \* X2 engine.ts:1031 — executor.run returns (ok / failed / async dispatch).
@@ -523,7 +535,8 @@ XRefuse(t) ==
 \* the step fails for good and the run is left as it is, so the walk sees
 \* "failed" in a live run, re-checks the joins and settles in WFinal.
 \* JoinHalts gives the join node the same verdict. #4404: so does TaskChecks a
-\* re-claimed agent-task row whose bound task completed (XChild).
+\* re-claimed agent-task row whose bound task completed (XChild), and since
+\* #4724 a re-claimed approval or wait row whose request resolved.
 XHalt(t) ==
   /\ thr[t].pc = "xCkOk"
   /\ \/ thr[t].cur \in Branches /\ "halt" \in BranchOutcomes \cup TaskChecks
@@ -542,7 +555,8 @@ XHalt(t) ==
 \* again (TaskRead). Exhausted: step and run failed; executeStep returns
 \* outcome "completed" (no throw), so the walk's `fl` stays as it is.
 \* A re-claimed sub-workflow row whose child completed takes the same checks;
-\* its next attempt starts a new child (NextTask).
+\* its next attempt starts a new child (NextTask). Since #4724 (F18) so does a
+\* re-claimed approval or wait row whose request resolved; it stays bound.
 XCheckFails(t) ==
   /\ thr[t].pc = "xCkOk"
   /\ thr[t].cur \in Branches
@@ -1376,6 +1390,11 @@ Heartbeat == H1 \/ H2 \/ H2Unreadable \/ H8Unreadable \/ H3 \/ H4 \/ H5 \/ H6 \/
 \* retryable: false (resume.ts:136-145, :149-163), so E1 goes straight to EF.
 \* PortBranches: an approval ends approved, rejected or timed out and a wait
 \* fired or timed out. Each is a port of a completed step, never a failure.
+\* #4726 (resume.ts processBusEvent): one broadcast claims every matching wait
+\* before it resumes the first, and resumes the waits of one run in order. Each
+\* claim is its own transaction, so it is TaskFinish per row, and the resume is
+\* that row's E1. The model lets E1 start at any later point, so both orders,
+\* and a crash between the claim and the resume, are already covered.
 TaskFinish(i) ==
   /\ i \in StepIds
   /\ steps[i].task = "run"
@@ -1692,9 +1711,10 @@ CompletedRunRouted ==
 
 \* Inv3f (F17, #4406): a completed run finished at least one branch: some node
 \* with no next target has a completed latest row. Checked by
-\* Probe-branch-end*.cfg, Probe-task-checks*.cfg, Probe-child-checks*.cfg and
-\* Probe-port-checks*.cfg. Open: CX22 (Probe-check-halt-retry.cfg), where H4
-\* completes a run whose only branch halted.
+\* Probe-branch-end*.cfg, Probe-task-checks*.cfg, Probe-child-checks*.cfg,
+\* Probe-port-checks*.cfg and Probe-port-crash*.cfg (not the fan-out one, CX21).
+\* Open: CX22 (Probe-check-halt-retry.cfg), where H4 completes a run whose only
+\* branch halted.
 CompletedRunReachedEnd == run = "completed" => BranchEndDone
 
 \* Inv5 (liveness): the run eventually leaves running/waiting.
