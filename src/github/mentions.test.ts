@@ -23,6 +23,17 @@ describe("detectMention", () => {
     expect(detectMention(`@${GITHUB_BOT_NAME}ting`)).toBe(false);
   });
 
+  test("returns false when followed by a hyphenated suffix", () => {
+    expect(detectMention(`@${GITHUB_BOT_NAME}-two please review`)).toBe(false);
+    expect(detectMention(`@${GITHUB_BOT_NAME}-staging`)).toBe(false);
+  });
+
+  test("returns true when followed by punctuation", () => {
+    expect(detectMention(`@${GITHUB_BOT_NAME}, please review`)).toBe(true);
+    expect(detectMention(`@${GITHUB_BOT_NAME}: help`)).toBe(true);
+    expect(detectMention(`cc @${GITHUB_BOT_NAME}.`)).toBe(true);
+  });
+
   test("returns false for null or undefined", () => {
     expect(detectMention(null)).toBe(false);
     expect(detectMention(undefined)).toBe(false);
@@ -48,6 +59,16 @@ describe("extractMentionContext", () => {
 
   test("preserves text without mention", () => {
     expect(extractMentionContext("no mention here")).toBe("no mention here");
+  });
+
+  test("preserves hyphenated mentions that belong to other users", () => {
+    expect(extractMentionContext(`@${GITHUB_BOT_NAME}-two please review`)).toBe(
+      `@${GITHUB_BOT_NAME}-two please review`,
+    );
+  });
+
+  test("removes repeated mentions", () => {
+    expect(extractMentionContext(`@${GITHUB_BOT_NAME} hi @${GITHUB_BOT_NAME}`)).toBe("hi");
   });
 });
 
