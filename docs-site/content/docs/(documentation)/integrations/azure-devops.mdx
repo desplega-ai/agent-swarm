@@ -97,6 +97,8 @@ Use **Test** on the subscription to check the connection. The test payload has n
 | Work item deleted | Cancels the linked task if it is still active |
 | Work item restored | If the task was cancelled by the delete and the item is still assigned to the bot, creates a follow-up task. If the item was never linked, behaves like created |
 
+A task belongs to the person who caused its event. When it continues an active task for the same PR or work item, it does not take that task's requester. A person with no linked swarm user leaves the task without a requester.
+
 ### Work item state transitions
 
 Set `AZURE_DEVOPS_WORKITEM_STATE_STARTED` and/or `AZURE_DEVOPS_WORKITEM_STATE_DONE` to move the linked work item when its task starts or completes. The value must be a state of the work item type in your project's process. If Azure DevOps rejects it, the error is logged and the task is unaffected. Unset (the default) never changes a state. This needs the **Work Items: Read & write** scope.

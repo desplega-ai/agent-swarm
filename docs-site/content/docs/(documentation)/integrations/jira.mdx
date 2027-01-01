@@ -114,6 +114,8 @@ Use the MCP tool `get-oauth-access-token` when an agent needs a bearer token for
    - **Self-authored skip**: comments where `author.accountId === botAccountId` are ignored.
    - **5s outbound-echo skip**: if the linked `tracker_sync` row has `lastSyncOrigin === "swarm"` and `lastSyncedAt` within the last 5 seconds, the inbound is dropped (it's almost certainly an echo of a comment we just posted).
 
+A task belongs to the person who caused its event. When it continues an open task for the same issue, it does not take that task's requester. A person with no linked swarm user leaves the task without a requester.
+
 ### Outbound
 
 1. The swarm's task lifecycle event bus emits `task.created`, `task.completed`, `task.failed`, `task.cancelled`.

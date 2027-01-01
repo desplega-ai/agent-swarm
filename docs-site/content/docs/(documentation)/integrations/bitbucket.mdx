@@ -105,6 +105,8 @@ Tasks from Bitbucket carry `source: "bitbucket"`, `vcsProvider: "bitbucket"`, an
 
 The sender of each event is mapped to a swarm user by Atlassian `account_id` (identity kind `bitbucket`). Senders with no linked swarm user show up under **People > Unmapped**, where you can link them.
 
+A task belongs to the sender of its own event. When it continues an open task for the same pull request, it does not take that task's requester. A sender with no linked swarm user leaves the task without a requester.
+
 ## Workers
 
 At boot, `docker-entrypoint.sh`:
