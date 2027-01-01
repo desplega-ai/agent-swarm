@@ -1018,7 +1018,10 @@ export const platformWebhooks: Scenario = {
         ctx,
         secret("gitlab"),
         async (username) => {
-          await set("GITLAB_ALLOWED_SENDERS", username);
+          await putConfig(ctx, {
+            key: "GITLAB_ALLOWED_SENDERS",
+            value: `${guest},${username}`,
+          });
           await reloadConfig(ctx);
         },
         (taskId) =>
