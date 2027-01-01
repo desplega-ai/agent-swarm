@@ -64,6 +64,9 @@ export const workflowScheduleSlowTarget: Scenario = {
       const [run] = await slowRuns();
       expect(fired, `the second schedule waited for the slow workflow (${run?.status})`);
       expect(run?.status === "running", `the slow run ended early: ${run?.status}`);
+      // The gate holds the run here, so strict coverage sees `running` every time and not only
+      // when a final read races another scenario's run.
+      ctx.captureStateSurface("workflow-run-statuses");
 
       await Bun.write(gate, "");
       await waitForRun(ctx, asString(run.id, "slow run id"), "completed");

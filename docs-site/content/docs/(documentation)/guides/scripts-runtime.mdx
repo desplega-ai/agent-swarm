@@ -653,8 +653,22 @@ access except the host calls below. These are the differences from `native`:
   `ctx.logger`, `console`, `fetch`, `Headers`, `Response`, `setTimeout`,
   `clearTimeout`, `setInterval`, `clearInterval`, `URL`, `URLSearchParams`,
   `TextEncoder`, `TextDecoder` (UTF-8 only), `atob`, `btoa`, `crypto.randomUUID`,
-  `crypto.getRandomValues`, `structuredClone`, and the `zod`, `zod/mini`,
-  `stdlib`, and `swarm-sdk` imports.
+  `crypto.getRandomValues`, `crypto.subtle.digest` (SHA-256 only), a subset of
+  `Intl`, `structuredClone`, and the `zod`, `zod/mini`, `stdlib`, and
+  `swarm-sdk` imports.
+- **`crypto.subtle`:** only `digest("SHA-256", data)`, with at most 16 MiB of
+  input. Another algorithm throws `NotSupportedError`. The other methods, such as
+  `sign` and `importKey`, do not exist.
+- **`Intl`:** only `Intl.DateTimeFormat` (`format`, `formatToParts`,
+  `resolvedOptions`) and `Intl.NumberFormat` (`format`, `resolvedOptions`). The
+  formatted text is the same as in the native executor. Locales are `en`, `en-US` and `en-GB`. Dates format in UTC only and take
+  the part options (`year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`,
+  `timeZoneName`, `hour12`), not `dateStyle` or `timeStyle`. Numbers take the
+  `decimal`, `percent` and `currency` styles, with USD, EUR and GBP. Any other
+  locale, time zone, currency or option throws a `RangeError`, so a script that
+  needs local time, such as `Europe/Madrid`, must use `native`. Option combinations
+  with no regular layout also throw: `year` and `day` without `month`, `weekday` and
+  `month` alone, and `hour` and `second` without `minute`.
 - **`structuredClone`:** clones primitives, objects and class instances (as plain
   objects), sparse arrays, boxed primitives, dates, regular expressions, maps,
   sets, built-in errors, `ArrayBuffer`, typed arrays and `DataView`. Cycles and
@@ -669,8 +683,9 @@ access except the host calls below. These are the differences from `native`:
   `status`, `ok`, `headers`, `text()`, and `json()`. Streams, `Blob`,
   `FormData`, `arrayBuffer()`, and `AbortSignal` are not supported.
 - **Not available:** `ctx.stdlib.glob`, `ctx.stdlib.grep`, `process`, `Bun`,
-  `Buffer`, `crypto.subtle`, `Intl` (so `toLocaleString(locale, options)`
-  ignores its arguments), `AbortController`, and `AbortSignal`.
+  `Buffer`, other `Intl` members such as `Intl.RelativeTimeFormat`,
+  `AbortController`, and `AbortSignal`. `toLocaleString`, `toLocaleDateString` and
+  `toLocaleTimeString` exist, but ignore their arguments.
   The typecheck accepts some of them, so `script-upsert`,
   script API creation, and app writes return a `warnings` list when the source
   uses one. The same list flags a literal `fetch`, `ctx.stdlib.fetch`, or
@@ -696,18 +711,34 @@ access except the host calls below. These are the differences from `native`:
 
 ### Workflow script user
 
-When the API runs as root with `setpriv` installed, scripts run as the reduced
-user `nobody`. Workflow `script` nodes keep the user of the API unless you set
-`WORKFLOW_SCRIPT_DROP_PRIVILEGES=true` in the API deployment environment. With it
-on, `script` nodes use the same reduced user:
+When the API runs as root with `setpriv` installed, as in the published images,
+scripts run as the reduced user `nobody`. Workflow `script` nodes do too:
 
 - `HOME` and `TMPDIR` point to a private folder that is removed after the step.
 - A step with `cwd` starts in that folder when `nobody` can read it. If not, the
   step fails and the error names the folder.
 - A script that writes into a folder of the API user needs another folder, for
   example `$TMPDIR` or a folder that `nobody` can write.
-- When the API cannot switch users, `script` nodes fail in workflows that an agent
-  created or last changed. Other workflows run as before.
+- A script cannot read files that only the API user can read, or replace a file in
+  `/tmp` that the API user created.
+
+`WORKFLOW_SCRIPT_DROP_PRIVILEGES` in the API deployment environment changes this for
+`script` nodes:
+
+| Value | The API can switch users | The API cannot switch users |
+|---|---|---|
+| unset | `nobody` | The user of the API. The API logs one warning. |
+| `true` | `nobody` | Nodes fail in workflows that an agent created or last changed. Other workflows run as the user of the API. |
+| `false` | The user of the API | The user of the API |
+
+An API cannot switch users when it does not run as root, when `setpriv` is missing,
+or when its container dropped the `CHOWN`, `KILL`, `SETGID` or `SETUID` capability.
+With `true`, a container without those capabilities fails every `script` node.
+
+**When you upgrade:** before this default, `script` nodes ran as the user of the API.
+If a script needs the files of that user or a private `cwd`, open the folder to
+`nobody`, or set `WORKFLOW_SCRIPT_DROP_PRIVILEGES=false` and restart the API. With
+Docker Compose, add the variable to `environment` of the `api` service.
 
 ## Egress policy
 

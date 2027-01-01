@@ -230,7 +230,7 @@ export function Breadcrumbs() {
   const { data: skillMeta } = useSkill(idFor("skills"));
   const { data: mcpServerMeta } = useMcpServer(idFor("mcp-servers"));
   const { data: repoMeta } = useRepo(idFor("repos"));
-  const { data: approvalMeta } = useApprovalRequest(idFor("approval-requests"));
+  const approval = useApprovalRequest(idFor("approval-requests"));
   const { data: connectionMeta } = useScriptConnection(idFor("connections") || undefined);
   // No single-app read: the list is small and the page shares the query.
   const { data: oauthApps } = useOAuthApps({ enabled: !!idFor("oauth-apps") });
@@ -297,7 +297,10 @@ export function Breadcrumbs() {
                           : parent === "repos"
                             ? repoMeta?.name
                             : parent === "approval-requests"
-                              ? approvalMeta?.title
+                              ? // The last title stays in the cache after a 403.
+                                approval.error?.status === 403
+                                ? undefined
+                                : approval.data?.title
                               : parent === "connections"
                                 ? connectionMeta?.slug
                                 : parent === "oauth-apps"

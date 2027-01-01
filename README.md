@@ -94,7 +94,7 @@ Pass `bash -s -- --no-tunnel` to keep the API local.
 
 ```bash
 git clone https://github.com/desplega-ai/agent-swarm.git && cd agent-swarm
-cp .env.docker.example .env  # Set API_KEY and the credential for your HARNESS_PROVIDER
+cp .env.docker.example .env  # Set API_KEY (openssl rand -hex 32) and the credential for your HARNESS_PROVIDER
 openssl rand -base64 32 > encryption_key && chmod 600 .env encryption_key
 docker compose -f docker-compose.example.yml --env-file .env up -d
 ```

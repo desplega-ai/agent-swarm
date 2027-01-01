@@ -44,6 +44,8 @@ const RESERVED_FAMILIES = new Map([
     "session-labels",
     "namespace is reserved for session source labels; GET /api/session-tree returns them",
   ],
+  // What a finished result needs from the person (src/inbox/asks.ts). Private.
+  ["inbox-ask", "namespace is reserved for the asks of the inbox; GET /api/inbox returns them"],
   // Slack profile emails read from users.info (src/slack/enrich.ts). They decide the
   // email-domain allowlist and the Slack-to-user auto-link, so only the API writes them.
   [
@@ -77,10 +79,11 @@ const RESERVED_FAMILIES = new Map([
  * Reserved families that generic KV callers may not read either. Their rows
  * hold data that another route returns only to callers with access (a
  * source label names a private channel or a DM partner; a buffered Slack
- * reply holds a message from one).
+ * reply holds a message from one; an ask repeats the result of a session).
  */
 const PRIVATE_FAMILIES = new Set([
   "session-labels",
+  "inbox-ask",
   "worker-credential",
   "slack-thread-buffer",
   "slack-feedback",

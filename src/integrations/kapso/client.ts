@@ -31,7 +31,7 @@ export interface KapsoMessageActionResult {
 }
 
 /** Meta error codes that mean "outside the 24h customer-service window". */
-const SESSION_WINDOW_ERROR_CODES = new Set([131047, 131051, 470]);
+const SESSION_WINDOW_ERROR_CODES = new Set([131047, 470]);
 
 function extractMetaError(raw: unknown): { code?: number; message?: string } {
   if (raw && typeof raw === "object" && "error" in raw) {

@@ -1,26 +1,35 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
   answerAs,
+  answersOf,
   askApproval,
+  boxOf,
   callAs,
   card,
+  citeButton,
+  clearBox,
   countInboxCalls,
   countWrites,
   emptyInbox,
   ending,
   expectFreeAnswers,
+  expectOnShelf,
   hasAnswers,
   holdWrites,
   inboxHooks,
   LIVE,
   linesOf,
+  messageBox,
+  messagesOf,
   NEXT_POLL,
   panelComposer,
   pullRequestWatch,
   putInLater,
+  quotesOf,
   receipt,
   searchEntry,
+  sendSeededLeadAway,
   sessionRunner,
   setFlag,
   sidebarEntry,
@@ -33,6 +42,22 @@ import {
 // The new inbox: the flag, answering what waits, Undo and stacks.
 
 inboxHooks();
+
+/** The texts of this browser that did not go out, or whose answer did not come. */
+const draftsIn = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage)
+      .filter(([key]) => key.includes("composer:draft"))
+      .join("\n"),
+  );
+
+/** The calls for a message from this page get lost. A route can miss the last one of a page. */
+const loseMessages = (page: Page) =>
+  page.evaluate(() => {
+    const { fetch } = window;
+    window.fetch = (...call) =>
+      String(call[0]).endsWith("/api/tasks") ? new Promise(() => {}) : fetch(...call);
+  });
 
 test("without its flag, the inbox does not show and sends no request", async ({ page, api }) => {
   const calls = countInboxCalls(page);
@@ -262,26 +287,56 @@ test("the card has a long result to its end, and its buttons stay in view", asyn
   await expect(item).toBeFocused();
   const [first, last] = [item.getByText(lines[0]!), item.getByText(lines.at(-1)!)];
   const done = item.getByRole("button", { name: "Done" });
-  const reply = item.getByRole("link", { name: "Reply" });
+  const session = item.getByRole("link", { name: "Open session" });
   await expect(last).not.toBeInViewport();
   await expect(done).toBeInViewport({ ratio: 1 });
 
   // The side panel changes the size of the card. The text stays where the person reads it.
   const panelIsIn = async () => {
-    await expect(await panelComposer(sidePanel(page))).toBeFocused();
+    await panelComposer(sidePanel(page));
     // Longer than its way in, and than the move back to the top of the item.
     await page.waitForTimeout(600);
   };
-  await reply.click();
+  await session.click();
   await panelIsIn();
   await page.keyboard.press("Escape");
   await expect(sidePanel(page)).toHaveCount(0);
-  await expect(reply).toBeFocused();
+  await expect(session).toBeFocused();
   await expect(first).toBeInViewport({ ratio: 1 });
+
+  // So does the box for a message, also with a quote. A long text scrolls inside, and it moves
+  // nothing on the card.
+  const place = await boxOf(first);
+  const field = messageBox(item);
+  await item.getByText(lines[2]!, { exact: true }).click({ clickCount: 3 });
+  await page.keyboard.press("c");
+  await expect(quotesOf(item)).toHaveText([lines[2]!]);
+  await expect(quotesOf(item)).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeFocused();
+  expect(await boxOf(first)).toEqual(place);
+  for (let line = 0; line < 15; line += 1) {
+    await page.keyboard.type("Make it shorter");
+    await page.keyboard.press("Shift+Enter");
+  }
+  await expect(field.locator("p")).toHaveCount(16);
+  await expect(field).toBeInViewport({ ratio: 1 });
+  const stage = await boxOf(page.locator("[data-inbox-stage]"));
+  expect((await boxOf(field)).height).toBeLessThan(stage.height / 3);
+  expect(await boxOf(first)).toEqual(place);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await item.getByRole("button", { name: "Remove citation 1" }).click();
+  // The box is on its way out, and R takes it back.
+  await page.keyboard.press("r");
+  await page.waitForTimeout(300);
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  expect(await boxOf(first)).toEqual(place);
   await page.keyboard.press("End");
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(done).toBeInViewport({ ratio: 1 });
-  await page.keyboard.press("r");
+  await page.keyboard.press("o");
   await panelIsIn();
   await expect(last).toBeInViewport({ ratio: 1 });
   await sessions.close();
@@ -487,18 +542,23 @@ test("a reload does not lose what still waits", async ({ page, api, seed, swarm 
   await setFlag(api, "true");
   const sessions = await sessionRunner(api, swarm, seed!.user.id);
   await sessions.finished("Write the letter");
+  const plan = await sessions.finished("Write the plan");
   const question = await askApproval(api, "Merge the cart");
   await page.goto("/inbox");
   await hasAnswers(card(page, "Merge the cart"));
   await page.keyboard.press("a");
   await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(card(page, "Write the plan")).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it shorter");
+  await page.keyboard.press("Enter");
   await expect(card(page, "Write the letter")).toBeFocused();
   await page.keyboard.press("e");
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
   // An address with the letter would open it in Done.
   await expect(page).not.toHaveURL(/item=/);
 
-  // Both wait for their 5 seconds. The page is gone before the server answers.
+  // All three wait for their 5 seconds. The page is gone before the server answers.
   await page.reload();
   const statusOf = async () => {
     const path = `/api/approval-requests/${question}`;
@@ -506,6 +566,837 @@ test("a reload does not lose what still waits", async ({ page, api, seed, swarm 
   };
   await expect.poll(statusOf).toBe("approved");
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible(NEXT_POLL);
+  // This page sends the message again, and then nothing is left of it here. It is one task.
+  await expect.poll(() => draftsIn(page), NEXT_POLL).not.toContain("Make it shorter");
+  const messages = await messagesOf(api, plan);
+  expect(messages).toEqual([expect.objectContaining({ task: "Make it shorter" })]);
+  await api.post(`/api/tasks/${messages[0]!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a message goes out from the card with Undo, and the next item opens", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const userId = seed!.user.id;
+  const sessions = await sessionRunner(api, swarm, userId);
+  await sessions.finished("Write the letter");
+  const id = await sessions.finished("Write the plan");
+  const [letter, plan] = [card(page, "Write the letter"), card(page, "Write the plan")];
+  const field = messageBox(plan);
+  const send = plan.getByRole("button", { name: "Send" });
+  const row = answersOf(page).locator(":is(button, a):visible");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await expect(page.getByText("Moves to Done")).toBeVisible();
+  const place = await boxOf(plan.getByRole("heading"));
+  await page.keyboard.press("r");
+  // The buttons change at once, and not again with the first letter. The card does not move, also
+  // when a line such as "Not live" takes some of the height.
+  await expect(row).toHaveText([/^Send/, /^Open session/]);
+  await expect(send).toHaveAttribute("aria-disabled", "true");
+  // The box keeps the focus while its editor loads. If not, these letters are keys of the page.
+  await page.waitForTimeout(1_000);
+  await page.keyboard.type("Make all of it");
+  await expect(field).toHaveText("Make all of it");
+  await expect(row).toHaveText([/^Send/, /^Open session/]);
+  await expect(send).not.toHaveAttribute("aria-disabled");
+  await expect(page.getByText("Moves to Working")).toBeVisible();
+  expect(await boxOf(plan.getByRole("heading"))).toEqual(place);
+  const size = page.viewportSize()!;
+  for (const less of [29, 0]) {
+    await page.setViewportSize({ ...size, height: size.height - less });
+    await page.waitForTimeout(100);
+    expect(await boxOf(plan.getByRole("heading"))).toEqual(place);
+  }
+
+  // The text stays in view. Done would leave it behind.
+  await page.keyboard.press("Escape");
+  await expect(plan).toBeFocused();
+  await expect(field).toHaveText("Make all of it");
+  await page.keyboard.press("e");
+  await expect(receipt(page, "Your message is not sent. Send or remove it first.")).toBeVisible();
+  await expect(field).toHaveText("Make all of it");
+  await expect(plan).toBeFocused();
+
+  // R goes on at the end of the text.
+  await page.keyboard.press("r");
+  await page.keyboard.type(" shorter");
+  await page.keyboard.press("Enter");
+  await expect(letter).toBeFocused();
+  await receipt(page, "Sent Write the plan").getByRole("button", { name: "Undo" }).click();
+  // The one before can still be on its way out.
+  await expect(plan).toHaveCount(1);
+  await expect(plan).toBeFocused();
+  await expect(field).toHaveText("Make all of it shorter");
+  await page.waitForTimeout(5_500);
+  expect(await messagesOf(api, id)).toEqual([]);
+
+  await page.keyboard.press("a");
+  await expect(letter).toBeFocused();
+  await expectOnShelf(swarm, userId, "working", "Write the plan");
+  const messages = await messagesOf(api, id);
+  expect(messages).toEqual([
+    expect.objectContaining({ task: "Make all of it shorter", parentTaskId: id }),
+  ]);
+
+  // On the last card, a second Enter sends nothing more, and one Undo takes all of it back.
+  await page.keyboard.press("r");
+  await page.keyboard.type("Thanks");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  const undo = page.locator("output").getByRole("button", { name: "Undo" });
+  await expect(undo).toHaveCount(1);
+  await undo.click();
+  await expect(letter).toHaveCount(1);
+  await expect(letter).toBeFocused();
+  await expect(undo).toHaveCount(0);
+
+  // The session has no text of it any more.
+  await page.goto(`/sessions/${id}`);
+  await expect(page.getByRole("textbox", { name: /^Follow up/ })).toHaveText("");
+  await clean.assertClean();
+  await api.post(`/api/tasks/${messages[0]!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a selected part of an answer or of a reason goes with the message as a quote", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.failed("Write the letter");
+  const answer = "The plan has **three** parts.\n\nThe last one needs a week.";
+  const id = await sessions.answered("Write the plan", answer);
+  await page.goto(`/inbox?item=task:${id}`);
+  const [letter, plan] = [card(page, "Write the letter"), card(page, "Write the plan")];
+  const cite = citeButton(page);
+  const newTask = page.getByRole("dialog", { name: "New task" });
+  const word = plan.getByText("three", { exact: true });
+  await expect(plan).toBeFocused();
+
+  // The other keys of the page go on: a double click is easy to make.
+  await word.dblclick();
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("k");
+  await expect(letter).toBeFocused();
+  await expect(cite).toHaveCount(0);
+  await page.keyboard.press("j");
+  await expect(plan).toBeFocused();
+  await expect(plan).toHaveCount(1);
+
+  // A triple click on the last line also selects the start of the first button.
+  await plan.getByText("The last one needs a week.").click({ clickCount: 3 });
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(quotesOf(plan)).toHaveText(["The last one needs a week."]);
+  await page.keyboard.type("Why a week?");
+  // C right after the click: the box is on its way out.
+  await word.dblclick();
+  await page.keyboard.press("c");
+  await page.keyboard.type(" And why");
+  await expect(messageBox(plan)).toHaveText("Why a week? And why");
+  await plan.getByText("parts").click({ clickCount: 3 });
+  // The menu of the browser takes the release of the right button.
+  await page.mouse.down({ button: "right" });
+  await cite.click();
+  await page.mouse.up({ button: "right" });
+  await page.keyboard.type(" three?");
+  const quotes = ["The last one needs a week.", "three", "The plan has three parts."];
+  await expect(quotesOf(plan)).toHaveText(quotes);
+  await expect(quotesOf(plan).last()).toBeInViewport({ ratio: 1 });
+  await expect(newTask).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(letter).toBeFocused();
+
+  // Escape ends the selection, and then C is New task.
+  const reason = letter.locator("[data-outcome-text] p");
+  await reason.dblclick({ position: { x: 40, y: 12 } });
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(cite).toHaveCount(0);
+  await page.keyboard.press("c");
+  await expect(newTask).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(newTask).toHaveCount(0);
+  // A long drag goes on over the buttons, and they are no part of the quote.
+  const [from, to] = [
+    await boxOf(reason),
+    await boxOf(letter.getByRole("button", { name: "Done" })),
+  ];
+  await page.mouse.move(from.x + 1, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width - 8, to.y + to.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press("c");
+  await expect(quotesOf(letter)).toHaveText(["No access for Write the letter"]);
+  await expect(messageBox(letter)).toBeFocused();
+  // The same for a drag that ends on the title, and the title alone is no quote.
+  const title = letter.getByRole("heading");
+  await title.click({ clickCount: 3 });
+  await expect.poll(() => page.evaluate(() => `${getSelection()}`.trim())).toBe("Write the letter");
+  await expect(cite).toHaveCount(0);
+  const [low, high] = [await boxOf(reason), await boxOf(title)];
+  await page.mouse.move(low.x + low.width - 2, low.y + low.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(high.x + 2, high.y + high.height / 2, { steps: 5 });
+  await page.mouse.up();
+  // The person can still copy all of it.
+  expect(await page.evaluate(() => `${getSelection()}`)).toContain("Write the letter\n");
+  await page.keyboard.press("c");
+  await expect(quotesOf(letter)).toHaveText(Array(2).fill("No access for Write the letter"));
+
+  // While the filter is open, a letter goes to its rows.
+  const dblclick = () => reason.dblclick({ position: { x: 40, y: 12 } });
+  await dblclick();
+  await expect(cite).toBeVisible();
+  await page.keyboard.press("f");
+  await page.keyboard.press("c");
+  await expect(page.locator("[data-inbox-filter][aria-expanded=true]")).toBeVisible();
+  await expect(quotesOf(letter)).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  // The list of quotes is low. It goes to a new one, and it stays when one goes.
+  for (const count of [3, 4]) {
+    await dblclick();
+    await expect(cite).toBeVisible();
+    await page.keyboard.press("c");
+    await expect(quotesOf(letter)).toHaveCount(count);
+    await expect(quotesOf(letter).last()).toBeInViewport({ ratio: 1 });
+  }
+  const list = letter.getByRole("group", { name: "Cited excerpts" });
+  await list.evaluate((element) => element.scrollTo(0, 0));
+  await letter.getByRole("button", { name: "Remove citation 1" }).click();
+  await expect(quotesOf(letter)).toHaveCount(3);
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(0);
+
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(1);
+  const [message] = await messagesOf(api, id);
+  expect(message!.task).toBe(
+    [...quotes.map((quote) => `> ${quote}`), "Why a week? And why three?"].join("\n\n"),
+  );
+  await clean.assertClean();
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a selection in the side panel stays there when the pointer goes over the card", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.answered("Write the plan", "It has three parts.\n\nThe last one needs a week.");
+  const plan = card(page, "Write the plan");
+  const panel = sidePanel(page);
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("o");
+  const last = panel.getByText("The last one needs a week.");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  const [from, over] = [await boxOf(last), await boxOf(plan.getByText("It has three parts."))];
+  const middle = from.y + from.height / 2;
+  await page.mouse.move(from.x + 150, middle);
+  await page.mouse.down();
+  await page.mouse.move(over.x + 30, over.y + over.height / 2, { steps: 5 });
+  await page.waitForTimeout(100);
+  await expect(citeButton(page)).toHaveCount(0);
+  await page.mouse.move(from.x + 1, middle, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press("c");
+  const quote = panel.getByRole("group", { name: "Cited excerpts" }).locator("blockquote");
+  await expect(quote).toHaveText(/^The last one/);
+  await sessions.close();
+});
+
+test("a message on its way shows nowhere as not sent, and the next one follows its answer", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await sendSeededLeadAway(swarm, seed!.agents.lead);
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the letter");
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it shorter");
+  await page.keyboard.press("Enter");
+  await expect(card(page, "Write the letter")).toBeFocused();
+
+  // This page is gone before the answer, and the next one is the session.
+  await page.goto(`/sessions/${id}`);
+  const composer = page.getByRole("textbox", { name: /^Follow up/ });
+  await expect(composer).toHaveAttribute("contenteditable", "true");
+  await expect(composer).toHaveText("");
+  await expect.poll(() => messagesOf(api, id)).toHaveLength(1);
+  const [message] = await messagesOf(api, id);
+  await sessions.answer(message!.id, "It has one page now.");
+
+  // The agent answered before the inbox opens again. That read of the session is an old one.
+  await page.route(new RegExp(`/api/sessions/${id}(\\?|$)`), async (route) => {
+    await page.waitForTimeout(1_500);
+    await route.fallback();
+  });
+  await page.goto("/inbox");
+  await expect(plan.getByText("It has one page now.")).toBeVisible();
+  expect(await messageBox(plan).count()).toBe(0);
+  await page.keyboard.press("r");
+  await page.keyboard.type("Yes, do it");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(2);
+  const next = (await messagesOf(api, id)).find((one) => one.id !== message!.id);
+  expect(next).toMatchObject({ task: "Yes, do it", parentTaskId: message!.id });
+  await api.post(`/api/tasks/${next!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a message that fails comes back with its text, and a lost answer makes no second task", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await sendSeededLeadAway(swarm, seed!.agents.lead);
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the letter");
+  const id = await sessions.finished("Write the plan");
+  const [letter, plan] = [card(page, "Write the letter"), card(page, "Write the plan")];
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  // The message arrives, its answer is lost, and then nothing answers.
+  let isDown = false;
+  await page.route(`${swarm.apiUrl}/api/**`, async (route) => {
+    if (
+      !isDown &&
+      route.request().method() === "POST" &&
+      /\/api\/tasks$/.test(route.request().url())
+    )
+      isDown = Boolean(await route.fetch());
+    return isDown ? route.abort() : route.fallback();
+  });
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it shorter");
+  await page.keyboard.press("Enter");
+  await expect(letter).toBeFocused();
+  await receipt(page, "Back in the queue Write the plan")
+    .getByRole("button", { name: "Show" })
+    .click(NEXT_POLL);
+  await expect(plan.getByRole("alert")).toHaveText("Not sent. Try again.");
+  await expect(messageBox(plan)).toHaveText("Make it shorter");
+
+  // Undo does not make it another message.
+  const send = plan.getByRole("button", { name: "Send" });
+  await send.click();
+  await expect(letter).toBeFocused();
+  await page.keyboard.press("z");
+  await expect(plan).toHaveCount(1);
+
+  // It has its answer already. A second one is never there.
+  const [message] = await messagesOf(api, id);
+  await sessions.answer(message!.id, "It has one page now.");
+  await page.unroute(`${swarm.apiUrl}/api/**`);
+  await expect(plan.getByText("It has one page now.")).toBeVisible(NEXT_POLL);
+  await send.click();
+  await expect(receipt(page, "The agent has this message already. Write the plan")).toBeVisible(
+    NEXT_POLL,
+  );
+  await expect.poll(() => draftsIn(page)).not.toContain("Make it shorter");
+  expect(await messagesOf(api, id)).toHaveLength(1);
+  await sessions.close();
+});
+
+test("the next visit sends a message that did not arrive", async ({ page, api, seed, swarm }) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const nothing = page.getByRole("heading", { name: "Nothing needs you" });
+  await page.goto("/inbox");
+  await expect(card(page, "Write the plan")).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it shorter");
+  await page.keyboard.press("Enter");
+  await expect(nothing).toBeVisible();
+
+  await loseMessages(page);
+  // The first try of the next visit fails too, and it tries once more.
+  await page.route("**/api/tasks", (route) => route.abort(), { times: 1 });
+  await page.reload();
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(1);
+  const [message] = await messagesOf(api, id);
+  expect(message).toMatchObject({ task: "Make it shorter", parentTaskId: id });
+  await expect(nothing).toBeVisible(NEXT_POLL);
+  await expect.poll(() => draftsIn(page)).not.toContain("Make it shorter");
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the next visit does not send a message when the session went on without it", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await sendSeededLeadAway(swarm, seed!.agents.lead);
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  const texts = async () => (await messagesOf(api, id)).map(({ task }) => task);
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Merge it");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await loseMessages(page);
+  await page.goto("/agents");
+  const rename = { task: "Rename the file first", parentTaskId: id, source: "ui" };
+  const { id: next } = await api.post<{ id: string }>("/api/tasks", rename);
+
+  // Now the person decides, and what they send follows the newest answer.
+  await page.goto("/inbox");
+  await expect(receipt(page, "Not sent. The session has your text.")).toBeVisible(NEXT_POLL);
+  expect(await texts()).toEqual(["Rename the file first"]);
+  await sessions.answer(next, "It has another name now.");
+  await expect(plan.getByText("It has another name now.")).toBeVisible(NEXT_POLL);
+  await expect(messageBox(plan)).toHaveText("Merge it");
+  await plan.getByRole("button", { name: "Send" }).click();
+  await expect.poll(texts, NEXT_POLL).toEqual(["Rename the file first", "Merge it"]);
+  const message = (await messagesOf(api, id)).find(({ task }) => task === "Merge it");
+  expect(message).toMatchObject({ parentTaskId: next });
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the next visit sends nothing when it cannot read the session", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Merge it");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await loseMessages(page);
+  await page.goto("/agents");
+
+  const read = new RegExp(`/api/sessions/${id}\\?`);
+  await page.route(read, (route) => route.fulfill({ status: 502, body: "Bad gateway" }));
+  await page.goto("/inbox");
+  await expect(receipt(page, "Not sent. The session has your text.")).toBeVisible();
+  await expect(messageBox(plan)).toHaveText("Merge it");
+  expect(await messagesOf(api, id)).toEqual([]);
+
+  await page.unroute(read);
+  await plan.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(1);
+  const [message] = await messagesOf(api, id);
+  await api.post(`/api/tasks/${message!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the same words are a new message after the person took a failed one away", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  await sendSeededLeadAway(swarm, seed!.agents.lead);
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  // The swarm has the message, and both answers get lost.
+  await page.route("**/api/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.keyboard.press("r");
+  await page.keyboard.type("Go on");
+  await page.keyboard.press("Enter");
+  await expect(receipt(page, "Not sent. The session has your text.")).toBeVisible(NEXT_POLL);
+  const [first] = await messagesOf(api, id);
+  await sessions.answer(first!.id, "Part one is there.");
+  await page.unroute("**/api/tasks");
+  await expect(plan.getByText("Part one is there.")).toBeVisible(NEXT_POLL);
+
+  await clearBox(messageBox(plan));
+  await page.keyboard.press("Escape");
+  await expect(messageBox(plan)).toHaveCount(0);
+  await page.keyboard.press("r");
+  await page.keyboard.type("Go on");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => messagesOf(api, id), NEXT_POLL).toHaveLength(2);
+  const next = (await messagesOf(api, id)).find((one) => one.id !== first!.id);
+  expect(next).toMatchObject({ task: "Go on", parentTaskId: first!.id });
+  await api.post(`/api/tasks/${next!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("the people that a message names get access, also after a try that failed", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  await sessions.finished("Write the letter");
+  const id = await sessions.finished("Write the plan");
+  const names = ["Ana", "Ben"].map((first) => `${first}${Date.now()} Example`);
+  const people = await Promise.all(
+    names.map((name) => api.post<{ user: { id: string } }>("/api/users", { name })),
+  );
+  const sharedWith = async () => {
+    const path = `/api/sessions/${id}/shares`;
+    const { users } = await api.get<{ users: { userId: string; access: string }[] }>(path);
+    return users.map(({ userId, access }) => `${userId} ${access}`).sort();
+  };
+  const pick = async (name: string) => {
+    await page.keyboard.type(`@${name.split(" ")[0]}`);
+    const list = page.getByRole("listbox", { name: "Mention suggestions" });
+    await list.getByRole("option", { name }).click();
+  };
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  // The card and the session have one draft, with its people.
+  await page.keyboard.press("o");
+  await (await panelComposer(sidePanel(page))).click();
+  await page.keyboard.type("Show it to ");
+  await pick(names[0]!);
+  const willGet = (who: string) => `${who} will get edit access when you send.`;
+  await expect(sidePanel(page).getByText(willGet(names[0]!))).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(plan.getByText(willGet(names[0]!))).toBeVisible();
+  await page.keyboard.press("r");
+  await expect(messageBox(plan)).toBeFocused();
+  await page.keyboard.type("and ");
+  await pick(names[1]!);
+  const notice = willGet(names.join(" and "));
+  await expect(plan.getByText(notice)).toBeVisible();
+  await page.route("**/api/tasks", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 500, json: { error: "It is broken" } })
+      : route.fallback(),
+  );
+  await plan.getByRole("button", { name: "Send" }).click();
+  await receipt(page, "Back in the queue Write the plan")
+    .getByRole("button", { name: "Show" })
+    .click(NEXT_POLL);
+  await expect(plan.getByRole("alert")).toHaveText("It is broken");
+  await expect(plan.getByText(notice)).toBeVisible();
+  expect(await sharedWith()).toEqual([]);
+
+  // Now the swarm has it, and only a proxy answers. The second try has the same key.
+  await page.unroute("**/api/tasks");
+  const viaProxy = async (route: Route) => {
+    await route.fetch();
+    await route.fulfill({ status: 502, body: "Bad gateway" });
+  };
+  await page.route("**/api/tasks", viaProxy, { times: 1 });
+  await plan.getByRole("button", { name: "Send" }).click();
+  const both = people.map(({ user }) => `${user.id} write`).sort();
+  await expect.poll(sharedWith, NEXT_POLL).toEqual(both);
+  await expect.poll(() => draftsIn(page), NEXT_POLL).not.toContain("Show it to");
+  // The next message shares nothing: the picks went with this one.
+  await expect
+    .poll(() =>
+      page.evaluate(() => Object.keys(localStorage).filter((key) => /:people$/.test(key))),
+    )
+    .toEqual([]);
+  const messages = await messagesOf(api, id);
+  expect(messages).toHaveLength(1);
+  await api.post(`/api/tasks/${messages[0]!.id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a message goes only to the swarm where the person wrote it, and in their name", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const robin = `Robin ${Date.now()}`;
+  const email = `${robin.replace(" ", "-")}@example.com`;
+  await api.post("/api/users", { name: robin, email });
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const other = "http://other-swarm.test";
+  const sent: string[] = [];
+  await page.route(`${other}/**`, (route) => {
+    if (route.request().method() === "POST") sent.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto("/inbox");
+  const plan = card(page, "Write the plan");
+  await expect(plan).toBeFocused();
+  await page.evaluate((apiUrl) => {
+    const key = "agent-swarm-connections";
+    const config = JSON.parse(localStorage.getItem(key)!);
+    config.connections.push({ id: "other", name: "Other swarm", apiUrl, apiKey: "none" });
+    localStorage.setItem(key, JSON.stringify(config));
+  }, other);
+  await page.reload();
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it shorter");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  const pick = async (from: string, to: string) => {
+    await page.getByRole("button", { name: from, exact: true }).click();
+    await page.getByRole("menuitem", { name: to }).click();
+  };
+  const { connections } = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("agent-swarm-connections")!),
+  );
+  await pick(connections[0].name, "Other swarm");
+  await expect(page.getByText("Write the plan: Not sent. The session has your text.")).toBeVisible(
+    NEXT_POLL,
+  );
+
+  // It waits here, and only the person sends it.
+  await pick("Other swarm", connections[0].name);
+  await page.goto("/inbox");
+  await expect(messageBox(plan)).toHaveText("Make it shorter");
+  expect(sent.filter((url) => url.endsWith("/api/tasks"))).toEqual([]);
+  expect(await messagesOf(api, id)).toEqual([]);
+
+  // The same when another person takes this browser.
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("a");
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  await pick(`Acting as ${seed!.user.name}. Click to switch.`, robin);
+  await expect(page.getByText("Write the plan: Not sent. The session has your text.")).toBeVisible(
+    NEXT_POLL,
+  );
+  expect(await messagesOf(api, id)).toEqual([]);
+  await sessions.close();
+});
+
+test("the card stays while a person writes in it, whatever comes", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const letter = await sessions.finished("Write the letter");
+  const plan = card(page, "Write the plan");
+  const writes = countWrites(page);
+  await page.goto("/inbox");
+  await expect(card(page, "Write the letter")).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it");
+
+  // The session works again, and then it asks. All of these letters are keys of the page.
+  const task = { task: "Say it to Nova", parentTaskId: id, source: "ui" };
+  const { id: other } = await api.post<{ id: string }>("/api/tasks", task);
+  await expect(plan.getByText("This does not wait for you any more.")).toBeVisible(NEXT_POLL);
+  await page.keyboard.type(" small");
+  const question = await askApproval(api, "Send the plan?", { sourceTaskId: id });
+  await expect(plan.getByText("The session asks you a question now.")).toBeVisible(NEXT_POLL);
+  // The one before it leaves too.
+  const place = page.getByRole("button", { name: "2 of 2" });
+  await expect(place).toBeVisible();
+  const { id: third } = await api.post<{ id: string }>("/api/tasks", {
+    ...task,
+    parentTaskId: letter,
+  });
+  await expect(place).toHaveCount(0, NEXT_POLL);
+  await page.keyboard.type("er, please");
+  await expect(messageBox(plan)).toHaveText("Make it smaller, please");
+
+  // The person stops: now the question has its place.
+  await page.keyboard.press("Escape");
+  await expect(card(page, "Send the plan?")).toBeVisible();
+  await expect(plan).toHaveCount(0);
+  const { approvalRequest } = await api.get<{ approvalRequest: { status: string } }>(
+    `/api/approval-requests/${question}`,
+  );
+  expect(approvalRequest.status).toBe("pending");
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
+  expect(writes.count).toBe(0);
+  for (const id of [other, third])
+    await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a message that fails while its session works says where the text is", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const letter = await sessions.finished("Write the letter");
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it shorter");
+  const works = (parentTaskId: string) =>
+    api.post<{ id: string }>("/api/tasks", { task: "Say it to Nova", parentTaskId, source: "ui" });
+  const { id: other } = await works(id);
+  await expect(plan.getByText("This does not wait for you any more.")).toBeVisible(NEXT_POLL);
+  await page.route("**/api/tasks", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 500, json: { error: "It is broken" } })
+      : route.fallback(),
+  );
+  await page.keyboard.press("Enter");
+  await expect(card(page, "Write the letter")).toBeFocused();
+
+  // No card shows it, so the line stays until the person closes it.
+  const line = receipt(page, "Not sent. The session has your text. Write the plan");
+  await expect(line).toBeVisible(NEXT_POLL);
+  await page.waitForTimeout(5_500);
+  await line.getByRole("button", { name: "Close" }).click();
+  await expect(line).toHaveCount(0);
+
+  // Later is no message. It has its own reason, also with a text in the box.
+  await page.keyboard.press("r");
+  await page.keyboard.type("Hello");
+  await page.keyboard.press("Escape");
+  await page.route(/\/api\/inbox-state\/bulk$/, (route) =>
+    route.fulfill({ status: 500, json: { error: "It is broken" } }),
+  );
+  await page.keyboard.press("l");
+  await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+  const { id: third } = await works(letter);
+  await expect(receipt(page, "It is broken Write the letter")).toBeVisible(NEXT_POLL);
+  await page.goto(`/sessions/${id}`);
+  await expect(page.getByRole("textbox", { name: /^Follow up/ })).toHaveText("Make it shorter");
+  for (const id of [other, third])
+    await api.post(`/api/tasks/${id}/cancel`, { reason: "end of the test" });
+  await sessions.close();
+});
+
+test("a message has no files, and a session to read takes none", async ({
+  page,
+  api,
+  seed,
+  swarm,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const id = await sessions.finished("Write the plan");
+  const plan = card(page, "Write the plan");
+  const field = messageBox(plan);
+  const session = plan.getByRole("link", { name: "Open session" });
+  await page.goto("/inbox");
+  await expect(plan).toBeFocused();
+  // Next to an empty box, a slow click works too, and the box does not come back after the session.
+  await page.keyboard.press("r");
+  await expect(field).toBeFocused();
+  await session.click({ delay: 500 });
+  await panelComposer(sidePanel(page));
+  await page.keyboard.press("Escape");
+  await expect(sidePanel(page)).toHaveCount(0);
+  await expect(session).toBeFocused();
+  await expect(field).toHaveCount(0);
+  await expect(plan.getByRole("button", { name: "Done" })).toBeVisible();
+
+  await page.keyboard.press("r");
+  await page.keyboard.type("Like this");
+  await expect(field).toHaveAttribute("contenteditable", "true");
+  const paste = (box: Locator) =>
+    box.evaluate((element) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File(["."], "start.png", { type: "image/png" }));
+      element.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    });
+  await paste(field);
+  await expect(page.getByText("Files go in the session. Add it here.")).toBeVisible();
+  const composer = await panelComposer(sidePanel(page));
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveText("Like this");
+
+  // The card cannot send the file, so it leaves the message to the session.
+  await paste(composer);
+  await expect(field).toHaveCount(0);
+  await plan.getByRole("button", { name: "Send in the session" }).click();
+  await expect(composer).toBeFocused();
+  await expect(sidePanel(page).getByText("start.png")).toBeVisible();
+  await expect(plan).toBeVisible();
+
+  const other = await sessions.finished("Write the letter");
+  let answer = () => {};
+  const opened = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(new RegExp(`/api/sessions/(${id}|${other})(\\?|$)`), async (route) => {
+    const response = await route.fetch();
+    if (route.request().url().includes(other)) await opened;
+    await route.fulfill({ response, json: { ...(await response.json()), access: "read" } });
+  });
+  await page.goto(`/inbox?item=task:${id}`);
+  await expect(plan.getByText("View only. Shared by ")).toBeVisible();
+  await expect(plan.getByRole("button", { name: "Done" })).toBeVisible();
+  await expect(plan.getByRole("button", { name: "Send" })).toHaveCount(0);
+  // The page learns it while the person writes. Outside of the box, the next letters would be keys.
+  await page.goto(`/inbox?item=task:${other}`);
+  const letter = card(page, "Write the letter");
+  await expect(letter).toBeFocused();
+  await page.keyboard.press("r");
+  await expect(messageBox(letter)).toBeFocused();
+  answer();
+  await expect(letter.getByText("View only. Shared by ")).toBeVisible();
+  // An empty box without the focus closes after 200 ms.
+  await page.waitForTimeout(400);
+  await page.keyboard.type("Well done");
+  await page.keyboard.press("Enter");
+  await expect(messageBox(letter)).toHaveText("Well done");
+  // A quote can come before the page knows it too. The person can take it away.
+  await clearBox(messageBox(letter));
+  await page.keyboard.press("Escape");
+  await expect(messageBox(letter)).toHaveCount(0);
+  await page.reload();
+  await expect(letter).toBeFocused();
+  await letter.getByText("The result of").dblclick({ position: { x: 10, y: 12 } });
+  await expect(citeButton(page)).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(letter.getByText("View only. Shared by ")).toBeVisible();
+  await expect(quotesOf(letter)).toHaveText(["The"]);
+  await letter.getByRole("button", { name: "Remove citation 1" }).click();
+  await expect(messageBox(letter)).toHaveCount(0);
   await sessions.close();
 });
 
@@ -1024,6 +1915,74 @@ test("answers for other tools are one card, and fast presses of Done do not clos
   const all = stack.getByRole("checkbox", { name: "All 6" });
   await expect(all).toHaveAttribute("aria-checked", "mixed");
   await expect(page.getByRole("heading", { name: "Nothing needs you" })).toHaveCount(0);
+  await clean.assertClean();
+  await sessions.close();
+});
+
+test("what a result asks for comes first, and the results that ask for nothing are one card", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const sessions = await sessionRunner(api, swarm, seed!.user.id);
+  const nothing = { needs: false, text: null };
+  const asks: Record<string, object> = {
+    "Compare two offers": { needs: true, text: "Take the `first` one?" },
+    "Count the invoices": nothing,
+    "Set the reminder": nothing,
+    "Write the report": nothing,
+  };
+  await sessions.answered("Compare two offers", "The first one is cheaper.\n\nSay if I take it.");
+  // The server does not know what this one needs.
+  await sessions.answered("Name the plan", "It has no name.");
+  await sessions.answeredOverMcp("Count the invoices", "31 are open.", false);
+  await sessions.answered("Set the reminder", "It comes on Friday.");
+  let knows = false;
+  await page.route(/\/api\/inbox\?shelf=queue/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    if (knows) for (const item of json.items) item.ask = asks[item.title];
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/inbox");
+  const reminder = card(page, "Set the reminder");
+  await expect(reminder).toBeFocused();
+  await expect(page.getByRole("button", { name: "1 of 4, open the list" })).toBeVisible();
+
+  // The answers of the small model come: the open thing stays open, and alone.
+  knows = true;
+  await sessions.answered("Write the report", "It is ready.");
+  await expect(page.getByRole("button", { name: "3 of 4, open the list" })).toBeVisible(LIVE);
+  await expect(reminder).toBeFocused();
+  await page.goto("/inbox");
+
+  const offer = card(page, "Compare two offers");
+  await expect(offer).toBeFocused();
+  await expect(offer.getByText("Take the first one?", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "1 of 3, open the list" }).click();
+  const rows = theList(page).getByRole("treeitem");
+  await expect(rows).toHaveText([
+    /Compare two offersTake the first one\?/,
+    /Name the planIt has no name\./,
+    /Nothing to do \(3\)Write the report, Set the reminder and 1 more/,
+  ]);
+  await expect(rows.first()).toHaveAccessibleName(/^Compare two offers\. Take the first one\?/);
+
+  await rows.last().click();
+  const stack = card(page, "Nothing to do");
+  await expect(stack).toBeFocused();
+  await expect(
+    stack.getByRole("heading", { name: "3 results need nothing from you" }),
+  ).toBeVisible();
+  await expect(linesOf(stack, true)).toHaveCount(3);
+  await page.keyboard.press("e");
+  await expect(receipt(page, "Done 3 results")).toBeVisible();
+  await expect(stack).toHaveCount(0);
+  await page.keyboard.press("z");
+  await expect(stack).toBeFocused();
   await clean.assertClean();
   await sessions.close();
 });

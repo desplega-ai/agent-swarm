@@ -3,10 +3,12 @@
 import type { InboxItem, InboxResponse } from "../api/types";
 import { hashText } from "./comb/drafts";
 import { markOf, shortRef, sourceOf, titleWithoutRef } from "./inbox-names";
-import { plainText } from "./inbox-text";
+import { plainText } from "./plain-text";
 
 /** With fewer things of one kind, each one has a card of its own. */
 const MIN = 3;
+/** The results that ask the person for nothing. Two of them are a stack: nobody needs to look. */
+const NOTHING = "stack:nothing";
 const LANE_ORDER: InboxItem["lane"][] = ["blocking", "problem", "review", "outside"];
 
 /** 3 or more things of one sender that need the same answer. It stands for its lines. */
@@ -25,11 +27,13 @@ export const isStackId = (id: string) => id.startsWith("stack:");
 export const linesOf = (card: Card): InboxItem[] => (isStack(card) ? card.lines : [card]);
 
 /**
- * The stack that a thing can be in: a question with one answer to pick, of one workflow, or a plain
- * result that went to another tool. Null for everything else.
+ * The stack that a thing can be in: a question with one answer to pick, of one workflow, a result
+ * that asks for nothing, or a plain one that went to another tool. Null for everything else.
  */
 export function stackIdOf(item: InboxItem): string | null {
-  const { lane, main, asker, choice } = item;
+  const { lane, main, asker, choice, ask } = item;
+  // Only a server with a small model knows it.
+  if (lane === "review" && ask) return ask.needs ? null : NOTHING;
   if (!asker) return null;
   if (lane === "review" && !main && asker.kind !== "workflow") return `stack:${asker.kind}`;
   if (lane !== "blocking" || asker.kind !== "workflow" || !choice) return null;
@@ -43,9 +47,11 @@ export function countOf(items: InboxItem[]): string {
     ? "pull request"
     : items.every(({ approval }) => approval)
       ? "question"
-      : items.every(({ lane, asker }) => lane === "review" && asker)
-        ? "answer"
-        : "thing";
+      : items.every(({ ask }) => ask && !ask.needs)
+        ? "result"
+        : items.every(({ lane, asker }) => lane === "review" && asker)
+          ? "answer"
+          : "thing";
   return `${items.length} ${noun}${items.length === 1 ? "" : "s"}`;
 }
 
@@ -76,14 +82,22 @@ const sameOr = (values: string[], other: string) =>
 
 function stackOf(id: string, lines: InboxItem[]): Stack {
   const first = lines[0]!;
+  const count = lines.length;
   return {
     ...first,
-    ...textOf(first, lines),
+    ...(id === NOTHING
+      ? {
+          title: "Nothing to do",
+          heading: `${countOf(lines)} ${count === 1 ? "needs" : "need"} nothing from you`,
+          why: "They are finished, and none of them asks you for something.",
+          asker: null,
+        }
+      : textOf(first, lines)),
     id,
     // Not the ones of its lines: a line that leaves it must not take its place.
     seeds: [id],
-    source: sameOr(lines.map(sourceOf), "workflow"),
-    mark: sameOr(lines.map(markOf), "question"),
+    source: id === NOTHING ? "results" : sameOr(lines.map(sourceOf), "workflow"),
+    mark: id === NOTHING ? "results" : sameOr(lines.map(markOf), "question"),
     at: lines.reduce((newest, { at }) => (at > newest ? at : newest), ""),
     // These are of one thing, and each line shows its own.
     main: null,
@@ -101,6 +115,9 @@ function stackOf(id: string, lines: InboxItem[]): Stack {
 /** What ends first is first. All others keep their order after it. */
 const endOf = ({ lane, endsAt }: InboxItem) =>
   lane === "blocking" && endsAt ? Date.parse(endsAt) : Number.MAX_SAFE_INTEGER;
+
+/** In a lane, what asks for something is first, and what asks for nothing is last. */
+const rankOf = ({ ask }: Card) => (ask ? (ask.needs ? 0 : 2) : 1);
 
 const MUTED = "muted:";
 /** The line of a muted workflow. It is not a card: its questions open one by one. */
@@ -176,11 +193,13 @@ export function cardsOf(items: InboxItem[], open: string[]): Card[] {
     groups.set(id, [...(groups.get(id) ?? []), item]);
   }
   const stacks = [...groups].flatMap(([id, lines]) =>
-    lines.length >= MIN || open.includes(id) ? stackOf(id, lines) : [],
+    lines.length >= (id === NOTHING ? 2 : MIN) || open.includes(id) ? stackOf(id, lines) : [],
   );
   const stacked = new Set(stacks.flatMap(({ lines }) => lines));
   const cards: Card[] = [...ordered.filter((item) => !stacked.has(item)), ...stacks];
-  return cards.sort((a, b) => LANE_ORDER.indexOf(a.lane) - LANE_ORDER.indexOf(b.lane));
+  return cards.sort(
+    (a, b) => LANE_ORDER.indexOf(a.lane) - LANE_ORDER.indexOf(b.lane) || rankOf(a) - rankOf(b),
+  );
 }
 
 /**

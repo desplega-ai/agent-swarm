@@ -1,9 +1,13 @@
 import type { AgentTask, RuntimeInstance, RuntimePool } from "../../types";
+import { requesterAdmission } from "../budget-admission";
 import { checkDependencies } from "../db";
 import { type AgentTaskRow, rowToAgentTask } from "../db/tasks/read";
 import { getStorage } from "../storage";
 
-export async function pendingWorkForAgent(agentId: string): Promise<{
+export async function pendingWorkForAgent(
+  agentId: string,
+  now = new Date(),
+): Promise<{
   work: number;
   topTask: AgentTask | null;
 }> {
@@ -16,7 +20,20 @@ export async function pendingWorkForAgent(agentId: string): Promise<{
   }
   // claimMentions claims one channel at a time, regardless of its message count.
   const mentions = await repo.countUnreadMentionChannels(agentId);
-  return { work: tasks.length + mentions, topTask: tasks[0] ?? null };
+  // For a single requester the existing check at provision time covers the
+  // entire queue. In a mixed queue count only work a new runtime could claim.
+  const requesters = new Set(tasks.map((task) => task.requestedByUserId));
+  const capped = new Set<string>();
+  if (requesters.size > 1) {
+    for (const id of requesters) {
+      if (id && !(await requesterAdmission(id, now)).allowed) capped.add(id);
+    }
+  }
+  const eligible = capped.size
+    ? tasks.filter((task) => !task.requestedByUserId || !capped.has(task.requestedByUserId))
+    : tasks;
+  // Keep the original gate for a warm floor when every requester is capped.
+  return { work: eligible.length + mentions, topTask: eligible[0] ?? tasks[0] ?? null };
 }
 
 export interface AgentDemand {
@@ -46,16 +63,18 @@ export function countPoolRuntimes(
   ).length;
 }
 
+/** Bound the pool's total additions here. Only a boot can spend one of them. */
 export function computeDesired(
   pool: Pick<RuntimePool, "slotsPerRuntime" | "minRuntimes" | "maxRuntimes">,
   agents: AgentDemand[],
-): Map<string, number> {
-  const desired = new Map<string, number>();
+): { targets: Map<string, number>; planned: number } {
+  const targets = new Map<string, number>();
   // Existing runtimes consume the pool cap before any agent receives new capacity.
-  let remaining = Math.max(
+  const available = Math.max(
     0,
     (pool.maxRuntimes ?? Infinity) - agents.reduce((n, a) => n + a.current, 0),
   );
+  let requested = 0;
   for (const agent of agents) {
     const uncovered = Math.max(
       0,
@@ -66,9 +85,8 @@ export function computeDesired(
       limit,
       Math.max(pool.minRuntimes, agent.current + Math.ceil(uncovered / pool.slotsPerRuntime)),
     );
-    const added = Math.min(remaining, Math.max(0, count - agent.current));
-    desired.set(agent.agentId, Math.min(count, agent.current + added));
-    remaining -= added;
+    targets.set(agent.agentId, count);
+    requested += Math.max(0, count - agent.current);
   }
-  return desired;
+  return { targets, planned: Math.min(available, requested) };
 }

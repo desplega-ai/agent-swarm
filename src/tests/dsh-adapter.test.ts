@@ -208,6 +208,9 @@ describe("dsh harness", () => {
       config: { mode: "danger-full-access", workspaceRoot: config.cwd },
     });
     expect(patch).toContainEqual({ id: "approval", config: { policy: "never" } });
+    // Code mode would hide every nested tool call from task progress.
+    expect(patch).toContainEqual({ id: "tool-registry-ptc", disabled: true });
+    expect(patch).toContainEqual({ id: "tool-registry-native", disabled: false });
     const mcp = patch.find((entry: { insert?: unknown[] }) => entry.insert)?.insert;
     expect(mcp).toHaveLength(1);
     expect(mcp[0]).toMatchObject({
@@ -366,7 +369,7 @@ describe("dsh harness", () => {
     await rename(join(config.cwd, "dsh"), join(config.cwd, "npx"));
     config.env = { ...config.env, DSH_BINARY: "", PATH: config.cwd };
     await expect(new DshAdapter().createSession(config)).rejects.toThrow(
-      "dsh CLI not found. Install @deepseek-ai/dsh@0.4.0-rc.1",
+      "dsh CLI not found. Install @deepseek-ai/dsh@0.4.1-alpha.1",
     );
     expect(await Bun.file(join(config.cwd, "invocation.json")).exists()).toBe(false);
   });

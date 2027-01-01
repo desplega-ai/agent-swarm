@@ -70,3 +70,8 @@ export function isSessionSummarySkipped(env: NodeJS.ProcessEnv = process.env): b
 export function isMarketplaceEnabled(): boolean {
   return isEnvFlagEnabled("AS_FF_MARKETPLACE", true);
 }
+
+/** Whether the dashboard shows the new Inbox (`AS_FF_NEW_INBOX`, off by default). */
+export function isNewInboxEnabled(): boolean {
+  return isEnvFlagEnabled("AS_FF_NEW_INBOX", false);
+}

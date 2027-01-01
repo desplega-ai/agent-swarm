@@ -13,9 +13,12 @@
 # Build
 docker build -t agent-swarm .
 
+# Create the API key once. Clients and workers use the same value.
+echo "API_KEY=$(openssl rand -hex 32)" >> .env
+
 # Run (persists database to ./agent-swarm-db.sqlite on host)
 docker run -d --name agent-swarm -p 3013:3013 \
-  -e API_KEY=your-secret-key \
+  --env-file .env \
   -v $(pwd)/agent-swarm-db.sqlite:/app/agent-swarm-db.sqlite \
   agent-swarm
 ```

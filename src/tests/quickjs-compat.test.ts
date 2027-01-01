@@ -3,8 +3,13 @@ import { checkQuickJSCompat, type QuickJSCompatRule } from "../scripts-runtime/q
 
 const wrap = (body: string) => `export default async (args, ctx) => {\n${body}\n};`;
 
-// One positive (flagged) and one negative (clean, but close) fixture per rule.
-const FIXTURES: Array<{ rule: QuickJSCompatRule; flagged: string; clean: string }> = [
+// One positive (flagged) and one negative (clean, but close) fixture per rule or `name`.
+const FIXTURES: Array<{
+  rule: QuickJSCompatRule;
+  name?: string;
+  flagged: string;
+  clean: string;
+}> = [
   {
     rule: "bunGlobal",
     flagged: wrap("return Bun.hash('x');"),
@@ -31,9 +36,23 @@ const FIXTURES: Array<{ rule: QuickJSCompatRule; flagged: string; clean: string 
     clean: wrap("const bytes: Buffer | null = null; return { Buffer: bytes };"),
   },
   {
+    rule: "unsupportedGlobal",
+    name: "Intl member",
+    flagged: wrap("return new Intl.RelativeTimeFormat('en').format(-1, 'day');"),
+    clean: wrap(
+      "const options: Intl.PluralRulesOptions | null = null; return [options, typeof Intl.PluralRules, new Intl.NumberFormat('en').format(1), Intl.DateTimeFormat('en').format(0)];",
+    ),
+  },
+  {
+    rule: "unsupportedGlobal",
+    name: "destructured Intl member",
+    flagged: wrap("const { PluralRules } = Intl; return new PluralRules('en').select(1);"),
+    clean: wrap("const { NumberFormat } = Intl; return new NumberFormat('en').format(1);"),
+  },
+  {
     rule: "cryptoSubtle",
-    flagged: wrap("return crypto.subtle.digest('SHA-256', new Uint8Array());"),
-    clean: wrap("return crypto.randomUUID();"),
+    flagged: wrap("return crypto.subtle.digest('SHA-1', new Uint8Array());"),
+    clean: wrap("return crypto.subtle.digest('SHA-256', new Uint8Array());"),
   },
   {
     rule: "responseBody",
@@ -58,14 +77,14 @@ const FIXTURES: Array<{ rule: QuickJSCompatRule; flagged: string; clean: string 
 ];
 
 describe("checkQuickJSCompat", () => {
-  for (const { rule, flagged, clean } of FIXTURES) {
-    test(`${rule}: flags the positive fixture`, () => {
+  for (const { rule, name = rule, flagged, clean } of FIXTURES) {
+    test(`${name}: flags the positive fixture`, () => {
       const report = checkQuickJSCompat(flagged);
       expect(report.compatible).toBe(false);
       expect(report.findings.map((finding) => finding.rule)).toContain(rule);
     });
 
-    test(`${rule}: passes the negative fixture`, () => {
+    test(`${name}: passes the negative fixture`, () => {
       expect(checkQuickJSCompat(clean)).toEqual({ compatible: true, findings: [] });
     });
   }

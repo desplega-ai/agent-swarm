@@ -1066,7 +1066,7 @@ export interface paths {
         };
         /**
          * List approval requests with optional filters
-         * @description Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
+         * @description A person gets the requests that they may see: without a source task, from a session that they may read, or about them (they or their role are listed as approvers, they answered, or it was asked for them). Agents and the shared key with no picked person get all. Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.
          */
         get: {
             parameters: {
@@ -1238,7 +1238,7 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                                 questionCount: number;
-                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). */
+                                /** @description Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). False for a request that the caller sees only with the all-users session scope. */
                                 viewerCanRespond?: boolean;
                             }[];
                         };
@@ -1317,7 +1317,10 @@ export interface paths {
                         };
                         /** Format: uuid */
                         workflowRunId?: string;
-                        /** Format: uuid */
+                        /**
+                         * Format: uuid
+                         * @description Refused with 403: only the workflow engine creates the request of a step.
+                         */
                         workflowRunStepId?: string;
                         /** Format: uuid */
                         sourceTaskId?: string;
@@ -1478,7 +1481,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller may not post to a requested Slack or Chat SDK channel */
+                /** @description The request names a workflow step, or the caller may not post to a requested Slack or Chat SDK channel */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1649,6 +1652,15 @@ export interface paths {
                                 };
                             };
                         };
+                    };
+                };
+                /** @description Caller may not see this request */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Not found */
@@ -1847,7 +1859,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Caller is an agent, or is not one of the request's approvers */
+                /** @description Caller is an agent, may not see this request, or is not one of the request's approvers */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2045,7 +2057,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Caller may not cancel this request */
+                /** @description Caller may not see or cancel this request */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -11716,7 +11728,7 @@ export interface paths {
         };
         /**
          * List what left the inbox of one person
-         * @description What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.
+         * @description What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, failures whose work a newer run of the workflow did, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.
          */
         get: {
             parameters: {
@@ -19863,7 +19875,7 @@ export interface paths {
         put?: never;
         /**
          * Mark task as completed, failed, or skipped (runner endpoint)
-         * @description `skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.
+         * @description `skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `completed` or `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.
          */
         post: {
             parameters: {
@@ -22808,7 +22820,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks */
+                /** @description Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks or to use a clonePath that is not a folder directly under /workspace/personal/repos */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -37234,6 +37246,12 @@ export interface components {
                 /** @enum {string} */
                 verified: "true" | "false" | "unchecked";
             }[];
+            /** @description What the finished result in `why` needs from the person, as a small model read it. Only in the lane `review`, and only when the swarm knows it: treat an item without it as one that needs something. */
+            ask?: {
+                needs: boolean;
+                /** @description One line of at most 90 characters */
+                text: string | null;
+            };
             agent: {
                 id: string;
                 name: string;
@@ -37287,12 +37305,14 @@ export interface components {
                  * @enum {string}
                  */
                 how: "done" | "answered" | "discarded" | "withdrawn" | "expired" | "merged" | "closed" | "quiet";
-                /** @description When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity. */
+                /** @description When it ended. With `repaired`: when the newer run ended. For all other `quiet` ones, and for some things that closed more than 14 days ago: the last activity. */
                 at: string;
                 /** @description "You", a name, or null when nobody is known */
                 by: string | null;
                 /** @description The label of the picked answer, or the text, when it was one question */
                 answer: string | null;
+                /** @description True for a failure whose work a newer run of the workflow did, or a retry in the same run. `how` is then `quiet`. */
+                repaired?: boolean;
             };
         };
         /** @description What the sessions of this item are about. Sessions with the same main thing are one item. */

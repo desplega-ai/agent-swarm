@@ -727,6 +727,10 @@ The `validate` executor runs after a step to check output quality. It can:
 - **Halt** — stop the workflow run
 - **Retry** — re-execute the previous step
 
+To check one node, add a `validation` block to it. `validation.executor` names the validator (default `validate`), and `validation.config` is its config. Saving a workflow checks that config against the validator and refuses an unknown executor or a config that cannot run. Fields that hold a `{{token}}` are checked when the step runs. When a check fails, the step error starts with `Validation failed` and then gives the validator's own error, if it has one.
+
+The `validation` block and a node-level `outputSchema` also apply to nodes that pause the run: `wait`, `human-in-the-loop` and `sub-workflow`. The check runs when the wait ends, the person answers or the child run completes, before the next node starts. The step fails when its output does not match the `outputSchema`, or when a validator with `mustPass: true` fails.
+
 ### Cross-Node Data Access (`inputs` Mapping)
 
 By default, upstream step outputs are **not** available for interpolation. Built-in `trigger`, `input`, `workflow`, `swarm`, and `run` context remains available for ordinary config values. To access another node's output, declare an `inputs` mapping on the node:
@@ -888,7 +892,7 @@ Set `allowOther: true` on a `single-select` or `multi-select` question to add an
   "options": [{ "value": "staging", "label": "Staging" }, { "value": "prod", "label": "Production" }] }
 ```
 
-When the node executes, it creates an approval request accessible at `/approval-requests/{id}` in the dashboard. The workflow run pauses until a human responds. Upon resolution, a follow-up task is created for the requesting agent and the workflow resumes via the appropriate `next` port. Cancelling the run or its human-in-the-loop step marks the pending request as cancelled, rejects later responses, and updates any linked Slack approval thread so reviewers do not act on a stale gate.
+When the node executes, it creates an approval request accessible at `/approval-requests/{id}` in the dashboard. Everybody who can use the dashboard can see it, because the request of a node belongs to no session. The workflow run pauses until a human responds. Upon resolution, a follow-up task is created for the requesting agent and the workflow resumes via the appropriate `next` port. Cancelling the run or its human-in-the-loop step marks the pending request as cancelled, rejects later responses, and updates any linked Slack approval thread so reviewers do not act on a stale gate.
 
 The dashboard validates every required response before submission. Missing or invalid approval, text, select, and boolean answers are marked inline and keep **Submit Response** disabled; if the server rejects a response, its error is shown directly so the user can correct it.
 

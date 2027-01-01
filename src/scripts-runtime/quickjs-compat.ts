@@ -46,7 +46,6 @@ const UNSUPPORTED_GLOBALS = new Set([
   "EventTarget",
   "File",
   "FormData",
-  "Intl",
   "ReadableStream",
   "Request",
   "TransformStream",
@@ -58,6 +57,8 @@ const UNSUPPORTED_GLOBALS = new Set([
   "queueMicrotask",
   "setImmediate",
 ]);
+// The Intl members quickjs-web-shims.ts defines; reading any other one gives undefined.
+const SUPPORTED_INTL_MEMBERS = new Set(["DateTimeFormat", "NumberFormat"]);
 const RESPONSE_BODY_METHODS = new Set(["arrayBuffer", "blob", "formData", "bytes"]);
 const LOCALE_METHODS = new Set(["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]);
 const FS_STDLIB = new Set(["glob", "grep"]);
@@ -336,6 +337,26 @@ function literalUrl(arg: ts.Expression | undefined, resolve: ConstInitializer): 
   }
 }
 
+function isSha256AlgorithmArg(arg: ts.Expression | undefined): boolean {
+  if (!arg) return false;
+  const node = unwrap(arg);
+  if (ts.isStringLiteralLike(node)) {
+    return node.text.toUpperCase() === "SHA-256";
+  }
+  if (ts.isObjectLiteralExpression(node)) {
+    const nameProp = node.properties.find(
+      (prop): prop is ts.PropertyAssignment =>
+        ts.isPropertyAssignment(prop) &&
+        ((ts.isIdentifier(prop.name) && prop.name.text === "name") ||
+          (ts.isStringLiteralLike(prop.name) && prop.name.text === "name")),
+    );
+    if (!nameProp) return false;
+    const value = unwrap(nameProp.initializer);
+    return ts.isStringLiteralLike(value) && value.text.toUpperCase() === "SHA-256";
+  }
+  return false;
+}
+
 export function checkQuickJSCompat(
   source: string,
   options: { fsMode?: string } = {},
@@ -375,6 +396,11 @@ export function checkQuickJSCompat(
     }
   };
 
+  const reportIntlMember = (name: string, node: ts.Node) => {
+    if (SUPPORTED_INTL_MEMBERS.has(name)) return;
+    add("unsupportedGlobal", `Intl.${name} is not available under quickjs`, node);
+  };
+
   const visit = (node: ts.Node) => {
     if (isTypeOnly(node)) return;
 
@@ -390,6 +416,7 @@ export function checkQuickJSCompat(
     if (ts.isPropertyAccessExpression(node)) {
       const member = node.name.text;
       const owner = globalName(node.expression, isLocal);
+      if (owner === "Intl" && !ts.isTypeOfExpression(node.parent)) reportIntlMember(member, node);
       if (isGlobalThis(node.expression) && !ts.isTypeOfExpression(node.parent)) {
         reportGlobal(member, node);
       }
@@ -406,7 +433,20 @@ export function checkQuickJSCompat(
         );
       }
       if (member === "subtle" && owner === "crypto") {
-        add("cryptoSubtle", "crypto.subtle is not available under quickjs", node);
+        const parentCall =
+          ts.isPropertyAccessExpression(node.parent) &&
+          node.parent.name.text === "digest" &&
+          ts.isCallExpression(node.parent.parent) &&
+          node.parent.parent.expression === node.parent
+            ? node.parent.parent
+            : null;
+        if (!parentCall || !isSha256AlgorithmArg(parentCall.arguments[0])) {
+          add(
+            "cryptoSubtle",
+            "only bounded crypto.subtle.digest('SHA-256', data) is available under quickjs",
+            node,
+          );
+        }
       }
       if (
         FS_STDLIB.has(member) &&
@@ -435,6 +475,18 @@ export function checkQuickJSCompat(
         if (FS_STDLIB.has(name)) {
           add("fsStdlib", `ctx.stdlib.${name} needs filesystem access, which quickjs lacks`, node);
         }
+      }
+    }
+
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer &&
+      globalName(node.initializer, isLocal) === "Intl"
+    ) {
+      for (const element of node.name.elements) {
+        if (element.dotDotDotToken) continue;
+        reportIntlMember((element.propertyName ?? element.name).getText(sourceFile), node);
       }
     }
 
@@ -468,7 +520,7 @@ export function checkQuickJSCompat(
         if (LOCALE_METHODS.has(method) && node.arguments.length > 0) {
           add(
             "localeFormat",
-            `${method}(locale, options) ignores its arguments under quickjs (no Intl)`,
+            `${method}(locale, options) ignores its arguments under quickjs; use Intl.DateTimeFormat or Intl.NumberFormat`,
             node,
           );
         }

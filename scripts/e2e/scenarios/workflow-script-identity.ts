@@ -44,10 +44,11 @@ async function runScriptWorkflow(
 }
 
 /**
- * Flow `workflow-script-identity`: with WORKFLOW_SCRIPT_DROP_PRIVILEGES on, a root API with
- * setpriv runs `script` nodes as nobody and names a `cwd` that nobody cannot read. An API that
- * cannot switch users refuses the node of an agent's workflow before it spawns, and still runs an
- * operator's. With the variable off, an agent's node keeps the user of the API.
+ * Flow `workflow-script-identity`: with WORKFLOW_SCRIPT_DROP_PRIVILEGES unset or true, a root API
+ * with setpriv runs `script` nodes as nobody and names a `cwd` that nobody cannot read. An API that
+ * cannot switch users runs the node as its own user when the variable is unset, with one warning in
+ * the log. When it is true, that API refuses the node of an agent's workflow before it spawns, and
+ * still runs an operator's. With the variable false, an agent's node keeps the user of the API.
  */
 export const workflowScriptIdentity: Scenario = {
   name: "workflow-script-identity",
@@ -55,22 +56,41 @@ export const workflowScriptIdentity: Scenario = {
   async run(ctx) {
     const euid = process.geteuid?.() ?? -1;
     const canDrop = process.platform === "linux" && euid === 0 && Bun.which("setpriv") !== null;
+    const reducedUid = canDrop ? UNPRIVILEGED_UID : euid;
     const agentId = await registerAgent(ctx, "workflow-script-identity");
     const dir = mkdtempSync(join(tmpdir(), "e2e-workflow-script-identity-"));
     try {
+      for (const label of ["unset", "unset-again"]) {
+        const unset = await runScriptWorkflow(
+          ctx,
+          label,
+          { script: "echo uid=$(id -u)=" },
+          agentId,
+        );
+        expect(
+          unset.status === "completed" && unset.text.includes(`uid=${reducedUid}=`),
+          `variable unset: the node must run as uid ${reducedUid}: ${unset.text.slice(0, 500)}`,
+        );
+      }
+      const warnings = (await ctx.sutLog()).split("script nodes run as the user of the API").length;
+      expect(
+        warnings - 1 === (canDrop ? 0 : 1),
+        `variable unset: expected ${canDrop ? "no warning" : "one warning"}, got ${warnings - 1}`,
+      );
+
+      await ctx.restartSut({ env: { WORKFLOW_SCRIPT_DROP_PRIVILEGES: "false" } });
       const off = await runScriptWorkflow(ctx, "off", { script: "echo uid=$(id -u)=" }, agentId);
       expect(
         off.status === "completed" && off.text.includes(`uid=${euid}=`),
-        `variable off: the node must keep the API user: ${off.text.slice(0, 500)}`,
+        `variable false: the node must keep the API user: ${off.text.slice(0, 500)}`,
       );
 
       await ctx.restartSut({ env: { WORKFLOW_SCRIPT_DROP_PRIVILEGES: "true" } });
 
       const operator = await runScriptWorkflow(ctx, "operator", { script: "echo uid=$(id -u)=" });
-      const operatorUid = canDrop ? UNPRIVILEGED_UID : euid;
       expect(
-        operator.status === "completed" && operator.text.includes(`uid=${operatorUid}=`),
-        `an operator's node must run as uid ${operatorUid}: ${operator.text.slice(0, 500)}`,
+        operator.status === "completed" && operator.text.includes(`uid=${reducedUid}=`),
+        `an operator's node must run as uid ${reducedUid}: ${operator.text.slice(0, 500)}`,
       );
 
       const marker = join(dir, "spawned");

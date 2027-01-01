@@ -59,6 +59,7 @@ import {
 import { initGitHub } from "../github";
 import { initGitLab } from "../gitlab";
 import { stopHeartbeat } from "../heartbeat";
+import { startInboxAsks } from "../inbox/asks";
 import { startInboxLiveUpdates } from "../inbox/realtime";
 import { startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
 import { initJira } from "../jira";
@@ -86,7 +87,7 @@ import { setTelemetryDbEngine, telemetry } from "../telemetry";
 import { flushOrgActivity } from "../telemetry-activity";
 import { startTelemetryTicker } from "../telemetry-snapshot";
 import { API_DRAINING_HEADER } from "../utils/api-drain";
-import { getApiKey } from "../utils/api-key";
+import { getApiKey, isPublishedApiKey } from "../utils/api-key";
 import { ensure, initialize } from "../utils/business-use";
 import {
   getConfiguredAppUrls,
@@ -549,6 +550,7 @@ const { attachControllerTransport } = await import("./controllers-connect");
 const detachControllers = attachControllerTransport(httpServer);
 const stopWorkerNudges = startWorkerNudgeListener();
 const taskAutoTitles = startTaskAutoTitleListener();
+const stopInboxAsks = startInboxAsks();
 const stopInboxLiveUpdates = startInboxLiveUpdates();
 const stopRoomDeletion = realtimeBus.subscribe("room:namespace-deleted", (namespace) => {
   void Promise.resolve(removeNamespaceRooms(String(namespace))).catch((error) =>
@@ -560,6 +562,7 @@ globalState.__closeRealtime = () => {
   detachControllers();
   stopWorkerNudges();
   taskAutoTitles.stop();
+  stopInboxAsks();
   stopInboxLiveUpdates();
   stopRoomDeletion();
 };
@@ -759,6 +762,12 @@ try {
   );
 }
 
+// Before the config load, which reads it, and before any embed: the provider
+// exempts only the deployment env's base URL from the SSRF check, and it fixes
+// that choice when it builds its client.
+// The startup copy, not the live env: stored config and seeders write the live env.
+setDeploymentEnvReader(startupEnvValue);
+
 let startupConfigsInjected: string[] = [];
 try {
   startupConfigsInjected = await loadGlobalConfigsIntoEnv(true);
@@ -768,10 +777,6 @@ try {
   throw err;
 }
 warnIfCorsAllowsAnyOrigin();
-// Before any embed: the provider exempts only the deployment env's base URL
-// from the SSRF check, and it fixes that choice when it builds its client.
-// The startup copy, not the live env: stored config and seeders write the live env.
-setDeploymentEnvReader(startupEnvValue);
 
 // Register every stored secret (config secrets of all scopes, OAuth and MCP
 // OAuth credentials, script API tokens) with the scrubber before listen, so
@@ -918,6 +923,11 @@ httpServer
       setApiLoopbackBaseUrl(`http://127.0.0.1:${boundAddress.port}`);
     }
     console.log(`MCP HTTP server running on http://localhost:${port}/mcp`);
+    if (isPublishedApiKey(apiKey)) {
+      console.warn(
+        "[startup] WARNING: API_KEY is an example value from the public docs, so anyone who can reach this API has full access. Generate a key with `openssl rand -hex 32`, set it on the API and every worker, and restart them.",
+      );
+    }
 
     // Webhook signature handlers (if configured), before the first await below:
     // /health answers as soon as the server listens, and a delivery that lands

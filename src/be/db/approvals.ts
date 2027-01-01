@@ -1,4 +1,4 @@
-import type { ApprovalListFilter, HistoryPage } from "@desplega/storage";
+import type { ApprovalListFilter, ApprovalViewer, HistoryPage } from "@desplega/storage";
 import { publishInboxChanged } from "../../inbox/realtime";
 import { type ScrubbedText, scrubObject, scrubSecrets } from "../../utils/secret-scrubber";
 import { isChatApprovalChannel } from "../../workflows/approval-inline";
@@ -87,6 +87,9 @@ export async function listSettledApprovalRequests(
 export interface ApprovalRequestListFilters {
   status?: string;
   workflowRunId?: string;
+  ids?: string[];
+  /** Only what this person may see (`approvalViewer`). Omitted: all requests. */
+  visibleTo?: ApprovalViewer;
   limit?: number;
 }
 
@@ -95,6 +98,8 @@ export function approvalListFilter(filters?: ApprovalRequestListFilters): Approv
   return {
     status: filters?.status || undefined,
     workflowRunId: filters?.workflowRunId || undefined,
+    ids: filters?.ids,
+    visibleTo: filters?.visibleTo,
     limit: filters?.limit ?? 100,
   };
 }

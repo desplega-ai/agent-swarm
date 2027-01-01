@@ -8,6 +8,7 @@ import {
   boxOf,
   callAs,
   card,
+  citeButton,
   expectBigControls,
   expectFreeReceipt,
   fakeAgentFs,
@@ -18,11 +19,13 @@ import {
   LIVE,
   linesOf,
   mergeRequest,
+  messageBox,
   NEXT_POLL,
   panelComposer,
   phoneBar,
   pullRequestWatch,
   putInLater,
+  quotesOf,
   receipt,
   removeConfig,
   selectBar,
@@ -118,13 +121,15 @@ test("several questions keep Send and their count, and several answers have one 
   await expect(form.getByText("Pick one option")).toBeVisible();
   await form.getByRole("radio", { name: "Team" }).click();
   await expect(form.getByText("1 of 2 answered")).toBeVisible();
+  // One pick is the whole answer: the question is a line now, and the next one is open.
+  await expect(form.getByRole("button", { name: "Which plan? Team" })).toBeVisible();
+  await expect(form.getByRole("textbox")).toBeVisible();
   // J goes to the next item, and not to the next question.
   await page.keyboard.press("j");
   await expect(picks).toBeFocused();
   await page.keyboard.press("k");
   await expect(form).toBeFocused();
   await expect(form.getByText("1 of 2 answered")).toBeVisible();
-  await form.getByRole("tab", { name: /^Question 2/ }).click();
   await form.getByRole("textbox").fill("It has more seats");
   await expect(form.getByText("2 of 2 answered")).toBeVisible();
   await send.click();
@@ -135,6 +140,97 @@ test("several questions keep Send and their count, and several answers have one 
   for (const name of ["Free", "Team"]) await picks.getByRole("checkbox", { name }).click();
   await picks.getByRole("button", { name: "Send: Free, Team" }).click();
   await expect(receipt(page, "Free, Team Two answers")).toBeVisible();
+  await clean.assertClean();
+});
+
+test("many questions are a list with one open, and each has its reason and its answer", async ({
+  page,
+  api,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const options = ["Review", "Merge anyway", "Take it over", "Close it"].map((label) => ({
+    value: label,
+    label,
+  }));
+  const questions = Array.from({ length: 21 }, (_, n) => ({
+    id: `pr-${n + 1}`,
+    type: "single-select",
+    label: `[shop#${n + 1}](https://github.com/acme/shop/pull/${n + 1}): Repair **part ${n + 1}**`,
+    description: `Waits for ${n + 1} days.`,
+    options,
+    required: false,
+  }));
+  const requestId = await askApproval(api, "Stalled pull requests (21)", { questions });
+  await askApproval(api, "The next list", { questions });
+  await page.goto("/inbox");
+  const form = card(page, "Stalled pull requests (21)");
+  const lines = form.getByRole("list", { name: "Questions" }).getByRole("listitem");
+  const open = (n: number) => form.getByText(`Waits for ${n} days.`);
+  const count = (n: number) => form.getByText(`${n} of 21 answered`);
+  await expect(lines).toHaveCount(21);
+  // The reason stands once, with its question. The others are lines without marks.
+  await expect(open(1)).toHaveCount(1);
+  await expect(form.getByText(/^Waits for/)).toHaveCount(1);
+  await expect(lines.nth(1)).toHaveText("shop#2: Repair part 2");
+  await expect(form.getByRole("link", { name: "shop#1" })).toHaveAttribute(
+    "href",
+    "https://github.com/acme/shop/pull/1",
+  );
+  const [first, second] = [await boxOf(lines.nth(1)), await boxOf(lines.nth(2))];
+  expect(second.y - first.y).toBe(first.height);
+  // The list goes under the bar.
+  const skip = form.getByRole("button", { name: "Skip all" });
+  await expect(skip).toBeInViewport({ ratio: 1 });
+  await expect(lines.last()).not.toBeInViewport();
+
+  // A key and a click both answer, and the next question opens. An arrow leaves one out.
+  await page.keyboard.press("2");
+  await expect(lines.first()).toHaveText(/part 1Merge anyway$/);
+  await expect(open(2)).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(open(3)).toBeVisible();
+  await form.getByRole("radio", { name: "Close it" }).click();
+  await expect(lines.nth(2)).toHaveText(/part 3Close it$/);
+  await expect(open(4)).toBeVisible();
+  await expect(count(2)).toBeVisible();
+  await lines.nth(9).click();
+  await page.keyboard.press("1");
+  await expect(open(11)).toBeVisible();
+  const send = form.getByRole("button", { name: "Send 3 answers" });
+  await expect(send).toBeVisible();
+
+  // An answer can go away again.
+  await lines.nth(2).click();
+  await expect(form.getByRole("radio", { name: "Close it" })).toBeChecked();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await expect(count(2)).toBeVisible();
+  await expect(open(3)).toBeVisible();
+  // To the end: the last question is whole over the bar.
+  await lines.nth(19).click();
+  await page.keyboard.press("ArrowDown");
+  await expect(open(21)).toBeInViewport({ ratio: 1 });
+  const close = form.getByRole("radio", { name: "Close it" });
+  const bar = await boxOf(form.getByRole("button", { name: "Send 2 answers" }));
+  const last = await boxOf(close);
+  expect(last.y + last.height).toBeLessThan(bar.y);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const sent = receipt(page, "Answered Stalled pull requests (21)");
+  await expect(sent).toBeVisible();
+  // Its line does not cover the buttons of the next long list.
+  const nextSkip = card(page, "The next list").getByRole("button", { name: "Skip all" });
+  await expect(async () => {
+    const [line, button] = [await boxOf(sent), await boxOf(nextSkip)];
+    expect(line.y + line.height).toBeLessThanOrEqual(button.y);
+  }).toPass({ timeout: 3_000 });
+  await expect
+    .poll(async () => {
+      const { approvalRequest } = await api.get<{ approvalRequest: { responses: unknown } }>(
+        `/api/approval-requests/${requestId}`,
+      );
+      return approvalRequest.responses;
+    }, NEXT_POLL)
+    .toEqual({ "pr-1": "Merge anyway", "pr-10": "Review" });
   await clean.assertClean();
 });
 
@@ -665,8 +761,107 @@ test.describe("with a finger", () => {
     await receipt(page, "Done Write the long report").getByRole("button", { name: "Undo" }).tap();
     await expect(card(page, "Write the long report")).toBeVisible();
 
+    // Reply opens a box in the card, and an empty one closes.
+    const item = card(page, "Write the long report");
+    const field = messageBox(item);
+    const reply = bar.getByRole("button", { name: "Reply" });
+    const send = bar.getByRole("button", { name: "Send" });
+    const close = bar.getByRole("button", { name: "Close" });
+    const title = item.getByRole("heading");
+    // The card stands still again.
+    await title.tap({ trial: true });
+    const titlePlace = await boxOf(title);
+    await reply.tap();
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    // Send waits for a text, and a tap on it leaves the keyboard open.
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    await send.tap({ force: true });
+    await page.waitForTimeout(300);
+    await expect(field).toBeFocused();
+    await expect(close).toBeVisible();
+    await expect(bar.getByRole("link", { name: "Open session" })).toBeVisible();
+    await expect(good).toHaveCount(0);
+    expect(await boxOf(title)).toEqual(titlePlace);
+    await title.tap();
+    await expect(field).toHaveCount(0);
+    await expect(good).toBeVisible();
+    // The menu of iOS ends 60 px over or under a selection. The button stands behind it.
+    const cite = citeButton(page);
+    const lines = item.getByText("One more line of the result.");
+    const stage = await boxOf(page.locator("[data-inbox-stage]"));
+    const select = (line: Locator) =>
+      line.evaluate((element) => window.getSelection()!.selectAllChildren(element));
+    // Safari does not say when the finger leaves a handle.
+    await lines.first().dispatchEvent("pointerdown", { pointerType: "touch" });
+    // With no room over and under a long one, the button stands on the text, clear of both ends.
+    const all = item.locator("[data-outcome-text]");
+    const view = page.locator("[data-inbox-stage] > div").first();
+    await view.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await select(all);
+    await expect(async () => {
+      const [text, button] = [await boxOf(all), await boxOf(cite)];
+      const end = Math.min(text.y + text.height, stage.y + stage.height);
+      expect(button.y - text.y).toBeGreaterThanOrEqual(60);
+      expect(end - button.y - button.height).toBeGreaterThanOrEqual(60);
+    }).toPass({ timeout: 3_000 });
+    for (const [line, side] of [
+      [lines.first(), "under"],
+      [lines.last(), "over"],
+    ] as const) {
+      await select(line);
+      await expect(async () => {
+        const [text, button] = [await boxOf(line), await boxOf(cite)];
+        const isUnder = button.y > text.y;
+        expect(isUnder).toBe(side === "under");
+        const [over, under] = isUnder ? [text, button] : [button, text];
+        expect(under.y - over.y - over.height).toBeGreaterThanOrEqual(60);
+        expect(button.y).toBeGreaterThanOrEqual(stage.y);
+        expect(button.y + button.height).toBeLessThanOrEqual(stage.y + stage.height);
+      }).toPass({ timeout: 3_000 });
+    }
+    // The keyboard leaves room for the quote.
+    await cite.tap();
+    await expect(field).toBeFocused();
+    await keyboard(page, { offsetTop: 0, height: 300 });
+    await expect(quotesOf(item)).toBeInViewport({ ratio: 1 });
+    await keyboard(page, { offsetTop: 0, height: 664 });
+    await item.getByRole("button", { name: "Remove citation 1" }).tap();
+    await expect(field).toHaveCount(0);
+    // The keyboard takes room. Who saw the end of the answer still sees it, over the box.
+    const end = item.getByText("One more line of the result.").last();
+    await page.keyboard.press("End");
+    await expect(end).toBeInViewport({ ratio: 1 });
+    await reply.tap();
+    await expect(field).toBeFocused();
+    await keyboard(page, { offsetTop: 0, height: 380 });
+    await expect.poll(async () => (await boxOf(bar)).y).toBeLessThan(380);
+    await expect(end).toBeInViewport({ ratio: 1 });
+    const [line, box] = [await boxOf(end), await boxOf(field)];
+    expect(line.y + line.height).toBeLessThanOrEqual(box.y);
+    await keyboard(page, { offsetTop: 0, height: 664 });
+    // Enter is a new line here, and the bar sends.
+    await expect(field).toHaveAttribute("contenteditable", "true");
+    await field.pressSequentially("Make it short");
+    await field.press("Enter");
+    await field.pressSequentially("And add a joke");
+    await expect(bar.getByRole("button", { name: /^(Done|Reply)$/ })).toHaveCount(0);
+    await expectBigControls(page);
+    await send.tap();
+    await expect(card(page, "Write the short report")).toBeVisible();
+    await expectFreeReceipt(page);
+    await receipt(page, "Sent Write the long report").getByRole("button", { name: "Undo" }).tap();
+    await expect(field.locator("p")).toHaveText(["Make it short", "And add a joke"]);
+    // Close only takes the keyboard away.
+    await expect(close).toHaveCount(0);
+    await field.tap();
+    await close.tap();
+    await expect(close).toHaveCount(0);
+    await expect(field).not.toBeFocused();
+    await expect(field.locator("p")).toHaveCount(2);
+
     // The keyboard of a phone makes the visible part of the page smaller, and can move it.
-    await bar.getByRole("link", { name: "Reply" }).tap();
+    await bar.getByRole("link", { name: "Open session" }).tap();
     const panel = page.getByRole("dialog", { name: "Side panel" });
     const edges = [
       panel.getByRole("button", { name: "Back to the inbox" }),
@@ -692,6 +887,90 @@ test.describe("with a finger", () => {
     await expect(page.getByRole("main")).toBeVisible();
     await expect(viewport).not.toHaveAttribute("content", /maximum-scale/);
     expect(await pinch()).toBe(true);
+    await sessions.close();
+  });
+
+  test("a sheet with a field stands on the keyboard", async ({ page, api, seed, swarm }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.answered("Write the report", "It is ready.");
+    await page.goto("/inbox");
+    const field = page.getByRole("textbox", { name: "New task" });
+    await page.getByRole("button", { name: /open the list$/ }).tap();
+    await page.getByRole("button", { name: "New task" }).tap();
+    const sheet = page.getByRole("dialog", { name: "New task" });
+    await field.tap();
+    await expect(field).toBeFocused();
+    const tell = (event: string, visible: Record<string, number>, innerHeight: number) =>
+      page.evaluate(
+        ([event, visible, innerHeight]) => {
+          for (const [key, value] of Object.entries(visible))
+            Object.defineProperty(window.visualViewport, key, { value, configurable: true });
+          window.visualViewport!.dispatchEvent(new Event(event));
+          Object.defineProperty(window, "innerHeight", { value: innerHeight, configurable: true });
+        },
+        [event, visible, innerHeight] as const,
+      );
+    // Safari on iOS 27 tells the height, moves the page up to the field, and tells that at the end.
+    const place = await boxOf(sheet);
+    await tell("resize", { height: 334 }, 664);
+    await page.waitForTimeout(100);
+    expect(await boxOf(sheet)).toEqual(place);
+    await tell("scroll", { offsetTop: 330 }, 334);
+    await expect(async () => {
+      const [box, text] = [await boxOf(sheet), await boxOf(field)];
+      expect(Math.round(box.y + box.height)).toBe(330 + 334);
+      expect(box.y).toBeGreaterThan(330);
+      expect(text.y).toBeGreaterThan(330);
+    }).toPass({ timeout: 3_000 });
+    await sessions.close();
+  });
+
+  test("a keyboard that changes its height leaves the end of the answer over the box", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    await sessions.answered("Write the report", "One more line of the result.\n\n".repeat(6));
+    const item = card(page, "Write the report");
+    const end = item.getByText("One more line of the result.").last();
+    await page.goto("/inbox");
+    // All of it is in view, so the person never scrolls.
+    await expect(end).toBeInViewport({ ratio: 1 });
+    // The editor is here before the first tap, so the focus goes to it at once. In Safari, a second
+    // change of the focus while the keyboard comes leaves an empty strip over the keyboard.
+    await page.evaluate(async () => {
+      const editor = () =>
+        performance.getEntriesByType("resource").find(({ name }) => /composer-editor/.test(name));
+      while (!editor()) await new Promise((resolve) => setTimeout(resolve, 50));
+      await import(editor()!.name);
+      const { dataset } = document.body;
+      document.addEventListener("focusin", ({ target }) => {
+        const field = target as Element;
+        if (field.matches("textarea, [role=textbox]"))
+          dataset.fields = `${dataset.fields ?? ""}${field.tagName} `;
+      });
+    });
+    await phoneBar(page).getByRole("button", { name: "Reply" }).tap();
+    await expect(messageBox(item)).toBeFocused();
+    await expect(page.locator("body")).toHaveAttribute("data-fields", "DIV ");
+    // From letters to signs, and back.
+    const bar = phoneBar(page);
+    for (const height of [380, 350, 380, 382]) {
+      await keyboard(page, { offsetTop: 0, height });
+      // The first resize waits for Safari to settle. Check each layout only
+      // once the action bar has reached the requested keyboard edge.
+      await expect(async () => {
+        const actions = await boxOf(bar);
+        expect(Math.round(actions.y + actions.height)).toBe(height);
+        const [line, box] = [await boxOf(end), await boxOf(messageBox(item))];
+        expect(line.y + line.height).toBeLessThanOrEqual(box.y);
+      }).toPass({ timeout: 3_000 });
+      await expect(end).toBeInViewport({ ratio: 1 });
+    }
     await sessions.close();
   });
 
@@ -1010,10 +1289,12 @@ test.describe("with a finger", () => {
     await toTheEnd();
     expect(await scrolled()).toBe(end);
     await swipe(page, lowest, 140);
-    await expect(page.getByRole("dialog", { name: /^Later: / })).toBeVisible();
+    const sheet = page.getByRole("dialog", { name: /^Later: / });
+    // It is up: for 15 ms after the finger, before a person sees it, Escape still closes the list.
+    await expect(sheet).toBeInViewport({ ratio: 1 });
     expect(await scrolled()).toBe(end);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: /^Later: / })).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
 
     await hold(page, lowest, isHeld);
     await expect(lowest).toBeInViewport({ ratio: 1 });
@@ -1044,6 +1325,71 @@ test.describe("with a finger", () => {
     await page.goBack();
     await expect(list).toHaveCount(0);
     await expect(card(page, "Merge the cart")).toBeVisible();
+    await sessions.close();
+  });
+
+  test("a swipe does not take a message that is not sent, and says why", async ({
+    page,
+    api,
+    seed,
+    swarm,
+  }) => {
+    await setFlag(api, "true");
+    const sessions = await sessionRunner(api, swarm, seed!.user.id);
+    for (let n = 1; n <= 3; n += 1)
+      await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+    await sessions.finished("Write the plan");
+    await page.goto("/inbox");
+    const list = theList(page);
+    const bar = phoneBar(page);
+    const row = (name: string) => list.getByRole("treeitem", { name });
+    const why = receipt(page, "Your message is not sent. Send or remove it first.");
+    const write = async (title: string) => {
+      const field = messageBox(card(page, title));
+      await bar.getByRole("button", { name: "Reply" }).tap();
+      await expect(field).toHaveAttribute("contenteditable", "true");
+      await field.pressSequentially("Make it shorter");
+      await bar.getByRole("button", { name: "Close" }).tap();
+    };
+    const openList = async () => {
+      await page.getByRole("button", { name: /open the list$/ }).tap();
+      await expect.poll(() => topOf(list)).toBeLessThan(100);
+    };
+    await write("Write the plan");
+    await openList();
+    const plan = row("Write the plan");
+    await swipe(page, plan, -140);
+    await expect(why).toBeVisible();
+    await expect(plan).toBeVisible();
+
+    // Alone in a selection, Done looks off, and a tap says why.
+    await expect(why).toHaveCount(0, NEXT_POLL);
+    const [top, acts] = [selectBar(page).first(), selectBar(page).last()];
+    await hold(page, plan, () => expect(top).toContainText("1 selected"));
+    const done = acts.getByRole("button", { name: "Done" });
+    await expect(done).toBeDisabled();
+    await done.tap({ force: true });
+    await expect(why).toBeVisible();
+    await acts.getByRole("button", { name: "Cancel" }).tap();
+
+    // A stack says how many lines go, and stays with the others.
+    const stack = row("Answers for your other tools");
+    await stack.tap();
+    await bar.getByRole("button", { name: "One by one" }).tap();
+    await expect(card(page, "Count the shelf 3")).toBeVisible();
+    await write("Count the shelf 3");
+    await page.keyboard.press("j");
+    await write("Count the shelf 2");
+    await page.getByRole("button", { name: "Back to Answers for your other tools 3" }).tap();
+    await openList();
+    await swipe(page, stack, -140, () => expect(stack).toContainText("Done 1"));
+    await expect(receipt(page, "Done Count the shelf 1")).toBeVisible();
+    // The row did not leave first: it would come back after 1.2 s.
+    expect((await boxOf(stack)).height).toBeGreaterThanOrEqual(44);
+    await expect(
+      receipt(page, "2 messages are not sent. Send or remove them first."),
+    ).toBeVisible();
+    await expect(stack).toContainText("Answers for your other tools (2)");
     await sessions.close();
   });
 
@@ -1371,7 +1717,8 @@ test("a file opens in the panel and large, and each tab closes on its own", asyn
 
   // A middle click closes another tab. The text in progress keeps the focus.
   await page.keyboard.press("Escape");
-  await item.getByRole("link", { name: "Reply" }).click();
+  await item.getByRole("link", { name: "Open session" }).click();
+  await (await panelComposer(panel)).click();
   const field = await followUp(panel, "Make it");
   const body = page.locator("body");
   await body.evaluate((element) => {
@@ -1465,11 +1812,36 @@ test("a change goes to the session, its item goes to Working, and the next one o
   const title = (await open.getAttribute("aria-label")) as string;
   const next = title === first ? second : first;
 
-  // The keys of the inbox are letters here.
+  // The card and the session have one message, with its quotes.
   await page.keyboard.press("r");
-  const change = "Add a joke, and keep the end";
-  const field = await followUp(sidePanel(page), change);
-  await expect(field).toHaveText(change);
+  await page.keyboard.type("Add a joke");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("o");
+  const field = await panelComposer(sidePanel(page));
+  await expect(field).toHaveText("Add a joke");
+  const result = sidePanel(page).getByText(`The result of ${title}`);
+  await result.evaluate((element) => window.getSelection()!.selectAllChildren(element));
+  await page.keyboard.press("c");
+  await expect(sidePanel(page).getByRole("group", { name: "Cited excerpts" })).toBeVisible();
+  // There is one box at a time: the one of the open session, and then the one of the card.
+  await expect(messageBox(open)).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Outcome selection" })).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(messageBox(open)).toHaveText("Add a joke");
+  await expect(open.getByRole("group", { name: "Cited excerpts" })).toHaveText(
+    `The result of ${title}`,
+  );
+  // The keys of the inbox are letters in both.
+  await page.keyboard.press("r");
+  await page.keyboard.type(", and keep");
+  await expect(messageBox(open)).toHaveText("Add a joke, and keep");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("o");
+  await (await panelComposer(sidePanel(page))).click();
+  await page.keyboard.press("ControlOrMeta+ArrowRight");
+  await followUp(sidePanel(page), " the end");
+  await expect(field).toHaveText("Add a joke, and keep the end");
   await expect(card(page, title)).toBeVisible();
   const created = page.waitForResponse(
     (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),
@@ -1538,7 +1910,7 @@ test("the keys stay with the panel or with the inbox, and a change with its item
   await isOpen(title);
 
   // The next item does not take the focus into its composer, and this one does not later.
-  await page.keyboard.press("r");
+  await (await panelComposer(panel)).click();
   await followUp(panel, "Make it short");
   await page.getByRole("button", { name: /^Next: / }).click();
   await isOpen(next);
@@ -1548,14 +1920,17 @@ test("the keys stay with the panel or with the inbox, and a change with its item
   await isOpen(title);
   const field = panel.getByRole("textbox", { name: "Follow up" });
   await expect(field).toHaveText("Make it short");
+  // The card knows it too, and does not take the focus.
+  await expect(
+    card(page, title).getByRole("button", { name: "Send in the session" }),
+  ).toBeVisible();
   await page.keyboard.press("j");
   await isOpen(next);
   await page.keyboard.press("k");
   await isOpen(title);
 
   // It does not go out at first. Retry counts as sent.
-  await page.keyboard.press("r");
-  await expect(field).toBeFocused();
+  await field.click();
   let failed = false;
   await page.route("**/api/tasks", (route) => {
     if (failed || route.request().method() !== "POST") return route.fallback();
@@ -1590,7 +1965,8 @@ test("an item that leaves does not take the text away that the person writes", a
   await withoutChannel(page);
   await page.goto(`/inbox?item=task:${id}`);
   await expect(card(page, title)).toBeFocused();
-  await page.keyboard.press("r");
+  await page.keyboard.press("o");
+  await (await panelComposer(sidePanel(page))).click();
   const field = await followUp(sidePanel(page), "Make it");
   await callAs(swarm, { "X-Swarm-User-Id": seed!.user.id }, "PATCH", "/api/inbox-state/bulk", {
     userId: seed!.user.id,
@@ -1765,7 +2141,8 @@ test("on a phone, the session opens over the item and gives the place back", asy
   await sheet.getByRole("button", { name: "Back to the inbox" }).click();
   await expect(sheet).toHaveCount(0);
 
-  await answers.getByRole("link", { name: "Reply" }).click();
+  await answers.getByRole("link", { name: "Open session" }).click();
+  await (await panelComposer(sheet)).click();
   await followUp(sheet, "Make it short");
   const created = page.waitForResponse(
     (response) => response.request().method() === "POST" && /\/api\/tasks$/.test(response.url()),

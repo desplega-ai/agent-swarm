@@ -179,9 +179,11 @@ function buildSandboxedCommandCore(
   const virtualMemoryMb = applyInterpreterFloor
     ? Math.max(limits.virtualMemoryMb, BUN_SANDBOX_VIRTUAL_MEMORY_MB)
     : limits.virtualMemoryMb;
-  const maxProcs = applyInterpreterFloor
-    ? Math.max(limits.maxProcs, JAVASCRIPT_RUNTIME_SANDBOX_MAX_PROCS)
-    : limits.maxProcs;
+  // RLIMIT_NPROC counts every process of the UID, and all scripts share the reduced user.
+  const maxProcs =
+    applyInterpreterFloor || runAs
+      ? Math.max(limits.maxProcs, JAVASCRIPT_RUNTIME_SANDBOX_MAX_PROCS)
+      : limits.maxProcs;
 
   const ulimits = [
     `ulimit -v ${Math.floor(virtualMemoryMb * 1024)} 2>/dev/null || true`,

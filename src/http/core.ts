@@ -24,6 +24,7 @@ import {
   MAX_EMPTY_POLLS,
   updateAgentStatus,
 } from "../be/db";
+import { readDeploymentEnv } from "../be/deployment-env";
 import {
   getRuntimeInstanceById,
   markRuntimeInstanceOffline,
@@ -92,6 +93,7 @@ import {
  * (only used by callers that want env-first semantics; no boot path does).
  * Reserved keys are filtered before decryption because they must remain
  * environment-only, even if legacy rows still exist in the DB.
+ * `DEPLOYMENT_FIRST_KEYS` are the exception: their deployment value wins.
  * Returns the list of keys that were set/updated.
  */
 /**
@@ -116,12 +118,24 @@ export function getDeploymentEnvValue(key: string): string | undefined {
   return tracked && process.env[key] === tracked.injected ? tracked.original : process.env[key];
 }
 
+/**
+ * Keys whose deployment env value wins over a stored row: a deployment that names
+ * its agent-fs server keeps it. A stored row still applies where the deployment
+ * sets no value.
+ */
+const DEPLOYMENT_FIRST_KEYS = new Set(["AGENT_FS_API_URL"]);
+
 export async function loadGlobalConfigsIntoEnv(override = false): Promise<string[]> {
   const globalConfigs = await getInjectableGlobalConfigs();
   const updated: string[] = [];
   const liveKeys = new Set<string>();
 
   for (const config of globalConfigs) {
+    // The startup copy, not the live env: agent-fs provisioning writes this key to the live env.
+    if (DEPLOYMENT_FIRST_KEYS.has(config.key) && readDeploymentEnv(config.key)?.trim()) {
+      console.warn(`[config] The deployment env sets ${config.key}: the stored row is not used`);
+      continue;
+    }
     liveKeys.add(config.key);
     // A secret row's name may match no sensitive-suffix rule; register it so
     // the scrubber covers its env value and `KEY=value` dumps of it.
@@ -638,9 +652,27 @@ export async function handleCore(
     if (auth.tokenKind !== "task") {
       const sourceHeader = req.headers["x-source-task-id"];
       const taskId = Array.isArray(sourceHeader) ? sourceHeader[0] : sourceHeader;
-      if (taskId !== undefined && (await getTaskById(taskId))?.agentId !== auth.agentId) {
-        jsonError(res, "X-Source-Task-Id does not belong to token agent", 403);
-        return true;
+      if (taskId !== undefined) {
+        const task = await getTaskById(taskId);
+        const ownConfig =
+          req.method === "GET" &&
+          routeDef?.path === "/api/config/resolved" &&
+          (!query.get("agentId") || query.get("agentId") === auth.agentId);
+        const mcp = req.url === "/mcp";
+        if (
+          task?.status === "reviewing" &&
+          !task.agentId &&
+          task.offeredTo === auth.agentId &&
+          (ownConfig || mcp)
+        ) {
+          // A review session needs the worker's own config and MCP before
+          // acceptance. It is not yet a task-owned session: do not carry the
+          // offer into downstream config, tool selection or authorization.
+          delete req.headers["x-source-task-id"];
+        } else if (task?.agentId !== auth.agentId) {
+          jsonError(res, "X-Source-Task-Id does not belong to token agent", 403);
+          return true;
+        }
       }
     }
     const targetAgentId = pathSegments[2];

@@ -109,10 +109,10 @@ deployment,
 and deploy its full roster (1 lead and 11 workers) by default. Then add
 replicas that share an `AGENT_ID` to the agents that need more capacity.
 
-Create a `.env` beside the file first:
+Create a `.env` beside the file first. Generate `API_KEY` with `openssl rand -hex 32`:
 
 ```dotenv title=".env"
-API_KEY=replace-with-a-secret
+API_KEY=
 AGENT_ID=replace-with-one-stable-uuid
 CLAUDE_CODE_OAUTH_TOKEN=replace-with-your-token
 AGENT_SWARM_VERSION=replace-with-a-pinned-release-tag

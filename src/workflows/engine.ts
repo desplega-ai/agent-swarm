@@ -84,7 +84,7 @@ import {
   runStepValidation,
   type ValidationRunResult,
   validateOutputSchema,
-  validationHaltError,
+  validationStepError,
 } from "./validation";
 
 // Read dynamically, NOT captured at module load: `src/http/index.ts` imports
@@ -1009,12 +1009,17 @@ async function executeStep(
       if (current && (current.status !== "running" || executingSteps.has(current.id))) {
         return { current };
       }
-      // An orphaned `sub-workflow` or `agent-task` row is this same invocation:
-      // it covers the current predecessor completions, so it is not a new loop
-      // iteration. Re-enter it under its step id, key and retry count, so the
-      // executor reconnects to the child run or task it already started (a
-      // crash between the insert and the step parking) instead of a second one.
-      if (current && (node.type === "sub-workflow" || node.type === "agent-task")) {
+      // These executors find their child run, task, approval or wait by step id.
+      // A crash after the insert but before parking must reuse that id and retry
+      // count. getCurrentStepForNode already excluded a new loop iteration.
+      if (
+        current &&
+        (node.type === "sub-workflow" ||
+          node.type === "agent-task" ||
+          node.type === "human-in-the-loop" ||
+          (node.type === "system-one-decision" && node.config.humanReview) ||
+          node.type === "wait")
+      ) {
         claimExecutingStep(current.id);
         return {
           existingStep: current,
@@ -1343,7 +1348,7 @@ async function runClaimedStep(
     validationResult = await runStepValidation(registry, node, result.output, executionCtx, meta);
 
     if (validationResult.outcome === "halt") {
-      const errorMsg = validationHaltError(validationResult);
+      const errorMsg = validationStepError(validationResult);
       await checkpointStepFailure(runId, stepId, errorMsg, 0, undefined, {
         markRunFailed: false,
         fence,
@@ -1363,7 +1368,7 @@ async function runClaimedStep(
       const { stale: lost } = await checkpointStepFailure(
         runId,
         stepId,
-        "Validation failed, retrying",
+        validationStepError(validationResult),
         currentRetryCount,
         retryPolicy,
         { fence },

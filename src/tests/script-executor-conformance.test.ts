@@ -387,6 +387,32 @@ const PARITY_PROBES: Record<string, string> = {
     formTyped: await send(new URLSearchParams("x=1"), { "Content-Type": "text/plain" }),
   };
 }`,
+  "Intl.NumberFormat and Intl.DateTimeFormat": `async () => {
+  const sample = new Date("2026-03-15T14:05:09Z");
+  const badBounds = [];
+  for (const opts of [
+    { style: "currency", currency: "USD", minimumFractionDigits: 3, maximumFractionDigits: 1 },
+    { minimumFractionDigits: 3, maximumFractionDigits: 1 },
+  ]) {
+    try { new Intl.NumberFormat("en-US", opts); badBounds.push("accepted"); }
+    catch (error) { badBounds.push(error.name); }
+  }
+  return {
+    currencyMax0: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(99.5),
+    currencyMin4: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 4 }).format(1.23),
+    currencyDefault: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(99.5),
+    percent: new Intl.NumberFormat("en-US", { style: "percent" }).format(0.42),
+    decimal: new Intl.NumberFormat("en-US").format(12345.678),
+    badBounds,
+    monthYear: new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" }).format(sample),
+    monthDayYear: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(sample),
+    hms: new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", second: "numeric", timeZone: "UTC" }).format(sample),
+    hm: new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "numeric", timeZone: "UTC" }).format(sample),
+    ms: new Intl.DateTimeFormat("en-US", { minute: "numeric", second: "numeric", timeZone: "UTC" }).format(sample),
+    gbDateTime: Intl.DateTimeFormat("en-GB", { dateStyle: undefined, year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "numeric", hour12: true, timeZone: "UTC", timeZoneName: "short" }).formatToParts(sample),
+    halfCents: [1.005, 0.995, -1.005, -0, NaN, 1e21, 12345678901234567890n, "1.005"].map(Intl.NumberFormat("en-GB", { style: "currency", currency: "USD" }).format),
+  };
+}`,
 };
 
 // Imports the probe as a module, so Bun's own globals compute the expectation.

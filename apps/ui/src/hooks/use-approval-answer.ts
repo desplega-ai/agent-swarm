@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRespondToApprovalRequest } from "@/api/hooks/use-approval-requests";
+import { approvalRequestKey, useRespondToApprovalRequest } from "@/api/hooks/use-approval-requests";
 import type { ApprovalRequest } from "@/api/types";
 import type { QuestionFlowValues } from "@/components/shared/question-flow";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -23,7 +23,7 @@ export function useApprovalAnswer() {
         claimedRespondedBy: user?.email ?? user?.name ?? undefined,
       });
       // Swap in the server's view at once: no wait for the next poll.
-      queryClient.setQueryData(["approval-request", id], result);
+      queryClient.setQueryData(approvalRequestKey(id, user?.id), result);
       return result.approvalRequest;
     } catch (error) {
       // `fetch` throws a TypeError when nothing answers, with a text for developers.

@@ -3,6 +3,7 @@ import {
   stripInvalidTaskCitations,
   type TaskCitation,
 } from "../../../../src/utils/task-citations";
+import { plainText } from "./plain-text";
 import {
   formatSlackMentions,
   formatSlackReply,
@@ -30,14 +31,6 @@ export function inboxMarkdown(
   const readable = formatSlackReply(people, (slackId) => personOf(slackId)?.name);
   const drawn = renderTaskCitations(readable, citations, "drawn", false, true);
   return drawn.replace(SPACE_BEFORE_MARK, "\u00a0").trim();
-}
-
-/** A result is Markdown. In one line of a row, its marks are noise. */
-export function plainText(markdown: string) {
-  return markdown
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*(#+|>|[-*+]|\d+\.)\s+/gm, "")
-    .replace(/[*`]+/g, "");
 }
 
 const sentencesOf = (markdown: string) =>

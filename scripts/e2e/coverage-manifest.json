@@ -159,12 +159,7 @@
       "name": "workflow-run-statuses",
       "query": "SELECT DISTINCT status AS value FROM workflow_runs",
       "universe": ["running", "waiting", "completed", "failed", "skipped", "cancelled"],
-      "excluded": [
-        {
-          "value": "running",
-          "reason": "transient: every run the suite starts reaches a terminal or waiting state before the table is read"
-        }
-      ]
+      "excluded": []
     },
     {
       "name": "workflow-step-statuses",
@@ -313,6 +308,10 @@
       "description": "agent-fs down at API boot: uploads refuse with 503 instead of recording local-fs rows, the next fs request after agent-fs answers provisions it without a restart, and a half-hydrated env falls back to local-fs",
       "scenarios": ["platformb-fs-agentfs-boot-race"]
     },
+    "agentfs-deployment-url": {
+      "description": "The deployment's AGENT_FS_API_URL wins over a stored global row, after a reload and after a restart, and a stored row still selects the agent-fs server when the deployment sets none",
+      "scenarios": ["platformb-fs-agentfs-deployment-url"]
+    },
     "agentfs-continue": {
       "description": "Continue with your swarm: origin allowlist, org match, a named key in the redirect fragment only, pending membership and unsupported agent-fs servers",
       "scenarios": ["platformb-fs-continue"]
@@ -322,8 +321,8 @@
       "scenarios": ["platformb-agentfs-proxy"]
     },
     "api-health-and-auth": {
-      "description": "Health endpoint and the operator-key gate: no key and a wrong key are 401, the right key passes",
-      "scenarios": ["health", "auth"]
+      "description": "Health endpoint and the operator-key gate: no key and a wrong key are 401, the right key passes, a key from the docs logs a warning at boot",
+      "scenarios": ["health", "auth", "published-api-key-warning"]
     },
     "http-edge-chatter": {
       "description": "Worker chatter at the HTTP edge: JSON bodies over 1 KiB are gzipped for a gzip client and smaller ones are not, CORS preflights are cacheable, and the cancelled-task poll can return IDs only",
@@ -373,8 +372,13 @@
       "scenarios": ["requester-hint"]
     },
     "budget-refusal": {
-      "description": "A zero agent or user budget refuses claims and lifting it lets the task run; a fallback pool claim checks its own requester's budget",
-      "scenarios": ["core-budgets", "budget-pool-fallback", "budget-pool-requester-order"]
+      "description": "Agent and user budgets gate claims. A capped requester leaves other users' work eligible for direct dispatch, cold starts and pool claims.",
+      "scenarios": [
+        "core-budgets",
+        "budget-pool-fallback",
+        "budget-pool-requester-order",
+        "budget-direct-requester-order"
+      ]
     },
     "chat-sdk-tools": {
       "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, card Charts and Tables sent as Telegram photos with a text fallback, the Rocket.Chat webhook and REST round trip, and the Telegram answer format and reaction settings.",
@@ -739,6 +743,10 @@
       "description": "Runtime pools, controllers and the worker socket under MULTI_RUNTIME_ENABLED=false",
       "scenarios": ["runtime-pools", "platformb-runtime"]
     },
+    "runtime-pool-budget": {
+      "description": "A pool with one free slot starts the first eligible agent when an earlier agent is over budget, respecting the global budget and the pool limit",
+      "scenarios": ["runtime-pool-budget"]
+    },
     "runtime-pool-identity": {
       "description": "A pool's identity reaches its Kubernetes pods in place of K8S_SERVICE_ACCOUNT, is refused without the workloadIdentity trait or with a name Kubernetes would reject, and is set and cleared over HTTP",
       "scenarios": ["runtime-pool-identity"]
@@ -1051,6 +1059,10 @@
       "description": "Links record which task made, changed, works on, attached, cites or mentions a PR, issue, file, page, app, app row, metric, script, workflow, dashboard page or web address, with one ref however the object was named; an import of rows links the app; a caller that does not own the task links nothing, secrets in a URL are scrubbed, and a link that fails never fails the task or the tool call",
       "scenarios": ["inbox-links", "inbox-links-broken"]
     },
+    "approval-access": {
+      "description": "A person sees the approval requests without a source task, of sessions they may read, and those that name them or their role, were asked for them or answered by them; the page answers 403 and both lists leave the others out, answer and cancel follow the same rule, and the all-users scope lifts reads only; agents and the shared key with nobody picked see all; a chat button works for the people of its channel",
+      "scenarios": ["approval-access"]
+    },
     "inbox-read": {
       "description": "GET /api/inbox gives a person the approvals they can answer, oldest first, then agents without credentials; an approval that names nobody goes to the people of its session, or to everybody when it has no owner; a vote removes it for the voter and an answer for everybody; a request without a person gets 400 and an agent 403",
       "scenarios": ["inbox-read"]
@@ -1074,6 +1086,14 @@
     "inbox-history": {
       "description": "GET /api/inbox/history has what left the inbox of a person, the last one first, and `ended` tells how: Done by hand, answered, discarded, taken back, not answered in time, merged, closed, or quiet, with who did it and the picked answer; all sessions of one PR are one row; what waits again, private work and questions of others, and questions of a muted workflow that somebody else ended are not in it; pages of any size have no gap and no double, also at one time; the unread mark brings an item back for longer than a quiet day; ended=true opens one old item, which is a 404 without it; q finds what has all its words, in any order, each at the start of a word of the title, the first prompt or the question, or as the number of the linked PR, with the same answer on both engines for capitals, accents and the signs of a search language, at most 30 items with truncated",
       "scenarios": ["inbox-history"]
+    },
+    "inbox-repaired": {
+      "description": "A failed workflow run and its failed steps leave GET /api/inbox when a newer run of the workflow did the same work: for the same schedule, with the same input, or on the same PR, and each node that failed ran in it and worked; a retry in the same run counts too; GET /api/inbox/history has them with `repaired` and the end of that run; other work, a node or a fan-out item that failed again, a branch that was not taken, also inside of a sub-workflow, and an item or a node that is not there any more repair nothing; Back holds after more good runs, and Later and Done of the person win",
+      "scenarios": ["inbox-repaired"]
+    },
+    "inbox-ask": {
+      "description": "A small model reads each finished result of a person's session once, and GET /api/inbox and its single item route say in `ask` what the result needs from the person; a question at the end of the result is an ask whatever the model says, but not one in a quote, a heading or a code block; without the flag AS_FF_NEW_INBOX, the setting INBOX_ASK_ENABLED, a key or an answer of the model there is no field, and a change of the flag or the setting works without a restart; questions, failures and running work never have it, a newer answer never shows the old ask, and the comment of another person takes it away until the person looks; generic key-value reads and writes of the store are refused, and the log has no text of an ask",
+      "scenarios": ["inbox-ask"]
     },
     "links-by-hand": {
       "description": "An agent or a script links any two things by address or by kind and ref, lists them from both ends and removes its own; what does not exist, rows of one app, private memories of another agent and links the swarm wrote are refused",

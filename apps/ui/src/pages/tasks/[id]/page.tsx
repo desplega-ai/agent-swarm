@@ -849,7 +849,15 @@ export default function TaskDetailPage() {
 
   // The transcript: the same renderer as the Sessions task sheet, with the
   // outcome as its last message (after the waiting line of a run with no rows).
+  // The outcome keeps one place in the tree: a first row that lands after it
+  // (the session log or the session read) must not remount it, which would drop
+  // its focus and close its "Show more".
   const hasRows = transcriptRows.length > 0;
+  const noRows = hasRows ? null : sessionLogsLoading ? (
+    <Skeleton className="h-12 w-full shrink-0 rounded-lg" />
+  ) : (
+    waitingLine
+  );
   const renderTranscript = (scrollElement: HTMLElement | null) => (
     <>
       <TaskTranscript
@@ -857,19 +865,17 @@ export default function TaskDetailPage() {
         task={task}
         rows={transcriptRows}
         scroller={scrollElement}
-        outcome={hasRows ? outcome : null}
+        outcome={
+          outcome ? (
+            <>
+              {noRows}
+              {outcome}
+            </>
+          ) : null
+        }
         outcomeText={task.output ?? undefined}
       />
-      {hasRows ? null : (
-        <>
-          {sessionLogsLoading ? (
-            <Skeleton className="h-12 w-full shrink-0 rounded-lg" />
-          ) : (
-            waitingLine
-          )}
-          {outcome}
-        </>
-      )}
+      {outcome ? null : noRows}
     </>
   );
 

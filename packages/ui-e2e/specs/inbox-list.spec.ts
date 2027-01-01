@@ -15,8 +15,10 @@ import {
   LIVE,
   linesOf,
   mergeRequest,
+  messageBox,
   mutedFor,
   NEXT_POLL,
+  panelComposer,
   pullRequestWatch,
   putInLater,
   receipt,
@@ -519,16 +521,16 @@ test("a problem goes to Later, comes back, and starts again", async ({
   await write;
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
-  await expect(item).toBeVisible();
+  // The card from Later can still be on its way out.
+  await expect(item).toHaveCount(1);
 
-  // R writes a reply. It does not close the problem.
+  // R writes a message. It does not close the problem.
   await page.keyboard.press("r");
-  const reply = sidePanel(page).getByRole("textbox", { name: "Follow up" });
-  await expect(reply).toBeFocused();
+  await expect(messageBox(item)).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(sidePanel(page)).toHaveCount(0);
-  await expect(item.getByRole("link", { name: "Reply" })).toBeVisible();
-  await expect(page.locator("output", { hasText: "Undo" })).toHaveCount(0);
+  await expect(messageBox(item)).toHaveCount(0);
+  await expect(item.getByRole("button", { name: "Reply" })).toBeVisible();
+  await expect(page.locator("output").getByRole("button", { name: "Undo" })).toHaveCount(0);
 
   // Retry: the session runs again, so it is under Working and needs nobody.
   await page.keyboard.press("a");
@@ -1137,6 +1139,13 @@ test("the search finds words in any order on all shelves, and a merge request by
     // Enter opens the first match, so the arrow goes to the second one.
     await page.keyboard.press("ArrowDown");
     await expect(rows.nth(1)).toHaveAttribute("data-cursor", "true");
+    // Of a thing from Later, Done has nothing to say: a press does nothing.
+    await rows.nth(1).hover();
+    await checkboxOf(rows.nth(1)).click();
+    const done = selectBar(page).first().getByRole("button", { name: "Done" });
+    await expect(done).toHaveJSProperty("disabled", true);
+    await page.keyboard.press("Escape");
+    await expect(selectBar(page)).toHaveCount(0);
 
     await field.fill("page PLAN");
     await expect(rows).toHaveCount(1);
@@ -1315,6 +1324,130 @@ test("the keys of a card work for the row of the list, and the list stays open",
   await expect(rows).toHaveCount(5);
   await page.keyboard.press("Escape");
   await expect(card(page, "Merge the cart")).toBeFocused();
+  await sessions.close();
+});
+
+test("Done leaves a thing with a message that is not sent, in the list and in a stack", async ({
+  page,
+  api,
+  seed,
+  swarm,
+  clean,
+}) => {
+  await setFlag(api, "true");
+  const { id: userId } = seed!.user;
+  const sessions = await sessionRunner(api, swarm, userId);
+  let newest = "";
+  for (let n = 1; n <= 3; n += 1)
+    newest = await sessions.answeredOverMcp(`Count the shelf ${n}`, `It has ${n} books.`, false);
+  await sessions.finished("Write the letter");
+  const planId = await sessions.finished("Write the plan");
+  await page.goto("/inbox");
+  const list = theList(page);
+  const rows = list.getByRole("treeitem");
+  const bar = selectBar(page).first();
+  const why = receipt(page, "Your message is not sent. Send or remove it first.");
+  const whyOfOne = receipt(page, "1 message is not sent. Send or remove it first.");
+  const plan = card(page, "Write the plan");
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.type("Make it shorter");
+  await expect(messageBox(plan)).toHaveText("Make it shorter");
+  await page.keyboard.press("Escape");
+  await expect(plan).toBeFocused();
+
+  // Later takes it with its text.
+  await page.keyboard.press("q");
+  await expect(rows).toHaveCount(3);
+  await page.keyboard.press("e");
+  await expect(why).toBeVisible();
+  await expect(rows).toHaveCount(3);
+  await page.keyboard.press("l");
+  await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+  await expect(rows).toHaveCount(2);
+  await page.keyboard.press("z");
+  await expect(rows).toHaveCount(3);
+
+  // Of many things, Done takes the others.
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(bar).toContainText("5 selected");
+  await bar.getByRole("button", { name: "Done 4" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Write the plan");
+  await expect(receipt(page, "Done 4 things")).toBeVisible();
+  await expect(whyOfOne).toBeVisible();
+  await expect(bar).toContainText("1 selected");
+  await expect(why).toHaveCount(0);
+  const none = bar.getByRole("button", { name: "Done" });
+  await expect(none).toBeDisabled();
+  // It looks off, and a click still says why.
+  await none.click({ force: true });
+  await expect(why).toBeVisible();
+  await page.keyboard.press("z");
+  await expect(rows).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await expect(selectBar(page)).toHaveCount(0);
+
+  // The same for the checked lines of a stack.
+  const stack = card(page, "Answers for your other tools");
+  const third = card(page, "Count the shelf 3");
+  await rows.filter({ hasText: "Answers for your other tools" }).click();
+  await expect(stack).toBeFocused();
+  await expect(stack.getByRole("button", { name: "Done with 3" })).toBeVisible();
+  // Another window writes the message. The press knows it, also when the number does not yet.
+  const other = await page.context().newPage();
+  await other.goto(`/sessions/${newest}`);
+  await (await panelComposer(other.locator("body"))).pressSequentially("Say where they stand");
+  const stored = () => page.evaluate(() => Object.values(localStorage).join());
+  await expect.poll(stored).toContain("Say where they stand");
+  await other.close();
+  await page.keyboard.press("e");
+  await expect(receipt(page, "Done 2 answers")).toBeVisible();
+  await expect(whyOfOne).toBeVisible();
+  await expect(linesOf(stack, true)).toHaveCount(1);
+  // Undo brings the checks back, also the one of the line that Done left.
+  await page.keyboard.press("z");
+  await expect(stack.getByRole("checkbox", { name: "All 3", checked: true })).toBeVisible();
+  await stack.getByRole("button", { name: "Done with 2" }).click();
+  await expect(receipt(page, "Done 2 answers")).toBeVisible();
+  await expect(linesOf(stack, true)).toHaveCount(1);
+  await expect(stack.getByRole("button", { name: "Done with 0" })).toBeDisabled();
+  await expect(async () => {
+    // Just after an act, the stack does not hear a key.
+    await page.keyboard.press("e");
+    await expect(why).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expect
+    .poll(async () => {
+      const person = { "X-Swarm-User-Id": userId };
+      const { items } = await callAs(swarm, person, "GET", "/api/inbox?shelf=queue&limit=200");
+      return (items as { title: string }[]).map(({ title }) => title).sort();
+    }, NEXT_POLL)
+    .toEqual(["Count the shelf 3", "Write the letter", "Write the plan"]);
+
+  // Without the text, Done takes it.
+  await page.keyboard.press("Enter");
+  await expect(third).toBeFocused();
+  await page.keyboard.press("r");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Escape");
+  await expect(messageBox(third)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(stack).toBeFocused();
+  await stack.getByRole("button", { name: "Done with 1" }).click();
+  await expect(receipt(page, "Done Count the shelf 3")).toBeVisible();
+
+  // From Later, the card has no box. Done does not forget the text there either.
+  await putInLater(swarm, userId, planId);
+  await page.goto(`/inbox?item=task:${planId}`);
+  await expect(page.getByRole("button", { name: "Bring back" })).toBeVisible();
+  await expect(messageBox(plan)).toHaveCount(0);
+  await expect(plan).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(why).toBeVisible();
+  await expect(plan).toBeVisible();
+  await clean.assertClean();
   await sessions.close();
 });
 

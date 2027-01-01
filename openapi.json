@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.25.0",
+    "version": "2.25.4",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -5094,6 +5094,26 @@
             },
             "description": "What the `[citation:N]` markers in `why` cite. Only there when it cites something."
           },
+          "ask": {
+            "type": "object",
+            "properties": {
+              "needs": {
+                "type": "boolean"
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "One line of at most 90 characters"
+              }
+            },
+            "required": [
+              "needs",
+              "text"
+            ],
+            "description": "What the finished result in `why` needs from the person, as a small model read it. Only in the lane `review`, and only when the swarm knows it: treat an item without it as one that needs something."
+          },
           "agent": {
             "type": [
               "object",
@@ -5317,7 +5337,7 @@
               },
               "at": {
                 "type": "string",
-                "description": "When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity."
+                "description": "When it ended. With `repaired`: when the newer run ended. For all other `quiet` ones, and for some things that closed more than 14 days ago: the last activity."
               },
               "by": {
                 "type": [
@@ -5332,6 +5352,10 @@
                   "null"
                 ],
                 "description": "The label of the picked answer, or the text, when it was one question"
+              },
+              "repaired": {
+                "type": "boolean",
+                "description": "True for a failure whose work a newer run of the workflow did, or a retry in the same run. `how` is then `quiet`."
               }
             },
             "required": [
@@ -12494,7 +12518,8 @@
                   },
                   "workflowRunStepId": {
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "description": "Refused with 403: only the workflow engine creates the request of a step."
                   },
                   "sourceTaskId": {
                     "type": "string",
@@ -13028,7 +13053,7 @@
             }
           },
           "403": {
-            "description": "Caller may not post to a requested Slack or Chat SDK channel",
+            "description": "The request names a workflow step, or the caller may not post to a requested Slack or Chat SDK channel",
             "content": {
               "application/json": {
                 "schema": {
@@ -13041,7 +13066,7 @@
       },
       "get": {
         "summary": "List approval requests with optional filters",
-        "description": "Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.",
+        "description": "A person gets the requests that they may see: without a source task, from a session that they may read, or about them (they or their role are listed as approvers, they answered, or it was asked for them). Agents and the shared key with no picked person get all. Returns full approval requests by default. Pass `fields=slim` for the list-view shape: `questions`, `approvers`, `responses`, `resolutionReason` and `notificationChannels` are dropped and `questionCount` is added, plus `viewerCanRespond` on pending rows. Fetch one request in full via `GET /api/approval-requests/{id}`.",
         "tags": [
           "ApprovalRequests"
         ],
@@ -13663,7 +13688,7 @@
                               },
                               "viewerCanRespond": {
                                 "type": "boolean",
-                                "description": "Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed)."
+                                "description": "Pending rows only: whether the caller may answer, by the same rule as the respond route (a listed user or role, or no users and roles listed). False for a request that the caller sees only with the all-users session scope."
                               }
                             },
                             "required": [
@@ -14185,6 +14210,16 @@
                   "required": [
                     "approvalRequest"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not see this request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -14730,7 +14765,7 @@
             }
           },
           "403": {
-            "description": "Caller is an agent, or is not one of the request's approvers",
+            "description": "Caller is an agent, may not see this request, or is not one of the request's approvers",
             "content": {
               "application/json": {
                 "schema": {
@@ -15280,7 +15315,7 @@
             }
           },
           "403": {
-            "description": "Caller may not cancel this request",
+            "description": "Caller may not see or cancel this request",
             "content": {
               "application/json": {
                 "schema": {
@@ -34864,7 +34899,7 @@
     "/api/inbox/history": {
       "get": {
         "summary": "List what left the inbox of one person",
-        "description": "What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.",
+        "description": "What the person marked Done, finished work that got quiet or whose pull request or issue was merged or closed, failures whose work a newer run of the workflow did, and the questions that waited for the person and were answered, discarded, taken back or not answered in time. `ended` tells how. Sessions about the same thing are one item, at the place of the last one that left. What waits again is not here, and questions of a muted workflow only when the person ended them. To bring an item back, send its `marks` to `PATCH /api/inbox-state/bulk` with the status `open`, and with `lastReadAt` 1970-01-01T00:00:00.000Z for the type `to_read`: that is the unread mark, and without it the item leaves again after a quiet day. The request must act for a person, as in `GET /api/inbox`.",
         "tags": [
           "Inbox"
         ],
@@ -51336,7 +51371,7 @@
     "/api/tasks/{id}/finish": {
       "post": {
         "summary": "Mark task as completed, failed, or skipped (runner endpoint)",
-        "description": "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.",
+        "description": "`skipped` ends a task that is not the caller's to handle. It needs a one-line reason in `failureReason` (or `output`), keeps `output` empty, posts nothing, and creates no follow-up. `completed` or `failed` on an offer the caller holds in review hands it back to the pool as `unassigned`.",
         "tags": [
           "Tasks"
         ],
@@ -56583,7 +56618,7 @@
             }
           },
           "403": {
-            "description": "Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks",
+            "description": "Only the lead, the operator or a user can turn allowMerge on or set a mergePolicy. A person needs admin to create a repo, and an agent needs the lead to enable hooks or to use a clonePath that is not a folder directly under /workspace/personal/repos",
             "content": {
               "application/json": {
                 "schema": {

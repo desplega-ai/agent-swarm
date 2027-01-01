@@ -6,6 +6,83 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.25.4] - 2026-12-31
+
+### Added
+- Scripts: the `quickjs` executor has `crypto.subtle.digest` for SHA-256 (#4707), and `Intl.DateTimeFormat` and `Intl.NumberFormat` for English locales, UTC, and USD, EUR and GBP (#4708).
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default):
+  - The swarm reads what each finished result needs from you (#4713). Results that ask for something come first, and the rest is one card (#4715). `INBOX_ASK_ENABLED=false` turns this off.
+  - A failed run or step leaves the queue by itself when a newer run did the same work (#4680).
+
+### Changed
+- Transcription: the default OpenAI model is `gpt-transcribe`, because `whisper-1` shuts down (#4686). **When you upgrade:** if `TRANSCRIPTION_BASE_URL` names your own server and it does not accept `gpt-transcribe`, set `TRANSCRIPTION_MODEL`.
+- agent-fs pins bumped 0.18.65 -> 0.18.66. SQL queries keep to their memory and size limits, and agent-fs checks drive membership when it stores a share link.
+- Worker image: opencode 2.7.0, dsh 0.4.1-alpha.1, qwen-code 0.35.0, antigravity 1.6.6 and amp 0.0.1798632045-gdea413 (#4701, #4711).
+- Dependencies: patched versions of `hono`, `es-toolkit`, `parse5` and `postcss-selector-parser` (#4699).
+- Docs: what `crypto.subtle` and `Intl` can do under `quickjs`, and which workflow nodes check their output after a pause.
+
+### Fixed
+- Workflows: the `outputSchema` and `validation` of a `wait`, `human-in-the-loop` or `sub-workflow` node are checked before the next node starts (#4691). **When you upgrade:** a run can now fail at such a node, where the check was skipped before.
+- Approvals: `POST /api/approval-requests` refuses a request that names a workflow step with 403. Only the workflow engine creates those (#4677).
+- Task offers: a worker can use its tools while it reviews an offer and still accept or reject it (#4718), a worker with its own token can start the review (#4697), and an offer goes back to the pool when the review ends with no answer (#4696).
+- agent-fs: an `AGENT_FS_API_URL` in the API's deployment environment wins over a stored global row (#4636).
+- Repos: a repo that a non-lead agent token creates must have its clone path directly under `/workspace/personal/repos` (#4710).
+- Azure DevOps: an `AZURE_DEVOPS_BOT_NAME` saved in the swarm config works for mentions (#4633).
+- Chat: task list checkboxes stay in the task text (#4669).
+- Worker containers: the entrypoint's root steps use root's own home folder, not the worker's (#4643).
+- Inbox: the J and K keys work while the next page of Done loads (#4674).
+- CI and tests: the seeded schedules of the E2E database no longer run when a scenario starts (#4712).
+
+## [2.25.3] - 2026-12-30
+
+### Changed
+- Worker image: amp 0.0.1798502459-gb9954b, grok 1.0.122, qwen-code 0.34.0 and antigravity 1.6.5 (#4688).
+- Docs: how to write bold text in a Slack message, and TLA+ specs synced with main (#4689).
+
+### Fixed
+- Slack: the `slack-interaction` skill tells agents to write `**bold**`, so text meant as bold no longer arrives in italics (#4687).
+
+## [2.25.2] - 2026-12-29
+
+### Added
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default):
+  - Write to the agent from the card of a result or a failed session, with Undo for 5 seconds (#4642). Select a part of the answer to quote it (#4650).
+  - A message goes out once, also when the page closes or the connection drops (#4644, #4646).
+  - Many questions show as a list with one open at a time (#4673), and the card keeps its place while you write (#4647).
+
+### Changed
+- Workflows: `script` nodes now run as the reduced user `nobody`, like other scripts, when the API runs as root with `setpriv`, as in the published images (#4672). **When you upgrade:** if a script needs files of the API user, open the folder to `nobody`, or set `WORKFLOW_SCRIPT_DROP_PRIVILEGES=false` on the API and restart it.
+- Install: the Templates Builder makes a random `API_KEY` for each install, and the example Compose files stop with a message when `API_KEY` is not set. The API logs a warning at startup when its key is an example value from the docs (#4671).
+- agent-fs pins bumped 0.18.64 -> 0.18.65. A share link now ends when its file is deleted or moved, and shared files stream through the agent-fs server on every storage backend.
+- Worker image: amp 0.0.1798459239-g35b8ba and qwen-code 0.33.1 (#4656, #4682).
+- Docs: guides for employee expense exceptions (#4684) and partner API changes (#4683), release notes for the week of 2026-12-28 (#4663), TLA+ specs synced with main (#4661), and how budgets affect runtime pools and what a workflow save checks.
+
+### Fixed
+- Budgets: a worker skips tasks from a user who is over their budget and takes the next task that is assigned to it (#4660).
+- Runtime pools: an agent that is over its budget no longer holds a pool slot that another agent can use (#4658).
+- Workflows: saving a workflow refuses a validator config that cannot run, and a failed check names the validator's error (#4662).
+- KV: a read that finds an expired key no longer deletes a new value that was written at the same moment (#4667).
+- Rocket.Chat: code, links and lone `*` or `~` characters reach the agent unchanged (#4628).
+- Kapso: WhatsApp error 131051 (unsupported message type) is no longer reported as an expired session window (#4668).
+- UI: on an iPhone, the box that you write in stays in view while the keyboard opens (#4675, #4654).
+- Inbox: a result that you marked Done stays in Done when you open its session (#4640), and Done leaves out an item with a message that is not sent (#4649).
+- CI and tests: less flaky UI end-to-end tests (#4641, #4645, #4653, #4676) and a stricter E2E coverage check (#4655).
+
+## [2.25.1] - 2026-12-28
+
+### Added
+- Approvals: a person sees the approval requests of the sessions that they can read, the requests that are about them, and the requests with no source task. The list leaves out the others, and reading, answering or cancelling one of them returns 403. Agents, and the shared key with no person picked, still see every request (#4631).
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default): a card shows up to 2,000 characters of a result instead of 400, and its buttons stay in view while you read (#4630).
+
+### Changed
+- Worker image: amp 0.0.1798358444-gba1ebc and dsh 0.4.0-rc.1 (#4622, #4623).
+- Docs: who can see an approval request, in the MCP tools, workflows, sessions and self-hosting pages.
+
+### Fixed
+- AgentMail: with `AGENTMAIL_SENDER_DOMAIN_FILTER` set, mail whose sender AgentMail could not authenticate no longer reaches an agent, even when its From address is on the list (#4635).
+- Inbox: the answer to a message that you write after a pull request merged or closed shows in the queue again (#4629).
+- CI and tests: the UI end-to-end tests load the Monaco editor from the installed package instead of a CDN (#4638), the menu test finds its task in a long list (#4632), and the inbox spec is split so the shards take equal time (#4621).
+
 ## [2.25.0] - 2026-12-27
 
 ### Added

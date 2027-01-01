@@ -26,18 +26,22 @@ export function BarButton({
   label,
   onClick,
   disabled,
+  "aria-disabled": looksOff,
 }: {
   icon: LucideIcon;
   label: string;
   onClick: () => void;
   disabled?: boolean;
+  /** It looks off, and a press says why. */
+  "aria-disabled"?: boolean;
 }) {
   return (
     <Button
       variant="ghost"
       disabled={disabled}
+      aria-disabled={looksOff}
       onClick={onClick}
-      className="h-14 min-w-0 flex-1 flex-col gap-1 px-1 text-meta font-medium text-muted-foreground active:text-foreground"
+      className="h-14 min-w-0 flex-1 flex-col gap-1 px-1 text-meta font-medium text-muted-foreground active:text-foreground aria-disabled:opacity-50"
     >
       <Icon className="size-5" />
       {label}

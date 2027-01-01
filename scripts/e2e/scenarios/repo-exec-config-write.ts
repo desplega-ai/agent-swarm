@@ -33,7 +33,8 @@ type RepoRow = { url: string; clonePath: string; hooks: string | null; name: str
 /**
  * A repo's `url`, `clonePath` and `hooks` decide what a worker clones and runs before any model
  * step. A non-lead agent session token may not change them (HTTP and MCP) and may not create a
- * repo with hooks enabled. The lead token, the operator key and a worker on the shared key may.
+ * repo with hooks enabled, or with a `clonePath` that is not one plain, unused folder directly under
+ * the repos root. The lead token, the operator key and a worker on the shared key may.
  * A page session may not change them either. A `url`, `clonePath` or `defaultBranch` that starts
  * with "-" is refused for every caller.
  */
@@ -237,6 +238,68 @@ export const repoExecConfigWrite: Scenario = {
         ),
         "a refused create inserted a row",
       );
+
+      // ── non-lead agent token create: only a plain folder under the repos root ──
+      const root = "/workspace/personal/repos";
+      const listed = async () =>
+        (
+          asRecord((await ctx.api("GET", "/api/repos?autoClone=true", { ...asWorker })).json)
+            .repos as { clonePath: string; name: string }[]
+        ).filter((repo) => repo.name.includes(ctx.nonce));
+      const holder = `repo-exec-holder-${ctx.nonce}`;
+      const leadPaths = [`/srv/repo-exec-${ctx.nonce}/x`, `${root}/${holder}/inner`];
+      for (const [index, clonePath] of leadPaths.entries()) {
+        const leadCreate = await ctx.api("POST", "/api/repos", {
+          ...asLead,
+          body: {
+            url: `${base}/lead-path-${index}.git`,
+            name: `repo-exec-lead-path-${index}-${ctx.nonce}`,
+            clonePath,
+          },
+        });
+        expectStatus(leadCreate, [201], `lead token creates a repo at ${clonePath}`);
+        repoIds.push(asString(asRecord(leadCreate.json).id, "lead path repo id"));
+      }
+      const beforeRefusals = JSON.stringify(await listed());
+      const label = `repo-exec-path-${ctx.nonce}`;
+      const refusedPaths: { name?: string; clonePath?: string }[] = [
+        { clonePath: `/srv/${label}/x` },
+        { clonePath: `relative/${label}` },
+        { clonePath: root },
+        { clonePath: `${root}/` },
+        { clonePath: `${root}/\n` },
+        { clonePath: `${root}-${label}` },
+        { clonePath: `${root}/../${label}` },
+        { clonePath: `${root}/${label}/` },
+        { clonePath: `${root}/${label}/inner` },
+        { clonePath: `${root}/.${label}` },
+        { clonePath: `${root}/node_modules` },
+        { clonePath: `${root}/${holder}` },
+        // Without a clonePath the name becomes the folder, so the name follows the same rule.
+        { name: `../../${label}` },
+        { name: `../../${label}`, clonePath: "" },
+      ];
+      for (const fields of refusedPaths) {
+        const refused = await ctx.api("POST", "/api/repos", {
+          ...asWorker,
+          body: { url: `${base}/path.git`, name: label, ...fields },
+        });
+        expectStatus(refused, [403], `worker token creates a repo with ${JSON.stringify(fields)}`);
+        expect(
+          String(asRecord(refused.json).error).includes("clonePath"),
+          `refusal of ${JSON.stringify(fields)} does not name clonePath`,
+        );
+      }
+      expect(
+        JSON.stringify(await listed()) === beforeRefusals,
+        "a refused clonePath reached the auto-clone list",
+      );
+      const plainPath = await ctx.api("POST", "/api/repos", {
+        ...asWorker,
+        body: { url: `${base}/path.git`, name: `owner/${label}`, clonePath: `${root}/${label}` },
+      });
+      expectStatus(plainPath, [201], "worker token creates a repo at a plain folder");
+      repoIds.push(asString(asRecord(plainPath.json).id, "plain path repo id"));
 
       // ── MCP update-repo uses the same rule ─────────────────────────────────
       workerConn = await ctx.connectMcp(worker.id, { apiKey: worker.token });

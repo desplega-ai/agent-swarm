@@ -1,5 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import {
   type BrowserContext,
@@ -87,6 +88,7 @@ async function unrouteContext(context: BrowserContext): Promise<void> {
 }
 
 const packageRoot = resolve(import.meta.dirname, "..");
+const tailwindFile = createRequire(import.meta.url).resolve("@tailwindcss/browser");
 
 function requireUiUrl(): string {
   const uiUrl = process.env.E2E_UI_URL;
@@ -198,6 +200,36 @@ function apiClient(apiUrl: string, apiKey: string): ApiFixture {
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
+  // Pages load Tailwind from jsDelivr (src/pages/page-head.ts), and the CDN can refuse a CI runner.
+  // Every context of this browser gets the installed package instead. The page still checks its
+  // integrity hash, so a version bump there needs the same bump in package.json here.
+  // Not a Playwright route: that one pauses every request, and a keepalive write is lost when the
+  // page reloads. This pauses the Tailwind URL only.
+  browser: [
+    async ({ browser }, use) => {
+      const body = await readFile(tailwindFile, "base64");
+      const cdp = await browser.newBrowserCDPSession();
+      cdp.on("Fetch.requestPaused", ({ requestId }) => {
+        cdp
+          .send("Fetch.fulfillRequest", {
+            requestId,
+            responseCode: 200,
+            responseHeaders: [
+              { name: "Access-Control-Allow-Origin", value: "*" },
+              { name: "Content-Type", value: "text/javascript; charset=utf-8" },
+            ],
+            body,
+          })
+          // The page can be gone by now.
+          .catch(() => undefined);
+      });
+      await cdp.send("Fetch.enable", {
+        patterns: [{ urlPattern: "https://cdn.jsdelivr.net/npm/@tailwindcss/browser@*" }],
+      });
+      await use(browser);
+    },
+    { scope: "worker" },
+  ],
   swarm: [
     async ({ browserName }, use, workerInfo) => {
       if (browserName !== "chromium") throw new Error(`Unsupported browser: ${browserName}`);

@@ -1,18 +1,77 @@
-import { insertionOrder, sql } from "../db";
+import { insertionOrder, seedOfflineDb, sql } from "../db";
 // A crash between an agent-task step's task insert and the step parking leaves
 // the step `running` with a live task. Recovery on the next boot must reconnect
 // the step to that task, not insert a second one under a new step row.
-import { expect, pollUntil } from "../http";
-import type { Scenario } from "../run";
+import { asRecord, expect, pollUntil } from "../http";
+import type { Scenario, ScenarioContext } from "../run";
 import {
+  approvalsForRun,
   createWorkflow,
   outputOf,
+  pointLayaAtMock,
   registerWorker,
+  respondApproval,
+  stepOf,
   triggerWorkflow,
   waitForRun,
+  waitForStep,
 } from "./workflow-helpers";
 
 type StepRow = { id: string; status: string };
+
+// Reuse the agent-task crash below to interrupt a second run. Let the API
+// create the real decision, approval requests and wait before going offline.
+async function parkReviewsAndWait(ctx: ScenarioContext) {
+  const approvers = { policy: "any" };
+  const workflowId = await createWorkflow(ctx, "wf-recover-reviews", {
+    nodes: [
+      {
+        id: "start",
+        type: "notify",
+        config: { channel: "swarm", template: "start" },
+        next: ["manual", "decision", "signal"],
+      },
+      {
+        id: "manual",
+        type: "human-in-the-loop",
+        config: {
+          title: "Continue?",
+          questions: [{ id: "go", type: "approval", label: "Continue?" }],
+          approvers,
+        },
+      },
+      {
+        id: "decision",
+        type: "system-one-decision",
+        config: {
+          provider: "laya",
+          state: ctx.nonce,
+          questions: { fit: { type: "noul", instructions: "Is this a fit?" } },
+          returns: { fit: { type: "noul" } },
+          humanReview: { band: { min: 0.5, max: 0.95 }, approvers },
+        },
+      },
+      {
+        id: "signal",
+        type: "wait",
+        config: { mode: "event", eventName: `saved.${ctx.nonce}` },
+        next: { event: "after" },
+      },
+      { id: "after", type: "notify", config: { channel: "swarm", template: "once" } },
+    ],
+  });
+  const { runId } = await triggerWorkflow(ctx, workflowId);
+  const manual = await waitForStep(ctx, runId, "manual", "waiting");
+  const decision = await waitForStep(ctx, runId, "decision", "waiting");
+  const signal = await waitForStep(ctx, runId, "signal", "waiting");
+  const cards = await approvalsForRun(ctx, runId);
+  const cardFor = (step: Record<string, unknown>) => {
+    const card = cards.find((request) => request.workflowRunStepId === step.id);
+    expect(card, `missing approval for ${step.nodeId}`);
+    return String(card.id);
+  };
+  return { runId, manual: cardFor(manual), decision: cardFor(decision), signal: signal.id };
+}
 
 export const workflowAgentTaskCrashWindow: Scenario = {
   name: "workflow-agent-task-crash-window",
@@ -40,6 +99,11 @@ export const workflowAgentTaskCrashWindow: Scenario = {
 
     // This process dies right after the step inserts its task.
     await ctx.restartSut({ env: { E2E_CRASH_AFTER_WORKFLOW_TASK_INSERT: marker } });
+    const restoreProvider = await pointLayaAtMock(ctx);
+    const calls = () => ctx.llm.requestsTo("/systemone").length;
+    const beforeCalls = calls();
+    const saved = await parkReviewsAndWait(ctx);
+    expect(calls() === beforeCalls + 1, "one decision before restart");
     const { runId } = await triggerWorkflow(ctx, workflowId, {}, { wait: false });
     const down = await pollUntil(
       async () => {
@@ -66,8 +130,36 @@ export const workflowAgentTaskCrashWindow: Scenario = {
 
     ctx.captureStateSurface("workflow-step-statuses");
 
-    // The next boot recovers the run and parks the step on a task.
+    // With the API down, rewind only the parking checkpoints. The signal
+    // landed after the wait insert and must survive without a second emit.
+    await seedOfflineDb(
+      ctx.db.engine === "postgres"
+        ? { engine: "postgres", url: ctx.sutEnv.DATABASE_URL! }
+        : { engine: "sqlite", path: ctx.sutEnv.DATABASE_PATH! },
+      [
+        sql`UPDATE workflow_runs SET status = 'running' WHERE id = ${saved.runId}`,
+        sql`UPDATE workflow_run_steps SET status = 'running' WHERE "runId" = ${saved.runId} AND status = 'waiting'`,
+        sql`UPDATE wait_states SET status = 'fired', "firedPayload" = '{"saved":true}', "resolvedAt" = ${new Date().toISOString()} WHERE "workflowRunId" = ${saved.runId}`,
+      ],
+    );
     await ctx.restartSut();
+    try {
+      await waitForRun(ctx, saved.runId, "waiting");
+      expect(calls() === beforeCalls + 1, "recovery must not buy a second decision");
+      expect((await approvalsForRun(ctx, saved.runId)).length === 2, "no duplicate reviews");
+      // Both original requests must still be actionable.
+      await respondApproval(ctx, saved.manual, { go: { approved: true } });
+      await respondApproval(ctx, saved.decision, { $confirm: { approved: true } });
+      const finished = await waitForRun(ctx, saved.runId, "completed", 10_000);
+      expect(finished.steps.length === 5, "one step per node, including the event successor");
+      expect(stepOf(finished, "signal").nextPort === "event", "saved event port");
+      expect(asRecord(outputOf(finished, "signal").payload).saved === true, "saved event payload");
+      expect(stepOf(finished, "signal").id === saved.signal, "original wait completed");
+      expect(stepOf(finished, "after").status === "completed", "event successor ran");
+    } finally {
+      await restoreProvider();
+    }
+
     const parked = await pollUntil(
       () => stepsOf(runId).some((step) => step.status === "waiting"),
       30_000,

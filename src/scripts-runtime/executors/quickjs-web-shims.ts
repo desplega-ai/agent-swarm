@@ -1029,6 +1029,375 @@ function atob(data) {
   return out;
 }
 
+// ── bounded Intl subset (pure JS, no host access) ──
+// Every accepted input formats exactly as native Intl does (quickjs-intl.test.ts
+// compares the whole option matrix). Anything else throws a RangeError.
+const INTL_MAX_OUTPUT_CHARS = 256;
+const INTL_SUPPORTED_LOCALES = Object.assign(Object.create(null), {
+  en: "en",
+  "en-us": "en-US",
+  "en-gb": "en-GB",
+});
+const INTL_SUPPORTED_TIMEZONES = Object.assign(Object.create(null), {
+  utc: "UTC",
+  "etc/utc": "Etc/UTC",
+});
+const INTL_SUPPORTED_CURRENCIES = Object.assign(Object.create(null), {
+  USD: "$",
+  EUR: "\u20ac",
+  GBP: "\u00a3",
+});
+const INTL_MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const INTL_MONTHS_LONG = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+const INTL_WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const INTL_WEEKDAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const INTL_DT_OPTION_KEYS = Object.assign(Object.create(null), {
+  weekday: ["short", "long"],
+  year: ["numeric", "2-digit"],
+  month: ["numeric", "2-digit", "short", "long"],
+  day: ["numeric", "2-digit"],
+  hour: ["numeric", "2-digit"],
+  minute: ["numeric", "2-digit"],
+  second: ["numeric", "2-digit"],
+  timeZoneName: ["short", "long"],
+});
+const INTL_NF_OPTION_KEYS = new Set([
+  "style", "currency", "useGrouping", "minimumFractionDigits", "maximumFractionDigits",
+]);
+
+const resolveIntlLocale = (locales) => {
+  const candidate = Array.isArray(locales) ? locales[0] : locales;
+  if (locales === undefined || (Array.isArray(locales) && locales.length === 0)) return "en-US";
+  if (typeof candidate !== "string") {
+    throw new TypeError("quickjs Intl: locale must be a string or array of strings");
+  }
+  const normalized = INTL_SUPPORTED_LOCALES[candidate.toLowerCase()];
+  if (!normalized) {
+    throw new RangeError("quickjs Intl: unsupported locale " + JSON.stringify(candidate));
+  }
+  return normalized;
+};
+
+const pad2 = (n) => (n < 10 ? "0" + n : String(n));
+const boundIntlOutput = (text) => {
+  if (text.length > INTL_MAX_OUTPUT_CHARS) {
+    throw new RangeError("quickjs Intl: formatted output exceeds " + INTL_MAX_OUTPUT_CHARS + " characters");
+  }
+  return text;
+};
+// Native Intl constructors also work without "new".
+const callableWithoutNew = (Class) => {
+  const Constructor = function (locales, options) {
+    return Reflect.construct(Class, [locales, options], new.target || Class);
+  };
+  Constructor.prototype = Class.prototype;
+  Object.defineProperty(Class.prototype, "constructor", { value: Constructor, writable: true, configurable: true });
+  return Constructor;
+};
+
+// The field widths and the part order ICU picks for these options. The locale can
+// widen a field: en-GB writes a numeric day and month as 05/03.
+const resolveDateTimeLayout = (gb, hour12, requested) => {
+  const fields = { ...requested };
+  const { weekday, year, month, day, hour, minute, second, timeZoneName } = requested;
+  // ICU has no pattern for these and falls back to text such as "2026 (day: 5)".
+  const unsupported =
+    year && day && !month ? "year and day without month"
+    : weekday && month && !day && !year ? "weekday and month without day or year"
+    : hour && second && !minute ? "hour and second without minute"
+    : null;
+  if (unsupported) {
+    throw new RangeError("quickjs Intl.DateTimeFormat: unsupported option combination: " + unsupported);
+  }
+  const textMonth = month === "short" || month === "long";
+  if (gb && month && !textMonth) {
+    if (day && (weekday || month === day)) fields.month = fields.day = "2-digit";
+    if (!day && year) fields.month = "2-digit";
+  }
+  // A weekday followed directly by the time has its own ICU pattern.
+  const weekdayTime = weekday && !year && !month && !day && !timeZoneName && hour && (minute || hour12);
+  // A 24-hour clock pads the hour, except where the en-GB pattern ICU matches keeps it bare.
+  const keepsNumericHour =
+    gb && !weekdayTime && (timeZoneName ? second : minute === "2-digit" && second !== "numeric");
+  if (hour && !hour12 && !keepsNumericHour) fields.hour = "2-digit";
+  if (minute) fields.minute = hour || second ? "2-digit" : "numeric";
+  if (second) fields.second = minute ? "2-digit" : "numeric";
+
+  const pattern = [];
+  const literal = (text) => {
+    const last = pattern[pattern.length - 1];
+    if (last && last.type === "literal") last.value += text;
+    else pattern.push({ type: "literal", value: text });
+  };
+  const field = (type) => pattern.push({ type });
+
+  const dateFields = (gb ? ["day", "month", "year"] : ["month", "day", "year"]).filter((type) => fields[type]);
+  if (weekday && day && !month) {
+    field(gb ? "weekday" : "day");
+    literal(" ");
+    field(gb ? "day" : "weekday");
+  } else {
+    if (weekday) {
+      field("weekday");
+      if (dateFields.length > 0) literal(gb && day && !year ? " " : ", ");
+    }
+    dateFields.forEach((type, index) => {
+      if (index > 0) literal(!textMonth ? "/" : type === "year" && day && !gb ? ", " : " ");
+      if (type === "year" && year === "2-digit" && (!month || month === "short") && !(weekday && day)) {
+        literal("\u2019");
+      }
+      field(type);
+    });
+  }
+
+  const hasDate = pattern.length > 0;
+  const hasTime = Boolean(hour || minute || second);
+  const dateJoin = month === "long" ? " at " : ", ";
+  if (hasTime) {
+    if (hasDate) literal(weekdayTime ? " " : dateJoin);
+    ["hour", "minute", "second"].filter((type) => fields[type]).forEach((type, index) => {
+      if (index > 0) literal(":");
+      field(type);
+    });
+    if (hour && hour12) {
+      literal(" ");
+      field("dayPeriod");
+    }
+  }
+  if (timeZoneName) {
+    literal(hasTime ? " " : dateJoin);
+    field("timeZoneName");
+  }
+  return { fields, pattern };
+};
+
+class BoundedDateTimeFormat {
+  constructor(locales, options) {
+    const locale = resolveIntlLocale(locales);
+    const opts = options === undefined ? {} : options;
+    if (opts === null || typeof opts !== "object") {
+      throw new TypeError("quickjs Intl.DateTimeFormat: options must be an object");
+    }
+    const timeZoneRaw = opts.timeZone === undefined ? "UTC" : String(opts.timeZone);
+    const timeZone = INTL_SUPPORTED_TIMEZONES[timeZoneRaw.toLowerCase()];
+    if (!timeZone) {
+      throw new RangeError("quickjs Intl.DateTimeFormat: unsupported timeZone " + JSON.stringify(timeZoneRaw));
+    }
+    for (const key of Object.keys(opts)) {
+      if (key === "timeZone" || key === "hour12" || opts[key] === undefined) continue;
+      if (!INTL_DT_OPTION_KEYS[key]) {
+        throw new RangeError("quickjs Intl.DateTimeFormat: unsupported option " + JSON.stringify(key));
+      }
+    }
+    const requested = {};
+    for (const key of Object.keys(INTL_DT_OPTION_KEYS)) {
+      const value = opts[key];
+      if (value === undefined) continue;
+      if (!INTL_DT_OPTION_KEYS[key].includes(value)) {
+        throw new RangeError(
+          "quickjs Intl.DateTimeFormat: unsupported value " + JSON.stringify(value) + " for " + key
+        );
+      }
+      requested[key] = value;
+    }
+    // timeZoneName alone still formats the default date, as native does.
+    if (Object.keys(requested).every((key) => key === "timeZoneName")) {
+      requested.year = requested.month = requested.day = "numeric";
+    }
+    const gb = locale === "en-GB";
+    this._locale = locale;
+    this._timeZone = timeZone;
+    this._hour12 = opts.hour12 === undefined ? !gb : Boolean(opts.hour12);
+    const layout = resolveDateTimeLayout(gb, this._hour12, requested);
+    this._fields = layout.fields;
+    this._pattern = layout.pattern;
+  }
+  resolvedOptions() {
+    const out = { locale: this._locale, calendar: "gregory", numberingSystem: "latn", timeZone: this._timeZone };
+    if (this._fields.hour) {
+      out.hourCycle = this._hour12 ? "h12" : "h23";
+      out.hour12 = this._hour12;
+    }
+    for (const key of Object.keys(INTL_DT_OPTION_KEYS)) {
+      if (this._fields[key]) out[key] = this._fields[key];
+    }
+    return out;
+  }
+  formatToParts(value) {
+    // Unary plus, not new Date(value): native rejects a date string and a BigInt here.
+    const date = new Date(value === undefined ? Date.now() : +value);
+    if (Number.isNaN(date.getTime())) throw new RangeError("Invalid time value");
+    const fields = this._fields;
+    const numeric = (n, width) => (width === "2-digit" ? pad2(n % 100) : String(n));
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth();
+    const hours = date.getUTCHours();
+    const text = {
+      weekday: () => (fields.weekday === "short" ? INTL_WEEKDAYS_SHORT : INTL_WEEKDAYS_LONG)[date.getUTCDay()],
+      // ICU prints the year of the era: year 0 is 1 BC.
+      year: () => numeric(year > 0 ? year : 1 - year, fields.year),
+      month: () =>
+        fields.month === "short" ? INTL_MONTHS_SHORT[month]
+        : fields.month === "long" ? INTL_MONTHS_LONG[month]
+        : numeric(month + 1, fields.month),
+      day: () => numeric(date.getUTCDate(), fields.day),
+      hour: () => numeric(this._hour12 ? hours % 12 || 12 : hours, fields.hour),
+      minute: () => numeric(date.getUTCMinutes(), fields.minute),
+      second: () => numeric(date.getUTCSeconds(), fields.second),
+      dayPeriod: () => {
+        const period = hours < 12 ? "AM" : "PM";
+        return this._locale === "en-GB" ? period.toLowerCase() : period;
+      },
+      timeZoneName: () => (fields.timeZoneName === "short" ? "UTC" : "Coordinated Universal Time"),
+    };
+    return this._pattern.map(({ type, value: literal }) => ({
+      type,
+      value: type === "literal" ? literal : text[type](),
+    }));
+  }
+  // A getter that returns a bound function, as in native Intl: dates.map(fmt.format).
+  get format() {
+    if (!this._format) {
+      this._format = (value) => boundIntlOutput(this.formatToParts(value).map((p) => p.value).join(""));
+    }
+    return this._format;
+  }
+}
+
+// The sign and decimal text of a value. Strings and BigInts keep every digit.
+const toIntlDecimal = (value) => {
+  if (typeof value === "bigint") return { negative: value < 0n, text: String(value).replace("-", "") };
+  const number = Number(value);
+  const negative = number < 0 || Object.is(number, -0);
+  if (Number.isNaN(number)) return { negative, special: "NaN" };
+  if (!Number.isFinite(number)) return { negative, special: "\u221e" };
+  const literal = typeof value === "string" ? value.trim().replace(/^[+-]/, "") : "";
+  if (/^0[xob]/i.test(literal)) return { negative, text: String(BigInt(literal)) };
+  return { negative, text: /^[\d.]+(e[+-]?\d+)?$/i.test(literal) ? literal : String(Math.abs(number)) };
+};
+
+// Rounds half away from zero on the decimal digits, not on the binary value:
+// 1.005 is stored as 1.00499..., and native Intl still prints 1.01.
+// Returns value * 10^(shift + maxFrac) as a digit string.
+const roundDecimalText = (text, shift, maxFrac) => {
+  const [mantissa, exponent = "0"] = text.toLowerCase().split("e");
+  const [int, frac = ""] = mantissa.split(".");
+  const digits = (int + frac).replace(/^0+/, "");
+  const power = Number(exponent) - frac.length + shift + maxFrac;
+  if (digits === "" || digits.length + power < 0) return "0";
+  if (power >= 0) return boundIntlOutput(digits + "0".repeat(Math.min(power, INTL_MAX_OUTPUT_CHARS + 1)));
+  const kept = BigInt(digits.slice(0, power) || "0");
+  return String(digits[digits.length + power] >= "5" ? kept + 1n : kept);
+};
+
+class BoundedNumberFormat {
+  constructor(locales, options) {
+    const locale = resolveIntlLocale(locales);
+    const opts = options === undefined ? {} : options;
+    if (opts === null || typeof opts !== "object") {
+      throw new TypeError("quickjs Intl.NumberFormat: options must be an object");
+    }
+    for (const key of Object.keys(opts)) {
+      if (!INTL_NF_OPTION_KEYS.has(key) && opts[key] !== undefined) {
+        throw new RangeError("quickjs Intl.NumberFormat: unsupported option " + JSON.stringify(key));
+      }
+    }
+    const style = opts.style === undefined ? "decimal" : String(opts.style);
+    if (style !== "decimal" && style !== "percent" && style !== "currency") {
+      throw new RangeError("quickjs Intl.NumberFormat: unsupported style " + JSON.stringify(style));
+    }
+    const currency = opts.currency === undefined ? undefined : String(opts.currency).toUpperCase();
+    const currencyOk =
+      style === "currency" ? INTL_SUPPORTED_CURRENCIES[currency] : currency === undefined || /^[A-Z]{3}$/.test(currency);
+    if (!currencyOk) {
+      throw new RangeError("quickjs Intl.NumberFormat: unsupported currency " + JSON.stringify(opts.currency));
+    }
+    const useGrouping =
+      opts.useGrouping === undefined || opts.useGrouping === "true" || opts.useGrouping === "false" ? "auto"
+      : opts.useGrouping === true ? "always"
+      : opts.useGrouping || false;
+    if (![false, "auto", "always", "min2"].includes(useGrouping)) {
+      throw new RangeError("quickjs Intl.NumberFormat: unsupported useGrouping " + JSON.stringify(useGrouping));
+    }
+    const hasMin = opts.minimumFractionDigits !== undefined;
+    const hasMax = opts.maximumFractionDigits !== undefined;
+    const maxRaw = hasMax ? Math.floor(Number(opts.maximumFractionDigits)) : undefined;
+    const minFrac = hasMin
+      ? Math.floor(Number(opts.minimumFractionDigits))
+      : style === "currency"
+        ? (hasMax ? Math.min(2, maxRaw) : 2)
+        : 0;
+    const maxFrac = hasMax
+      ? maxRaw
+      : style === "currency"
+        ? Math.max(2, minFrac)
+        : style === "percent"
+          ? Math.max(0, minFrac)
+          : Math.max(3, minFrac);
+    if (!Number.isInteger(minFrac) || !Number.isInteger(maxFrac) || minFrac < 0 || maxFrac < minFrac || maxFrac > 20) {
+      throw new RangeError("quickjs Intl.NumberFormat: invalid fraction digit bounds");
+    }
+    this._locale = locale;
+    this._style = style;
+    this._currency = style === "currency" ? currency : undefined;
+    this._useGrouping = useGrouping;
+    this._minFrac = minFrac;
+    this._maxFrac = maxFrac;
+  }
+  resolvedOptions() {
+    const out = { locale: this._locale, numberingSystem: "latn", style: this._style };
+    if (this._currency) {
+      Object.assign(out, { currency: this._currency, currencyDisplay: "symbol", currencySign: "standard" });
+    }
+    return Object.assign(out, {
+      minimumIntegerDigits: 1,
+      minimumFractionDigits: this._minFrac,
+      maximumFractionDigits: this._maxFrac,
+      useGrouping: this._useGrouping,
+      notation: "standard",
+      signDisplay: "auto",
+      roundingIncrement: 1,
+      roundingMode: "halfExpand",
+      roundingPriority: "auto",
+      trailingZeroDisplay: "auto",
+    });
+  }
+  // A getter that returns a bound function, as in native Intl: prices.map(fmt.format).
+  get format() {
+    if (!this._format) this._format = (value) => this._formatValue(value);
+    return this._format;
+  }
+  _formatValue(value) {
+    const { negative, special, text } = toIntlDecimal(value);
+    let core = special;
+    if (!core) {
+      const maxFrac = this._maxFrac;
+      const digits = roundDecimalText(text, this._style === "percent" ? 2 : 0, maxFrac).padStart(maxFrac + 1, "0");
+      let intPart = digits.slice(0, digits.length - maxFrac);
+      let fracPart = digits.slice(digits.length - maxFrac);
+      while (fracPart.length > this._minFrac && fracPart.endsWith("0")) {
+        fracPart = fracPart.slice(0, -1);
+      }
+      if (this._useGrouping && (this._useGrouping !== "min2" || intPart.length > 4)) {
+        intPart = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      }
+      core = fracPart.length > 0 ? intPart + "." + fracPart : intPart;
+    }
+    const symbol = this._currency ? INTL_SUPPORTED_CURRENCIES[this._currency] : "";
+    const prefix = this._currency === "USD" && this._locale === "en-GB" ? "US" + symbol : symbol;
+    const suffix = this._style === "percent" ? "%" : "";
+    return boundIntlOutput((negative ? "-" : "") + prefix + core + suffix);
+  }
+}
+
+const BoundedIntl = Object.freeze({
+  DateTimeFormat: callableWithoutNew(BoundedDateTimeFormat),
+  NumberFormat: callableWithoutNew(BoundedNumberFormat),
+});
+
 const define = (name, value) =>
   Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: false });
 define("atob", atob);
@@ -1037,5 +1406,6 @@ define("URL", URL);
 define("URLSearchParams", URLSearchParams);
 define("TextEncoder", TextEncoder);
 define("TextDecoder", TextDecoder);
+define("Intl", BoundedIntl);
 })();
 `;

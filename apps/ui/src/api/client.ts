@@ -1208,15 +1208,20 @@ class ApiClient {
        * task the first request created, never a second one.
        */
       idempotencyKey?: string;
+      /** It goes on when the page closes. */
+      lasting?: boolean;
     },
   ): Promise<TaskWithLogs> {
     const url = `${this.getBaseUrl()}/api/tasks`;
     const headers = new Headers(this.getHeaders());
     if (opts?.idempotencyKey) headers.set("Idempotency-Key", opts.idempotencyKey);
-    const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(data) });
+    const body = opts?.lasting ? lasting(data) : { body: JSON.stringify(data) };
+    const res = await fetch(url, { method: "POST", headers, ...body });
     if (!res.ok) {
       const error = await res.json().catch(() => ({ error: "Failed to create task" }));
-      throw new Error(error.error || `Failed to create task: ${res.status}`);
+      throw Object.assign(new Error(error.error || `Failed to create task: ${res.status}`), {
+        status: res.status,
+      });
     }
     return res.json();
   }
@@ -3427,10 +3432,15 @@ class ApiClient {
     return res.json();
   }
 
+  /** The error carries the HTTP `status` (403: the caller may not see this request). */
   async fetchApprovalRequest(id: string): Promise<{ approvalRequest: ApprovalRequest }> {
     const url = `${this.getBaseUrl()}/api/approval-requests/${id}`;
     const res = await fetch(url, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch approval request: ${res.status}`);
+    if (!res.ok) {
+      throw Object.assign(new Error(`Failed to fetch approval request: ${res.status}`), {
+        status: res.status,
+      });
+    }
     return res.json();
   }
 

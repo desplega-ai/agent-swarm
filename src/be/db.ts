@@ -340,6 +340,7 @@ import {
 } from "./db/workflow-runs";
 import { clearEventSubscribersCache, rowToWorkflow, type WorkflowRow } from "./db/workflows/read";
 import { applyDefaultRole, assertNotLastAdmin, findEligibleDefaultRole } from "./rbac-roles";
+import { defaultClonePath } from "./repo-clone-path";
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
@@ -561,6 +562,7 @@ export {
   markWorkflowStepTaskSuperseded,
   overwriteTerminalTaskResultText,
   pauseTask,
+  readyPendingTasksForAgent,
   recordTaskProviderIfUnset,
   resetOrphanedInProgressTasksForAgent,
   resumeTask,
@@ -1997,7 +1999,13 @@ export async function createTaskExtended(
       if (parent.slackThreadTs && !options.slackThreadTs && !explicitForeignChannel) {
         options.slackThreadTs = parent.slackThreadTs;
       }
-      if (parent.slackUserId && !options.slackUserId && !explicitForeignChannel) {
+      // `slackUserId` also names the requester (see `resolveTaskAuditUserId`).
+      if (
+        parent.slackUserId &&
+        !options.slackUserId &&
+        !explicitForeignChannel &&
+        options.inheritParentRequester !== false
+      ) {
         options.slackUserId = parent.slackUserId;
       }
       if (parent.slackParticipants && !options.slackParticipants && !explicitForeignChannel) {
@@ -5597,7 +5605,7 @@ export async function createSwarmRepo(data: {
 }): Promise<SwarmRepo> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const clonePath = data.clonePath || `/workspace/personal/repos/${data.name}`;
+  const clonePath = data.clonePath || defaultClonePath(data.name);
   const hooksJson = JSON.stringify(data.hooks ?? { enabled: true });
   const guidelinesJson = data.guidelines ? JSON.stringify(data.guidelines) : null;
 
@@ -10460,8 +10468,10 @@ export async function getKv(namespace: string, key: string): Promise<KvEntry | n
   const kv = getStorage().repos.kv;
   const row = (await kv.findEntry(namespace, key)) as KvRow | null;
   if (!row) return null;
-  if (row.expires_at !== null && row.expires_at <= Date.now()) {
-    await kv.deleteEntry(namespace, key);
+  const now = Date.now();
+  if (row.expires_at !== null && row.expires_at <= now) {
+    // A writer may have refreshed the key since findEntry read it.
+    await kv.deleteExpiredEntry(namespace, key, now);
     return null;
   }
   return decodeKvRow(row);

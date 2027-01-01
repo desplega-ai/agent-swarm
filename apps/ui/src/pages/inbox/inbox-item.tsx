@@ -19,11 +19,11 @@ import { RelativeTime } from "@/components/shared/relative-time";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovalAnswer } from "@/hooks/use-approval-answer";
-import { useIsPhone } from "@/hooks/use-mobile";
 import { formatApprovalAnswer, selectionRange } from "@/lib/approval-format";
 import { hasInlineForm } from "@/lib/approval-inline";
 import {
   askerOf,
+  askOf,
   endsSoon,
   hasTime,
   needOf,
@@ -35,11 +35,14 @@ import {
 } from "@/lib/inbox-names";
 import { type Card, isStack } from "@/lib/inbox-stacks";
 import { isShortQuestion, saysTheSame } from "@/lib/inbox-text";
+import { plainText } from "@/lib/plain-text";
+import { hasMessage, takesMessage, writesTo } from "@/lib/session-draft";
 import { buildRetryInput } from "@/lib/task-retry";
 import { useCan } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { DiscardButton } from "./inbox-discard";
 import { LaterButton } from "./inbox-later";
+import { MessageAnswer, type MessageProps } from "./inbox-message";
 import { MuteButton } from "./inbox-mute";
 import { InBar } from "./inbox-phone-bar";
 import {
@@ -52,12 +55,12 @@ import {
 } from "./inbox-source";
 import type { Act } from "./use-inbox-actions";
 import { useInboxKeys } from "./use-inbox-keys";
-import { useWhyMarkdown } from "./use-inbox-text";
+import { useInboxPlainText, useWhyMarkdown } from "./use-inbox-text";
 
-/** The newest session of an item, when this person may read it. A stack has many, so it has none. */
+/** The session with something not sent, else the newest one to read. A stack has none. */
 export function sessionOf(item: Card) {
-  const seed = item.seeds.find((entry) => entry.startsWith("task:"));
-  return seed ? { kind: "task", ref: seed.slice("task:".length) } : undefined;
+  const ref = writesTo(item);
+  return ref ? { kind: "task", ref } : undefined;
 }
 
 /** What the page keeps for an item while another one is open. */
@@ -66,13 +69,10 @@ export interface AnswerDraft {
   onChange: (values: QuestionFlowValues) => void;
 }
 
-export interface ItemProps {
-  item: InboxItem;
-  userId: string;
+export interface ItemProps extends MessageProps {
   draft: AnswerDraft;
   /** Why the last answer did not work. */
   error?: string;
-  act: Act;
   /** From Later or Done to the queue. */
   onBringBack: () => Promise<void>;
   /** Mutes the workflow that asks. Not there when no workflow asks, or for a muted one. */
@@ -102,6 +102,13 @@ export function Item({
   const ends = endsSoon(item, Date.now());
   /** A question that ended has no form any more that shows it. */
   const asked = item.ended && item.question;
+  // The server sends the reason of the first question. Of several, each one shows its own.
+  const form = useSessionApprovalRequest((!item.ended && item.approval?.id) || "");
+  const isOne = form.data ? form.data.questions.length === 1 : item.choice || !form.isLoading;
+  const why = isOne ? item.why : null;
+  const readable = useInboxPlainText();
+  // An answer can ask at its end. One that starts with a question says it itself.
+  const ask = why?.split(/\n\s*\n/)[0]?.includes("?") ? null : askOf(item);
   return (
     <div className="flex flex-col gap-3 max-md:gap-2">
       <div className="-my-1 flex w-full items-center gap-2.5 text-sm max-md:gap-2">
@@ -166,10 +173,9 @@ export function Item({
       <h1 className="text-2xl font-semibold text-balance wrap-anywhere max-md:text-xl max-md:leading-snug">
         {item.title}
       </h1>
+      {ask ? <p className="text-[15px] leading-6 font-medium">{plainText(readable(ask))}</p> : null}
       {/* The line above names the main thing already. */}
-      {item.why && item.why !== item.main?.title ? (
-        <Prose text={item.why} citations={item.citations} />
-      ) : null}
+      {why && why !== item.main?.title ? <Prose text={why} citations={item.citations} /> : null}
       {asked && !saysTheSame(`${item.title}\n${item.why ?? ""}`, asked) ? (
         <Prose text={asked} />
       ) : null}
@@ -181,16 +187,17 @@ export function Item({
  * The answer is the band at the bottom of the card. On a phone, its buttons stand in the bar, and a
  * form stays here, with its question.
  */
-export function ItemAnswer({ item, userId, draft, error, act, onBringBack }: ItemProps) {
-  const phone = useIsPhone();
+export function ItemAnswer({ draft, error, onBringBack, ...props }: ItemProps) {
+  const { item, act } = props;
   const shelf = shelfOf(item);
+  const [band, setBand] = useState<HTMLElement | null>(null);
   const isDone = shelf === "done";
-  // A question that ended does not come back, and a workflow only while it still fails.
+  // A question that ended does not come back, and a workflow only without a newer failure.
   const comesBack = isDone && item.marks.length > 0;
   if (isDone && !comesBack && !item.approval) return null;
   return (
-    // Only buttons: a form can be taller than the stage, and a phone has a bar for them.
-    <AnswerBand sticks={!phone && !item.approval}>
+    // Not a form: it can be taller than the stage.
+    <AnswerBand ref={setBand} sticks={!item.approval}>
       {error && !isDone ? (
         <p
           role="alert"
@@ -206,7 +213,10 @@ export function ItemAnswer({ item, userId, draft, error, act, onBringBack }: Ite
       ) : item.agent && !hasTime(item) ? (
         <LinkAnswer to={`/agents/${item.agent.id}`}>Open agent</LinkAnswer>
       ) : (
-        <ThingAnswer item={item} userId={userId} act={act} />
+        <SessionAnswer
+          {...props}
+          stage={band?.closest<HTMLElement>("[data-inbox-stage]") ?? null}
+        />
       )}
     </AnswerBand>
   );
@@ -231,9 +241,10 @@ export function AnswerBand({
       className={cn(
         // On a phone, nothing is left of it when it has only buttons. The things around the item come
         // under it: then the bottom of the card is theirs.
-        "-mx-5 -mb-5 overflow-hidden border-border border-t bg-background/50 text-card-foreground empty:hidden group-last/item:rounded-b-[11px] max-md:-mx-4 max-md:-mb-4",
-        // What scrolls goes under it: it has the same color, and nothing shines through.
-        sticks && "sticky bottom-0 bg-card bg-linear-to-t from-background/50 to-background/50",
+        "-mx-5 -mb-5 overflow-clip border-border border-t bg-background/50 text-card-foreground empty:hidden group-last/item:rounded-b-[11px] max-md:-mx-4 max-md:-mb-4",
+        // What scrolls goes under it: it has the same color, and nothing shines through. It stands one
+        // pixel lower: with half a pixel in its height, the browser does not paint its lower edge.
+        sticks && "sticky -bottom-px bg-card bg-linear-to-t from-background/50 to-background/50",
       )}
     >
       {children}
@@ -255,6 +266,7 @@ function Prose({
   if (!markdown.children) return null;
   return (
     <div
+      data-outcome-text=""
       className={cn(
         "prose-chat text-[15px]! leading-6! text-pretty wrap-anywhere",
         // The buttons of a long result cover the lower edge.
@@ -455,9 +467,23 @@ function OldAnswer({
   );
 }
 
+/** The person can write to the session of a result or of a failure. */
+function SessionAnswer(props: MessageProps & { stage: HTMLElement | null }) {
+  const session = sessionOf(props.item);
+  const mayWrite = useCan("task.create.own") && takesMessage(props.item);
+  if (!session || !mayWrite) return <ThingAnswer {...props} session={session} />;
+  return (
+    <MessageAnswer {...props} root={session.ref}>
+      {(buttons) => <ThingAnswer {...props} session={session} {...buttons} />}
+    </MessageAnswer>
+  );
+}
+
+/** With `send`, the person writes a message: it comes first, and there is no Done. */
+type ThingProps = MessageProps & { session?: Session; send?: ReactNode; reply?: ReactNode };
+
 /** An item is done, or its session gets a reply. What to look at comes first, else Retry. */
-function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | "act">) {
-  const session = sessionOf(item);
+function ThingAnswer({ item, userId, act, onNoDone, session, send, reply }: ThingProps) {
   const place = placeOf(item);
   const { to, open } = useOpenThing(place?.thing);
   const hasPlace = place && (to || place.thing.url);
@@ -471,22 +497,35 @@ function ThingAnswer({ item, userId, act }: Pick<ItemProps, "item" | "userId" | 
           )
       : undefined;
   const first = hasPlace ? open : retry;
-  useInboxKeys({ a: first });
+  useInboxKeys({ a: send ? undefined : first });
   return (
     <InBar className={ANSWERS}>
-      {hasPlace ? (
+      {send}
+      {hasPlace && send ? (
+        <Button asChild size="sm" variant="outline" className="max-md:hidden">
+          <ThingLink thing={place.thing}>{place.label}</ThingLink>
+        </Button>
+      ) : hasPlace ? (
         <Button asChild size="sm">
           <ThingLink thing={place.thing} aria-keyshortcuts="A">
             {place.label} <KeyHint tone="inverted">A</KeyHint>
           </ThingLink>
         </Button>
-      ) : retry ? (
+      ) : retry && !send ? (
         <Button size="sm" aria-keyshortcuts="A" onClick={retry}>
           Retry <KeyHint tone="inverted">A</KeyHint>
         </Button>
       ) : null}
-      <DoneButton items={[item]} act={act} main={!first} />
-      {session && item.lane !== "outside" ? <Reply session={session} /> : null}
+      {send ? null : (
+        <DoneButton
+          items={[item]}
+          // In Later and for a comment, the card has no box that shows the message.
+          act={(items, ...how) => (hasMessage(item) ? onNoDone([item]) : act(items, ...how))}
+          main={!first}
+        />
+      )}
+      {send ? null : reply}
+      {session && !reply && item.lane !== "outside" ? <Reply session={session} /> : null}
       {session ? <OpenSession session={session} /> : null}
     </InBar>
   );
@@ -512,7 +551,13 @@ function sendLabel(questions: ApprovalQuestion[], bar: QuestionFlowBar, to: numb
   const send = to === undefined ? "Send" : `Send to ${to}`;
   const [question] = questions;
   if (to === 0) return "Check a line";
-  if (!question || questions.length > 1 || question.type === "text") return send;
+  if (questions.length > 1) {
+    const { answered, total, blockedReason } = progress;
+    if (blockedReason || answered === total) return send;
+    if (answered === 0) return "Skip all";
+    return answered === 1 ? "Send 1 answer" : `Send ${answered} answers`;
+  }
+  if (!question || question.type === "text") return send;
   if (progress.blockedReason) return selectionRange(question) ?? "Pick one";
   if (progress.answered === 0) return send;
   if (question.type === "approval") return `${send}: ${progress.rejects ? "Reject" : "Approve"}`;
@@ -534,8 +579,17 @@ export function AnswerBar({
 }) {
   const { answered, total, blockedReason, rejects } = bar.progress;
   const isBlocked = blockedReason || to === 0;
+  const isEmpty = total > 1 && answered === 0;
   return (
-    <InBar className={cn(ANSWERS, "flex-nowrap border-t")}>
+    <InBar
+      sticks={total > 1}
+      className={cn(
+        ANSWERS,
+        "flex-nowrap border-t",
+        // A list of questions can be longer than the stage, and goes under it.
+        total > 1 && "sticky -bottom-px z-1 rounded-b-[11px] bg-card",
+      )}
+    >
       {aside}
       {total > 1 ? (
         <span
@@ -548,7 +602,7 @@ export function AnswerBar({
       <Button
         size="sm"
         // It has color when there is an answer to send.
-        variant={isBlocked ? "secondary" : rejects ? "destructive" : "default"}
+        variant={isBlocked || isEmpty ? "secondary" : rejects ? "destructive" : "default"}
         aria-keyshortcuts="Control+Enter Meta+Enter"
         className="ml-auto min-w-0 shrink"
         onClick={bar.submit}
@@ -556,8 +610,8 @@ export function AnswerBar({
         <span className="truncate">{sendLabel(questions, bar, to)}</span>
         {isBlocked ? null : (
           <span className="flex gap-0.5">
-            <KeyHint tone="inverted">{MOD}</KeyHint>
-            <KeyHint tone="inverted">↵</KeyHint>
+            <KeyHint tone={isEmpty ? "default" : "inverted"}>{MOD}</KeyHint>
+            <KeyHint tone={isEmpty ? "default" : "inverted"}>↵</KeyHint>
           </span>
         )}
       </Button>
@@ -567,12 +621,12 @@ export function AnswerBar({
 
 /**
  * The shared form dims the options you did not pick. Here they are the content. Its text starts
- * where the title starts. On a phone, the question tabs and Approve/Reject are 44 px high.
+ * where the title starts. On a phone, Approve/Reject is 44 px high.
  */
 export const FORM = cn(
   "[&_[role=checkbox]_*]:text-foreground [&_[role=radio]_*]:text-foreground",
-  "md:[&_div.px-4]:px-5",
-  "max-md:[&_[role=tablist]]:h-auto! max-md:[&_[role=tab]]:h-11 max-md:[&_[role=radiogroup].h-11]:h-[50px]",
+  "md:[&_:is(div,button).px-4]:px-5",
+  "max-md:[&_[role=radiogroup].h-11]:h-[50px]",
   // Its bar is not under it there: "Pick one" moves nothing when the answers are in view.
   "max-md:[&_[data-question-index]]:scroll-mb-0",
 );
@@ -589,6 +643,7 @@ function ApprovalAnswer({
   const whoami = useWhoami(true);
   const answer = useApprovalAnswer();
   const mayDiscard = useCan("approval.cancel.any");
+  const readable = useInboxPlainText();
   const { users, policy } = request?.approvers ?? {};
   const eachMustAnswer = policy === "all" && !!users?.length;
   if (request ? eachMustAnswer && whoami.isPending : !isError) {
@@ -611,19 +666,20 @@ function ApprovalAnswer({
     );
   }
   const { questions } = request;
-  const [first, ...others] = questions;
+  const isList = questions.length > 1;
   return (
     <div className={FORM}>
       <QuestionFlow
         embedded
         // The only form of the page.
         alwaysListens
-        // The item shows the description of the first question as its reason.
-        questions={first ? [{ ...first, description: undefined }, ...others] : []}
+        // The item shows the description of a single question as the reason.
+        questions={isList ? questions : [{ ...questions[0]!, description: undefined }]}
         initialValues={draft.values}
         onChange={draft.onChange}
+        lineName={(label) => plainText(readable(label))}
         renderQuestion={({ label, description }) =>
-          others.length === 0 && item.why && saysTheSame(item.why, label) ? null : (
+          !isList && item.why && saysTheSame(item.why, label) ? null : (
             <>
               <Prose text={label} strong={isShortQuestion(label)} />
               {description ? <Prose text={description} /> : null}

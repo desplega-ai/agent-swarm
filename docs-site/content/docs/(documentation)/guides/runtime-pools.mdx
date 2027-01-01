@@ -31,6 +31,9 @@ Use `minRuntimes: 0` to permit an agent to sleep when no work remains.
 The router first selects an eligible live worker with free capacity.
 After `RUNTIME_WAKE_GRACE_SEC` (default 15 seconds), it can assign work to an eligible sleeping pool agent.
 The supervisor then provisions capacity after budget admission.
+An agent that is over its own budget starts no runtime, and its free slots in the pool go to the next eligible agent.
+Tasks from a user who is over their daily budget are skipped, so tasks from other users can still start a runtime and run.
+When the global budget is spent, the pool starts no runtime.
 Tasks retain their role, capability, and model compatibility requirements.
 An open circuit prevents assignments to sleeping agents. Existing runtimes can continue their tasks.
 

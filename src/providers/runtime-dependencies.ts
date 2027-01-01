@@ -99,7 +99,7 @@ export async function validateProviderDependencies(
     case "dsh":
       requireExecutable(
         env.DSH_BINARY || "dsh",
-        "Use worker-full, install @deepseek-ai/dsh@0.4.0-rc.1, or set DSH_BINARY to a trusted executable.",
+        "Use worker-full, install @deepseek-ai/dsh@0.4.1-alpha.1, or set DSH_BINARY to a trusted executable.",
       );
       return;
     case "amp":
@@ -134,7 +134,7 @@ export async function validateProviderDependencies(
               : resolveAcpTarget(config);
       const hint =
         provider === "grok"
-          ? "Use worker-full, install @xai-official/grok@1.0.116, or set GROK_BINARY to a trusted executable."
+          ? "Use worker-full, install @xai-official/grok@1.0.122, or set GROK_BINARY to a trusted executable."
           : provider === "fx"
             ? "Use worker-full, install the pinned fx release (Dockerfile.worker FX_VERSION), or set FX_BINARY."
             : provider === "vibe"

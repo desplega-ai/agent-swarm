@@ -1315,6 +1315,8 @@ export interface InboxItem {
   why: string | null;
   /** What the `[citation:N]` markers in `why` cite. An older API server does not send it. */
   citations?: TaskCitation[];
+  /** What a finished result needs from the person. Left out when the API server does not know it. */
+  ask?: { needs: boolean; text: string | null };
   agent: { id: string; name: string } | null;
   /**
    * Who started it: a workflow, another tool of the person, or an agent in the name of the person.
@@ -1360,6 +1362,8 @@ export interface InboxItem {
     by: string | null;
     /** The label of the picked answer, or the text. */
     answer: string | null;
+    /** A newer run of the workflow did the work of this failure. An older server does not send it. */
+    repaired?: boolean;
   };
 }
 
@@ -3484,6 +3488,8 @@ export interface ApprovalRequest {
   approvalProgress?: ApprovalProgress | null;
   /** Live state per config question id (single-request reads only). */
   configState?: Record<string, ApprovalConfigState>;
+  /** Pending only: the viewer may answer. Absent when a single-request read did not check it. */
+  viewerCanRespond?: boolean;
   /** From the credential: a user id, `operator` for the shared key, or an agent id for a cancellation. */
   resolvedBy: string | null;
   resolvedAt: string | null;
@@ -3517,8 +3523,6 @@ export type ApprovalRequestSummary = Omit<
   | "notificationChannels"
 > & {
   questionCount: number;
-  /** Pending rows only: the viewer may answer (server rule of the respond route). */
-  viewerCanRespond?: boolean;
 };
 
 export interface ApprovalRequestSummariesResponse {

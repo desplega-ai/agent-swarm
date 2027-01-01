@@ -16,7 +16,7 @@ The lead and each worker run in isolated containers. Each agent has a private `/
 
 ## Roles and approvals
 
-RBAC is on by default, with built-in `admin`, `requester` and `viewer` roles. Admins add custom roles in the dashboard, and an approval request can name the users or roles that may answer it. RBAC gates requests made with user tokens. The shared operator key can always respond.
+RBAC is on by default, with built-in `admin`, `requester` and `viewer` roles. Admins add custom roles in the dashboard, and an approval request can name the users or roles that may answer it. A request that an agent asks from a private session is visible only to the people who can read that session and to the people it is about. See [Team Collaboration](https://docs.agent-swarm.dev/docs/features/team-collaboration) for the full rule. RBAC gates requests made with user tokens. The shared operator key can always respond, but when a person is picked in the dashboard, only to requests that this person sees.
 
 ## SSO
 

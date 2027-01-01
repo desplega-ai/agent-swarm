@@ -823,7 +823,7 @@ async function reconcilePools(
       const replacements = new Set<string>();
       for (const agent of agents) {
         if (signal.aborted) return;
-        const pending = await pendingWorkForAgent(agent.id);
+        const pending = await pendingWorkForAgent(agent.id, now);
         work.set(agent.id, pending);
         const runtimes = await listRuntimeInstancesForAgent(agent.id);
         if (needsReplacement(pool, runtimes)) replacements.add(agent.id);
@@ -874,7 +874,7 @@ async function reconcilePools(
         pool.maxRuntimes === null
           ? null
           : pool.maxRuntimes + (live.some((r) => r.draining && isOutdated(pool, r)) ? 1 : 0);
-      const desired = computeDesired(
+      const { targets, planned } = computeDesired(
         {
           ...pool,
           maxRuntimes:
@@ -882,10 +882,7 @@ async function reconcilePools(
         },
         demands,
       );
-      const planned = demands.reduce(
-        (n, d) => n + Math.max(0, (desired.get(d.agentId) ?? 0) - d.current),
-        0,
-      );
+      let remaining = planned;
       // One replacement at a time per pool, so a broken image fails once and not once per agent.
       let canReplace =
         (pool.maxRuntimes === null || poolCount + planned <= pool.maxRuntimes) &&
@@ -897,7 +894,7 @@ async function reconcilePools(
         poolAgents: for (const agent of agents) {
           const demand = demands.find((d) => d.agentId === agent.id)!;
           const pending = work.get(agent.id)!;
-          let target = desired.get(agent.id) ?? 0;
+          let target = Math.min(targets.get(agent.id) ?? 0, demand.current + remaining);
           const replacing = canReplace && replacements.has(agent.id) && target <= demand.current;
           if (replacing) target = demand.current + 1;
           for (let count = demand.current; count < target; count++) {
@@ -905,7 +902,11 @@ async function reconcilePools(
             if (signal.aborted) return;
             if (failedAgents.has(agent.id)) break;
             if (!(pool.resolvedImage ?? pool.image)) break;
-            if (!(await canClaim(agent.id, now, pending.topTask?.requestedByUserId)).allowed) break;
+            const admission = await canClaim(agent.id, now, pending.topTask?.requestedByUserId);
+            if (!admission.allowed) {
+              if (admission.cause === "global") break poolAgents;
+              break;
+            }
             if (signal.aborted) return;
             const retry = await repo().getProvisionRetry(agent.id);
             if (
@@ -931,7 +932,10 @@ async function reconcilePools(
             }
             if (signal.aborted) return;
             if (failedAgents.has(agent.id)) break;
+            // A refused boot leaves the slot for the next agent. A rolling
+            // replacement has its own allowance above the ordinary pool cap.
             if (replacing) canReplace = false;
+            else remaining--;
             const provision = provisionRuntime(pool, agent, controller, ownerId, now, {
               signal,
               countedFailures,

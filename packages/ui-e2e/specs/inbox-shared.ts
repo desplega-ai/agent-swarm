@@ -197,6 +197,10 @@ export async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
   const name = `inbox-${Date.now()}`;
   const { id: agentId } = await api.post<{ id: string }>("/api/agents", { name, isLead: true });
   const agent = { "X-Agent-ID": agentId };
+  const claim = (id: string) =>
+    expect
+      .poll(async () => (await callAs(swarm, agent, "GET", "/api/poll")).trigger?.taskId)
+      .toBe(id);
   const start = async (
     title: string,
     vcs: TaskVcs[] = [],
@@ -212,9 +216,7 @@ export async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
     const { id } = from.byAgent
       ? await callAs(swarm, agent, "POST", "/api/tasks", task)
       : await api.post<{ id: string }>("/api/tasks", task);
-    await expect
-      .poll(async () => (await callAs(swarm, agent, "GET", "/api/poll")).trigger?.taskId)
-      .toBe(id);
+    await claim(id);
     for (const body of vcs) {
       await callAs(swarm, agent, "PATCH", `/api/tasks/${id}/vcs`, body);
       // The newest link wins, and two links of one millisecond have no order.
@@ -238,6 +240,11 @@ export async function sessionRunner(api: Api, swarm: Swarm, userId: string) {
     /** The session works until `end`. */
     start,
     end: (id: string) => end(id, { status: "completed", output: "It is done." }),
+    /** Answers a message. This lead gets it while the seeded lead is away. */
+    answer: async (id: string, output: string) => {
+      await claim(id);
+      await end(id, { status: "completed", output });
+    },
     /** The last merge request is the main one. */
     finished: (title: string, ...vcs: TaskVcs[]) =>
       run(title, { status: "completed", output: `The result of **${title}**` }, vcs),
@@ -523,6 +530,30 @@ export async function panelComposer(panel: Locator) {
   return field;
 }
 
+/** The box for a message on a card. */
+export const messageBox = (item: Locator) => item.getByRole("textbox", { name: "Your message" });
+
+/** `fill("")` presses Delete before the editor knows of the selection, and the text can stay. */
+export async function clearBox(box: Locator) {
+  await box.press("ControlOrMeta+a");
+  await box.press("Delete");
+}
+
+/** The quotes in that box. */
+export const quotesOf = (item: Locator) =>
+  item.getByRole("group", { name: "Cited excerpts" }).locator("blockquote");
+
+/** The button at a selected text. */
+export const citeButton = (page: Page) => page.getByRole("button", { name: "Cite", exact: true });
+
+/** The messages that people sent into a session after its first task. */
+export const messagesOf = async (api: Api, root: string) =>
+  (
+    await api.get<{ chain: { id: string; task: string; parentTaskId?: string }[] }>(
+      `/api/sessions/${root}`,
+    )
+  ).chain.filter(({ id }) => id !== root);
+
 /** Writes a follow-up in it. */
 export async function followUp(panel: Locator, text: string) {
   const field = await panelComposer(panel);
@@ -598,6 +629,10 @@ export async function expectBigControls(page: Page, root = page.locator("main"))
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 }
 
+/** Until the end of the test, the messages go to the lead of the test. */
+export const sendSeededLeadAway = (swarm: Swarm, lead: string) =>
+  callAs(swarm, { "X-Agent-ID": lead }, "POST", "/close", {});
+
 /** Each inbox spec file calls this once: an empty inbox before a test, the flag off after it. */
 export function inboxHooks() {
   test.beforeEach(async ({ api, seed, swarm }) => {
@@ -606,8 +641,9 @@ export function inboxHooks() {
     await emptyInbox(swarm, seed!.user.id);
   });
 
-  test.afterEach(async ({ api, seed }) => {
+  test.afterEach(async ({ api, seed, swarm }) => {
     if (!seed) return;
+    await callAs(swarm, { "X-Agent-ID": seed.agents.lead }, "POST", "/ping", {});
     await setFlag(api, null);
     await cancelApprovals(api);
   });

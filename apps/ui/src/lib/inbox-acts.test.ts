@@ -6,6 +6,7 @@ const thing = (id: string, marks = 1) =>
   ({
     id,
     title: `Write ${id}`,
+    seeds: [],
     marks: Array.from({ length: marks }, (_, i) => ({ itemType: "to_read", itemId: `${id}-${i}` })),
   }) as InboxItem;
 

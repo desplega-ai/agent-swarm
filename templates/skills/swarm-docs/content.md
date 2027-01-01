@@ -61,6 +61,7 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [Following up on cross-functional meeting decisions with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/meeting-decision-follow-up). Reference.
 - [Reviewing a potential customer service-level breach with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/service-level-breach-review). Reference.
 - [Reviewing supplier invoice and purchase order discrepancies with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/ai-invoice-discrepancy-review). Reference.
+- [Preparing employee expense exceptions for human review with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/ai-employee-expense-review). Reference.
 - [Reviewing purchase order and supplier confirmation differences with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/supplier-order-confirmation-review). Reference.
 - [Reviewing marketplace partner payout discrepancies with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/marketplace-payout-exception-review). Reference.
 - [Preparing marketplace moderation appeals for human review with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/marketplace-moderation-appeals). Reference.
@@ -72,6 +73,7 @@ Fetch the page as markdown: `curl -fsSL https://docs.agent-swarm.dev/llms.mdx/do
 - [Reviewing inconsistent product listings across sales channels with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/marketplace-catalog-discrepancy-review). Reference.
 - [Investigating a stale partner data feed with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/partner-data-feed-freshness-review). Reference.
 - [Reviewing marketplace partner launch readiness with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/partner-onboarding-readiness). Reference.
+- [Reviewing the impact of a partner API change with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/partner-integration-dependency-review). Reference.
 - [Preparing a campaign launch review with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/marketing-campaign-launch-review). Reference.
 - [Preparing a digital asset license review for a human rights owner with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/digital-content-license-rights-review). Reference.
 - [Handing off inventory discrepancies from operations to purchasing with AI agents](https://docs.agent-swarm.dev/docs/playbooks/use-cases/ai-inventory-exception-handoff). Reference.

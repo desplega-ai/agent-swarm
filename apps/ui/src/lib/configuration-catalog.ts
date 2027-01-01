@@ -187,6 +187,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}ui/configuration#task-titles`,
       },
       {
+        key: "INBOX_ASK_ENABLED",
+        label: "What a result needs from you",
+        description:
+          "In the new Inbox, the model of the task titles reads each finished result of a person's session once and says what it needs from the person.",
+        help: "Works only while the new Inbox is on (AS_FF_NEW_INBOX). Off stops the calls.",
+        kind: "boolean",
+        defaultValue: "true",
+        docsUrl: `${DOCS}ui/configuration#what-a-result-needs-from-you`,
+      },
+      {
         key: "INTERNAL_LLM_PROVIDER",
         label: "Internal LLM provider",
         description:
