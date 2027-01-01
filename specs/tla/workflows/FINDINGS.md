@@ -28,6 +28,7 @@ handlers, user cancel, user retry, crash). Code map: `ACTIONS.md`. Calibration: 
 | Open counterexamples on `main` @ `e0761bcd9` (CX20, pre-existing) | **1**, no repro test yet |
 | Open counterexamples on `main` @ `0408c96340` (CX21, pre-existing) | **1**, no repro test yet |
 | Open counterexamples on `main` @ `071284aee1` (CX22, pre-existing since #4404) | **1**, no repro test yet |
+| Closed by #4724 (a crash between the insert of an approval request or a wait and the park raised a second one) | **1** |
 | Dropped as model drift | **0** (false-positive rate 0 / 7) |
 
 CX1-CX7 each have a repro in `src/tests/workflow-tla-races.test.ts`. The tests call the
@@ -2265,4 +2266,77 @@ All 66 `workflow*.test.ts` files: 1003 pass / 3 skip / 0 fail / 0 `test.failing`
 | `Probe-join-retry-sweep.cfg` | holds | 156,259,430 | - |
 | `Probe-crash-fanout.cfg` | `CompletedRunRouted` violated (CX21) | 990 | 17 |
 | `Probe-child-run-unreadable.cfg`, `Probe-replay-unreadable.cfg` | CX14 (`TerminalNeverFails`) | 1,256 / 1,216 | 19 / 19 |
+| `Cal-*`, `Ctl-*`, `Fix-CX*` and every other `Probe-*` config | verdict and holding count as in the earlier tables | - | - |
+
+## Sync with #4714, #4716, #4724 and #4726 (`main` @ `19cfd19e16`)
+
+#4724 changes one guard. A crash can land after an approval request or a wait is stored and before
+its step parks. The step row stays `running` with no owner. `claimStep` re-claimed such a row for
+sub-workflow (#2364) and agent-task steps (#3215) only. For an approval or a wait it inserted a second
+row, and the executor looks its request up by step id, so it raised a second request next to the
+first. Now `claimStep` also re-claims the row of a `human-in-the-loop` step, a `system-one-decision`
+step with `humanReview` and a `wait` step, with the same step id and retry count, and the executor
+finds what the attempt already stored.
+
+The model gets the flag F18 `FixPortReclaim` in `XDedup`, and `PortBranches` may now be combined with
+a crash. `XChild` gets one new outcome: a re-claimed `system-one-decision` row with no stored request
+asks the model again, and the answer may need no review. F18 has an effect only with `PortBranches`
+and a crash.
+
+#4726 changes an order, not a guard. One bus event used to claim a wait, resume its run, then claim
+the next one. Now it claims every wait it matches, then resumes them: in order within a run, at most
+4 runs at once. Each claim is a `TaskFinish` and each resume an `E1`. The model already lets every
+`TaskFinish` run before the first `E1`, so the new order needs no new action. A crash between the
+claims and the resumes drops the queued resumes, and the waiting-run sweep (`H5`) selects those waits;
+`Probe-port-crash*.cfg` cover it.
+
+#4714 and #4716 change which Slack user a child task inherits from its parent. No workflow guard reads
+it; they move every cited `db.ts` line past `createTaskExtended`'s parent block by six.
+
+New configs:
+
+- `Probe-port-crash.cfg`: one approval or wait branch and its successor, one crash, every check verdict.
+- `Probe-port-crash-control.cfg`: the same with F18 off, the code before #4724.
+- `Probe-port-crash-decision.cfg`: the same with a `system-one-decision` branch that may answer without
+  a review. The `halt` verdict is left out: here a first attempt can queue a retry and the second can
+  park and halt, which reaches CX22 without a crash.
+- `Probe-port-crash-fanout.cfg`: two branches that join, one crash. `CompletedRunRouted` and
+  `CompletedRunReachedEnd` are left out because of CX21, which this shape reaches as well (a branch
+  with no row when the crash lands).
+
+Read from the code, not a counterexample: an approval or wait row orphaned in a run that a sibling has
+already parked is not re-claimed at the restart. `recoverRunningRuns` walks only `running` runs, Case 7
+selects only sub-workflow rows, and the approval and wait sweeps need a `waiting` step. The row waits
+until the sibling resumes and the run is `running` again. An approval can be answered in the meantime,
+and the re-claimed executor then reads the answer. A timed wait stays `pending` until its step parks
+(#4205), so it fires late. Orphaned agent-task rows wait the same way.
+
+### Results
+
+Re-run with tla2tools 2026.12.16, BFS, `-deadlock`, `-workers 4` (`-workers 12` for
+`Probe-join-retry-sweep.cfg`). The `.tla` changed, so no verdict comes from an earlier sync's cache
+(76 configs, 4 new; `Long.cfg` not re-run, no verdict this sync).
+
+All 72 earlier configs keep their verdicts, and every one of them that holds keeps its distinct-state
+count. F18 and the new `XChild` outcome add no state to them. Counts and trace lengths at a violation
+vary with worker scheduling.
+
+All 66 `workflow*.test.ts` files: 1003 pass / 3 skip / 0 fail / 0 `test.failing`, with #4724's cases
+in `workflow-wait-recovery` (6 pass) and #4726's in `workflow-wait-event` (8 pass). The first run, next
+to TLC on a busy machine, had one failure: `workflow-notify-slack-ready` took 3.5 s where the test
+allows 200 ms. The file passed in three runs on its own; the count above is with that re-run.
+
+| Config | Result | Distinct states | Trace |
+|---|---|---|---|
+| `Probe-port-crash.cfg` (new) | holds | 12,635 | - |
+| `Probe-port-crash-control.cfg` (new) | `AtMostOneExecuting` violated (F18 off: the second request) | 1,002 | 20 |
+| `Probe-port-crash-decision.cfg` (new) | holds | 33,738 | - |
+| `Probe-port-crash-fanout.cfg` (new) | holds | 796,071 | - |
+| `Workflows.cfg` | `JoinWaitsForBranches` violated (CX20) | 199,559 | 28 |
+| `Probe-crash-fanout.cfg` | `CompletedRunRouted` violated (CX21) | 1,071 | 18 |
+| `Probe-check-halt-retry.cfg` | `CompletedRunReachedEnd` violated (CX22) | 8,915 | 31 |
+| `Probe-child-run-unreadable.cfg` | `TerminalNeverFails` violated (CX14) | 1,237 | 18 |
+| `Probe-replay-unreadable.cfg` | `TerminalNeverFails` violated (CX14) | 1,229 | 19 |
+| `Probe-join-retry-user.cfg` / control | CX20 window / found | 1,632,296 / 1,154,157 | 33 / 32 |
+| `Probe-join-retry-sweep.cfg` | holds | 156,259,430 | - |
 | `Cal-*`, `Ctl-*`, `Fix-CX*` and every other `Probe-*` config | verdict and holding count as in the earlier tables | - | - |
