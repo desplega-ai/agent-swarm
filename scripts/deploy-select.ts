@@ -7,12 +7,15 @@
  * merge. docker-and-deploy.yml builds on every main push, but builds are
  * superseded per ref, so not every main commit gets images. This walks main's
  * first-parent history newest first and takes the first commit whose api and
- * worker `sha-<short>` images both exist. It stops at the commit `:prod`
- * already runs: reaching it means main has no new built images, so the run
- * skips (no promotion, no Dokploy call, no Slack post). A missing `:prod`
- * (first run) means no previous deploy: deploy, with an empty change list. A
- * requested SHA (manual dispatch) skips the walk and must be on main with both
- * images.
+ * worker `sha-<short>` images both exist. It stops at the commit prod already
+ * runs: reaching it means main has no new built images, so the run skips (no
+ * promotion, no Dokploy call, no Slack post). A requested SHA (manual dispatch)
+ * skips the walk and must be on main with both images.
+ *
+ * `:prod` moves before Dokploy runs, so it does not prove a deploy.
+ * deploy.yml moves `:prod-deployed` only after Dokploy succeeds, and a commit
+ * counts as deployed only when both tags name it. Otherwise (failed or
+ * cancelled deploy, first run) this run deploys again.
  *
  * Each image tag resolves to a digest once, here. The workflow promotes those
  * digests, so a build rerun that moves a SHA tag mid-deploy cannot mix images.
@@ -35,6 +38,8 @@ export type SelectInput = {
   /** Main first-parent commits, newest first. */
   commits: string[];
   /** Revision label of the api `:prod` image, or null when it or its label is missing. */
+  promotedSha: string | null;
+  /** Same for `:prod-deployed`, the last deploy that succeeded. */
   deployedSha: string | null;
   /** Full SHA from a manual dispatch; skips the walk. */
   requestedSha?: string;
@@ -43,7 +48,8 @@ export type SelectInput = {
 };
 
 export async function selectDeploy(input: SelectInput): Promise<Selection> {
-  const { commits, deployedSha, requestedSha, resolve } = input;
+  const { commits, promotedSha, requestedSha, resolve } = input;
+  const deployedSha = input.deployedSha === promotedSha ? promotedSha : null;
   if (requestedSha) {
     if (!commits.includes(requestedSha)) throw new Error(`${requestedSha} is not on main`);
     if (requestedSha === deployedSha) {
@@ -93,6 +99,13 @@ async function digestOf(ref: string): Promise<string | null> {
   return digest;
 }
 
+/** Commit a tag was built from, or null when the tag or its revision label is missing. */
+async function revisionOf(ref: string): Promise<string | null> {
+  const json = await inspect(ref, "Image");
+  const image = (json?.["linux/amd64"] as ImageConfig | undefined) ?? json;
+  return image?.config?.Labels?.["org.opencontainers.image.revision"] || null;
+}
+
 async function main(): Promise<void> {
   const apiImage = process.env.API_IMAGE;
   const workerImage = process.env.WORKER_IMAGE;
@@ -119,15 +132,14 @@ async function main(): Promise<void> {
     commits.push(requestedSha);
   }
 
-  // Missing :prod (first run) reads as no previous deploy.
-  const prod = await inspect(`${apiImage}:prod`, "Image");
-  const image = (prod?.["linux/amd64"] as ImageConfig | undefined) ?? prod;
-  const deployedSha: string | null =
-    image?.config?.Labels?.["org.opencontainers.image.revision"] || null;
-  console.log(`Deployed (:prod) revision: ${deployedSha ?? (prod ? "unknown" : "none, no :prod")}`);
+  const promotedSha = await revisionOf(`${apiImage}:prod`);
+  const deployedSha = await revisionOf(`${apiImage}:prod-deployed`);
+  console.log(`Promoted (:prod) revision: ${promotedSha ?? "none"}`);
+  console.log(`Deployed (:prod-deployed) revision: ${deployedSha ?? "none"}`);
 
   const selection = await selectDeploy({
     commits,
+    promotedSha,
     deployedSha,
     requestedSha,
     resolve: async (sha) => {

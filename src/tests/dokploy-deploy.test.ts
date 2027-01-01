@@ -130,4 +130,40 @@ describe("deploy", () => {
     expect(sim.triggers()).toBe(2);
     expect(sim.clock.elapsedSeconds()).toBeGreaterThanOrEqual(30);
   });
+
+  test("a 5xx on the baseline read retries, then deploys", async () => {
+    let reads = 0;
+    const sim = simulate((n, s) => (n >= 1 && s >= 5 ? [rec("new", 200)] : []), {
+      list: () => {
+        reads += 1;
+        if (reads <= 3) throw new DokployApiError("HTTP 503", true);
+      },
+    });
+    const out = await deploy(sim.api, OPTIONS, sim.clock, quiet);
+    expect(out.deploymentId).toBe("new");
+    expect(sim.triggers()).toBe(1);
+  });
+
+  test("a baseline read that never recovers fails within the bound, without a trigger", async () => {
+    const sim = simulate(() => [], {
+      list: () => {
+        throw new DokployApiError("HTTP 503", true);
+      },
+    });
+    await expect(deploy(sim.api, OPTIONS, sim.clock, quiet)).rejects.toBeInstanceOf(DeployError);
+    expect(sim.triggers()).toBe(0);
+    expect(sim.clock.elapsedSeconds()).toBeLessThanOrEqual(
+      (OPTIONS.recordWaitMs + OPTIONS.retryBackoffMs) / 1000,
+    );
+  });
+
+  test("a 401 on the baseline read fails at once", async () => {
+    const sim = simulate(() => [], {
+      list: () => {
+        throw new DokployApiError("HTTP 401", false);
+      },
+    });
+    await expect(deploy(sim.api, OPTIONS, sim.clock, quiet)).rejects.toThrow("HTTP 401");
+    expect(sim.clock.elapsedSeconds()).toBe(0);
+  });
 });

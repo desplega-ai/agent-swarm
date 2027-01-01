@@ -80,10 +80,12 @@ since even a SHA tag can change on a rerun.
 `scripts/deploy-select.ts` walks main's first-parent history newest first and
 takes the first commit whose API and worker `sha-<short>` images both exist;
 builds are superseded per ref, so not every commit has images. It stops at the
-commit the API `:prod` revision label names: reaching it means nothing new was
-built, and the run skips with a job-summary notice (no promotion, no Dokploy
-call, no Slack post). A missing `:prod` means no previous deploy: it deploys,
-with an empty change list. It resolves both digests once, and promotion uses
+commit prod already runs: reaching it means nothing new was built, and the run
+skips with a job-summary notice (no promotion, no Dokploy call, no Slack post).
+`:prod` moves before Dokploy runs, so the workflow moves a second API tag,
+`:prod-deployed`, only after Dokploy succeeds. A commit counts as deployed only
+when both tags name it, so after a failed or cancelled deploy the next run,
+scheduled or manual with the same SHA, deploys again. It resolves both digests once, and promotion uses
 those digests, since a rerun can move a SHA tag. Test:
 `src/tests/deploy-select.test.ts`.
 
@@ -116,8 +118,10 @@ job; Dokploy creates the deployment record when its worker starts it, and that
 start can lag the trigger by minutes. The script waits up to 7 minutes for any
 record newer than the pre-trigger baseline, re-triggers up to 3 times if none
 appears (a deploy of an unchanged `:latest` finishes in seconds), then follows
-the records to a terminal status. It fails only when no record ever appears or
-the newest one ends `error`/`cancelled`. Tunables: `DOKPLOY_RECORD_WAIT_SECONDS`,
+the records to a terminal status. It retries a 5xx or a network error: before
+the first trigger, every 30 seconds for up to 7 minutes. It fails when those
+retries run out, on any other 4xx than 408/429, when no record ever appears, or
+when the newest record ends `error`/`cancelled`. Tunables: `DOKPLOY_RECORD_WAIT_SECONDS`,
 `DOKPLOY_MAX_TRIGGERS`, `DOKPLOY_COMPLETION_TIMEOUT_SECONDS`. Before redeploying by
 hand after a red run, list the compose's deployments (or run
 `bun scripts/dokploy-deploy.ts --check` with `DOKPLOY_URL`, `DOKPLOY_COMPOSE_ID`,

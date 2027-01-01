@@ -8,7 +8,8 @@
  * pickup is not prompt: on 2026-09-29/30 the record appeared ~10s after the
  * trigger on healthy runs but 278-364s after it on others, and on two runs no
  * record appeared for 12+ minutes. So this script:
- *   1. reads a baseline (the newest deployment createdAt),
+ *   1. reads a baseline (the newest deployment createdAt), retrying transient
+ *      errors for up to DOKPLOY_RECORD_WAIT_SECONDS,
  *   2. triggers, and waits up to DOKPLOY_RECORD_WAIT_SECONDS for any record
  *      newer than the baseline,
  *   3. re-triggers up to DOKPLOY_MAX_TRIGGERS times if none appears (a deploy
@@ -121,7 +122,17 @@ export async function deploy(
   clock: Clock,
   log: (msg: string) => void = console.log,
 ): Promise<Deployment> {
-  const initial = await api.listDeployments();
+  const baselineStart = clock.now();
+  let initial = await listOrEmpty(api, log);
+  while (!initial) {
+    if (clock.now() - baselineStart >= options.recordWaitMs) {
+      throw new DeployError(
+        `Could not list deployments for ${options.recordWaitMs / 1000}s; no deploy was triggered`,
+      );
+    }
+    await clock.sleep(options.retryBackoffMs);
+    initial = await listOrEmpty(api, log);
+  }
   const baseline = baselineMs(initial);
   log(
     `Baseline: ${initial.length} deployments, newest created ${baseline ? new Date(baseline).toISOString() : "never"}`,
