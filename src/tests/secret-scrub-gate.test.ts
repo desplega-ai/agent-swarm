@@ -35,6 +35,7 @@ function extraStructuralTexts(): string[] {
     `aseext_${randomBytes(32).toString("hex")}`,
     `${tok(76)}AZDO${tok(4)}`,
     `sk-or-v1-${tok(40)}`,
+    `sk-tr-v1-${tok(40)}`,
     `sk-${tok(32)}`,
     `eyJ${tok(20)}.eyJ${tok(20)}.${tok(20)}`,
     `signoz-ingestion-key=${tok(30)}`,

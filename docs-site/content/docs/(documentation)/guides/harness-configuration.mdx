@@ -258,6 +258,7 @@ opencode checks credentials in this priority order:
 | **NaN API key** | `NAN_API_KEY` (alias `HELMCODE_API_NAN`) | Flat-rate NaN models. See [NaN and Helmcode](#nan-and-helmcode) |
 | **Helmcode API key** | `HELMCODE_API_KEY` | Flat-rate Helmcode models. See [NaN and Helmcode](#nan-and-helmcode) |
 | **Z.ai API key** | `ZAI_API_KEY` | Flat-rate GLM Coding Plan models. See [Z.ai Coding Plan](#zai-coding-plan) |
+| **TrustedRouter API key** | `TRUSTEDROUTER_API_KEY` | `trustedrouter/<id>` gateway models. See [TrustedRouter](/docs/guides/provider-auth/model-gateways#trustedrouter) |
 | **Auth file** | `~/.local/share/opencode/auth.json` | Native opencode CLI auth file |
 
 At least one credential source is required. The Docker entrypoint validates this on startup.
@@ -319,6 +320,7 @@ pi-mono supports several authentication methods depending on which model provide
 | **NaN** | `NAN_API_KEY` (alias `HELMCODE_API_NAN`) | Flat-rate NaN models. See [NaN and Helmcode](#nan-and-helmcode) |
 | **Helmcode** | `HELMCODE_API_KEY` | Flat-rate Helmcode models. See [NaN and Helmcode](#nan-and-helmcode) |
 | **Z.ai** | `ZAI_API_KEY` | Flat-rate GLM Coding Plan models. See [Z.ai Coding Plan](#zai-coding-plan) |
+| **TrustedRouter** | `TRUSTEDROUTER_API_KEY` | `trustedrouter/<id>` gateway models. See [TrustedRouter](/docs/guides/provider-auth/model-gateways#trustedrouter) |
 | **Auth file** | `~/.pi/agent/auth.json` | Pre-configured auth file |
 
 At least one of these must be available. The Docker entrypoint validates this on startup. When `MODEL_OVERRIDE` starts with a provider prefix, only the matching key is required; when it's unset, any one of `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY` suffices.
@@ -359,6 +361,7 @@ The prefix before the first `/` selects the provider and the matching credential
 | `google/<id>` | `google/gemini-2.5-pro` | `GOOGLE_API_KEY` or `GEMINI_API_KEY` |
 | `nan/<id>` | `nan/mimo-v2.6-flash` | `NAN_API_KEY` (or `HELMCODE_API_NAN`) |
 | `helmcode/<id>` | `helmcode/glm5.3-flash` | `HELMCODE_API_KEY` |
+| `trustedrouter/<id>` | `trustedrouter/trustedrouter/auto` | `TRUSTEDROUTER_API_KEY` |
 | `opencode-go/<id>` | `opencode-go/deepseek-v4.1-flash` | `OPENCODE_API_KEY` |
 
 Pi checks its bundled and cached catalog and `models.json` for the configured model. On a miss, it gives the provider catalog up to three seconds to refresh. Pi skips network catalog refreshes when `PI_OFFLINE` is set in the worker or session environment. If the model still cannot be resolved, the task fails before the session starts.
@@ -435,6 +438,7 @@ NaN and Helmcode are entries in one registry: `packages/model-catalog/src/openai
    | `id` | Model prefix (`<id>/<model>`), catalog section id and provider block id |
    | `displayName`, `description` | Card, picker and label text |
    | `baseUrl` | Default API root. `<ID>_BASE_URL` (the id in upper case) overrides it |
+   | `keyCheckPath` | Optional path for the live key check, when `/models` is public and accepts any key. Default `/models` |
    | `docsUrl` | Vendor docs |
    | `envVar`, `aliasEnvVars` | Canonical key var, and other names the runner copies into it |
    | `keyNote` | Optional extra sentence for the key field |

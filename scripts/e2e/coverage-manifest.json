@@ -428,6 +428,7 @@
         "platform-key-pace",
         "key-window-usage",
         "platform-pool-keys",
+        "trustedrouter-gateway",
         "platform-codex-accounts",
         "platform-antigravity-accounts",
         "antigravity-emulate-oauth",

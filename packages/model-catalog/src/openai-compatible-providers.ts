@@ -45,6 +45,11 @@ export interface OpenAICompatibleProvider {
    * in the dashboard, and pi gets `baseUrl` even over a hand-written block.
    */
   baseUrlLocked?: boolean;
+  /**
+   * Path under the base URL that rejects a bad key, for a provider whose
+   * `/models` is public. The live key check reads it; default `/models`.
+   */
+  keyCheckPath?: string;
   /** Vendor docs, shown as the catalog section's `doc`. */
   docsUrl: string;
   /** The env var the harnesses and the credential pool read. */
@@ -334,6 +339,23 @@ export const OPENAI_COMPATIBLE_PROVIDERS = {
     // OpenCode ships Vercel built in (models.dev `vercel`, AI Gateway SDK);
     // pi reaches the OpenAI Chat Completions endpoint above.
     npm: "@ai-sdk/gateway",
+    models: [],
+    modelsFromCatalog: true,
+  },
+  trustedrouter: {
+    id: "trustedrouter",
+    displayName: "TrustedRouter",
+    description:
+      "One key for many model providers, with an attested gateway and zero-retention and end-to-end encrypted routes.",
+    baseUrl: "https://api.trustedrouter.com/v1",
+    // `/models` is public and answers 200 for any key.
+    keyCheckPath: "/key",
+    docsUrl: "https://trustedrouter.com/docs",
+    envVar: "TRUSTEDROUTER_API_KEY",
+    aliasEnvVars: [],
+    // models.dev `trustedrouter`, so opencode ships it built in.
+    catalog: "models.dev",
+    npm: "@ai-sdk/openai-compatible",
     models: [],
     modelsFromCatalog: true,
   },
