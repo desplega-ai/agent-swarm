@@ -16,9 +16,23 @@ To list registered agents:
   curl -H "Authorization: Bearer $API_KEY" http://localhost:{{ .Values.api.port }}/api/agents
 
 Dashboard:
+{{- if .Values.ui.enabled }}
+  Dashboard UI service:
+    http://{{ include "agent-swarm.fullname" . }}-ui.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.ui.port }}
+{{- if and .Values.ui.ingress.enabled .Values.ui.ingress.host }}
+  Configured UI ingress URL: {{ ternary "https" "http" (eq (include "agent-swarm.ingressHasTls" .Values.ui.ingress) "true") }}://{{ .Values.ui.ingress.host }}
+{{- else }}
+  Port-forward locally:
+    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "agent-swarm.fullname" . }}-ui {{ .Values.ui.port }}:{{ .Values.ui.port }}
+{{- end }}
+  In the connection panel, enter your browser-reachable API base URL and the
+  API key from your configured auth Secret.
+{{- else }}
   Open {{ default "https://app.agent-swarm.dev" .Values.config.appUrl }}
   In the connection panel, enter your browser-reachable API base URL and the
-  API key from your configured auth Secret. This chart does not deploy the dashboard.
+  API key from your configured auth Secret. Set ui.enabled=true to deploy the
+  self-hosted dashboard UI with this chart.
+{{- end }}
 {{- if and .Values.ingress.enabled .Values.ingress.host }}
   Configured API ingress URL: {{ ternary "https" "http" (gt (len .Values.ingress.tls) 0) }}://{{ .Values.ingress.host }}
   Verify ingress controller, DNS, and browser-trusted TLS are configured.

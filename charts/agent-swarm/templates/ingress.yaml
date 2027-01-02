@@ -68,3 +68,39 @@ spec:
                 port:
                   number: {{ .Values.agentFs.port }}
 {{- end }}
+{{- if and .Values.ui.enabled .Values.ui.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "agent-swarm.fullname" . }}-ui
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent-swarm.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ui
+  {{- with (include "agent-swarm.ingressAnnotations" .Values.ui.ingress) }}
+  {{- if ne . "{}" }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+  {{- end }}
+spec:
+  {{- if .Values.ui.ingress.className }}
+  ingressClassName: {{ .Values.ui.ingress.className }}
+  {{- end }}
+  {{- with (include "agent-swarm.ingressTls" (dict "ingress" .Values.ui.ingress "secretName" (printf "%s-ui-tls" (include "agent-swarm.fullname" .)))) }}
+  tls:
+    {{- . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ui.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "agent-swarm.fullname" . }}-ui
+                port:
+                  number: {{ .Values.ui.port }}
+{{- end }}
