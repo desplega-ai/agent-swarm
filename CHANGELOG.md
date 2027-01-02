@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.25.6] - 2027-01-02
+
+### Changed
+- Worker image: amp 0.0.1798804847-ga458a9, dsh 0.4.1-alpha.2 and qwen-code 0.36.0 (#4741, #4745).
+- Docs: the release playbook says that CI cuts the GitHub release when the release PR merges, and TLA+ specs synced with main (#4743).
+
 ## [2.25.5] - 2027-01-01
 
 ### Changed
