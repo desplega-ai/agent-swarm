@@ -17,6 +17,7 @@ import {
 import { resolveTemplateAsync, resolveTemplateFromCode } from "../prompts/resolver";
 import "../prompts/session-templates";
 import { clampContextPercent, getContextWindowSize } from "../utils/context-window";
+import { parseEnvFlag } from "../utils/env-flag";
 import { requireFxRoute } from "../utils/fx-models";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import {
@@ -813,6 +814,22 @@ export function vibeUpdateCost(update: SessionUpdate): Partial<CostData> | undef
   };
 }
 
+function vibeWorkerAuthEnv(config: ProviderSessionConfig): Record<string, string> {
+  const exchange = parseEnvFlag(readEnv(config, "WORKER_TOKEN_EXCHANGE"), false);
+  if (!exchange || !config.apiKey.startsWith("aseph_")) {
+    return {};
+  }
+  // Native adapters receive swarm identity through resolved session config/env.
+  // Vibe's ACP allowlist needs it explicitly for the shared GitHub wrapper.
+  // With exchange enabled, the entrypoint never continues on a shared key.
+  // ACP task tokens are minted later and are refused by the GitHub token route.
+  return {
+    AGENT_SWARM_API_KEY: config.apiKey,
+    AGENT_ID: config.agentId,
+    MCP_BASE_URL: config.apiUrl,
+  };
+}
+
 export const vibeTargetProfile: AcpTargetProfile = {
   target: "vibe",
   command(config) {
@@ -822,6 +839,7 @@ export const vibeTargetProfile: AcpTargetProfile = {
     const env = baseTargetEnv(config);
     // VIBE_HOME is the per-session dir the vibe adapter creates (config, AGENTS.md).
     copyEnvKeys(config, env, ["MISTRAL_API_KEY", "VIBE_HOME"]);
+    Object.assign(env, vibeWorkerAuthEnv(config));
     // The pooled key wins over any sign-in stored under VIBE_HOME.
     env.VIBE_AUTH_MECHANISM = "api_key";
     return env;
