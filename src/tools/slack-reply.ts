@@ -21,6 +21,7 @@ import { getSlackApp } from "@/slack/app";
 import {
   buildCaptionBlock,
   buildMrkdwnSectionBlocks,
+  findReservedActionId,
   getTaskLink,
   getTaskUrl,
 } from "@/slack/blocks";
@@ -95,6 +96,12 @@ export const registerSlackReplyTool = (server: McpServer) => {
         return toolErr("Provide either inboxMessageId or taskId, not both.");
       }
       if (blocks && card) return toolErr("Provide either blocks or card, not both.");
+      const reservedActionId = findReservedActionId(blocks);
+      if (reservedActionId) {
+        return toolErr(
+          `blocks use the action_id "${reservedActionId}", which the swarm reserves for its own buttons. Use another action_id.`,
+        );
+      }
       if (!message && !card) return toolErr("Provide a message or a card.");
 
       // Validate the card before any side effect, so a bad spec changes nothing.

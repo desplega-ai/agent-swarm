@@ -6,9 +6,10 @@ import {
   expectToolError,
   expectToolOk,
   registerLead,
+  registerWorker,
   retireAgent,
 } from "./platformb-helpers";
-import { findSlackTask, slackAbsenceWindowMs } from "./slack-helpers";
+import { createChildTask, findSlackTask, slackAbsenceWindowMs } from "./slack-helpers";
 
 const ALICE = "U0ALICE000";
 const BOB = "U0BOB00000";
@@ -40,8 +41,8 @@ async function taskStatus(ctx: ScenarioContext, taskId: string): Promise<unknown
  * Slack input that reaches agents passes the same sender checks on every path.
  * SLACK_ALLOWED_USER_IDS applies after a config reload, to channel mentions, to
  * Assistant threads and to /agent-swarm-status. The Cancel button acts only for an
- * allowed user in the task's own channel. slack-post and slack-start-thread refuse
- * blocks that use the action ids of the swarm's own buttons.
+ * allowed user in the task's own channel. slack-post, slack-start-thread and
+ * slack-reply refuse blocks that use the action ids of the swarm's own buttons.
  */
 export const slackInboundGates: Scenario = {
   name: "slack-inbound-gates",
@@ -49,6 +50,7 @@ export const slackInboundGates: Scenario = {
   async run(ctx) {
     const leadId = await registerLead(ctx, `e2e-lead-inbound-gates-${ctx.nonce}`);
     let allowlistRow: string | undefined;
+    let workerId: string | undefined;
     try {
       // ── Sender allowlist, applied by a reload without a restart ─────────────
       allowlistRow = String(
@@ -155,21 +157,21 @@ export const slackInboundGates: Scenario = {
       expect(cancelled, `Task ${bobTaskId} was not cancelled by its allowed user`);
 
       // ── Reserved action ids in agent-supplied blocks ─────────────────────────
+      const button = (actionId: string) => [
+        {
+          type: "actions",
+          elements: [
+            {
+              type: "button",
+              action_id: actionId,
+              value: bobTaskId,
+              text: { type: "plain_text", text: `button ${ctx.nonce}` },
+            },
+          ],
+        },
+      ];
       const lead = await ctx.connectMcp(leadId);
       try {
-        const button = (actionId: string) => [
-          {
-            type: "actions",
-            elements: [
-              {
-                type: "button",
-                action_id: actionId,
-                value: bobTaskId,
-                text: { type: "plain_text", text: `button ${ctx.nonce}` },
-              },
-            ],
-          },
-        ];
         for (const [tool, actionId] of [
           ["slack-post", "cancel_task"],
           ["slack-post", "hitl_answer:approve"],
@@ -205,11 +207,52 @@ export const slackInboundGates: Scenario = {
       } finally {
         await lead.close();
       }
+
+      // slack-reply is open to every agent that holds a Slack task, workers included.
+      workerId = await registerWorker(ctx, `e2e-worker-inbound-gates-${ctx.nonce}`);
+      const workerTaskId = await createChildTask(
+        ctx,
+        bobTaskId,
+        workerId,
+        `reply with buttons ${ctx.nonce}`,
+      );
+      const worker = await ctx.connectMcp(workerId);
+      try {
+        const replies = () =>
+          ctx.slack
+            .thread(bobThread.channel, bobThread.thread_ts)
+            .filter((m) => m.text.includes(`worker reply ${ctx.nonce}`));
+        for (const actionId of ["cancel_task", "hitl_answer:approve", "swarm_ui:run"]) {
+          expectToolError(
+            await callTool(worker, "slack-reply", {
+              taskId: workerTaskId,
+              message: `worker reply ${ctx.nonce}`,
+              blocks: button(actionId),
+            }),
+            "reserves for its own buttons",
+            `slack-reply with action_id ${actionId}`,
+          );
+        }
+        expect(replies().length === 0, "A reply with a reserved action id reached Slack");
+        expectToolOk(
+          await callTool(worker, "slack-reply", {
+            taskId: workerTaskId,
+            message: `worker reply ${ctx.nonce}`,
+            blocks: button(`e2e_choice_${ctx.nonce}`),
+          }),
+          "slack-reply with an action id of its own",
+        );
+        const posted = replies().length;
+        expect(posted === 1, `slack-reply posted ${posted} messages for its own action id`);
+      } finally {
+        await worker.close();
+      }
     } finally {
       if (allowlistRow) {
         await ctx.api("DELETE", `/api/config/${allowlistRow}`);
         await reloadSlack(ctx);
       }
+      await retireAgent(ctx, workerId);
       await retireAgent(ctx, leadId);
     }
   },
