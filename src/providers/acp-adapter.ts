@@ -497,19 +497,41 @@ export class ACPAdapter implements ProviderAdapter {
         console.warn(`\x1b[33m[acp]\x1b[0m System prompt cleanup failed: ${formatError(err)}`);
       }
     };
+    let ephemeralToken: { tokenId: string; plaintext: string } | null = null;
+    if (target.taskTokenEnv && config.vcsRepo?.trim()) {
+      try {
+        ephemeralToken = await mintAcpSessionToken(
+          config.apiUrl,
+          config.apiKey,
+          config.agentId,
+          config.taskId,
+        );
+      } catch (err) {
+        await cleanupArtifact();
+        throw new Error(
+          `ACP target failed during startup: ${describeTargetError(target, scrubSecrets(formatError(err)))}`,
+        );
+      }
+    }
     let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
     try {
       proc = registerProcessGroup(
         Bun.spawn(target.command(config), {
           cwd: config.cwd,
           detached: detachedProcessGroup,
-          env: target.env(config),
+          env: target.env(
+            config,
+            ephemeralToken ? { taskToken: ephemeralToken.plaintext } : undefined,
+          ),
           stdin: "pipe",
           stdout: "pipe",
           stderr: "pipe",
         }),
       );
     } catch (err) {
+      if (ephemeralToken) {
+        void revokeAcpSessionToken(config.apiUrl, config.apiKey, ephemeralToken.tokenId);
+      }
       await cleanupArtifact();
       throw err;
     }
@@ -528,7 +550,6 @@ export class ACPAdapter implements ProviderAdapter {
       .onNotification(methods.client.session.update, ({ params }) => client.sessionUpdate(params))
       .connect(stream).agent;
 
-    let ephemeralToken: { tokenId: string; plaintext: string } | null = null;
     const proxies: McpLoopbackProxy[] = [];
     try {
       const initResult = await agent.request(methods.agent.initialize, {
@@ -536,10 +557,10 @@ export class ACPAdapter implements ProviderAdapter {
         clientInfo: { name: "agent-swarm", version: pkg.version },
         clientCapabilities: { session: { configOptions: { boolean: {} } } },
       });
-      // Mint a short-lived session-scoped bearer so the ACP target receives
-      // an aseph_ token rather than the full operator key. Throws on failure
-      // so we fail closed instead of falling back to the operator key.
-      ephemeralToken = await mintAcpSessionToken(
+      // Other targets receive the short-lived bearer over MCP only after spawn.
+      // Opted-in targets already received it in their environment before spawn.
+      // Throws on failure so we fail closed instead of falling back to the operator key.
+      ephemeralToken ??= await mintAcpSessionToken(
         config.apiUrl,
         config.apiKey,
         config.agentId,

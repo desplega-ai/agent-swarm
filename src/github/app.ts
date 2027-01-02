@@ -7,8 +7,9 @@ let webhookSecret: string | null = null;
 let appId: string | null = null;
 let privateKey: string | null = null;
 
-// Token cache: installationId -> { token, expiresAt }
-const tokenCache = new Map<number, { token: string; expiresAt: number }>();
+// Token cache: installationId + optional repository -> { token, expiresAt }.
+// A repo-scoped task token must never share an entry with an installation-wide worker token.
+const tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
 // Repo -> installation cache, so a worker's every git/gh call does not cost a
 // `GET /repos/{owner}/{repo}/installation`. A "no installation" answer is kept
@@ -220,9 +221,11 @@ async function mintInstallationToken(
   installationId: number,
   creds: { appId: string | null; privateKey: string | null },
   minValidityMs: number,
+  repository?: string,
 ): Promise<{ token: string; expiresAt: number } | null> {
+  const cacheKey = `${installationId}:${repository?.toLowerCase() ?? ""}`;
   // Check cache first
-  const cached = tokenCache.get(installationId);
+  const cached = tokenCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() + minValidityMs) {
     return cached;
   }
@@ -242,7 +245,9 @@ async function mintInstallationToken(
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${jwt}`,
           "X-GitHub-Api-Version": "2022-11-28",
+          ...(repository ? { "Content-Type": "application/json" } : {}),
         },
+        ...(repository ? { body: JSON.stringify({ repositories: [repository] }) } : {}),
       },
     );
 
@@ -258,9 +263,9 @@ async function mintInstallationToken(
     };
     const expiresAt = new Date(data.expires_at).getTime();
 
-    // Cache the token
+    // Cache the token under its installation and repository scope.
     const minted = { token: data.token, expiresAt };
-    tokenCache.set(installationId, minted);
+    tokenCache.set(cacheKey, minted);
 
     console.log(
       `[GitHub] Got installation token for ${installationId}, expires at ${data.expires_at}`,
@@ -351,6 +356,14 @@ function registeredSlugOnHost(url: string, host: string): string | null {
   return slug || null;
 }
 
+/** Whether a task's repo URL and a requested `owner/name` identify the same repo on the configured host. */
+export function isConfiguredGitHubRepo(repoUrl: string, repo: string): boolean {
+  const host = resolveGitHubHost();
+  if (!host.ok) return false;
+  const target = normalizeRepo(repo);
+  return target !== "" && registeredSlugOnHost(repoUrl, host.config.host) === target;
+}
+
 /**
  * The App installation that owns `repo`, asked of GitHub with an App JWT
  * (`GET /repos/{owner}/{repo}/installation`). Cached for ten minutes because a
@@ -419,10 +432,16 @@ async function resolveInstallationId(
  * behaves exactly as before and a caller never picks an installation the
  * operator did not list.
  *
+ * `scopeToRepo` limits both the minted token and its cache entry to one repository;
+ * it also refuses the default-installation fallback.
+ *
  * Reads env on each call: it works without the webhook (`initGitHub` loads App
  * credentials only when `GITHUB_WEBHOOK_SECRET` is set).
  */
-export async function getWorkerInstallationToken(repo?: string): Promise<WorkerInstallationToken> {
+export async function getWorkerInstallationToken(
+  repo?: string,
+  options: { allowDefaultInstallation?: boolean; scopeToRepo?: boolean } = {},
+): Promise<WorkerInstallationToken> {
   if (isEnvFlagEnabled("GITHUB_DISABLE", false)) return { status: "unconfigured" };
   const workerAppId = process.env.GITHUB_APP_ID?.trim();
   const rawKey = process.env.GITHUB_APP_PRIVATE_KEY?.trim();
@@ -434,6 +453,7 @@ export async function getWorkerInstallationToken(repo?: string): Promise<WorkerI
   const owners = allowedRepoOwners();
   const target = repo ? normalizeRepo(repo) : "";
   const owner = target.split("/")[0] ?? "";
+  if (options.scopeToRepo && !target) return { status: "forbidden" };
   let installationId: number;
   if (target && owners.has(owner)) {
     // An allowed owner: the repo must also be one the swarm manages on this host.
@@ -445,13 +465,22 @@ export async function getWorkerInstallationToken(repo?: string): Promise<WorkerI
     if (resolved === null) return { status: "error" };
     installationId = resolved;
   } else {
+    if (options.allowDefaultInstallation === false || options.scopeToRepo) {
+      return { status: "forbidden" };
+    }
     const rawInstallation = process.env.GITHUB_APP_INSTALLATION_ID?.trim() ?? "";
     if (!/^[1-9][0-9]{0,15}$/.test(rawInstallation)) return { status: "unconfigured" };
     installationId = Number(rawInstallation);
   }
 
   // Hand out a token with at least 10 minutes left, so a worker can cache it.
-  const minted = await mintInstallationToken(installationId, creds, 10 * 60_000);
+  const repository = options.scopeToRepo ? (target.split("/")[1] ?? "") : undefined;
+  const minted = await mintInstallationToken(
+    installationId,
+    creds,
+    10 * 60_000,
+    repository || undefined,
+  );
   if (!minted) return { status: "error" };
   return { status: "ok", token: minted.token, expiresAt: new Date(minted.expiresAt).toISOString() };
 }

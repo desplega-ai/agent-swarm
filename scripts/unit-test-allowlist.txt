@@ -90,6 +90,7 @@ apps/evals/  # eval harness, its own package and test job
 apps/templates-ui/  # templates site, its own package
 
 # Escape hatches for single test files.
+src/tests/github-installation-token-route.test.ts  # plants unregistered task repos and cross-agent token bindings through direct DB writes; the public API rejects both, while HTTP allow/deny, scope and expiry run in worker-vibe-github-auth
 src/tests/quickjs-crypto-subtle.test.ts  # pure-JS SHA-256 NIST vector corpus, typed-array byteOffset subviews, and the 16 MiB MAX_DIGEST_INPUT_BYTES cap inside SANDBOX_PRELUDE; sending >16 MiB through the black-box script route hits HTTP/sandbox payload limits before reaching the digest guard
 src/tests/extensions-asset-hash-upgrade.test.ts  # the boot conversion and the upgrade read extension_assets rows in the hash format of the previous release, which the API no longer writes, so the cases plant those rows (and a version pointer the previous release left) in the DB; a storage failure inside the conversion transaction needs an injected repository spy; the cases run on SQLite and on Postgres under tx replay. The merge and uninstall rules on rows the API writes are in scripts/e2e/scenarios/extensions-operator-fields.ts, and the API start after a failed conversion in upgrade-extension-asset-hashes.ts
 src/tests/extensions-dispatcher.test.ts  # span parentage and the absence of spans need an in-process OpenTelemetry exporter and active parent context, which the black-box API harness cannot inspect or inject

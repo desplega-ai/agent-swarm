@@ -17,7 +17,6 @@ import {
 import { resolveTemplateAsync, resolveTemplateFromCode } from "../prompts/resolver";
 import "../prompts/session-templates";
 import { clampContextPercent, getContextWindowSize } from "../utils/context-window";
-import { parseEnvFlag } from "../utils/env-flag";
 import { requireFxRoute } from "../utils/fx-models";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import {
@@ -67,11 +66,18 @@ export interface AcpResumeHook {
   canResume(sessionId: string): Promise<boolean>;
 }
 
+export interface AcpTargetEnvContext {
+  /** The short-lived ACP task token, available only to opted-in targets. */
+  readonly taskToken: string;
+}
+
 export interface AcpTargetProfile {
   /** An operator-selectable ACP target, or a first-class harness built on the ACP client. */
   readonly target: AcpTarget | "grok" | "fx" | "vibe";
   command(config: ProviderSessionConfig): string[];
-  env(config: ProviderSessionConfig): Record<string, string>;
+  env(config: ProviderSessionConfig, context?: AcpTargetEnvContext): Record<string, string>;
+  /** Offer the task token to `env`; repo tasks mint it before spawn, others receive it later over MCP. */
+  readonly taskTokenEnv?: boolean;
   configuredOptions(config: ProviderSessionConfig): Record<string, string | boolean>;
   /**
    * The config option `configuredOptions` puts the reasoning effort in. It is
@@ -814,17 +820,15 @@ export function vibeUpdateCost(update: SessionUpdate): Partial<CostData> | undef
   };
 }
 
-function vibeWorkerAuthEnv(config: ProviderSessionConfig): Record<string, string> {
-  const exchange = parseEnvFlag(readEnv(config, "WORKER_TOKEN_EXCHANGE"), false);
-  if (!exchange || !config.apiKey.startsWith("aseph_")) {
-    return {};
-  }
-  // Native adapters receive swarm identity through resolved session config/env.
-  // Vibe's ACP allowlist needs it explicitly for the shared GitHub wrapper.
-  // With exchange enabled, the entrypoint never continues on a shared key.
-  // ACP task tokens are minted later and are refused by the GitHub token route.
+function vibeTaskAuthEnv(
+  config: ProviderSessionConfig,
+  context?: AcpTargetEnvContext,
+): Record<string, string> {
+  if (!context?.taskToken || !config.vcsRepo?.trim()) return {};
+  // Only the ephemeral task token crosses the Vibe allowlist. The GitHub route
+  // binds it to this task's registered repo; the durable worker key stays out.
   return {
-    AGENT_SWARM_API_KEY: config.apiKey,
+    AGENT_SWARM_API_KEY: context.taskToken,
     AGENT_ID: config.agentId,
     MCP_BASE_URL: config.apiUrl,
   };
@@ -832,14 +836,15 @@ function vibeWorkerAuthEnv(config: ProviderSessionConfig): Record<string, string
 
 export const vibeTargetProfile: AcpTargetProfile = {
   target: "vibe",
+  taskTokenEnv: true,
   command(config) {
     return [readEnv(config, "VIBE_BINARY")?.trim() || "vibe-acp"];
   },
-  env(config) {
+  env(config, context) {
     const env = baseTargetEnv(config);
     // VIBE_HOME is the per-session dir the vibe adapter creates (config, AGENTS.md).
     copyEnvKeys(config, env, ["MISTRAL_API_KEY", "VIBE_HOME"]);
-    Object.assign(env, vibeWorkerAuthEnv(config));
+    Object.assign(env, vibeTaskAuthEnv(config, context));
     // The pooled key wins over any sign-in stored under VIBE_HOME.
     env.VIBE_AUTH_MECHANISM = "api_key";
     return env;

@@ -16,7 +16,14 @@ import {
 import { generateKeyPairSync } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
-import { closeDb, createAgent, createTaskExtended, createUser, initDb } from "../be/db";
+import {
+  closeDb,
+  createAgent,
+  createSwarmRepo,
+  createTaskExtended,
+  createUser,
+  initDb,
+} from "../be/db";
 import { mintRuntimeToken, mintSessionToken, mintToken } from "../be/users";
 import { resetGitHub } from "../github/app";
 import { handleCore } from "../http/core";
@@ -33,6 +40,7 @@ const ENV_KEYS = [
   "GITHUB_APP_ID",
   "GITHUB_APP_PRIVATE_KEY",
   "GITHUB_APP_INSTALLATION_ID",
+  "GITHUB_APP_REPO_OWNERS",
   "GITHUB_DISABLE",
 ];
 
@@ -55,15 +63,21 @@ function cleanupDb() {
   }
 }
 
-function call(headers: Record<string, string>) {
+function call(headers: Record<string, string>, body: Record<string, unknown> = {}) {
   return fetch(`http://localhost:${port}/api/github/installation-token`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
-    body: "{}",
+    body: JSON.stringify(body),
   });
 }
 
 const asAgent = (id: string) => ({ Authorization: `Bearer ${API_KEY}`, "X-Agent-ID": id });
+
+async function mintTaskToken(vcsRepo?: string, ttlMs = 60_000, tokenAgentId = agentId) {
+  const task = await createTaskExtended("acp repo task", { agentId, vcsRepo });
+  const token = await mintSessionToken(tokenAgentId, task.id, ttlMs);
+  return { task, token };
+}
 
 beforeAll(async () => {
   privateKeyPem = generateKeyPairSync("rsa", { modulusLength: 2048 })
@@ -151,10 +165,28 @@ describe("POST /api/github/installation-token", () => {
     expect(((await res.json()) as { token: string }).token).toBe(INSTALLATION_TOKEN);
   });
 
+  test("a task token denies task rows and agent bindings the API cannot create", async () => {
+    const repoUrl = `${process.env.GITHUB_URL}/acme/bound.git`;
+    await createSwarmRepo({ url: repoUrl, name: "bound" });
+    process.env.GITHUB_APP_REPO_OWNERS = "acme";
+    const unregistered = await mintTaskToken(`${process.env.GITHUB_URL}/acme/missing.git`);
+    const otherAgent = await createAgent({ name: "Other worker", isLead: false, status: "idle" });
+    const wrongAgent = await mintTaskToken(repoUrl, 60_000, otherAgent.id);
+    for (const [{ token }, repo] of [
+      [unregistered, "acme/missing"],
+      [wrongAgent, "acme/bound"],
+    ] as const) {
+      const res = await call({ Authorization: `Bearer ${token.plaintext}` }, { repo });
+      expect(res.status).toBe(403);
+      expect(await res.text()).not.toContain(INSTALLATION_TOKEN);
+    }
+    expect(mints).toEqual([]);
+  });
+
   test("refuses callers that are not a registered agent", async () => {
     const user = await createUser({ name: "Dashboard user" });
     const { plaintext } = await mintToken(user.id, "rest", { kind: "operator", id: "op:test" });
-    // ACP harnesses hold task tokens: they never get a GitHub token.
+    // A task token without repo context still gets no GitHub token.
     const task = await createTaskExtended("acp task", { agentId });
     const taskToken = await mintSessionToken(agentId, task.id, 60_000);
     const cases: [string, Record<string, string>, number][] = [

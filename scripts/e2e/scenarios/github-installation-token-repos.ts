@@ -9,9 +9,9 @@ import { callTool, registerWorker, retireAgent } from "./platformb-helpers";
 // GitHub (GHES mode, so the API base is the stand-in). The operator lists one owner in
 // GITHUB_APP_REPO_OWNERS. A worker can register any repo row, so the scenario proves the row
 // alone never selects an installation: only a listed owner's repo, registered on the
-// configured host, gets its own installation's token. Every other call gets the fixed
-// GITHUB_APP_INSTALLATION_ID, as before this feature. A task token, and a script that it starts,
-// get no token, no PR state and no warning about the PRs that their text links.
+// configured host, gets its own installation's token. Every other worker call gets the fixed
+// GITHUB_APP_INSTALLATION_ID, as before this feature. A task token without a repo binding,
+// and a script that it starts, get no token, no PR state and no warning about linked PRs.
 
 const FIXED_INSTALLATION = 77;
 const ALLOWED = "e2e-allowed";
@@ -66,22 +66,22 @@ export const githubInstallationTokenRepos: Scenario = {
     const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 })
       .privateKey.export({ type: "pkcs8", format: "pem" })
       .toString();
+    const appEnv = {
+      GITHUB_DISABLE: "false",
+      GITHUB_URL: `http://${host}`,
+      // The base SUT env points the API base at its own stand-in; this scenario owns it.
+      GITHUB_API_URL: `http://${host}/api/v3`,
+      GITHUB_APP_ID: "424242",
+      GITHUB_APP_PRIVATE_KEY: privateKey,
+      GITHUB_APP_INSTALLATION_ID: String(FIXED_INSTALLATION),
+      // Mixed case: owner logins compare case-insensitively.
+      GITHUB_APP_REPO_OWNERS: ` E2E-Allowed , `,
+    };
     let workerId: string | undefined;
     const repoIds: string[] = [];
+    const extraTaskIds: string[] = [];
     try {
-      await ctx.restartSut({
-        env: {
-          GITHUB_DISABLE: "false",
-          GITHUB_URL: `http://${host}`,
-          // The base SUT env points the API base at its own stand-in; this scenario owns it.
-          GITHUB_API_URL: `http://${host}/api/v3`,
-          GITHUB_APP_ID: "424242",
-          GITHUB_APP_PRIVATE_KEY: privateKey,
-          GITHUB_APP_INSTALLATION_ID: String(FIXED_INSTALLATION),
-          // Mixed case: owner logins compare case-insensitively.
-          GITHUB_APP_REPO_OWNERS: ` E2E-Allowed , `,
-        },
-      });
+      await ctx.restartSut({ env: appEnv });
 
       // The owner list is deployment env only: a config writer cannot extend it.
       const write = await ctx.api("PUT", "/api/config", {
@@ -176,7 +176,7 @@ export const githubInstallationTokenRepos: Scenario = {
       expectStatus(none, [200], "no repo");
       expect(tokenOf(none) === minted(FIXED_INSTALLATION), "no repo gets the fixed installation");
 
-      // A token for one task gets none of this, also not through a script that it starts.
+      // A token for one task with no repo binding gets none of this, including through a script.
       reset();
       const taskId = await createAssignedTask(ctx, agentId, `gh token ${ctx.nonce}`);
       const session = await ctx.api("POST", "/api/sessions/tokens", {
@@ -184,9 +184,19 @@ export const githubInstallationTokenRepos: Scenario = {
       });
       expectStatus(session, [200, 201], "mint a task token");
       const apiKey = asString(asRecord(session.json).plaintext, "task token");
+      const boundTaskToken = async (label: string, vcsRepo: string) => {
+        const id = await createAssignedTask(ctx, agentId, `${label} ${ctx.nonce}`, { vcsRepo });
+        extraTaskIds.push(id);
+        const mintedSession = await ctx.api("POST", "/api/sessions/tokens", {
+          body: { agentId, taskId: id, ttlMs: 600_000 },
+        });
+        expectStatus(mintedSession, [200, 201], `mint ${label} task token`);
+        return asString(asRecord(mintedSession.json).plaintext, `${label} task token`);
+      };
       const refs = [{ provider: "github", repo: `${ALLOWED}/app`, kind: "pull", number: 1 }];
       const paths = [
         ["/api/github/installation-token", {}],
+        ["/api/github/installation-token", { repo: `${ALLOWED}/app` }],
         ["/api/vcs/link-states", { refs }],
       ] as const;
       for (const [path, body] of paths) {
@@ -213,9 +223,24 @@ export const githubInstallationTokenRepos: Scenario = {
       });
       expectStatus(script, [200], "the task token runs a script");
       expect(
-        asRecord(script.json).result === "403,403" && calls().mints === 0,
+        asRecord(script.json).result === "403,403,403" && calls().mints === 0,
         `the script got: ${script.text.slice(0, 300)}`,
       );
+
+      const wrongHostToken = await boundTaskToken(
+        "wrong-host task",
+        `https://git.example.test/${ALLOWED}/spoof`,
+      );
+      reset();
+      expectStatus(
+        await ctx.api("POST", "/api/github/installation-token", {
+          apiKey: wrongHostToken,
+          body: { repo: `${ALLOWED}/spoof` },
+        }),
+        [403],
+        "a task repo on another host",
+      );
+      expect(calls().mints === 0, "a wrong-host task reaches no GitHub mint");
 
       // The PR state warning of store-progress: none for the script, and the PR is not read. The
       // worker's own token then gets it for the same text, and the script still does not, now that
@@ -259,8 +284,25 @@ export const githubInstallationTokenRepos: Scenario = {
       }
       expect(calls().oldPullReads === 1, `the worker's text reads the PR once: ${oldPullReads}`);
       await scriptUpdate("PR state cached");
+
+      const fallbackToken = await boundTaskToken(
+        "default-fallback task",
+        `http://${host}/${ALLOWED}/App.git`,
+      );
+      await ctx.restartSut({ env: { ...appEnv, GITHUB_APP_REPO_OWNERS: "" } });
+      reset();
+      expectStatus(
+        await ctx.api("POST", "/api/github/installation-token", {
+          apiKey: fallbackToken,
+          body: { repo: `${ALLOWED}/app` },
+        }),
+        [403],
+        "a task token without a listed owner",
+      );
+      expect(calls().mints === 0, "a task token uses no default-installation fallback");
       await cancelQuietly(ctx, taskId);
     } finally {
+      for (const id of extraTaskIds) await cancelQuietly(ctx, id);
       for (const id of repoIds) await ctx.api("DELETE", `/api/repos/${id}`);
       await retireAgent(ctx, workerId);
       // Boot the base env again, without the App credentials.

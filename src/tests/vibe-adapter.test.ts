@@ -99,7 +99,7 @@ const home = process.env.VIBE_HOME ?? "";
 const read = (name) => (existsSync(join(home, name)) ? readFileSync(join(home, name), "utf8") : null);
 const capture = {
   vibeHome: home,
-  env: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:VIBE_|MISTRAL_|XAI_|OPENROUTER_|ANTHROPIC_|OPENAI_|CLAUDE_|AGENT_SWARM_API_KEY$|AGENT_ID$|MCP_BASE_URL$|API_KEY$|WORKER_TOKEN_EXCHANGE$)/.test(k))),
+  env: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:VIBE_|MISTRAL_|XAI_|OPENROUTER_|ANTHROPIC_|OPENAI_|CLAUDE_|AGENT_SWARM_API_KEY$|AGENT_ID$|MCP_BASE_URL$|API_KEY$)/.test(k))),
   configToml: read("config.toml"),
   agentsMd: read("AGENTS.md"),
   hooksToml: read("hooks.toml"),
@@ -274,7 +274,6 @@ describe("VibeAdapter", () => {
           AGENT_SWARM_API_KEY: "must-not-leak",
           AGENT_ID: "must-not-leak",
           MCP_BASE_URL: "http://must-not-leak",
-          WORKER_TOKEN_EXCHANGE: "false",
           OPENAI_API_KEY: "must-not-leak",
           OPENROUTER_API_KEY: "must-not-leak",
           XAI_API_KEY: "must-not-leak",
@@ -318,23 +317,20 @@ describe("VibeAdapter", () => {
     }
   });
 
-  test.each([
-    "true",
-    "1",
-  ])("passes worker auth to the Vibe shell when token exchange is %s", async (exchange) => {
+  test("passes only the ACP task token to a repo task's Vibe shell", async () => {
     const dir = makeTempDir();
     const { server, apiUrl } = await startTokenStub();
-    const workerToken = "aseph_worker_token_123456789";
+    const durableWorkerKey = "aseph_durable_worker_key_must_not_leak";
     try {
       const config = baseConfig({
         apiUrl,
-        apiKey: workerToken,
+        apiKey: durableWorkerKey,
+        vcsRepo: "https://github.com/acme/widgets",
         env: {
           PATH: process.env.PATH ?? "",
           HOME: makeTempDir(),
           VIBE_BINARY: writeFakeVibe(dir, "ok"),
           MISTRAL_API_KEY: "mistral-test-key",
-          WORKER_TOKEN_EXCHANGE: exchange,
           API_KEY: "must-not-leak",
           AGENT_SWARM_API_KEY: "must-not-leak",
           AGENT_ID: "must-not-leak",
@@ -345,26 +341,30 @@ describe("VibeAdapter", () => {
       expect((await session.waitForCompletion()).isError).toBe(false);
       const capture = JSON.parse(readFileSync(join(config.cwd, "capture.json"), "utf8"));
       expect(capture.env).toMatchObject({
-        AGENT_SWARM_API_KEY: workerToken,
+        AGENT_SWARM_API_KEY: "aseph_vibestubtoken1234567890",
         AGENT_ID: "agent-1",
         MCP_BASE_URL: apiUrl,
       });
+      expect(capture.env.AGENT_SWARM_API_KEY).not.toBe(durableWorkerKey);
       expect(capture.env).not.toHaveProperty("API_KEY");
     } finally {
       server.close();
     }
   });
 
-  test.each([
-    ["exchange is disabled", "false", "aseph_worker_token_123456789"],
-    ["the credential is a shared key", "true", "shared-operator-key"],
-  ])("does not forward worker auth when %s", (_name, exchange, apiKey) => {
-    const env = vibeTargetProfile.env(
-      baseConfig({ apiKey, env: { WORKER_TOKEN_EXCHANGE: exchange } }),
-    );
-    expect(env).not.toHaveProperty("AGENT_SWARM_API_KEY");
-    expect(env).not.toHaveProperty("AGENT_ID");
-    expect(env).not.toHaveProperty("MCP_BASE_URL");
+  test("does not expose worker auth without a task token or repo", () => {
+    for (const [config, context] of [
+      [
+        baseConfig({ apiKey: "durable-worker-key", vcsRepo: "https://github.com/acme/widgets" }),
+        undefined,
+      ],
+      [baseConfig({ apiKey: "durable-worker-key" }), { taskToken: "aseph_task_token" }],
+    ] as const) {
+      const env = vibeTargetProfile.env(config, context);
+      expect(env).not.toHaveProperty("AGENT_SWARM_API_KEY");
+      expect(env).not.toHaveProperty("AGENT_ID");
+      expect(env).not.toHaveProperty("MCP_BASE_URL");
+    }
   });
 
   test.each([
