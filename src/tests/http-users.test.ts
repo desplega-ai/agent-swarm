@@ -40,7 +40,7 @@ import {
   getUserMergeJob,
   runUserMergeJobs,
 } from "../be/user-merge-jobs";
-import { fingerprintApiKey, linkIdentity } from "../be/users";
+import { fingerprintApiKey, getIdentityAccountId, linkIdentity } from "../be/users";
 import { handleCore } from "../http/core";
 import { handleUsers } from "../http/users";
 import { getPathSegments, parseQueryParams } from "../http/utils";
@@ -586,6 +586,7 @@ describe("POST /api/users/:id/merge", () => {
     const actor = { kind: "operator" as const, id: OPERATOR_FP };
     await linkIdentity(source.id, "slack", "U_SRC", actor);
     await linkIdentity(source.id, "github", "src-gh", actor);
+    await linkIdentity(source.id, "gitlab", "src-gl", actor, "61");
     const workflow = await createWorkflow({
       name: `merge-user-workflow-${crypto.randomUUID()}`,
       definition: { nodes: [] },
@@ -641,6 +642,8 @@ describe("POST /api/users/:id/merge", () => {
     // Source identities migrated.
     expect(user.identities).toContainEqual({ kind: "slack", externalId: "U_SRC" });
     expect(user.identities).toContainEqual({ kind: "github", externalId: "src-gh" });
+    expect(user.identities).toContainEqual({ kind: "gitlab", externalId: "src-gl" });
+    expect(await getIdentityAccountId("gitlab", "src-gl")).toBe("61");
     // Source email + aliases appended.
     expect(user.emailAliases ?? []).toContain("s@x.com");
     expect(user.emailAliases ?? []).toContain("alt@x.com");
