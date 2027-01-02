@@ -46,6 +46,7 @@ export async function seedRuntimePools(env: NodeJS.ProcessEnv = process.env): Pr
       },
       { id: "builtin-e2b", kind: "e2b" as const, status: "offline" },
       { id: "builtin-boxd", kind: "boxd" as const, status: "offline" },
+      { id: "builtin-kosa8", kind: "kosa8" as const, status: "offline" },
     ];
     for (const controller of controllers) {
       const existing = await getRuntimeController(controller.id);
@@ -53,6 +54,7 @@ export async function seedRuntimePools(env: NodeJS.ProcessEnv = process.env): Pr
         if (controller.kind === "docker" && !dockerAvailable) continue;
         // Opt-in: only a deployment that sets BOXD_API_KEY gets a boxd controller.
         if (controller.kind === "boxd" && !env.BOXD_API_KEY) continue;
+        if (controller.kind === "kosa8" && !env.KOSA8_API_KEY) continue;
         if (await repo.findControllerIdByName(controller.id)) continue;
         await createRuntimeController(
           {
@@ -68,6 +70,7 @@ export async function seedRuntimePools(env: NodeJS.ProcessEnv = process.env): Pr
           controller.id,
         );
       }
+      if (controller.kind === "boxd" || controller.kind === "kosa8") {
       const stored = existing ?? (await getRuntimeController(controller.id))!;
       if (stored.placement !== "builtin" || stored.kind !== controller.kind) continue;
       if (controller.kind === "e2b") {
