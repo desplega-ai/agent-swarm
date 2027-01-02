@@ -47,10 +47,12 @@ interface EnrichedSlackUser {
   email: string | null;
   name: string | null;
   timezone: string | null;
+  /** The user's Slack workspace (`users.info` `user.team_id`). Slack sets it, not the user. */
+  teamId: string | null;
   fetchedAt: string;
 }
 
-/** Old cached profiles lack the timezone field. Refresh them on the next lookup. */
+/** Old cached profiles lack the timezone or team field. Refresh them on the next lookup. */
 async function enrichSlackUser(
   client: WebClient,
   slackUserId: string,
@@ -58,7 +60,7 @@ async function enrichSlackUser(
   const cached = (await getKv(ENRICHMENT_NAMESPACE, slackUserId))?.value as
     | EnrichedSlackUser
     | undefined;
-  if (cached?.email && cached.timezone !== undefined) return cached;
+  if (cached?.email && cached.timezone !== undefined && cached.teamId !== undefined) return cached;
 
   let profile: EnrichedSlackUser;
   try {
@@ -67,6 +69,7 @@ async function enrichSlackUser(
       email: user?.profile?.email ?? null,
       name: user?.profile?.real_name ?? user?.real_name ?? null,
       timezone: isValidTimezone(user?.tz) ? user.tz : null,
+      teamId: user?.team_id || null,
       fetchedAt: new Date().toISOString(),
     };
   } catch (error) {
@@ -128,8 +131,9 @@ export interface SlackParticipantResolution {
  *
  *   1. Existing `(slack, <userId>)` alias, else the Slack profile email.
  *   2. A company-domain email links or creates the user (`role: "member"`);
- *      any other email links an existing user and never creates one. A sender
- *      from another Slack team is never linked by email.
+ *      any other email links an existing user and never creates one. Only a
+ *      sender on our own Slack team is linked by email. When the event names no
+ *      team, the team comes from the Slack profile.
  *   3. No email: recorded in the unmapped tracker, trust `unknown`.
  *
  * Trust: `users.metadata.audience` wins; then another Slack team (see
@@ -147,21 +151,24 @@ export async function resolveSlackParticipant(
   },
 ): Promise<SlackParticipantResolution> {
   const domains = getCompanyEmailDomains();
-  const sameTeam = eventContext.userTeam
-    ? await isOurSlackTeam(client, eventContext.userTeam, slackUserId)
-    : undefined;
-  const foreignTeam = sameTeam === false;
 
   let user = await findUserByExternalId("slack", slackUserId);
   const profile = user?.email && user.timezone ? null : await enrichSlackUser(client, slackUserId);
   const email = user?.email || profile?.email;
 
+  // Events and thread history can omit `user_team`. An existing alias needs no
+  // team; for anyone else the profile names it.
+  const userTeam = eventContext.userTeam || (user ? undefined : profile?.teamId);
+  const sameTeam = userTeam ? await isOurSlackTeam(client, userTeam, slackUserId) : undefined;
+  const foreignTeam = sameTeam === false;
+  // The sender's team or our own (`auth.test` failed) cannot be read.
+  const unknownTeam = sameTeam === undefined && (!user || !!eventContext.userTeam);
+
   // Another team's profile email is set by that team, not verified as owned by
   // this sender, so it never links to an existing user. An operator can link
-  // the alias by hand. With our own team unknown (`auth.test` failed), a sender
-  // that carries a team is not linked either, and its email grants no trust.
-  const linkable = !eventContext.userTeam || sameTeam === true;
-  if (!user && email && linkable) {
+  // the alias by hand. With an unknown team on either side, the sender is not
+  // linked either, and its email grants no trust.
+  if (!user && email && sameTeam === true) {
     if (isCompanyEmail(email, domains)) {
       const name = profile?.name ?? undefined;
       user = (await findOrCreateUserByEmail(email, { name, role: "member" }, SLACK_WEBHOOK_ACTOR))
@@ -199,8 +206,8 @@ export async function resolveSlackParticipant(
       ? audience
       : foreignTeam
         ? "external"
-        : // Own team unknown: the sender's team may be foreign, so its email proves nothing.
-          eventContext.userTeam && sameTeam === undefined
+        : // The sender's team may be foreign, so its email proves nothing.
+          unknownTeam
           ? "unknown"
           : domains.length === 0
             ? user

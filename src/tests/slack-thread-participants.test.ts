@@ -36,6 +36,7 @@ const fakeClient = {
     info: async ({ user }: { user: string }) => ({
       ok: true,
       user: {
+        team_id: "T0OURS",
         ...userTeams.get(user),
         profile: emails.has(user) ? { email: emails.get(user), real_name: user } : {},
       },
@@ -149,6 +150,19 @@ describe("resolveSlackParticipant", () => {
     });
     expect(result.trust).toBe("external");
     expect(await findUserByExternalId("slack", "U0GUEST")).toBeNull();
+
+    // No team on the event: the Slack profile names it. A profile without one proves nothing.
+    const { user: owner } = await findOrCreateUserByEmail("noteam@desplega.test", {}, ACTOR);
+    for (const [id, team_id, expected] of [
+      ["U0NOTEAM1", "T0OTHER", { userId: undefined, trust: "external" }],
+      ["U0NOTEAM2", "", { userId: undefined, trust: "unknown" }],
+      ["U0NOTEAM3", "T0OURS", { userId: owner.id, trust: "internal" }],
+    ] as const) {
+      emails.set(id, "noteam@desplega.test");
+      userTeams.set(id, { team_id });
+      expect(await resolveSlackParticipant(client, id, ctx)).toEqual(expected);
+      expect((await findUserByExternalId("slack", id))?.id).toBe(expected.userId);
+    }
   });
 
   test("resolveSlackUserId: another Slack team with a company email gets no member row", async () => {
@@ -188,15 +202,23 @@ describe("resolveSlackParticipant", () => {
       expect(
         await resolveSlackParticipant(client, "U0NOAUTH", { ...ctx, userTeam: "T0OTHER" }),
       ).toEqual({ userId: undefined, trust: "unknown" });
-      // Positive control: with no team on the event, the same email still links.
-      const noTeam = await resolveSlackParticipant(client, "U0NOAUTH", ctx);
-      expect(noTeam).toEqual({ userId: owner.id, trust: "internal" });
+      // With no team on the event, the profile names one, but it still cannot be compared.
+      expect(await resolveSlackParticipant(client, "U0NOAUTH", ctx)).toEqual({
+        userId: undefined,
+        trust: "unknown",
+      });
       // An explicit audience still wins over the unknown team.
       await makeUser("U0NOAUTHSET", "set@gmail.test", { metadata: { audience: "internal" } });
       expect(
         (await resolveSlackParticipant(client, "U0NOAUTHSET", { ...ctx, userTeam: "T0OTHER" }))
           .trust,
       ).toBe("internal");
+      // Positive control: once auth.test answers, the same email links.
+      authTest = async () => ourTeam;
+      expect(await resolveSlackParticipant(client, "U0NOAUTH", ctx)).toEqual({
+        userId: owner.id,
+        trust: "internal",
+      });
     } finally {
       authTest = async () => ourTeam;
       resetSlackTeamIdCacheForTesting();
