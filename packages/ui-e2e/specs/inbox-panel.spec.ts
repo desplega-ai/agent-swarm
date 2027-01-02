@@ -911,6 +911,14 @@ test.describe("with a finger", () => {
         },
         [event, visible, innerHeight] as const,
       );
+    // The sheet slides in, and the tap on the field can return before the slide ends. Take its
+    // place only when it stands at the bottom of the screen.
+    await expect
+      .poll(async () => {
+        const box = await boxOf(sheet);
+        return box.y + box.height;
+      })
+      .toBe(664);
     // Safari on iOS 27 tells the height, moves the page up to the field, and tells that at the end.
     const place = await boxOf(sheet);
     await tell("resize", { height: 334 }, 664);
