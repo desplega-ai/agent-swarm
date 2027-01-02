@@ -41,13 +41,17 @@ function parseLcov(contents: string): LcovRecord[] {
     } else if (record && line.startsWith("FNH:")) {
       record.functionsHit = Number(line.slice(4));
     } else if (record && line === "end_of_record") {
-      if (record.source.startsWith("src/") && record.linesFound > 0) records.push(record);
+      const included =
+        record.source.startsWith("src/") ||
+        record.source.startsWith("packages/storage-postgres/src/");
+      if (included && record.linesFound > 0) records.push(record);
       record = undefined;
     }
   }
 
   if (record) throw new Error("LCOV ended before end_of_record");
-  if (records.length === 0) throw new Error("LCOV contains no covered root src/ files");
+  if (records.length === 0)
+    throw new Error("LCOV contains no covered src/ or packages/storage-postgres/src/ files");
 
   const seen = new Set<string>();
   for (const item of records) {

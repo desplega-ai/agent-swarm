@@ -10,8 +10,10 @@ permissions:
 jobs:
   root-coverage:
     name: Root src coverage baseline
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
+    env:
+      STORAGE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
 
     steps:
       - name: Checkout repository
@@ -22,8 +24,12 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      # Match the Postgres 16 storage job in merge-gate, including its runner image.
+      - name: Start Postgres and install dependencies
+        run: |
+          bash scripts/start-ci-postgres.sh 16 5432 > /dev/null & postgres=$!
+          bun install --frozen-lockfile
+          wait "$postgres"
 
       - name: Run isolated root tests with coverage
         run: bun scripts/run-root-coverage.ts
