@@ -99,6 +99,8 @@ export interface OnboardState {
   bundleAgentFs: boolean;
   /** TEI image override for the host arch; `null` keeps the compose default (amd64). */
   teiImage: string | null;
+  /** Explicit telemetry opt-in choice from onboarding. Off when unset or false. */
+  telemetryEnabled?: boolean;
   error: string | null;
   logs: LogLine[];
 }

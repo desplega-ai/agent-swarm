@@ -45,13 +45,17 @@ export function generateEnv(
   }
 
   // Knobs from the installer's environment, so the first boot already honours
-  // them: telemetry (`ANONYMIZED_TELEMETRY=false`, `DESPLEGA_TELEMETRY_ENV=<cohort>`)
+  // them: telemetry (`ANONYMIZED_TELEMETRY=true|false`, `DESPLEGA_TELEMETRY_ENV=<cohort>`)
   // and the host address for published ports (`AGENT_SWARM_BIND_ADDRESS=127.0.0.1`).
-  for (const key of [
-    "ANONYMIZED_TELEMETRY",
-    "DESPLEGA_TELEMETRY_ENV",
-    "AGENT_SWARM_BIND_ADDRESS",
-  ]) {
+  // When the wizard captures an explicit opt-in/opt-out choice and the installer
+  // environment does not already override it, write that choice into `.env`.
+  const envTelemetry = env.ANONYMIZED_TELEMETRY?.trim();
+  if (envTelemetry) {
+    lines.push(`ANONYMIZED_TELEMETRY=${envTelemetry}`);
+  } else if (state.telemetryEnabled !== undefined) {
+    lines.push(`ANONYMIZED_TELEMETRY=${state.telemetryEnabled ? "true" : "false"}`);
+  }
+  for (const key of ["DESPLEGA_TELEMETRY_ENV", "AGENT_SWARM_BIND_ADDRESS"]) {
     const value = env[key]?.trim();
     if (value) lines.push(`${key}=${value}`);
   }
