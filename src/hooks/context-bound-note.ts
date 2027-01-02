@@ -158,6 +158,7 @@ export function createContextBoundNote(options: {
   threshold: number;
   /** The session's model, read when the note renders, for the window share. */
   model?: () => string | undefined;
+  window?: () => number | undefined;
   inject: (note: string) => unknown;
   /** True while a note injected now reaches the model inside the current turn. */
   canDeliver: () => boolean;
@@ -183,7 +184,7 @@ export function createContextBoundNote(options: {
     state = "rendering";
     let note = "";
     try {
-      note = await renderContextBoundNote(contextTokens, options.model?.());
+      note = await renderContextBoundNote(contextTokens, options.model?.(), options.window?.());
     } catch {
       // Fail open.
     }
