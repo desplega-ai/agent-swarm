@@ -202,10 +202,13 @@ model of a session. Pool selection, the runner, the dependency preflight and
   256k context, because the account defaults use up the plan faster.
 - **Sign-in.** `src/http/grok-build-auth.ts` runs `Cursor.auth.login()` on the
   API server with `openBrowser: false` and `store: null`. It polls the
-  provider, so there is no callback URL. The minted key goes through
-  `checkPoolKey` and `appendPoolKeys` and never into a response. Flows live in
-  memory: an API restart ends them as `expired`. A cancelled or refused
-  sign-in can leave an unused key at the provider until its 90 days end.
+  provider, so there is no callback URL. SDK 1.7.0 mints a fine-grained
+  `grok_` key with the scopes `cli:session` and `agent:*`, or a `crsr_` user key
+  when the backend does not have that call. Our code reads neither prefix. The
+  minted key goes through `checkPoolKey` and `appendPoolKeys` and never into a
+  response. Flows live in memory: an API restart ends them as `expired`. A
+  cancelled or refused sign-in can leave an unused key at the provider until
+  its 90 days end.
 - **Expiry.** `api_key_status.expiresAt` holds the minted key's end.
   `getAvailableKeyIndices` reports expired keys in `expiredIndices`, and
   `resolveCredentialPools` never draws one. With only expired keys, the session
@@ -569,7 +572,7 @@ client with a fresh `VIBE_HOME` per session. Operator guide:
 
 Set `HARNESS_PROVIDER=cursor` and `CURSOR_API_KEY` (a Cursor user or
 service-account key; Team Admin keys do not work). The adapter runs
-`@cursor/sdk` (pinned `1.6.1`) in-process: `Agent.create` with the local
+`@cursor/sdk` (pinned `1.7.0`) in-process: `Agent.create` with the local
 runtime on the task's cwd, then one `agent.send` per run. The agent loop and
 its file and shell tools run in the worker; inference always runs on Cursor's
 hosted models and bills the key's Cursor plan.
