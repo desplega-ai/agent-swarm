@@ -323,6 +323,47 @@ ingress:
     clusterIssuer: ""
     issuer: ""
 
+# Dashboard UI (agent-swarm-ui) - optional self-hosted web dashboard.
+# Disabled by default; enable to deploy ghcr.io/desplega-ai/agent-swarm-ui
+# alongside the API inside the cluster.
+ui:
+  enabled: false
+  replicas: 1
+  image:
+    registry: ghcr.io
+    repository: desplega-ai/agent-swarm-ui
+    pullPolicy: IfNotPresent
+    # -- UI image tag. Defaults to .Chart.AppVersion when unset.
+    tag: ""
+  port: 8080
+  readinessProbe:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  livenessProbe:
+    path: /healthz
+    initialDelaySeconds: 10
+    periodSeconds: 30
+    timeoutSeconds: 3
+    failureThreshold: 3
+  # -- Optional extra environment variables for the UI container.
+  env: []
+  resources: {}
+  # Optional public ingress for the dashboard UI.
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    host: ""
+    tls: []
+    # -- Same semantics as `ingress.certManager`; certificate lands in
+    # `<release>-ui-tls`.
+    certManager:
+      clusterIssuer: ""
+      issuer: ""
+
 # agent-fs — optional persistent shared filesystem service.
 #
 # When disabled (default) agents fall back to local-only filesystem

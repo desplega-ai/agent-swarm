@@ -140,6 +140,14 @@ Worker image reference. Tag defaults to .Chart.AppVersion when unset.
 {{- end }}
 
 {{/*
+Dashboard UI image reference. Tag defaults to .Chart.AppVersion when unset.
+*/}}
+{{- define "agent-swarm.uiImage" -}}
+{{- $tag := default .Chart.AppVersion .Values.ui.image.tag -}}
+{{- printf "%s/%s:%s" .Values.ui.image.registry .Values.ui.image.repository $tag -}}
+{{- end }}
+
+{{/*
 Common env vars for every pool pod.
 */}}
 {{- define "agent-swarm.poolEnv" -}}
