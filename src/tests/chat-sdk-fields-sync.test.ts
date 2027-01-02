@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CHAT_SDK_ADAPTER_DEFS, chatSdkSecretKey } from "../../apps/ui/src/lib/chat-sdk-fields";
 import {
   CHAT_SDK_ADAPTER_FIELDS,
+  LarkAdapterSchema,
   SlackAdapterSchema,
   TeamsAdapterSchema,
   TelegramAdapterSchema,
@@ -24,6 +25,7 @@ describe("Chat SDK field list sync (UI vs API schema)", () => {
     const enums: Record<string, readonly string[]> = {
       "telegram.mode": TelegramAdapterSchema.shape.mode.unwrap().options,
       "slack.mode": SlackAdapterSchema.shape.mode.unwrap().options,
+      "lark.domain": LarkAdapterSchema.shape.domain.unwrap().options,
       "teams.appType": TeamsAdapterSchema.shape.appType.unwrap().options,
     };
     const selects: Array<readonly [string, string[] | undefined]> = CHAT_SDK_ADAPTER_DEFS.flatMap(

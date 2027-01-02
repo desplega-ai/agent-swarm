@@ -1,6 +1,6 @@
 # Chat SDK
 
-The swarm receives messages from Telegram, Slack, Discord, Microsoft Teams, and Rocket.Chat through the Chat SDK channel. A person mentions the bot or sends it a direct message, and the swarm creates a task for it. This skill tells you how to work on such a task.
+The swarm receives messages from Telegram, Slack, Discord, Microsoft Teams, Feishu / Lark, and Rocket.Chat through the Chat SDK channel. A person mentions the bot or sends it a direct message, and the swarm creates a task for it. This skill tells you how to work on such a task.
 
 ## How you know you are on a chat task
 
@@ -42,6 +42,7 @@ Write plain, short markdown: bold, italic, inline code, code blocks, bullet list
 | Discord | Bold, italic, code, code blocks, lists, headings, links. No tables. | 2000 characters |
 | Slack | Converted to Slack mrkdwn: bold, italic, code, lists, links. Tables do not render well. | 4000 characters |
 | Teams | Basic markdown: bold, italic, code, lists, links. | 20000 characters |
+| Feishu / Lark | Converted to Lark post: bold, italic, code, code blocks, lists, links. | 2000 characters |
 
 Tables and charts go in a `card` on `chat-reply`, not in the markdown text. It posts after the text, as its own message. When the card is the answer, keep the task `output` to one line pointing at it, because the swarm posts `output` too. What a card becomes:
 
@@ -49,6 +50,7 @@ Tables and charts go in a `card` on `chat-reply`, not in the markdown text. It p
 - Teams: an Adaptive Card with native tables and fields. Charts fall back to text.
 - Discord: an embed. Tables become pipe-delimited text rows, and charts fall back to text.
 - Telegram: formatted text with link buttons as inline buttons. Tables and charts fall back to text.
+- Feishu / Lark: a Lark v2 card with native tables, fields, and link buttons. Charts fall back to text.
 
 The swarm splits longer text into several messages at line breaks. Long answers are hard to read in chat, so keep the answer short and put long material in an artifact or page, then post the link.
 
@@ -58,13 +60,13 @@ Files and images the user sends in the thread are stored as attachments of the t
 
 To send files back, pass `attachments` to `chat-reply` (or `chat-post`): up to 10 attachment ids of your task, or agent-fs paths such as `thoughts/<agent-id>/report.pdf`. The files go out after the text. On Telegram, JPEG and PNG show as photos, MP4 as video, MP3 and M4A as audio, and anything else as a document. When a task's final output is relayed to the thread, the files attached to that task go with it, so do not send them twice.
 
-The upload limit is 50 MB per file on Telegram and 10 MB on Discord. A larger file is not sent: the thread gets a note naming it, and the tool result lists it in `unsentFiles`. Share a link for big files.
+The upload limit is 50 MB per file on Telegram and 10 MB on Discord. Feishu / Lark and Rocket.Chat do not support file attachments yet. A file that cannot be sent is not delivered: the thread gets a note naming it, and the tool result lists it in `unsentFiles`. Share a link for big or unsupported files.
 
 ## `chat-read-thread` limits per platform
 
-`chat-read-thread { threadId, limit? }` returns the most recent messages of a thread, oldest first. The thread id is the adapter name plus the URI-decoded remainder of the contextKey. Telegram ids have no escaping, so `telegram:555001` stays as it is. Slack, Discord, Teams, and Rocket.Chat ids contain `%3A` in the contextKey, so do not build the id by hand. `chat-reply` resolves the thread itself. For `chat-read-thread`, use the thread id returned by `chat-reply`, `chat-post`, or `chat-open-dm`. You can read the thread of your current task. Any other thread needs lead privileges.
+`chat-read-thread { threadId, limit? }` returns the most recent messages of a thread, oldest first. The thread id is the adapter name plus the URI-decoded remainder of the contextKey. Telegram ids have no escaping, so `telegram:555001` stays as it is. Slack, Discord, Teams, Feishu / Lark, and Rocket.Chat ids contain `%3A` in the contextKey, so do not build the id by hand. `chat-reply` resolves the thread itself. For `chat-read-thread`, use the thread id returned by `chat-reply`, `chat-post`, or `chat-open-dm`. You can read the thread of your current task. Any other thread needs lead privileges.
 
-- Telegram has no history API. The SDK keeps the Telegram thread history it saw in the swarm database, capped at 100 messages and 7 days.
+- Telegram and Feishu / Lark use only the thread history the SDK kept in the swarm database, capped at 100 messages and 7 days.
 - Teams needs the `Chat.Read.*` Graph permission on the bot. Without it, the call fails.
 - Slack and Discord return the platform history.
 

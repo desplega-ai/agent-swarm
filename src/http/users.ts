@@ -909,6 +909,7 @@ const UNMAPPED_KINDS = [
   "discord",
   "teams",
   "rocketchat",
+  "lark",
 ] as const;
 
 /**

@@ -177,6 +177,7 @@ describe("GET /api/integrations/chat/status", () => {
     const byName = Object.fromEntries(body.adapters.map((a) => [a.name, a]));
     expect(Object.keys(byName).sort()).toEqual([
       "discord",
+      "lark",
       "rocketchat",
       "slack",
       "teams",

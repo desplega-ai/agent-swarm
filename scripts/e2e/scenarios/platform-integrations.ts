@@ -5,7 +5,7 @@ import { cleanupStack, deleteConfig, putConfig, reloadConfig } from "./platform-
 // Operator-facing integration status, the Slack app manifest, the MCP client config and the
 // disabled adapters of the Chat SDK channel and the Claude Managed integration.
 
-const CHAT_ADAPTERS = ["telegram", "slack", "discord", "teams", "rocketchat"] as const;
+const CHAT_ADAPTERS = ["telegram", "slack", "discord", "teams", "rocketchat", "lark"] as const;
 
 export const platformIntegrations: Scenario = {
   name: "platform-integrations",
@@ -162,10 +162,14 @@ export const platformIntegrations: Scenario = {
             adapter.health === "disabled",
           `adapter ${adapter.name} is disabled`,
         );
-        expect(
-          String(adapter.webhookUrl).endsWith(`/api/integrations/chat/${adapter.name}/webhook`),
-          `adapter ${adapter.name} advertises its webhook url`,
-        );
+        if (adapter.name === "lark") {
+          expect(adapter.webhookUrl === "", "adapter lark has no webhook url");
+        } else {
+          expect(
+            String(adapter.webhookUrl).endsWith(`/api/integrations/chat/${adapter.name}/webhook`),
+            `adapter ${adapter.name} advertises its webhook url`,
+          );
+        }
       }
 
       const register = await ctx.api("POST", "/api/integrations/chat/telegram/register-webhook", {

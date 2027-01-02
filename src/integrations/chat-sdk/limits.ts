@@ -13,6 +13,9 @@ const CHAT_MESSAGE_LIMITS: Record<string, number> = {
   // Rocket.Chat's `Message_MaxAllowedSize` default. An administrator can raise
   // it per workspace; this stays at the default so a message is never refused.
   rocketchat: 5000,
+  // Keeps each Feishu / Lark post concise and well under `@larksuite/channel`'s
+  // 3500-character internal chunk limit.
+  lark: 2000,
 };
 
 /** Used for an adapter without an entry: the smallest known limit. */
@@ -41,6 +44,14 @@ export const TELEGRAM_PHOTO_LIMIT = 10 * MB;
 
 export function chatUploadLimit(adapter: string): number {
   return CHAT_UPLOAD_LIMITS[adapter] ?? FALLBACK_UPLOAD_LIMIT;
+}
+
+/** Adapters whose upstream SDK does not support outbound file uploads yet. */
+const UNSUPPORTED_UPLOAD_ADAPTERS = new Set(["lark", "rocketchat"]);
+
+/** False when outbound file uploads should be refused before loading file bytes into memory. */
+export function chatSupportsFileUploads(adapter: string): boolean {
+  return !UNSUPPORTED_UPLOAD_ADAPTERS.has(adapter);
 }
 
 /** Most files one platform message can carry (Telegram media groups, Discord). */

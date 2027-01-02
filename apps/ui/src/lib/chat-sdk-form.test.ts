@@ -37,6 +37,24 @@ describe("Chat SDK form: object values on text fields", () => {
   });
 });
 
+test("Feishu saves the app secret separately and retains the region", () => {
+  const drafts = initialDrafts({});
+  drafts.lark.included = true;
+  drafts.lark.enabled = true;
+  drafts.lark.values.domain = "lark";
+  drafts.lark.values.appId = "cli_example";
+  drafts.lark.secrets.appSecret = "fixture-secret";
+  const { adapters, secretRows, problems, missing } = buildAll(drafts, {});
+  expect(problems).toEqual([]);
+  expect(missing).toEqual([]);
+  expect(adapters.lark).toMatchObject({
+    domain: "lark",
+    appId: "cli_example",
+    appSecret: { $config: "CHAT_SDK_LARK_APP_SECRET" },
+  });
+  expect(secretRows).toEqual([{ key: "CHAT_SDK_LARK_APP_SECRET", value: "fixture-secret" }]);
+});
+
 describe("Chat SDK form: JSON preview", () => {
   test("masks plaintext secrets and keeps references and non-secret values", () => {
     const adapters = {

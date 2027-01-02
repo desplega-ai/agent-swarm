@@ -1,3 +1,5 @@
+import type { LarkAdapterConfig } from "@larksuite/vercel-chat-adapter";
+
 /**
  * Test-only seams for the Chat SDK adapters. Production code never calls
  * `setChatSdkTestHooks`, so every hook is unset in a running API. The
@@ -5,6 +7,8 @@
  * other way to set one.
  */
 export interface ChatSdkTestHooks {
+  /** Substitute the outbound WebSocket transport without bypassing the real Lark adapter. */
+  larkChannelFactory?: LarkAdapterConfig["channelFactory"];
   /**
    * Replaces the Bot Framework JWT check of the Teams adapter. Tests cannot
    * mint a Microsoft-signed token, so they inject `() => true`.
