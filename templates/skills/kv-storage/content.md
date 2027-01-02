@@ -190,11 +190,12 @@ kv-set key="note" value="hi" namespace="task:agent:OTHER-AGENT-ID"
 # → 403 unless caller is lead
 ```
 
-Rules:
-- **Reads:** any authenticated caller can read any namespace.
+Rules (source of truth: `src/kv-reserved-namespaces.ts` and `src/kv-overflow.ts`):
+- **Reads:** return **403** for private families (`PRIVATE_FAMILIES`; a Lead may still read those in `LEAD_READABLE_FAMILIES`) and for another agent's `mcp:overflow:<agentId>`, which even a Lead cannot read (`mcpOverflowAuthError` in `src/kv-overflow.ts`). Other namespaces are readable by any authenticated caller.
 - **Writes to `task:agent:<X>`** where X ≠ caller agentId: **403** unless lead.
 - **Writes to `task:page:<X>`** from anywhere except a page-proxy request: **403**.
-- Everything else: writable by any authenticated caller.
+- **Other writes:** also return **403** for Lead-only families (`usecase:*`, `workflow-suggest`, `extension:*` (an extension may write its own), and keys starting `weekly/` in `dreaming-v2`), reserved subsystem families (`RESERVED_FAMILIES`), and another agent's `mcp:overflow:<agentId>`. Any other namespace stays writable.
+- **In scripts:** check `success` on every `kv_set`, because a refused write returns `success: false` with status 403 and does not throw.
 
 ## TTL & expiry
 
