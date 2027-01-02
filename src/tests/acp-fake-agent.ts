@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
-// Fake ACP targets run from temp dirs, so they import the SDK by path. The
-// unstable v1 entry point lets them return turn `usage` like OpenCode does.
+// Fake ACP targets run from temp dirs, so they import the SDK by path. They can
+// still return turn `usage` like OpenCode does: the SDK sends responses as given.
 export const ACP_SDK_PATH = join(
   process.cwd(),
   "node_modules/@agentclientprotocol/sdk/dist/v1/unstable/acp.js",

@@ -1,6 +1,6 @@
 // `/unstable` keeps the full ACP v1 surface the 1.x default import carried:
-// turn `usage` on the prompt response is unstable, and the stable entrypoint
-// does not type it. Both entrypoints speak ACP v1 on the wire.
+// the stable entrypoint rejects the unstable `token_usage` session update.
+// Both entrypoints speak ACP v1 on the wire.
 import {
   client as acpClient,
   type ClientContext,
@@ -11,6 +11,7 @@ import {
   type NewSessionRequest,
   ndJsonStream,
   PROTOCOL_VERSION,
+  type PromptResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -30,7 +31,11 @@ import {
   terminateProcessGroup,
 } from "../utils/process-group";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { acpReportedCostUsd, translateAcpSessionNotification } from "./acp-swarm-events";
+import {
+  acpReportedCostUsd,
+  addAcpTokenUsage,
+  translateAcpSessionNotification,
+} from "./acp-swarm-events";
 import { type AcpTargetProfile, resolveAcpTarget } from "./acp-targets";
 import {
   type McpLoopbackProxy,
@@ -60,6 +65,12 @@ const ACP_LOG_MAX_CHARS = 30_000;
  * so killing the process first would drop the session's cost row.
  */
 const ACP_CANCEL_SETTLE_MS = 3_000;
+/**
+ * SDK 2.16 dropped turn `usage` from the prompt response type in favor of
+ * `token_usage` updates, but agents such as OpenCode and fx still send it. The
+ * SDK does not parse prompt responses, so the field arrives as sent.
+ */
+type LegacyPromptResponse = PromptResponse & { usage?: Usage | null };
 const ACP_LOG_FIELD_MAX_CHARS = 12_000;
 const ACP_LOG_PREVIEW_MAX_CHARS = 10_000;
 const CREDENTIAL_HEADER_NAMES = new Set([
@@ -177,6 +188,11 @@ class SwarmAcpClient {
   reportedCostUsd: number | null = null;
   /** Latest cumulative token counts the target reported in a `usage_update` (`updateCost` hook). */
   reportedUsage: Partial<CostData> | null = null;
+  /**
+   * Sum of the `token_usage` updates. Child sessions report their own calls
+   * and the process serves one task, so every session on the connection counts.
+   */
+  tokenUsage: Partial<CostData> | null = null;
   private readonly updateListeners = new Set<(update: SessionUpdate) => void>();
 
   constructor(
@@ -199,6 +215,7 @@ class SwarmAcpClient {
     if (costUsd !== null) this.reportedCostUsd = costUsd;
     const usage = this.target?.updateCost?.(params.update);
     if (usage) this.reportedUsage = usage;
+    this.tokenUsage = addAcpTokenUsage(this.tokenUsage, params.update);
     for (const event of translateAcpSessionNotification(params)) {
       this.emit(this.target?.rewriteEvent?.(event, params.update) ?? event);
     }
@@ -357,10 +374,13 @@ class ACPSession implements ProviderSession {
   private async runPrompt(): Promise<void> {
     let result: ProviderResult;
     try {
-      const response = await this.agent.request(methods.agent.session.prompt, {
-        sessionId: this.sessionId,
-        prompt: [{ type: "text", text: this.config.prompt }],
-      });
+      const response: LegacyPromptResponse = await this.agent.request(
+        methods.agent.session.prompt,
+        {
+          sessionId: this.sessionId,
+          prompt: [{ type: "text", text: this.config.prompt }],
+        },
+      );
       this.emit({
         type: "raw_log",
         content: serializeAcpLog({
@@ -437,16 +457,19 @@ class ACPSession implements ProviderSession {
       // A swarm session sends one prompt, so the target's cumulative session
       // cost is the task's total. No USD report keeps 0 and the row unpriced.
       totalCostUsd: this.client.reportedCostUsd ?? 0,
-      inputTokens: usage?.inputTokens,
-      outputTokens: usage?.outputTokens,
-      cacheReadTokens: usage?.cachedReadTokens ?? undefined,
-      cacheWriteTokens: usage?.cachedWriteTokens ?? undefined,
       durationMs: Date.now() - this.startedAt,
       numTurns: 1,
       model: this.config.model.trim() || this.advertisedModel || this.config.model,
       isError,
       provider: this.providerName,
-      ...this.client.reportedUsage,
+      // One source only: an agent that sends several reports the same tokens in each.
+      ...(this.client.reportedUsage ??
+        this.client.tokenUsage ?? {
+          inputTokens: usage?.inputTokens ?? undefined,
+          outputTokens: usage?.outputTokens ?? undefined,
+          cacheReadTokens: usage?.cachedReadTokens ?? undefined,
+          cacheWriteTokens: usage?.cachedWriteTokens ?? undefined,
+        }),
       ...targetCost,
     };
   }
@@ -534,7 +557,7 @@ export class ACPAdapter implements ProviderAdapter {
       const initResult = await agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
         clientInfo: { name: "agent-swarm", version: pkg.version },
-        clientCapabilities: { session: { configOptions: { boolean: {} } } },
+        clientCapabilities: { session: { configOptions: { boolean: {} }, tokenUsage: {} } },
       });
       // Mint a short-lived session-scoped bearer so the ACP target receives
       // an aseph_ token rather than the full operator key. Throws on failure

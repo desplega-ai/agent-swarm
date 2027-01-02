@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { SessionNotification } from "@agentclientprotocol/sdk/unstable";
-import { acpReportedCostUsd, translateAcpSessionNotification } from "../providers/acp-swarm-events";
+import type { SessionNotification, Usage } from "@agentclientprotocol/sdk/unstable";
+import {
+  acpReportedCostUsd,
+  addAcpTokenUsage,
+  translateAcpSessionNotification,
+} from "../providers/acp-swarm-events";
+import type { CostData } from "../providers/types";
 
 function notification(update: SessionNotification["update"]): SessionNotification {
   return { sessionId: "session-1", update };
@@ -131,5 +136,37 @@ describe("acpReportedCostUsd", () => {
     expect(
       acpReportedCostUsd({ sessionUpdate: "current_mode_update", currentModeId: "code" }),
     ).toBeNull();
+  });
+});
+
+// The adapter test owns the sums end to end; these are the partial reports it does not reach.
+describe("addAcpTokenUsage", () => {
+  const add = (usage: Usage, counts: Partial<CostData> | null = null) =>
+    addAcpTokenUsage(counts, { sessionUpdate: "token_usage", usage });
+
+  test("keeps a count that no update reported undefined", () => {
+    expect(
+      add({ totalTokens: 12, inputTokens: 10, outputTokens: 2, cachedReadTokens: null }),
+    ).toEqual({
+      inputTokens: 10,
+      outputTokens: 2,
+      cacheReadTokens: undefined,
+      cacheWriteTokens: undefined,
+    });
+  });
+
+  test("ignores a total without a split, and other updates", () => {
+    const counts = { inputTokens: 1 };
+    expect(add({ totalTokens: 12 })).toBeNull();
+    expect(add({ totalTokens: 12 }, counts)).toBe(counts);
+    expect(
+      addAcpTokenUsage(counts, { sessionUpdate: "current_mode_update", currentModeId: "code" }),
+    ).toBe(counts);
+  });
+
+  test("never reports negative input when the cache counts exceed it", () => {
+    expect(
+      add({ totalTokens: 7, inputTokens: 5, outputTokens: 2, cachedReadTokens: 9 }),
+    ).toMatchObject({ inputTokens: 0, cacheReadTokens: 9 });
   });
 });
