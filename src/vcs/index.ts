@@ -22,11 +22,13 @@ export function detectVcsProvider(url: string): VcsProvider | null {
   try {
     hostname = new URL(url).hostname.toLowerCase();
   } catch {
+    const trimmed = url.trim();
     // SCP-style SSH remotes: user@host:path.
-    hostname = url
-      .trim()
-      .match(/^[^@/\s:]+@([^:/\s]+):/)?.[1]
-      ?.toLowerCase();
+    hostname = trimmed.match(/^[^@/\s:]+@([^:/\s]+):/)?.[1]?.toLowerCase();
+    // Scheme-less host/owner/repo. Only a dotted host in a three-part path
+    // is a host; `acme/repo` and `gitlab.team/widgets` stay GitHub shorthand.
+    const parts = trimmed.split(/[/?#]/);
+    if (parts.length >= 3 && parts[0]?.includes(".")) hostname = parts[0].toLowerCase();
   }
   // Self-managed hosts may use a first label like gitlab-ee or acme-gitlab.
   const hostLabel = hostname?.split(".", 1)[0];
