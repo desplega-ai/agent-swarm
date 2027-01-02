@@ -1,7 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { getTaskById } from "../be/db";
+import { isScriptRunToken } from "../be/users";
 import { mayUseVcsTokens } from "../be/worker-credentials";
-import { getWorkerInstallationToken } from "../github/app";
+import { getWorkerInstallationToken, isConfiguredGitHubRepo } from "../github/app";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { resolveRequestPrincipal } from "./request-principal";
 import { route } from "./route-def";
@@ -13,7 +15,7 @@ const installationTokenRoute = route({
   pattern: ["api", "github", "installation-token"],
   summary: "Mint a GitHub App installation token for worker git and gh",
   description:
-    "Internal worker endpoint. Returns a short-lived installation token for worker `git` and `gh`. With a `repo` (`owner/name`) whose owner is listed in the deployment env `GITHUB_APP_REPO_OWNERS`, the API resolves that repository's App installation with the App JWT and mints for it; the repository must also be registered in `swarm_repos` on the configured GitHub host (403 otherwise). Any other call mints for the installation in `GITHUB_APP_INSTALLATION_ID`, so single-installation deployments are unchanged and a caller never picks an installation the operator did not list. Only a registered agent (swarm API key plus X-Agent-ID, or an agent or runtime token) may call it; user, guest, ACP task and script-run tokens are refused. 404 when the App is not configured, so workers fall back to `GITHUB_TOKEN`.",
+    "Internal worker endpoint. Returns a short-lived installation token for worker `git` and `gh`. With a `repo` (`owner/name`) whose owner is listed in the deployment env `GITHUB_APP_REPO_OWNERS`, the API resolves that repository's App installation with the App JWT and mints for it; the repository must also be registered in `swarm_repos` on the configured GitHub host (403 otherwise). Any other worker call mints for the installation in `GITHUB_APP_INSTALLATION_ID`, so single-installation deployments are unchanged and a caller never picks an installation the operator did not list. An ACP task token may mint only for its own task's registered repo on that host, with the installation token scoped to that repo and no default-installation fallback. User, guest and script-run tokens are refused. 404 when the App is not configured, so workers fall back to `GITHUB_TOKEN`.",
   tags: ["GitHub"],
   body: z
     .object({
@@ -34,7 +36,7 @@ const installationTokenRoute = route({
     },
     403: {
       description:
-        "Caller is not a registered agent, or the repo of a listed owner is not registered in the swarm",
+        "Caller is not a registered agent, a task token named a different repo, or the repo is not registered in the swarm",
     },
     404: { description: "GitHub App worker auth is not configured" },
     502: {
@@ -45,7 +47,7 @@ const installationTokenRoute = route({
   auth: { apiKey: true, agentId: true },
   rbac: {
     ungated:
-      "the handler admits only registered agent principals and mints only for the fixed installation or the installation of a registered repo whose owner the deployment env lists",
+      "the handler admits registered worker principals, or an ACP task token only for its own registered repo; repo-scoped task mints never use the default installation",
   },
 });
 
@@ -62,12 +64,34 @@ export async function handleGitHubToken(
     precedence: "agent-first",
     requireRegisteredAgent: true,
   });
-  const isWorker = await mayUseVcsTokens(getRequestAuth(req));
-  if (principal?.kind !== "agent" || !principal.agentId || !isWorker) {
+  const auth = getRequestAuth(req);
+  const taskAuth =
+    auth?.kind === "agent" && auth.tokenKind === "task" && !(await isScriptRunToken(auth.tokenId))
+      ? auth
+      : null;
+  const isWorker = taskAuth ? false : await mayUseVcsTokens(auth);
+  if (principal?.kind !== "agent" || !principal.agentId || (!taskAuth && !isWorker)) {
     jsonError(res, "Only a registered agent may mint a GitHub installation token", 403);
     return true;
   }
-  const result = await getWorkerInstallationToken(parsed.body?.repo);
+  const repo = parsed.body?.repo;
+  if (taskAuth) {
+    const task = taskAuth.taskId ? await getTaskById(taskAuth.taskId) : null;
+    if (
+      !repo ||
+      !task ||
+      task.agentId !== taskAuth.agentId ||
+      !task.vcsRepo ||
+      !isConfiguredGitHubRepo(task.vcsRepo, repo)
+    ) {
+      jsonError(res, "A task token may mint only for its own registered repo", 403);
+      return true;
+    }
+  }
+  const result = await getWorkerInstallationToken(repo, {
+    allowDefaultInstallation: !taskAuth,
+    scopeToRepo: !!taskAuth,
+  });
   if (result.status === "unconfigured") {
     jsonError(res, "GitHub App worker auth is not configured", 404);
     return true;
