@@ -22,7 +22,8 @@ const sentText = (body: Record<string, unknown>) =>
  * first and later messages of one batch each read their own key. A cited
  * answer and `chat-reply` turn `[citation:N]` markers into links and drop a
  * marker with no entry, before the answer folds; a live draft drops them. A
- * marker-only `chat-reply` posts just its card, and errors with no card.
+ * marker-only `chat-reply` posts just its card, and errors with no card. A task list
+ * in an ask reaches the task with its checkboxes.
  */
 export const telegramAnswerSettings: Scenario = {
   name: "telegram-answer-settings",
@@ -329,6 +330,26 @@ export const telegramAnswerSettings: Scenario = {
           `default now and completed reactions: ${reactionsOn(asked.messageId)}`,
         );
       }
+
+      // ── a task list keeps its checkboxes ──────────────────────────────────
+      const taskList = [
+        "- [x] write docs",
+        "- [ ] ship it",
+        "- no box",
+        "",
+        "3. [x] tag",
+        "   the release",
+        "4. [ ] announce it",
+      ].join("\n");
+      const listed = await ask(`task list ${ctx.nonce}\n\n${taskList}`);
+      const listedTask = ctx.db.get<{ task: string }>(
+        sql`SELECT task FROM agent_tasks WHERE id = ${listed.taskId}`,
+      )?.task;
+      expect(
+        listedTask?.includes(taskList) === true,
+        `the task keeps the checkboxes of the message: ${JSON.stringify(listedTask)}`,
+      );
+      await cancelQuietly(ctx, listed.taskId);
 
       // ── citation markers render as links, before the fold ─────────────────
       // Drafts on: a progress line with a marker shows as a draft without it.

@@ -128,6 +128,12 @@ An `agent-task` step a crash left `running` (task inserted, step not yet
 same step id, so the executor's `getTaskByWorkflowRunStepId` dedupe finds the
 task already created and parks on it instead of inserting a second one.
 
+When this pass revisits an interrupted `human-in-the-loop`, a
+`system-one-decision` with `humanReview`, or a `wait`, it also reuses the step
+id. The executor can find a request or wait saved before the step entered
+`waiting`. A saved approval prevents a second decision call. A wait that
+already fired routes its saved result without another signal.
+
 A child run commits with its initial context, so recovery walks it from
 `trigger` / `input` like the first walk. A `running` child run with no stored
 context (created before that held) fails instead of walking on blanks.

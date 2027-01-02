@@ -329,7 +329,7 @@ function extractConfigureMcpConfig(): string {
     .slice(funcStart, endIndex)
     .replace("/usr/local/bin/bun", '"$2"')
     .replace("/usr/local/lib/agent-swarm/entrypoint-mcp-config.ts", '"$3"')
-    .replace('"$HOME"', '"$1"')
+    .replace('"$WORKER_HOME"', '"$1"')
     .replace('"/workspace"', '"$4"')
     .replace('"$MCP_URL"', '"$5"');
 }

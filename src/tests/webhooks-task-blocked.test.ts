@@ -80,7 +80,7 @@ const azureDevOpsPullRequest = JSON.stringify({
   resourceVersion: "2.0",
   resource: {
     ...azureDevOpsCreatedSample.resource,
-    description: `@${realAzureDevOps.AZURE_DEVOPS_BOT_NAME} please review`,
+    description: `@${realAzureDevOps.getAzureDevOpsBotName()} please review`,
   },
 });
 

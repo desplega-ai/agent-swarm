@@ -234,3 +234,64 @@ describe("merge-gate unit-test scope", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 });
+
+describe("merge-gate cancel-superseded", () => {
+  test(
+    "cancels the older unfinished runs of the same PR and no other run",
+    async () => {
+      const wf = Bun.YAML.parse(await Bun.file(WORKFLOW_PATH).text()) as Workflow;
+      const script = wf.jobs["cancel-superseded"]?.steps[0]?.run;
+      if (!script) throw new Error("cancel-superseded step not found in merge-gate.yml");
+
+      const dir = await mkdtemp(join(tmpdir(), "merge-gate-cancel-"));
+      dirs.push(dir);
+      const run = (id: number, pr: number, sha: string, status = "in_progress") => ({
+        id,
+        status,
+        head_branch: `gh-readonly-queue/main/pr-${pr}-${sha}`,
+      });
+      await writeFile(
+        join(dir, "runs.json"),
+        JSON.stringify({
+          workflow_runs: [
+            run(60, 47, "newer"), // a later group: a re-run of an old one must not stop it
+            run(50, 47, "live"), // this run
+            run(40, 47, "dead"),
+            run(30, 47, "queued", "queued"),
+            run(20, 47, "done", "completed"),
+            run(10, 470, "other"),
+          ],
+        }),
+      );
+      // `gh api <path> --jq <filter>` reads the fixture; `gh api -X POST <path>` is logged.
+      await writeFile(
+        join(dir, "gh"),
+        `#!/usr/bin/env bash
+if [ "$2" = -X ]; then echo "$4" >> "${dir}/posts"; exit 1; fi
+jq -r "$4" "${dir}/runs.json"
+`,
+        { mode: 0o755 },
+      );
+
+      // A refused cancel (the fake exits 1) is a warning, not a failed step.
+      expectChildOk(
+        await runChild(["bash", "-c", script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${process.env.PATH}`,
+            GITHUB_REPOSITORY: "o/r",
+            HEAD_REF: "refs/heads/gh-readonly-queue/main/pr-47-live",
+            RUN_ID: "50",
+          },
+        }),
+        "cancel step",
+      );
+
+      expect((await Bun.file(join(dir, "posts")).text()).trim().split("\n")).toEqual([
+        "repos/o/r/actions/runs/40/cancel",
+        "repos/o/r/actions/runs/30/cancel",
+      ]);
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+});

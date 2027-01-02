@@ -100,6 +100,48 @@ export default async function (args: { memoryId: string }, ctx: ScriptContext) {
       );
     }
 
+    // ── Intl prints the same text on both executors: quickjs has its own implementation ──
+    const intlSource = `export default async function () {
+  const at = new Date("2026-03-15T14:05:09Z");
+  const usd = Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  const refused = (options: any) => {
+    try { return new Intl.DateTimeFormat("en-US", options).format(at); } catch (error: any) { return error.name; }
+  };
+  return {
+    halfCents: [1.005, 0.995, -1.005, NaN, 1e21].map(usd.format),
+    gbUsd: new Intl.NumberFormat("en-GB", { style: "currency", currency: "USD" }).format(1),
+    percentNaN: new Intl.NumberFormat("en-US", { style: "percent" }).format(NaN),
+    gbDate: new Intl.DateTimeFormat("en-GB", { timeZone: "UTC" }).format(at),
+    zoneOnly: new Intl.DateTimeFormat("en-US", { timeZone: "UTC", timeZoneName: "short" }).format(at),
+    longDate: new Intl.DateTimeFormat("en-GB", {
+      timeZone: "UTC", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "numeric", hour12: true,
+    }).format(at),
+    unknownOption: refused({ timeZone: "UTC", month: "wide" }),
+  };
+}`;
+    // Its own agent: the run-row checks below expect only completed inline runs.
+    const intlAgentId = await registerAgent(ctx, "inline-intl");
+    const intlText: string[] = [];
+    for (const executor of ["native", "quickjs"]) {
+      const intlRun = await runScript(ctx, intlAgentId, { source: intlSource, executor });
+      expectRunOk(intlRun, `Intl formatting (${executor})`);
+      intlText.push(JSON.stringify(intlRun.result));
+    }
+    expect(
+      intlText[0] === intlText[1] && intlText[0]?.includes("$1.01"),
+      `Intl differs between executors: native ${intlText[0]}, quickjs ${intlText[1]}`,
+    );
+    const hourAndSecond = await runScript(ctx, intlAgentId, {
+      source: `export default async function () {
+  return new Intl.DateTimeFormat("en-US", { hour: "numeric", second: "numeric" }).format(0);
+}`,
+      executor: "quickjs",
+    });
+    expect(
+      asRecord(hourAndSecond.runtimeError).name === "RangeError",
+      `quickjs must refuse an Intl layout it cannot match: ${JSON.stringify(hourAndSecond.result)}`,
+    );
+
     const marker = `inline-${ctx.nonce}`;
     const intent = `e2e inline double ${ctx.nonce}`;
 

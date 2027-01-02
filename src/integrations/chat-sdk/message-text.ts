@@ -34,6 +34,7 @@ type MdNode = {
   depth?: number;
   ordered?: boolean | null;
   start?: number | null;
+  checked?: boolean | null;
   children?: MdNode[];
 };
 
@@ -66,8 +67,11 @@ function renderList(node: MdNode): string {
     .map((item, index) => {
       const marker = node.ordered ? `${start + index}. ` : "- ";
       const pad = " ".repeat(marker.length);
+      const box = item.checked == null ? "" : item.checked ? "[x] " : "[ ] ";
       const [first = "", ...rest] = (item.children ?? []).map(render).join("\n").split("\n");
-      return [`${marker}${first}`, ...rest.map((line) => (line ? pad + line : line))].join("\n");
+      return [`${marker}${box}${first}`, ...rest.map((line) => (line ? pad + line : line))].join(
+        "\n",
+      );
     })
     .join("\n");
 }

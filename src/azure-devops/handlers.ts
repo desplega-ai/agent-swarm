@@ -26,7 +26,7 @@ import {
   likeAzureDevOpsComment,
   resolveAzureDevOpsBotId,
 } from "./api";
-import { AZURE_DEVOPS_BOT_NAME, getAzureDevOpsOrgUrl, normalizeOrgUrl } from "./auth";
+import { getAzureDevOpsBotName, getAzureDevOpsOrgUrl, normalizeOrgUrl } from "./auth";
 // Side-effect import: registers all Azure DevOps event templates in the in-memory registry
 import "./templates";
 import type {
@@ -65,7 +65,7 @@ export function escapeRegExp(value: string): string {
  */
 function mentionPatterns(botId: string | null): RegExp[] {
   // `(?![\w-])` rather than `\b`, so `@agent-swarm-bot-two` is not the bot.
-  const patterns = [new RegExp(`@${escapeRegExp(AZURE_DEVOPS_BOT_NAME)}(?![\\w-])`, "gi")];
+  const patterns = [new RegExp(`@${escapeRegExp(getAzureDevOpsBotName())}(?![\\w-])`, "gi")];
   if (botId) patterns.push(new RegExp(`@<${escapeRegExp(botId)}>`, "gi"));
   return patterns;
 }
@@ -346,6 +346,7 @@ export async function handlePullRequestCreated(
       vcsNumber: pr.pullRequestId,
       vcsAuthor: externalIdOf(pr.createdBy),
       requestedByUserId: sender.userId,
+      inheritParentRequester: false,
       vcsUrl: prUrl,
       contextKey: azureDevOpsContextKey({
         repositoryId: pr.repository.id,
@@ -450,6 +451,7 @@ export async function handlePullRequestCommented(
       vcsCommentId: comment.id,
       vcsAuthor: externalIdOf(comment.author),
       requestedByUserId: sender.userId,
+      inheritParentRequester: false,
       vcsUrl: prUrl,
       parentTaskId: existingTask?.id,
       contextKey: azureDevOpsContextKey({

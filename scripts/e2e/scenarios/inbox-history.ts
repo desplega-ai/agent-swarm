@@ -58,6 +58,8 @@ export const inboxHistory: Scenario = {
       { label: "opened while it ran, merged", days: 25, mark: daysAgo(26), pr: 32 },
       { label: "brought back, then merged", days: 30, mark: UNREAD, pr: 33 },
       { label: "cancelled", days: 10, status: "cancelled" },
+      { label: "The export broke", days: 10, status: "failed" },
+      { label: "The backup broke", days: 11, status: "failed" },
       { label: "Make it blue, and pay for the paint", days: 12, title: "Colors of the menu" },
       { label: "Change the écran of the CAFÉ", days: 13 },
       { label: "A plain ecran", days: 14 },
@@ -104,6 +106,19 @@ export const inboxHistory: Scenario = {
             );
           }
         }
+        // The export worked on the next day. Its failure left by itself after a week.
+        db.run("INSERT INTO workflows (id, name, definition) VALUES ('export', 'export', '{}')");
+        for (const [id, status, days] of [
+          ["export-1", "failed", 10],
+          ["export-2", "completed", 9],
+        ] as const) {
+          db.run(
+            `INSERT INTO workflow_runs (id, workflowId, status, startedAt, finishedAt)
+             VALUES (?, 'export', ?, ?, ?)`,
+            [id, status, daysAgo(days), daysAgo(days)],
+          );
+        }
+        db.run("UPDATE agent_tasks SET workflowRunId = 'export-1' WHERE task = 'The export broke'");
         db.run(
           `INSERT INTO approval_requests (id, title, questions, approvers, status, createdAt, updatedAt)
            VALUES (?, 'Nobody answers', ?, ?, 'pending', ?, ?)`,
@@ -285,6 +300,13 @@ export const inboxHistory: Scenario = {
       );
       await expectEnd("opened, then a quiet day", "quiet", null);
       await expectNot("cancelled", "a cancelled session never waited");
+      for (const [label, repaired] of [
+        ["The export broke", true],
+        ["The backup broke", undefined],
+      ] as const) {
+        const { ended } = await expectEnd(label, "quiet", null);
+        expect(ended.repaired === repaired, `${label}: ${JSON.stringify(ended)}`);
+      }
       await merge(30, 2);
       const merged = await expectEnd("quiet, merged", "merged", null);
       expect(
@@ -400,7 +422,7 @@ export const inboxHistory: Scenario = {
       );
       await done("Fix the checkout");
 
-      // ── A failed workflow comes back only while it still fails. ──
+      // ── A failed workflow comes back until a newer failure has its place. ──
       const nightly = await createWorkflow(ctx, "nightly", {
         nodes: [
           {
@@ -418,10 +440,10 @@ export const inboxHistory: Scenario = {
       const run = async (works: boolean) => {
         const { runId } = await triggerWorkflow(ctx, nightly, works ? { ready: true } : {});
         await expectRunStatus(ctx, runId, works ? "completed" : "failed");
-        labels.set(runId, works ? "it worked" : "nightly failed");
         return runId;
       };
       const failedRun = await run(false);
+      labels.set(failedRun, "nightly failed");
       await mark([{ itemType: "workflow_run", itemId: failedRun }], DONE);
       const failure = await expectEnd("nightly failed", "done", "You");
       expect(
@@ -429,8 +451,11 @@ export const inboxHistory: Scenario = {
         `a failure that stands: ${JSON.stringify(failure)}`,
       );
       await run(true);
+      const alone = await expectEnd("nightly failed", "done", "You");
+      expect((alone.marks as Row[]).length === 1, "it does not come back after other work");
+      await run(false);
       const past = await expectEnd("nightly failed", "done", "You");
-      expect((past.marks as Row[]).length === 0, "a failure that is over can come back");
+      expect((past.marks as Row[]).length === 0, "a failure with a newer one can come back");
 
       // ── Questions: who ended each one, and how. ──
       const ask = async (title: string, over: Row = {}) => {

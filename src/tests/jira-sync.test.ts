@@ -4,7 +4,9 @@ import {
   closeDb,
   completeTask,
   createAgent,
+  createTaskExtended,
   createUser,
+  getAllAgents,
   getDbClient,
   getTaskById,
   initDb,
@@ -17,6 +19,7 @@ import {
   updateTrackerSync,
 } from "../be/db-queries/tracker";
 import { findUserByExternalId, type IdentityActor, linkIdentity } from "../be/users";
+import { buildJiraContextKey } from "../tasks/context-key";
 
 const SYSTEM_ACTOR: IdentityActor = { kind: "system", id: "test" };
 
@@ -397,16 +400,29 @@ describe("identity resolution — Jira routes through resolveIdentity, never raw
   });
 
   test("comment-mention: unlinked author renders the UNKNOWN sentinel, never the raw displayName", async () => {
-    await handleCommentEvent(
-      makeCommentEvent("10034", "KAN-34", "commenter-unknown-1", "any updates?", [BOT_ACCOUNT_ID]),
-    );
+    // The lead already holds an open task on this issue, asked for by someone else.
+    const owner = await createUser({ name: "Issue Owner", email: "owner-jira@example.com" });
+    const open = await createTaskExtended("look into KAN-34", {
+      agentId: (await getAllAgents()).find((a) => a.isLead)!.id,
+      requestedByUserId: owner.id,
+      contextKey: buildJiraContextKey("KAN-34"),
+    });
 
-    const sync = await getTrackerSyncByExternalId("jira", "task", "10034");
-    const task = await getTaskById(sync?.swarmId ?? "");
-    expect(task).not.toBeNull();
-    expect(task?.requestedByUserId ?? null).toBeNull();
-    expect(task?.task).toContain("jira:commenter-unknown-1 (unknown user)");
-    expect(task?.task).not.toContain("Some User");
+    // The first mention opens the tracked task, the second one its follow-up.
+    for (const text of ["any updates?", "and now?"]) {
+      await handleCommentEvent(
+        makeCommentEvent("10034", "KAN-34", "commenter-unknown-1", text, [BOT_ACCOUNT_ID]),
+      );
+
+      const sync = await getTrackerSyncByExternalId("jira", "task", "10034");
+      const task = await getTaskById(sync?.swarmId ?? "");
+      expect(task?.task).toContain(text);
+      expect(task?.parentTaskId).toBe(open.id);
+      expect(task?.requestedByUserId ?? null).toBeNull();
+      expect(task?.task).toContain("jira:commenter-unknown-1 (unknown user)");
+      expect(task?.task).not.toContain("Some User");
+      await completeTask(task!.id, "done");
+    }
   });
 });
 

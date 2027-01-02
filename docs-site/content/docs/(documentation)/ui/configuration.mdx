@@ -23,6 +23,7 @@ Most settings correspond to environment variables that the API server applies af
 Precedence rules:
 
 - **Stored values win**, at boot and after a save or reload: the server injects global config over the process environment, so a value saved here overrides the same variable set in the deployment environment. Reserved keys (`API_KEY`, `SECRETS_ENCRYPTION_KEY`) are never stored and always come from the environment.
+- **`AGENT_FS_API_URL` is the exception**: when the API server's deployment environment sets it, that value wins and the server ignores a stored global row. To move agent-fs, change the deployment environment and restart the API. A stored row applies only when the environment sets no value.
 - To fall back to the environment value, delete the stored row; the server restores the original environment value on the next reload.
 - Settings marked with a **Restart required** badge are only read at server startup — saving them stores the value, but it takes effect on the next restart.
 
@@ -706,6 +707,12 @@ Bedrock authenticates through the AWS SDK credential chain (`AWS_PROFILE`, an IA
 A model error moves on to the next model, then to the next provider. One title reads at most 2000 characters of the prompt and writes about ten words, so a swarm with thousands of tasks a week spends cents.
 
 `TASK_AUTO_TITLE_MODEL` (string, applies on save) pins one model. Use `provider/model-id` (`anthropic/claude-haiku-5-5`, `openai/gpt-6-luna`, `openai-codex/gpt-6-luna`, `openrouter/deepseek/deepseek-v4.1-flash`, `fireworks/accounts/fireworks/models/deepseek-v4p1-flash`, `amazon-bedrock/global.anthropic.claude-haiku-5-5`) or a `claude -p` alias such as `haiku`. The pin selects its provider: that provider is tried first, even when `INTERNAL_LLM_PROVIDER` names another one, and the order above remains the fallback. `MEMORY_RATER_MODEL` works the same way for session summaries and LLM memory ratings, so `MEMORY_RATER_MODEL=haiku` uses the claude CLI. A value for a provider with no credential is skipped.
+
+## What a result needs from you
+
+`INBOX_ASK_ENABLED` (boolean, default `true`, applies on save) works only while the new Inbox is on (`AS_FF_NEW_INBOX`, off by default). When a task ends well in a session that a person started, the API sends its result once to the model of the [task titles](#task-titles), with the same credentials, pin and limits. The model says if the result needs something from the person, and what, in one line: "Merge shop#419?". A question in the last three sentences always counts.
+
+The model gets the title of the session, and the first 1,500 and the last 1,500 characters of the result. The line is stored for 30 days, and `GET /api/inbox` returns it in the field `ask` of a finished result. The generic key-value tools and routes refuse to read or write it. `db-query` can read it, like the result itself. Without a credential, or after an error, the field is not there. `false` stops the calls and takes the field away.
 
 ## Comb
 

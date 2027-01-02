@@ -53,7 +53,7 @@ export const timeLabel = ({ lane, closedReason, approval }: InboxItem) => {
 };
 
 /** How it left the inbox: "You answered: Close". A Discard with the shared key has no name. */
-export function endText({ how, by, answer }: NonNullable<InboxItem["ended"]>): string {
+export function endText({ how, by, answer, repaired }: NonNullable<InboxItem["ended"]>): string {
   const byWhom = (text: string) => (by ? `${by} ${text}` : text[0]!.toUpperCase() + text.slice(1));
   switch (how) {
     case "done":
@@ -70,7 +70,7 @@ export function endText({ how, by, answer }: NonNullable<InboxItem["ended"]>): s
     case "expired":
       return "Nobody answered in time";
     case "quiet":
-      return "Left by itself";
+      return repaired ? "The next run worked" : "Left by itself";
     default:
       return ENDS[how];
   }
@@ -142,11 +142,17 @@ export function shortName(item: InboxItem): string {
   return `${ref} ${titleWithoutRef(item)}`.trim();
 }
 
+/** "Merge shop#419?": what a result that waits asks the person for. */
+export const askOf = ({ lane, ask }: InboxItem): string | null =>
+  lane === "review" && ask?.needs ? ask.text : null;
+
 /**
- * What a row says after the title: the name of the thing, and the reason or the question. For what
- * does not wait: the step that runs, when it comes back, or how it ended.
+ * What a row says after the title: what a result asks for, or the name of the thing, and the reason
+ * or the question. For what does not wait: the step that runs, when it comes back, or how it ended.
  */
 export function reasonOf(item: InboxItem, readable: (text: string | null) => string): string {
+  const ask = askOf(item);
+  if (ask) return plainText(readable(ask));
   const { lane, main, about, why, question, agent, asker, ended } = item;
   const text = plainText(readable(why || question || null));
   if (ended) {

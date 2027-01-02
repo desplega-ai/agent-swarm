@@ -2829,11 +2829,12 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return (await this.db.run(sql`DELETE FROM agent_tasks WHERE id = ${id}`)).changes;
   }
 
+  /** Progress starts an assigned task. An offer, a pool task or a finished task keeps its status. */
   async updateTaskProgress(id: string, progress: string): Promise<TaskRow | null> {
     const before = await this.statusBefore(id);
     const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET progress = ${progress},
-        status = CASE WHEN status IN ${TERMINAL} THEN status ELSE 'in_progress' END,
+        status = CASE WHEN status IN ('pending', 'paused') THEN 'in_progress' ELSE status END,
         "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} RETURNING *`);
     this.onTaskTransition(before, row);

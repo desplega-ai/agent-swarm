@@ -1274,7 +1274,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
         type: "text",
         placeholder: "Provider default",
         helpText:
-          "Empty uses the provider's default: scribe_v2 (ElevenLabs), whisper-1 (OpenAI) or whisper-large-v3-turbo (Groq).",
+          "Empty uses the provider's default: scribe_v2 (ElevenLabs), gpt-transcribe (OpenAI) or whisper-large-v3-turbo (Groq). A self-hosted server may need its own model name.",
         advanced: true,
       },
     ],

@@ -14,6 +14,7 @@ import {
   mainObjectsOf,
   newestPersonEvents,
   type PersonEvent,
+  repairsOf,
 } from "../be/db/inbox";
 import {
   listSessionPageRows,
@@ -46,6 +47,7 @@ import { type InboxItemState, InboxItemTypeSchema } from "../types";
 import { citedIndices, type TaskCitation } from "../utils/task-citations";
 import { z } from "../utils/zod-openapi";
 import { ontologyRunReadError } from "../workflows/ontology-access";
+import { asksOf } from "./asks";
 import { groupByMain, isVcsObject, objectKey, sourceOfObject } from "./threads";
 
 /** The most rows one read of the inbox loads per kind of need. */
@@ -60,7 +62,7 @@ const CLOSED_DAYS = 14;
 const SAID_DAYS = 14;
 /** A failed run of a workflow is a problem for this long. */
 const FAILED_RUN_DAYS = 3;
-const FAILED_RUN_LIMIT = 50;
+const FAILED_RUN_LIMIT = 200;
 
 export const InboxShelfSchema = z.enum(["queue", "working", "later", "closed"]);
 
@@ -102,6 +104,15 @@ export const InboxItemSchema = z
       .optional()
       .describe(
         "What the `[citation:N]` markers in `why` cite. Only there when it cites something.",
+      ),
+    ask: z
+      .object({
+        needs: z.boolean(),
+        text: z.string().nullable().describe("One line of at most 90 characters"),
+      })
+      .optional()
+      .describe(
+        "What the finished result in `why` needs from the person, as a small model read it. Only in the lane `review`, and only when the swarm knows it: treat an item without it as one that needs something.",
       ),
     agent: z.object({ id: z.string(), name: z.string() }).nullable(),
     asker: z
@@ -172,13 +183,19 @@ export const InboxItemSchema = z
         at: z
           .string()
           .describe(
-            "When it ended. For `quiet`, and for some things that closed more than 14 days ago: the last activity.",
+            "When it ended. With `repaired`: when the newer run ended. For all other `quiet` ones, and for some things that closed more than 14 days ago: the last activity.",
           ),
         by: z.string().nullable().describe('"You", a name, or null when nobody is known'),
         answer: z
           .string()
           .nullable()
           .describe("The label of the picked answer, or the text, when it was one question"),
+        repaired: z
+          .boolean()
+          .optional()
+          .describe(
+            "True for a failure whose work a newer run of the workflow did, or a retry in the same run. `how` is then `quiet`.",
+          ),
       })
       .optional()
       .describe("How it left the inbox. Only in the history, and with `ended=true`."),
@@ -215,13 +232,15 @@ type SessionRows = { rows: SessionPageRow[]; truncated: boolean };
 export type Need = {
   /** The root task of a session. For the others, the id of their item. */
   id: string;
-  /** `done`: by hand, or Sessions did it by itself after some quiet hours. */
+  /** `done`: by hand, by itself after some quiet hours, or because a newer run repaired it. */
   state: "open" | "later" | "done";
   row?: SessionPageRow;
   /** The item of everything that is not a session. */
   ask?: InboxItem;
 };
 type Asks = { asks: { id: string; item: InboxItem }[]; truncated: boolean };
+/** `mark`: what the person did with it. */
+type FailedRun = FailedWorkflowRow & { mark?: InboxItemState };
 
 /** What belongs together, and where it shows. */
 export type Thread = {
@@ -237,6 +256,8 @@ export type Thread = {
   text?: Pick<InboxItem, "title" | "why" | "failedTaskId">;
   /** What a person said about `main`. Done and Later are then on `main`, and not on its sessions. */
   said?: PersonEvent;
+  /** Its lead is a finished result, and no person wrote about `main` since the viewer looked. */
+  mayAsk?: boolean;
   /** When the thread comes back, if its own needs do not tell it. */
   wakesAt?: string;
   ended?: Ended;
@@ -272,6 +293,7 @@ const BASE_ITEM = {
 
 const NO_ASKS: Asks = { asks: [], truncated: false };
 const NO_ROWS: SessionRows = { rows: [], truncated: false };
+const NO_RUNS: { rows: FailedRun[]; truncated: boolean } = { rows: [], truncated: false };
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -283,7 +305,9 @@ export async function sectionsOf(userId: string) {
 
 export type Shows = Awaited<ReturnType<typeof sectionsOf>>;
 
-/** All threads of one person. With `rootIds`, only these sessions are read. */
+export type Inbox = Awaited<ReturnType<typeof readThreads>>;
+
+/** All threads of one person, and the repaired failures. With `rootIds`, of these sessions only. */
 export async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   const { userId } = viewer;
   const shows = await sectionsOf(userId);
@@ -292,7 +316,7 @@ export async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   const [approvals, credentials, workflows, mine, failed, snoozed, done] = await Promise.all([
     shows("approvals") ? approvalAsks(viewer, shows) : NO_ASKS,
     shows("agents") ? credentialAsks() : NO_ASKS,
-    shows("workflows") ? workflowAsks(viewer) : NO_ASKS,
+    shows("workflows") ? failedRuns(userId) : NO_RUNS,
     sessions({ tree: true, mine: true, triage: "open" }),
     sessions({ status: "failed", triage: "open" }),
     sessions({ triage: "later" }),
@@ -300,14 +324,12 @@ export async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   ]);
 
   const needs = new Map<string, Need>();
-  const asks = [approvals, credentials, workflows].flatMap((read) => read.asks);
-  for (const ask of await withSnoozes(userId, asks)) {
-    needs.set(ask.id, {
-      id: ask.id,
-      state: ask.item.snoozeUntil ? "later" : "open",
-      ask: ask.item,
-    });
-  }
+  const addAsks = (asks: Asks["asks"]) => {
+    for (const { id, item } of asks) {
+      needs.set(id, { id, state: item.snoozeUntil ? "later" : "open", ask: item });
+    }
+  };
+  addAsks(await withSnoozes(userId, [...approvals.asks, ...credentials.asks]));
   const addRows = (rows: SessionPageRow[], state: Need["state"]) => {
     for (const row of rows) needs.set(row.id, { id: row.id, state, ...needs.get(row.id), row });
   };
@@ -315,14 +337,33 @@ export async function readThreads(viewer: InboxViewer, rootIds?: string[]) {
   addRows(newestFirst(snoozed.rows), "later");
   addRows(newestFirst(done.rows), "done");
 
-  const mains = await mainObjectsOf(userId, [...needs.keys()]);
+  // The session of a failed run only tells what the run was about: nothing of it shows.
+  const ofRuns = workflows.rows.flatMap(({ rootId }) => rootId ?? []);
+  const abouts = await mainObjectsOf(userId, [...new Set([...needs.keys(), ...ofRuns])]);
+  const mains = new Map([...abouts].filter(([id]) => needs.has(id)));
+  const problems = [...needs.values()].filter(
+    ({ state, row }) => state === "open" && row && isProblem(row, userId),
+  );
+  const failedIds = problems.map(({ id }) => id);
+  const repairs = await repairsOf(userId, failedIds, abouts, workflows.rows);
+  for (const need of problems) if (repairs.has(need.id)) need.state = "done";
+  const sorted = sortRuns(workflows.rows, repairs);
+  addAsks(await failureAsks(viewer.principal, sorted.shown));
+
   const people = await peopleOn(userId, [...mains.values()]);
   const marks = await marksOf(userId, mains, people);
   const threads = groupByMain([...needs.values()], mains).flatMap((group) => {
     const main = mains.get(group[0]!.id);
     return threadOf(group, main, main && people.get(objectKey(main)), marks, userId) ?? [];
   });
-  return { threads, approvals, credentials, workflows, mine, failed, snoozed, done, shows };
+  // What a person said on its thing can bring it back.
+  const inThreads = new Set(threads.flatMap((thread) => thread.needs.map(({ id }) => id)));
+  const ofSessions = problems.flatMap(({ id, row }) => {
+    const at = repairs.get(id);
+    return at && row && !inThreads.has(id) ? { id, at, row } : [];
+  });
+  const fixed = { sessions: ofSessions, runs: sorted.repaired };
+  return { threads, fixed, approvals, credentials, workflows, mine, failed, snoozed, done, shows };
 }
 
 /**
@@ -549,6 +590,11 @@ function threadOf(
 
   const finished = open.find(({ row }) => row && isFinished(row));
   const news = main && said ? saidThread(group, main, said, marks) : null;
+  // What a person wrote can answer what the result asks.
+  const review = (lead: Need): Thread => ({
+    ...thread("queue", "review", lead),
+    mayAsk: news?.lane !== "outside",
+  });
   if (closed) {
     const back = marks.get(objectKey(main));
     const takenBack = back?.status === "open" && back.lastUpdatedAt > closed;
@@ -557,7 +603,7 @@ function threadOf(
       ({ row }) => row && isFinished(row) && (row.__lastHumanAt ?? "") > closed,
     );
     const shown = answer ?? (takenBack ? finished : undefined);
-    if (shown) return thread("queue", "review", shown);
+    if (shown) return review(shown);
     if (news) return news;
     const left = finished ?? group.find(isQuiet);
     if (left && closed > daysAgo(CLOSED_DAYS)) return thread("closed", null, left, closed);
@@ -568,7 +614,7 @@ function threadOf(
       const text = { title, why: main.title, failedTaskId: null };
       return { ...thread("queue", "problem", own, main.checksFailedAt), text };
     }
-    if (finished) return thread("queue", "review", finished);
+    if (finished) return review(finished);
   }
   if (news) return news;
   if (later[0]) return thread("later", null, later[0]);
@@ -650,9 +696,12 @@ export async function threadItems(viewer: InboxViewer, threads: Thread[]): Promi
     return (cites && outputTaskId) || [];
   });
   const askers = threads.flatMap(({ lead }) => lead.row?.creatorAgentId ?? []);
-  const [names, citations] = await Promise.all([
+  const askTaskOf = ({ mayAsk, lead }: Thread) =>
+    (mayAsk && tasks.get(lead.id)?.outputTaskId) || undefined;
+  const [names, citations, asks] = await Promise.all([
     getAgentNamesByIds([...newest.flatMap((task) => task.agentId ?? []), ...askers]),
     getTaskCitationsForTasks(citing),
+    asksOf(threads.flatMap((thread) => askTaskOf(thread) ?? [])),
   ]);
 
   return threads.map((thread): InboxItem => {
@@ -666,9 +715,11 @@ export async function threadItems(viewer: InboxViewer, threads: Thread[]): Promi
     if (main && (said || (isBack && (text || closedAt(main))))) {
       marks.push(sessionMark(objectKey(main)));
     }
+    const ask = asks.get(askTaskOf(thread) ?? "");
     return {
       ...item,
       ...text,
+      ...(ask ? { ask } : {}),
       lane,
       at,
       source: (main && sourceOfObject(main)) ?? item.source,
@@ -979,11 +1030,11 @@ async function credentialAsks(): Promise<Asks> {
   return { asks, truncated: waits.length > READ_LIMIT };
 }
 
-/** Workflows that fail, without the runs that this person marked Done. The next failure is new. */
-async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
+/** The runs that failed in the last days, and older ones from Later. The newest of a workflow first. */
+async function failedRuns(userId: string): Promise<typeof NO_RUNS> {
   const { inbox } = getStorage().repos;
   const [recent, fromLater] = await Promise.all([
-    inbox.listFailedWorkflows(daysAgo(FAILED_RUN_DAYS), FAILED_RUN_LIMIT + 1),
+    inbox.listFailedRuns(daysAgo(FAILED_RUN_DAYS), FAILED_RUN_LIMIT + 1),
     laterIds(userId, "workflow_run", FAILED_RUN_DAYS).then((runIds) =>
       inbox.listFailures(runIds.slice(0, FAILED_RUN_LIMIT)),
     ),
@@ -991,24 +1042,47 @@ async function workflowAsks({ userId, principal }: InboxViewer): Promise<Asks> {
   const standing = fromLater.filter(({ stands }) => stands === 1);
   const shown = [...recent.slice(0, FAILED_RUN_LIMIT), ...standing];
   const rows = [...new Map(shown.map((row) => [row.runId, row])).values()];
-  if (rows.length === 0) return NO_ASKS;
-  const marks = await listInboxState({
-    userId,
-    itemType: "workflow_run",
-    itemIds: rows.map((row) => row.runId),
-  });
-  const putAway = new Set(marks.filter(isPutAway).map((mark) => mark.itemId));
-  const open = rows.filter((row) => !putAway.has(row.runId));
-  const asks = await failureAsks(principal, open);
-  return { asks, truncated: recent.length > FAILED_RUN_LIMIT };
+  if (rows.length === 0) return NO_RUNS;
+  const itemIds = rows.map((row) => row.runId);
+  const marks = await listInboxState({ userId, itemType: "workflow_run", itemIds });
+  const markOf = new Map(marks.map((mark) => [mark.itemId, mark]));
+  return {
+    rows: rows.map((row) => ({ ...row, mark: markOf.get(row.runId) })),
+    truncated: recent.length > FAILED_RUN_LIMIT,
+  };
+}
+
+/**
+ * The one failure that each workflow shows, and the ones that newer runs repaired. When one run
+ * repaired many, only the newest of them was in the queue. Done, Later and Back win: only a person
+ * writes the status `open` for a run.
+ */
+function sortRuns(rows: FailedRun[], repairs: ReadonlyMap<string, string>) {
+  const shown: FailedRun[] = [];
+  // `comesBack`: no newer failure has its place in the queue.
+  const repaired: (FailedRun & { at: string; comesBack: boolean })[] = [];
+  const isKept = (mark: FailedRun["mark"]) =>
+    isPutAway(mark) || isAsleep(mark) || mark?.status === "open";
+  for (const runs of Map.groupBy(rows, (run) => run.id).values()) {
+    const place = runs.findIndex(({ runId, mark }) => !repairs.has(runId) || isKept(mark));
+    const stands = runs[place];
+    if (stands && !isPutAway(stands.mark)) shown.push(stands);
+    for (const [i, run] of runs.entries()) {
+      const at = repairs.get(run.runId);
+      const isNewest = runs.findIndex(({ runId }) => repairs.get(runId) === at) === i;
+      if (!at || !isNewest || isKept(run.mark)) continue;
+      repaired.push({ ...run, at, comesBack: !stands || i < place });
+    }
+  }
+  return { shown, repaired };
 }
 
 export const failureTitle = (workflow: string) => `${workflow} failed`;
 
 /** The items of failed runs, in the order of the runs. */
-export function failureAsks(principal: RbacPrincipal, failures: FailedWorkflowRow[]) {
+export function failureAsks(principal: RbacPrincipal, failures: FailedRun[]) {
   return Promise.all(
-    failures.map(async ({ id, name, runId, error, failedAt }) => {
+    failures.map(async ({ id, name, runId, error, failedAt, mark }) => {
       const item: InboxItem = {
         ...BASE_ITEM,
         lane: "problem",
@@ -1022,6 +1096,7 @@ export function failureAsks(principal: RbacPrincipal, failures: FailedWorkflowRo
         asker: { kind: "workflow", id, name },
         at: failedAt,
         marks: [{ itemType: "workflow_run", itemId: runId }],
+        snoozeUntil: (isAsleep(mark) && mark?.snoozeUntil) || null,
       };
       return { id: item.id, item };
     }),

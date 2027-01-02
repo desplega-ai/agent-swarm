@@ -39,6 +39,7 @@ import {
   type RetryPolicy,
   RetryPolicySchema,
   type WaitStateRow,
+  type Workflow,
   type WorkflowDefinition,
   type WorkflowNode,
   type WorkflowRun,
@@ -79,6 +80,7 @@ import {
   completeTaskStepAndResolveSuccessors,
   failStepAndRunIfWaiting,
   scheduleTaskStepRetry,
+  type TaskStepRoutingResult,
 } from "./task-step-routing";
 import { matchesFilter } from "./wait-filter";
 
@@ -283,11 +285,21 @@ async function resumeFromTaskCompletionUnguarded(
     task.id,
     registry,
   );
+  await continueAfterResume(workflow, run.id, ctx, registry, routing);
+}
+
+export async function continueAfterResume(
+  workflow: Workflow,
+  runId: string,
+  ctx: Record<string, unknown>,
+  registry: ExecutorRegistry,
+  routing: TaskStepRoutingResult,
+): Promise<void> {
   // Another handler already routed this step — routing it twice would create
   // duplicate successor steps.
   if (!routing.claimed || routing.runFailed || routing.retryScheduled) return;
 
-  // Use direct successor-based routing (same as resumeFromApprovalResolution).
+  // Use the selected port. A halted branch still needs the walk to classify the run.
   // findReadyNodes is NOT loop-aware — it excludes nodes with any completed step,
   // which breaks loop workflows where a node needs re-execution on a new iteration.
   // walkGraph handles convergence internally via activeEdges reconstruction.
@@ -297,7 +309,7 @@ async function resumeFromTaskCompletionUnguarded(
     const secretKeys = getSecretInputKeys(workflow.input);
     await walkGraph(
       workflow.definition,
-      run.id,
+      runId,
       ctx,
       successors,
       registry,
@@ -306,7 +318,7 @@ async function resumeFromTaskCompletionUnguarded(
       { successorDebt: routing.successorDebt },
     );
   } else {
-    await finalizeOrWait(run.id);
+    await finalizeOrWait(runId);
   }
 }
 
@@ -904,7 +916,7 @@ export async function cancelWorkflowRunStep(
  * Resume a workflow after a linked approval request is resolved.
  *
  * 1. Verify run and step are in "waiting" state and the stored request is resolved
- * 2. Checkpoint step completion with approval response data
+ * 2. Validate the response before checkpointing step completion
  * 3. Route to the appropriate port (approved/rejected/timeout)
  * 4. Continue the graph walk
  */
@@ -968,84 +980,40 @@ async function resumeFromApprovalResolutionUnguarded(
     },
   );
 
-  // Use port-based routing to determine the correct successors.
-  // findReadyNodes without activeEdges would return ALL structural successors
-  // (e.g. both "success" and "generate-question"), ignoring the port selection.
-  // Instead, compute the port-specific successors and let walkGraph handle
-  // convergence checks via its internal activeEdges reconstruction.
   const routing = await checkpointPortStepAndResolveSuccessors(
     workflow.definition,
     run.id,
-    step.id,
-    step.nodeId,
+    step,
     stepOutput,
     nextPort,
     ctx,
     registry,
   );
-  // Another handler (the recovery sweep) already routed this step — routing
-  // it twice would create duplicate successor steps.
-  if (!routing.claimed) return;
-  const successors = routing.successors;
-
-  if (successors.length > 0) {
-    const secretKeys = getSecretInputKeys(workflow.input);
-    await walkGraph(
-      workflow.definition,
-      run.id,
-      ctx,
-      successors,
-      registry,
-      workflow.id,
-      secretKeys,
-      { successorDebt: routing.successorDebt },
-    );
-  } else {
-    await finalizeOrWait(run.id);
-  }
+  await continueAfterResume(workflow, run.id, ctx, registry, routing);
 }
 
-/**
- * Resume a paused `wait` node. Single entry-point shared by the wait poller
- * (Phase 2 — time mode + event-mode timeout) and, in Phase 3, the bus listener
- * for event-mode signal arrival.
- *
- * Flow:
- *   1. Atomically resolve the `wait_states` row (`pending → fired|timeout`).
- *      Race-safe: `resolveWaitState` returns `{updated: false}` when a
- *      concurrent caller already won — we bail without further side-effects.
- *   2. Reload the run + step. Bail if the step is no longer in `waiting`
- *      (cancelled, failed, or somehow already advanced).
- *   3. Compute the output port (time → `default`, event+fired → `event`,
- *      event+timeout → `timeout`).
- *   4. Checkpoint the step as completed with the wait output, set the run
- *      back to `running`, and walk the successors of the chosen port.
- *
- * NOTE: there are intentionally NO `wait.fired` / `wait.timeout` bus events.
- * Resumption is an internal function call — the poller invokes this directly,
- * and the Phase 3 bus listener will too.
- */
+/** Only the first signal or timeout can claim a pending wait. */
+async function claimWaitState(
+  waitId: string,
+  status: "fired" | "timeout",
+  firedPayload: unknown,
+): Promise<WaitStateRow | null> {
+  const result = await resolveWaitState(waitId, { status, firedPayload });
+  if (!result.updated || !result.row) return null;
+  // Share the capped payload across a broadcast instead of retaining a parsed
+  // copy per subscriber. Live timers also keep their undefined payload.
+  return { ...result.row, firedPayload };
+}
+
+/** Resolve and resume one wait. Broadcasts claim all matches before resuming any. */
 export async function resumeWaitState(
   waitId: string,
   status: "fired" | "timeout",
   payload: unknown,
   registry: ExecutorRegistry,
 ): Promise<void> {
-  // 1. Cap firedPayload at 64KB (DB-write boundary). Webhook payloads can be
-  // 50KB+ — anything bigger is replaced with a marker so we don't bloat the
-  // row. The same truncated form is also what the workflow sees in
-  // `output.payload` so authors aren't surprised by stored vs delivered
-  // diverging.
-  const cappedPayload = capPayload(payload);
-
-  // 2. Atomic state transition. Only the first caller proceeds.
-  const result = await resolveWaitState(waitId, { status, firedPayload: cappedPayload });
-  if (!result.updated || !result.row) return;
-
-  const waitRow = result.row;
-  await failClosedOnUnreadableReplay(waitRow.workflowRunId, waitRow.workflowRunStepId, () =>
-    resumeClaimedWait(waitRow, status, cappedPayload, registry),
-  );
+  const row = await claimWaitState(waitId, status, capPayload(payload));
+  if (row) await resumeResolvedWait(row, registry);
 }
 
 /** Finish a wait resolution that committed before its step was checkpointed. */
@@ -1053,24 +1021,29 @@ export async function recoverResolvedWaitState(
   waitId: string,
   registry: ExecutorRegistry,
 ): Promise<void> {
-  const waitRow = await getWaitStateById(waitId);
-  if (!waitRow) return;
+  const row = await getWaitStateById(waitId);
+  if (row) await resumeResolvedWait(row, registry);
+}
+
+async function resumeResolvedWait(
+  waitRow: WaitStateRow,
+  registry: ExecutorRegistry,
+): Promise<void> {
   const status = waitRow.status;
   if (status !== "fired" && status !== "timeout") return;
 
-  // Replay the durable result; the step checkpoint arbitrates concurrent resumes.
+  // The step checkpoint arbitrates concurrent live and recovery resumes.
   await failClosedOnUnreadableReplay(waitRow.workflowRunId, waitRow.workflowRunStepId, () =>
-    resumeClaimedWait(waitRow, status, waitRow.firedPayload, registry),
+    resumeClaimedWait(waitRow, status, registry),
   );
 }
 
 async function resumeClaimedWait(
   waitRow: WaitStateRow,
   status: "fired" | "timeout",
-  cappedPayload: unknown,
   registry: ExecutorRegistry,
 ): Promise<void> {
-  // 2. Load the surrounding run + step. If anything has moved on (cancelled,
+  // Load the surrounding run + step. If anything has moved on (cancelled,
   // failed, retried, etc.), stay quiet.
   const run = await getWorkflowRun(waitRow.workflowRunId);
   if (!run || (run.status !== "waiting" && run.status !== "running")) return;
@@ -1081,27 +1054,24 @@ async function resumeClaimedWait(
   const workflow = await getRenderedRunWorkflow(run);
   if (!workflow) return;
 
-  // 3. Pick the output port.
   const nextPort = computeNextPort(waitRow.mode, status);
 
-  // 4. Build step output, checkpoint, transition run, walk successors.
   const ctx = (run.context ?? {}) as Record<string, unknown>;
   const stepOutput = {
     waitId: waitRow.id,
     mode: waitRow.mode,
     firedAt: waitRow.resolvedAt,
-    payload: cappedPayload === undefined ? undefined : cappedPayload,
+    payload: waitRow.firedPayload,
   };
 
   // The `waiting` checks above ran before the workflow was loaded. The wait-state
-  // claim only arbitrates two resumeWaitState callers, not a user cancel
+  // claim only arbitrates competing signals and timeouts, not a user cancel
   // landing in that window (cancelWorkflowRun never touches wait_states), so
   // the authoritative claim is the in-transaction re-read of the step.
   const routing = await checkpointPortStepAndResolveSuccessors(
     workflow.definition,
     run.id,
-    step.id,
-    step.nodeId,
+    step,
     stepOutput,
     nextPort,
     ctx,
@@ -1109,35 +1079,17 @@ async function resumeClaimedWait(
   );
   if (!routing.claimed) return;
 
-  // 5. Bus listener bookkeeping: this wait is no longer pending, so drop it
-  // from the per-event subscription set. If the set empties out, unwire the
-  // bus listener.
   if (waitRow.mode === "event" && waitRow.eventName) {
     pruneWaitFromBus(waitRow.id, waitRow.eventName);
   }
 
-  const successors = routing.successors;
-  if (successors.length > 0) {
-    const secretKeys = getSecretInputKeys(workflow.input);
-    await walkGraph(
-      workflow.definition,
-      run.id,
-      ctx,
-      successors,
-      registry,
-      workflow.id,
-      secretKeys,
-      { successorDebt: routing.successorDebt },
-    );
-  } else {
-    await finalizeOrWait(run.id);
-  }
+  await continueAfterResume(workflow, run.id, ctx, registry, routing);
 }
 
 /**
  * Resume a waiting `sub-workflow` step once its current attempt's child run is
- * terminal: a completed child completes the step, any other end (or a deleted
- * child) fails the step and its run. Returns true when this call claimed the
+ * terminal. A completed child supplies the output for the step's checks.
+ * Other outcomes follow the failure policy. Returns true when this call claimed the
  * step. Safe to call repeatedly: the live event and the recovery sweep both
  * route here, and only the call that claims the step walks its successors.
  */
@@ -1156,12 +1108,12 @@ export async function resumeFromChildRun(
     if (!workflow) return;
 
     const ctx = (run.context ?? {}) as Record<string, unknown>;
-    // The step's attempt, that attempt's child and the claim share one
-    // transaction: a retry that re-parks the step under a newer attempt in
-    // between must not be settled by the previous attempt's child.
-    const routing = await getStorage().transaction(async () => {
+    // A failed child settles in this transaction. For a successful child,
+    // take the output out of the transaction for validation, then recheck
+    // the attempt and its child inside the step claim.
+    const result = await getStorage().transaction(async () => {
       const current = await getWorkflowRunStep(step.id);
-      if (!current || current.status !== "waiting") return null;
+      if (current?.status !== "waiting" || current.retryCount !== step.retryCount) return null;
       // Inside a cancelled tree a child's end settles nothing and queues no retry.
       if (await getRunLineageBlock(run.id)) return null;
       const childId = await getChildWorkflowRunId(step.id, current.retryCount);
@@ -1171,10 +1123,11 @@ export async function resumeFromChildRun(
         ? childRunOutcome(child)
         : { error: `Child workflow run of step ${parentStepId} was deleted`, retryable: false };
       if (!outcome) return null;
+      if ("output" in outcome) return outcome;
       // A retryable end (a failed child) is this attempt failing: the node's
       // retry policy applies exactly as on the executor path. The poller
       // re-executes the step under the next attempt, which starts a new child.
-      if ("error" in outcome && outcome.retryable) {
+      if (outcome.retryable) {
         const policy = childStepRetryPolicy(workflow.definition, step.nodeId);
         if (policy && current.retryCount < policy.maxRetries) {
           await checkpointStepFailure(run.id, step.id, outcome.error, current.retryCount, policy);
@@ -1183,62 +1136,43 @@ export async function resumeFromChildRun(
       }
       // A foreach item's failure settles the item: under `onNodeFailure:
       // "continue"` it can close the join, so it routes like a success.
-      return "error" in outcome
-        ? await failStepAndRunIfWaiting(
+      return failStepAndRunIfWaiting(
+        workflow.definition,
+        step.id,
+        run.id,
+        outcome.error,
+        undefined,
+        { ctx, registry },
+      );
+    });
+    if (!result) return;
+    const routing =
+      "output" in result
+        ? await checkpointPortStepAndResolveSuccessors(
             workflow.definition,
-            step.id,
             run.id,
-            outcome.error,
-            undefined,
-            { ctx, registry },
-          )
-        : await checkpointPortStepAndResolveSuccessors(
-            workflow.definition,
-            run.id,
-            step.id,
-            step.nodeId,
-            outcome.output,
+            step,
+            result.output,
             "success",
             ctx,
             registry,
-          );
-    });
-    if (!routing) return;
-    if (routing === CHILD_RETRY_SCHEDULED) {
-      claimed = true;
-      return;
-    }
-    if (!routing.claimed || routing.runFailed) {
-      claimed = routing.claimed;
-      return;
-    }
-    claimed = true;
-
-    if (routing.successors.length > 0) {
-      const secretKeys = getSecretInputKeys(workflow.input);
-      await walkGraph(
-        workflow.definition,
-        run.id,
-        ctx,
-        routing.successors,
-        registry,
-        workflow.id,
-        secretKeys,
-        { successorDebt: routing.successorDebt },
-      );
-    } else {
-      await finalizeOrWait(run.id);
-    }
+            result.output.runId,
+          )
+        : result;
+    claimed = routing.claimed;
+    await continueAfterResume(workflow, run.id, ctx, registry, routing);
   });
   return claimed;
 }
 
-const CHILD_RETRY_SCHEDULED = {
+const CHILD_RETRY_SCHEDULED: TaskStepRoutingResult = {
   claimed: true,
+  retryScheduled: true,
   runFailed: false,
-  successors: [] as WorkflowNode[],
-  successorDebt: undefined,
-} as const;
+  foreachChild: false,
+  joined: false,
+  successors: [],
+};
 
 /** The `node.retry` of a top-level `sub-workflow` node; foreach items retry through their parent. */
 function childStepRetryPolicy(def: WorkflowDefinition, nodeId: string): RetryPolicy | null {
@@ -1372,18 +1306,27 @@ function pruneWaitFromBus(waitId: string, eventName: string): void {
   }
 }
 
-/**
- * Bus listener body. Walks the per-event waitId set, applies scope + filter,
- * resolves on match. Race-safety lives inside `resumeWaitState`.
- */
+// Bound the graph walks from one broadcast, even for a widely used event.
+const MAX_CONCURRENT_BROADCAST_RUNS = 4;
+
 async function processBusEvent(eventName: string, payload: unknown): Promise<void> {
   const set = waitsByEvent.get(eventName);
   if (!set || set.size === 0) return;
-  if (!busRegistry) return; // Pre-init — drop the event silently.
+  const registry = busRegistry;
+  if (!registry) return; // Pre-init — drop the event silently.
 
-  // Snapshot the set so we can mutate (prune) during iteration.
-  const waitIds = [...set];
-  for (const waitId of waitIds) {
+  const reportFailure = (waitId: string, err: unknown) => {
+    console.error(
+      `[workflows] Wait bus listener failed for wait=${waitId} event=${eventName}:`,
+      scrubSecrets(err instanceof Error ? err.message : String(err)),
+    );
+  };
+
+  // Claim the snapshot before walking any successors. A slow branch must
+  // not leave later matches pending for the timeout poller to take.
+  const runs = new Map<string, WaitStateRow[]>();
+  let cappedPayload: unknown;
+  for (const waitId of [...set]) {
     try {
       const row = await getWaitStateById(waitId);
       if (!row || row.status !== "pending") {
@@ -1402,15 +1345,34 @@ async function processBusEvent(eventName: string, payload: unknown): Promise<voi
       const ok = await matchesFilter(payload, row.eventFilter ?? undefined);
       if (!ok) continue;
 
-      // Resolve via the shared helper. Race-safe: only the first caller wins.
-      await resumeWaitState(waitId, "fired", payload, busRegistry);
+      cappedPayload ??= capPayload(payload);
+      const claim = await claimWaitState(waitId, "fired", cappedPayload);
+      if (!claim) continue;
+      const waits = runs.get(claim.workflowRunId);
+      if (waits) waits.push(claim);
+      else runs.set(claim.workflowRunId, [claim]);
     } catch (err) {
-      console.error(
-        `[workflows] Wait bus listener failed for wait=${waitId} event=${eventName}:`,
-        err,
-      );
+      reportFailure(waitId, err);
     }
   }
+
+  // Preserve delivery order within each run. Independent runs can progress
+  // together, with each worker taking the next group from a shared iterator.
+  const pendingRuns = runs.values();
+  const worker = async () => {
+    for (const waits of pendingRuns) {
+      for (const wait of waits) {
+        try {
+          await resumeResolvedWait(wait, registry);
+        } catch (err) {
+          reportFailure(wait.id, err);
+        }
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(runs.size, MAX_CONCURRENT_BROADCAST_RUNS) }, worker),
+  );
 
   // Resuming can replace this set with a new wait for the same event. Only
   // clean up the set this handler processed, never its replacement.

@@ -28,8 +28,9 @@ CONSTANTS
   InputAwait,        \* TRUE: workflow.input resolution awaits between run INSERT and walkGraph
   ReplayUnreadable,  \* TRUE: a sealed replay read may fail (#1926: missing or rotated key, corrupt ciphertext)
   ChildRunResume,    \* TRUE (#2030): every async branch is a `sub-workflow` step whose "task" is a child run
+  PortBranches,      \* TRUE (#4691): every async branch is an approval or `wait` step; its "task" is the approval request or wait row, found again by step id
   TaskEndNoRetry,    \* TRUE: an agent task may also end cancelled or (#2571) skipped outside a run cancel ("nr"); its event and the recovery sweep fail the step with no retry
-  TaskChecks,        \* (#4404) verdicts of an agent-task node's outputSchema / validation on a completed task: subset of {"pass","error","retry","halt"}; {}: the nodes declare neither
+  TaskChecks,        \* (#4404) verdicts of an async branch node's outputSchema / validation on its result (a completed task; since #4691 also a completed child run, an approval or a wait): subset of {"pass","error","retry","halt"}; {}: the nodes declare neither
   JoinHalts,         \* TRUE: the join's own mustPass validation may halt ("ok" result, then XHalt)
   CheckpointThrows,  \* TRUE (#3851): a walk's checkpoint write after the claim may throw and roll back (e.g. a value Postgres jsonb refuses); executeStep's catch fails the row with no retry
   \* --- historical guards (CALIBRATION.md removes them) ---
@@ -52,18 +53,24 @@ CONSTANTS
   FixThrowSettles,   \* F14 (#3851): with CheckpointThrows, executeStep's catch settles a claimed row whose checkpoint threw (fenced, no retry: step and run failed); off, the row stays `running` with no owner
   FixRetryDisarm,    \* F15 (#4169): the poller drops the queued retry of a failed run instead of reviving it; a user retry disarms every queued retry and resets every failed node it walks to `pending`; a node whose latest row is `pending` holds the join
   FixJoinTrace,      \* F16 (#4167): the join gate reads only the step rows (a branch whose latest row is pending, running, waiting or pending its retry, or that was routed to and has no row, holds it); a walk re-checks reached joins with no row; the step insert memoizes a latest `failed` row; the poller owns its row (executingSteps) from the claim; the poller's checkpoint sets the run `running` when it routes successors
-  FixBranchEnds      \* F17 (#4406): a settled run with a failed row completes only when a branch end (a node with no next target) has a completed latest row; off, any completed non-trigger row was enough
+  FixBranchEnds,     \* F17 (#4406): a settled run with a failed row completes only when a branch end (a node with no next target) has a completed latest row; off, any completed non-trigger row was enough
+  FixPortReclaim     \* F18 (#4724): with PortBranches, an orphaned running approval or wait row is re-claimed like an agent-task row (F13); the executor reuses the request or wait the attempt already stored (found by step id) or creates it when there is none. Off: recovery inserts a second row and a second request
 
 ASSUME MaxRetries >= 1 /\ BranchOutcomes \subseteq {"ok", "fail", "async", "refuse", "halt"}
 \* Both no-retry settles go through the claim fence, so they exist only with F8.
 ASSUME BranchOutcomes \cap {"refuse", "halt"} # {} => FixStepFence
 \* #3851 settles a throw through the claim fence, so it exists only with F8.
 ASSUME CheckpointThrows => FixStepFence
-\* #4404 shipped after F7..F16 and only an agent-task node has these checks.
+\* #4404 shipped after F7..F16. #4691 runs the same checks on a sub-workflow
+\* step (ChildRunResume) and on an approval or wait step (PortBranches).
 ASSUME /\ TaskChecks \subseteq {"pass", "error", "retry", "halt"}
        /\ TaskChecks # {} => /\ "pass" \in TaskChecks
-                             /\ FixStepFence /\ FixTaskReclaim /\ ~ChildRunResume
+                             /\ FixStepFence /\ (FixTaskReclaim \/ ChildRunResume)
                              /\ FixTaskRetry /\ FixCancelTree /\ FixSuccessorDebt /\ FixJoinTrace
+\* PortBranches models the checked claim and, since #4724 (F18), a row a crash
+\* orphaned before its park. A throw at xCkWait is out of its scope.
+ASSUME PortBranches => /\ TaskChecks # {} /\ FixTaskReclaim /\ ~ChildRunResume
+                       /\ ~TaskEndNoRetry /\ ~CheckpointThrows
 ASSUME JoinHalts => FixStepFence /\ Converge
 
 Nodes == {"T"} \cup Branches \cup (IF Converge THEN {"M"} ELSE {})
@@ -117,6 +124,10 @@ StepIds == DOMAIN steps
 Bound(i, g) == steps[i].tg = g /\ steps[i].task # "none"
 \* A task-step retry claim: failed, retryCount+1, nextRetryAt set, task detached.
 RetryRow(i) == [steps[i] EXCEPT !.st = "failed", !.rc = @ + 1, !.nra = TRUE, !.task = "none"]
+\* What a row that queues a retry from the executor path keeps. A sub-workflow
+\* attempt finds only its own child (getChildWorkflowRunId(stepId, attempt)), so
+\* the next attempt starts with none. A bound agent task stays on the row.
+NextTask(i) == IF FixStepFence /\ ChildRunResume THEN "none" ELSE steps[i].task
 NodesWith(s) == {steps[i].node : i \in {j \in StepIds : steps[j].st = s}}
 \* Retry-pending rows: status failed with nextRetryAt set.
 PendingRetry(i) == steps[i].st = "failed" /\ steps[i].nra
@@ -334,10 +345,14 @@ XDedup(t) ==
           LET i == CHOOSE j \in OrphanRow(n) : TRUE IN
           /\ SetT(t, [thr[t] EXCEPT !.sid = i, !.rc = steps[i].rc, !.pc = "xChild"])
           /\ UNCHANGED <<steps, execLive>>
-     ELSE IF AgentTaskBranches /\ FixConcurrentJoin /\ n \in Branches /\ OrphanRow(n) # {}
-     THEN \* F13 (#3215) engine.ts:913-928: an orphaned agent-task row is re-claimed
+     ELSE IF /\ AgentTaskBranches /\ (PortBranches => FixPortReclaim)
+             /\ FixConcurrentJoin /\ n \in Branches /\ OrphanRow(n) # {}
+     THEN \* F13 (#3215) engine.ts:1015-1030: an orphaned agent-task row is re-claimed
           \* the same way (same row, same retryCount); XChild runs TaskStart.
           \* With F13 every branch is an agent-task step (AgentTaskBranches).
+          \* F18 (#4724): so is an orphaned approval or wait row (PortBranches):
+          \* `human-in-the-loop`, `wait`, or `system-one-decision` with
+          \* `humanReview`. Before, that row fell through to NewStep.
           LET i == CHOOSE j \in OrphanRow(n) : TRUE IN
           /\ SetT(t, [thr[t] EXCEPT !.sid = i, !.rc = steps[i].rc, !.pc = "xChild"])
           /\ UNCHANGED <<steps, execLive>>
@@ -416,11 +431,18 @@ XTaskIns(t) ==
 \* before either read. The refusal of these node types depends only on who
 \* started the run, so an attempt that already bound a task or child was not
 \* refused and never is: only a row with nothing bound takes this branch.
+\* F18 (#4724), PortBranches: TaskStart is the executor's read by step id
+\* (getApprovalRequestByStepId, getWaitStateByStepId): a resolved request or
+\* wait is a sync success with its port, a pending one parks again. With "ok"
+\* in BranchOutcomes the branch is a `system-one-decision` step: with no request
+\* stored it asks the model again, and the answer may need no review.
 XChild(t) ==
   /\ thr[t].pc = "xChild"
   /\ \/ IF ChildRunResume THEN ChildStart(t, "xCkOk", "xFail", "xCkWait") ELSE TaskStart(t)
      \/ /\ "refuse" \in BranchOutcomes /\ steps[thr[t].sid].task = "none"
         /\ SetT(t, [thr[t] EXCEPT !.pc = "xRefuse"]) /\ UNCHANGED steps
+     \/ /\ PortBranches /\ "ok" \in BranchOutcomes /\ steps[thr[t].sid].task = "none"
+        /\ SetT(t, [thr[t] EXCEPT !.pc = "xCkOk"]) /\ UNCHANGED steps
   /\ UNCHANGED <<run, active, execLive, okCount, hbLeft, crashes>>
 
 \* X2 engine.ts:1031 — executor.run returns (ok / failed / async dispatch).
@@ -482,7 +504,7 @@ XFail(t) ==
           /\ StaleOut(t)
      ELSE
      /\ steps' = [steps EXCEPT ![i].st = "failed", ![i].rc = IF FixStepFence THEN thr[t].rc + 1 ELSE 1,
-                               ![i].nra = TRUE]
+                               ![i].nra = TRUE, ![i].task = NextTask(i)]
      /\ SetT(t, [thr[t] EXCEPT !.pc = "wPick",
                   !.done = IF FixPendingRetryGate THEN @ ELSE @ \cup {n},
                   !.edges = IF FixPendingRetryGate THEN @ \cup Edges({n}) ELSE @,
@@ -513,7 +535,8 @@ XRefuse(t) ==
 \* the step fails for good and the run is left as it is, so the walk sees
 \* "failed" in a live run, re-checks the joins and settles in WFinal.
 \* JoinHalts gives the join node the same verdict. #4404: so does TaskChecks a
-\* re-claimed agent-task row whose bound task completed (XChild).
+\* re-claimed agent-task row whose bound task completed (XChild), and since
+\* #4724 a re-claimed approval or wait row whose request resolved.
 XHalt(t) ==
   /\ thr[t].pc = "xCkOk"
   /\ \/ thr[t].cur \in Branches /\ "halt" \in BranchOutcomes \cup TaskChecks
@@ -531,6 +554,9 @@ XHalt(t) ==
 \* stays bound to the row, so the poller's next attempt reads the same output
 \* again (TaskRead). Exhausted: step and run failed; executeStep returns
 \* outcome "completed" (no throw), so the walk's `fl` stays as it is.
+\* A re-claimed sub-workflow row whose child completed takes the same checks;
+\* its next attempt starts a new child (NextTask). Since #4724 (F18) so does a
+\* re-claimed approval or wait row whose request resolved; it stays bound.
 XCheckFails(t) ==
   /\ thr[t].pc = "xCkOk"
   /\ thr[t].cur \in Branches
@@ -545,7 +571,8 @@ XCheckFails(t) ==
            THEN StaleOut(t) /\ UNCHANGED <<steps, run>>
            ELSE /\ SetT(t, [thr[t] EXCEPT !.pc = "wPick", !.ex = @ \cup {thr[t].cur}])
                 /\ IF thr[t].rc < MaxRetries
-                   THEN /\ steps' = [steps EXCEPT ![i].st = "failed", ![i].rc = thr[t].rc + 1, ![i].nra = TRUE]
+                   THEN /\ steps' = [steps EXCEPT ![i].st = "failed", ![i].rc = thr[t].rc + 1, ![i].nra = TRUE,
+                                                  ![i].task = NextTask(i)]
                         /\ UNCHANGED run
                    ELSE /\ steps' = [steps EXCEPT ![i].st = "failed", ![i].nra = FALSE]
                         /\ run' = "failed"
@@ -860,7 +887,7 @@ P7 ==
      THEN SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "pRel"]) /\ UNCHANGED <<steps, run>>
      ELSE IF thr[TPoll].rc < MaxRetries
      THEN /\ steps' = [steps EXCEPT ![i].st = "failed", ![i].rc = thr[TPoll].rc + 1,
-                                    ![i].nra = TRUE]
+                                    ![i].nra = TRUE, ![i].task = NextTask(i)]
           /\ SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "pRel"])
           /\ UNCHANGED run
      ELSE IF FixStepFence
@@ -938,13 +965,18 @@ Poller == P1 \/ P2 \/ P3 \/ P4 \/ P5 \/ P5i \/ P5Unreadable \/ P6 \/ P6Retry \/ 
 ----------------------------------------------------------------------------
 (* Heartbeat recoverIncompleteRuns (recovery.ts)                          *)
 
-\* #4404 task-step-routing.ts:377-409: the claim of a completed agent task whose
-\* node declares `outputSchema` or `validation` (TaskChecks # {}) takes two
-\* actions, because the validator is awaited (it may call a model). Both the
-\* live event (E2) and the waiting-run sweep (H8) call it.
-\* CV: the process-local `validatingTasks` set admits one caller per task
-\* (:399-400), then checkTaskResult reads the run, step, task and lineage
-\* outside any transaction (:340-345). Either one failing drops the caller.
+\* #4404, #4691 task-step-routing.ts validateAndSettle: the claim of a finished
+\* async step whose node declares `outputSchema` or `validation`
+\* (TaskChecks # {}) takes two actions, because the validator is awaited (it may
+\* call a model). Both the live event (E2, ES) and the sweeps (H8, HS) call it.
+\* #4404 covered agent tasks; #4691 adds successful child runs, approvals and
+\* waits (checkpointPortStepAndResolveSuccessors), which settled unchecked.
+\* CV: the process-local `validatingSteps` set admits one caller per task, or
+\* since #4691 per step attempt when no task owns the step, then
+\* checkStepResult reads the run, step, task and lineage outside any
+\* transaction. Either one failing drops the caller. #4691 also requires the
+\* caller's retryCount; Bound(i, g) implies it, because a row is `waiting` with
+\* one task generation (or child) in one attempt only.
 \* The set entry lives while its owner is at `eV` / `hV`; a crash clears it.
 \* The set test and the reads are fused: an owner whose reads then fail only
 \* turns a second caller away from a claim that owner just found not open.
@@ -957,12 +989,17 @@ CheckStart(t, vPc, back) ==
                                       /\ ~Validating(thr[t].sid, thr[t].g) THEN vPc ELSE back])
   /\ UNCHANGED <<run, steps, active, okCount>>
 
-\* CS task-step-routing.ts:411-525 settleTaskStep: one claimAndOweWalk
-\* transaction re-reads everything CV read, then writes the verdict.
+\* CS task-step-routing.ts settleStep: one claimAndOweWalk transaction re-reads
+\* everything CV read (for a child run also that it is still the attempt's
+\* child), then writes the verdict. With TaskChecks = {} (ES, HS) the only
+\* verdict is "pass": the unchecked claim of a completed child.
 \* error: checkpointStepFailure with no policy, step and run failed.
 \* retry: the validation's policy; queued like a failed task (RetryRow, the
-\*   task is detached so the poller dispatches a fresh one), or exhausted:
-\*   step and run failed, the task stays bound.
+\*   task is detached so the poller dispatches a fresh one; a new attempt of a
+\*   sub-workflow step has no child yet), or exhausted: step and run failed,
+\*   the task stays bound. PortBranches: nothing is detached, so the poller's
+\*   attempt finds the same resolved request or wait by step id
+\*   (human-in-the-loop.ts, wait.ts) and checks the same output (P6Retry).
 \* halt: the step fails for good, the run is set `running` and the caller
 \*   walks the deferred joins, also when there are none (validationHalted).
 \* pass: the claim as before #4404.
@@ -979,11 +1016,13 @@ CheckSettle(t, back, fin, walkPc) ==
   IN
   IF ~CheckOpen(i, thr[t].g)
   THEN SetT(t, [thr[t] EXCEPT !.pc = back]) /\ UNCHANGED <<steps, okCount, run, active>>
-  ELSE \E v \in TaskChecks :
+  ELSE \E v \in IF TaskChecks = {} THEN {"pass"} ELSE TaskChecks :
          CASE v = "error" -> failRun
            [] v = "retry" ->
                 IF steps[i].rc < MaxRetries
-                THEN /\ steps' = [steps EXCEPT ![i] = RetryRow(i)]
+                THEN /\ steps' = [steps EXCEPT ![i] = IF PortBranches
+                                                       THEN [RetryRow(i) EXCEPT !.task = steps[i].task]
+                                                       ELSE RetryRow(i)]
                      /\ SetT(t, [thr[t] EXCEPT !.pc = back])
                      /\ UNCHANGED <<okCount, run, active>>
                 ELSE failRun
@@ -1101,7 +1140,9 @@ H6 ==
      THEN SetT(THb, [thr[THb] EXCEPT !.pc = IF ChildRunResume THEN "h9" ELSE "hIdle"])
      ELSE \E r \in thr[THb].R :
             SetT(THb, [thr[THb] EXCEPT !.R = @ \ {r}, !.sid = r[1], !.g = r[2], !.cur = steps[r[1]].node,
-                        !.pc = IF run # "waiting" THEN "h6"
+                        \* PortBranches: the approval and wait sweeps have no such
+                        \* check of their own; H8C re-reads the run.
+                        !.pc = IF run # "waiting" /\ ~PortBranches THEN "h6"
                                ELSE IF r[3] = "fail" THEN (IF FixTaskRetry THEN "h7r" ELSE "h7")
                                ELSE IF r[3] = "nr" THEN "h7"
                                ELSE "h8"])
@@ -1152,18 +1193,21 @@ H8 ==
   /\ UNCHANGED <<execLive, hbLeft, crashes>>
 
 \* H8C / H8V (#4404) recovery.ts:327-361: the checked claim (CV, CS). A failed
-\* or retried step ends the row (:338-341); a pass or a halt always walks.
+\* or retried step ends the row; a pass or a halt always walks. #4691: the
+\* child (HS), approval and wait sweeps settle through continueAfterResume, as
+\* E2V does: a pass with no successors runs finalizeOrWait (H13), a halt walks.
 H8C ==
   /\ thr[THb].pc = "h8" /\ TaskChecks # {}
   /\ CheckStart(THb, "hV", "h6")
   /\ UNCHANGED <<execLive, hbLeft, crashes>>
+HBack == IF ChildRunResume THEN "h10" ELSE "h6"
 H8V ==
   /\ thr[THb].pc = "hV"
-  /\ CheckSettle(THb, "h6", "hW", "hW")
+  /\ CheckSettle(THb, HBack, IF ChildRunResume \/ PortBranches THEN "h13" ELSE "hW", "hW")
   /\ UNCHANGED <<execLive, hbLeft, crashes>>
 HWalk ==
   /\ thr[THb].pc = "hW"
-  /\ Call(THb, {}, "h6")
+  /\ Call(THb, {}, HBack)
   /\ UNCHANGED <<run, steps, execLive, okCount, hbLeft, crashes>>
 
 \* H8U recovery.ts:232 `run.context` throws before the claim; the catch
@@ -1174,34 +1218,30 @@ H8Unreadable ==
   /\ SetT(THb, [thr[THb] EXCEPT !.pc = "rfRun", !.rf = "h6"])
   /\ UNCHANGED <<run, steps, active, execLive, okCount, hbLeft, crashes>>
 
-\* F8 + CR resume.ts:993-1034 resumeFromChildRun claim: one transaction
-\* re-reads the step and the child of its CURRENT attempt (the row's `task`;
-\* an older attempt's child never settles it). Still running: no claim. A
-\* failed child with retries left schedules a retry (RetryRow, as ER/H7R);
-\* exhausted fails the step and the run (failStepAndRunIfWaiting); completed
-\* claims with the run check (#2257). Then walk the successors or finalize.
-ChildClaim(t, back, fin) ==
+\* F8 + CR resume.ts resumeFromChildRun, first transaction: re-reads the step
+\* and the child of its CURRENT attempt (the row's `task`; an older attempt's
+\* child never settles it). Still running: no claim. #4691: nor when the step
+\* moved to another attempt since the caller read it (retryCount; one child per
+\* attempt, so Bound on the child the caller saw). A failed child with retries
+\* left schedules a retry (RetryRow, as ER/H7R); exhausted fails the step and
+\* the run (failStepAndRunIfWaiting).
+\* #4691: a completed child writes nothing here. Its output leaves the
+\* transaction, and `next` (ES, HS) settles it in a second one, after the
+\* node's checks. Before, this transaction also claimed the completed child,
+\* which is ChildClaim and its settle with nothing in between.
+ChildClaim(t, back, next) ==
   LET i == thr[t].sid
-      n == thr[t].cur
       tk == steps[i].task IN
-  IF steps[i].st # "waiting" \/ tk \notin {"ok", "fail"} \/ ~TreeLive
-  THEN SetT(t, [thr[t] EXCEPT !.pc = back]) /\ UNCHANGED <<steps, okCount, run, active>>
-  ELSE IF tk = "fail" /\ steps[i].rc < MaxRetries
+  IF steps[i].st # "waiting" \/ ~Bound(i, thr[t].g) \/ tk \notin {"ok", "fail"} \/ ~TreeLive
+  THEN SetT(t, [thr[t] EXCEPT !.pc = back]) /\ UNCHANGED <<steps, run>>
+  ELSE IF tk = "ok"
+  THEN SetT(t, [thr[t] EXCEPT !.pc = next]) /\ UNCHANGED <<steps, run>>
+  ELSE IF steps[i].rc < MaxRetries
   THEN /\ steps' = [steps EXCEPT ![i] = RetryRow(i)]
        /\ SetT(t, [thr[t] EXCEPT !.pc = back])
-       /\ UNCHANGED <<okCount, run, active>>
-  ELSE IF tk = "fail"
-  THEN /\ steps' = [steps EXCEPT ![i].st = "failed"] /\ run' = "failed"
+       /\ UNCHANGED run
+  ELSE /\ steps' = [steps EXCEPT ![i].st = "failed"] /\ run' = "failed"
        /\ SetT(t, [thr[t] EXCEPT !.pc = back])
-       /\ UNCHANGED <<okCount, active>>
-  ELSE IF run \in {"waiting", "running"}
-  THEN /\ steps' = [steps EXCEPT ![i].st = "completed"]
-       /\ okCount' = [okCount EXCEPT ![n] = @ + 1]
-       /\ run' = "running"
-       /\ IF Succ(n) # {}
-          THEN Call(t, Succ(n), back)
-          ELSE SetT(t, [thr[t] EXCEPT !.pc = fin]) /\ UNCHANGED active
-  ELSE SetT(t, [thr[t] EXCEPT !.pc = back]) /\ UNCHANGED <<steps, okCount, run, active>>
 
 \* --- Case 5 (#2030): waiting sub-workflow steps whose child run is terminal ---
 \* H9 recovery.ts:65-72 -> workflow-runs.ts getSettledChildRunParentSteps:
@@ -1216,24 +1256,33 @@ H9 ==
 \* H10 resume.ts:974-988 resumeFromChildRun pre-checks, outside any
 \* transaction: step still waiting, child outcome (null while it runs), run
 \* waiting or running. Pre-F8: no task-generation fence and no retry policy;
-\* F8: the claim transaction (HC) settles on the current attempt's child.
+\* F8: the claim transaction (HC) settles on the current attempt's child, and
+\* since #4691 only while that is still the attempt read here (g).
 H10 ==
   /\ thr[THb].pc = "h10"
   /\ IF thr[THb].R = {}
      THEN SetT(THb, [thr[THb] EXCEPT !.pc = IF FixStepFence THEN "h14" ELSE "hIdle"])
      ELSE \E r \in thr[THb].R :
             LET i == r[1] IN
-            SetT(THb, [thr[THb] EXCEPT !.R = @ \ {r}, !.sid = i, !.g = r[2], !.cur = steps[i].node,
+            SetT(THb, [thr[THb] EXCEPT !.R = @ \ {r}, !.sid = i, !.cur = steps[i].node,
+                        !.g = IF FixStepFence THEN steps[i].tg ELSE r[2],
                         !.pc = IF run \notin {"waiting", "running"} \/ steps[i].st # "waiting"
                                   \/ (~FixStepFence /\ steps[i].task \notin {"ok", "fail"}) THEN "h10"
                                ELSE IF FixStepFence THEN "hC"
                                ELSE IF steps[i].task = "ok" THEN "h11" ELSE "h12"])
   /\ UNCHANGED <<run, steps, active, execLive, okCount, hbLeft, crashes>>
 
-\* HC F8: the claim transaction (ChildClaim), then walk back to H10 or H13.
+\* HC F8: the claim transaction (ChildClaim), then back to H10 or on to HS.
 HC ==
   /\ thr[THb].pc = "hC"
-  /\ ChildClaim(THb, "h10", "h13")
+  /\ ChildClaim(THb, "h10", "hS")
+  /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
+
+\* HS (#4691) settle of a completed child, in its own transaction: unchecked
+\* (CS with the verdict "pass"), or through the checks (CV, then H8V).
+HS ==
+  /\ thr[THb].pc = "hS"
+  /\ IF TaskChecks = {} THEN CheckSettle(THb, "h10", "h13", "hW") ELSE CheckStart(THb, "hV", "h10")
   /\ UNCHANGED <<execLive, hbLeft, crashes>>
 
 \* --- Case 7 (F8, #2364): sub-workflow rows a crash left running ---
@@ -1282,8 +1331,8 @@ H17Unreadable ==
   /\ SetT(THb, [thr[THb] EXCEPT !.pc = "rfRun", !.rf = "h15"])
   /\ UNCHANGED <<run, steps, active, execLive, okCount, hbLeft, crashes>>
 
-\* H11 resume.ts:992-1033 checkpointPortStepAndResolveSuccessors
-\* (task-step-routing.ts:132-176: CAS on step waiting AND, since #2257, run
+\* H11 (pre-F8) resume.ts checkpointPortStepAndResolveSuccessors
+\* (task-step-routing.ts: CAS on step waiting AND, since #2257, run
 \* waiting or running; then run -> running), then walkGraph(successors) or
 \* finalizeOrWait.
 H11 ==
@@ -1320,15 +1369,16 @@ H12 ==
   /\ SetT(THb, [thr[THb] EXCEPT !.pc = "h10"])
   /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
 
-\* H13 resume.ts:1170 finalizeOrWait (as EFin): run-status guard only with F9.
+\* H13 resume.ts continueAfterResume -> finalizeOrWait (as EFin): run-status
+\* guard only with F9.
 H13 ==
   /\ thr[THb].pc = "h13"
   /\ run' = FinalizeOrWait
-  /\ SetT(THb, [thr[THb] EXCEPT !.pc = "h10"])
+  /\ SetT(THb, [thr[THb] EXCEPT !.pc = IF PortBranches THEN "h6" ELSE "h10"])
   /\ UNCHANGED <<steps, active, execLive, okCount, hbLeft, crashes>>
 
 Heartbeat == H1 \/ H2 \/ H2Unreadable \/ H8Unreadable \/ H3 \/ H4 \/ H5 \/ H6 \/ H7R \/ H7 \/ H8 \/ H8C \/ H8V \/ HWalk
-             \/ H9 \/ H10 \/ H11 \/ H11Unreadable \/ H12 \/ H13 \/ HC
+             \/ H9 \/ H10 \/ H11 \/ H11Unreadable \/ H12 \/ H13 \/ HC \/ HS
              \/ H14 \/ H15 \/ H16 \/ H17 \/ H17Unreadable \/ Walk(THb)
 
 ----------------------------------------------------------------------------
@@ -1338,10 +1388,18 @@ Heartbeat == H1 \/ H2 \/ H2Unreadable \/ H8Unreadable \/ H3 \/ H4 \/ H5 \/ H6 \/
 \* "nr" (TaskEndNoRetry): task.cancelled or, since #2571, task.skipped
 \* (skipTask, db/tasks/write.ts). Both call handleTaskFailure with
 \* retryable: false (resume.ts:136-145, :149-163), so E1 goes straight to EF.
+\* PortBranches: an approval ends approved, rejected or timed out and a wait
+\* fired or timed out. Each is a port of a completed step, never a failure.
+\* #4726 (resume.ts processBusEvent): one broadcast claims every matching wait
+\* before it resumes the first, and resumes the waits of one run in order. Each
+\* claim is its own transaction, so it is TaskFinish per row, and the resume is
+\* that row's E1. The model lets E1 start at any later point, so both orders,
+\* and a crash between the claim and the resume, are already covered.
 TaskFinish(i) ==
   /\ i \in StepIds
   /\ steps[i].task = "run"
-  /\ \E r \in {"ok", "fail"} \cup (IF TaskEndNoRetry /\ ~ChildRunResume THEN {"nr"} ELSE {}) :
+  /\ \E r \in {"ok"} \cup (IF PortBranches THEN {} ELSE {"fail"})
+               \cup (IF TaskEndNoRetry /\ ~ChildRunResume THEN {"nr"} ELSE {}) :
        steps' = [steps EXCEPT ![i].task = r]
   /\ SetT(Ev(i, steps[i].tg), [Idle EXCEPT !.pc = "e1", !.sid = i, !.cur = steps[i].node,
                                             !.g = steps[i].tg])
@@ -1357,11 +1415,13 @@ TaskFinish(i) ==
 \* CR (#2030): a `workflow.child.finished` event runs resumeFromChildRun
 \* (resume.ts:979-985). Pre-F8: no generation fence, the child outcome must
 \* be terminal, and a failed child fails the step (no retry policy, EF).
-\* F8: the claim transaction EC (ChildClaim) decides on the current attempt.
+\* F8: the claim transaction EC (ChildClaim) decides on the current attempt,
+\* and since #4691 only while that is still the attempt read here (g).
 E1(t) ==
   /\ thr[t].pc = "e1"
   /\ LET i == thr[t].sid IN
-     SetT(t, [thr[t] EXCEPT !.pc =
+     SetT(t, [thr[t] EXCEPT !.g = IF ChildRunResume /\ FixStepFence THEN steps[i].tg ELSE @,
+                            !.pc =
                 IF run \notin {"waiting", "running"} \/ steps[i].st # "waiting"
                    \/ (~ChildRunResume /\ ~Bound(i, thr[t].g))
                    \/ (ChildRunResume /\ ~FixStepFence /\ steps[i].task \notin {"ok", "fail"}) THEN "eDone"
@@ -1373,7 +1433,7 @@ E1(t) ==
 
 \* E2 resume.ts:231-266 -> task-step-routing.ts:263-314 — claim transaction
 \* (re-reads the STEP only), then walkGraph(successors) or finalizeOrWait.
-\* CR: checkpointPortStepAndResolveSuccessors (task-step-routing.ts:132-176)
+\* CR (pre-F8; with F8 see EC / ES): checkpointPortStepAndResolveSuccessors
 \* also re-reads the run inside the claim (#2257): only waiting or running.
 \* #4404 resume.ts:276-285: the claim now names the event's task as owner, so
 \* it is fenced on the task still being bound, like H8. E1 already checked it
@@ -1399,7 +1459,8 @@ E2(t) ==
 \* E2C / E2V (#4404) resume.ts:276-313: the checked claim (CV, CS). A failed or
 \* retried step stops here (:288); a pass walks its successors or runs
 \* finalizeOrWait, and a halt always walks (:296), so the walk finalizer
-\* classifies the run instead of finalizeOrWait's blind `completed`.
+\* classifies the run instead of finalizeOrWait's blind `completed`. #4691:
+\* ES enters E2V too, and an approval or wait step (PortBranches) takes both.
 E2C(t) ==
   /\ thr[t].pc = "e2" /\ TaskChecks # {}
   /\ CheckStart(t, "eV", "eDone")
@@ -1458,10 +1519,16 @@ EF(t) ==
 \* EC F8 + CR: the resumeFromChildRun claim transaction (ChildClaim).
 EC(t) ==
   /\ thr[t].pc = "eC"
-  /\ ChildClaim(t, "eDone", "eFin")
+  /\ ChildClaim(t, "eDone", "eS")
+  /\ UNCHANGED <<active, execLive, okCount, hbLeft, crashes>>
+
+\* ES (#4691) settle of a completed child, as HS: unchecked, or CV then E2V.
+ES(t) ==
+  /\ thr[t].pc = "eS"
+  /\ IF TaskChecks = {} THEN CheckSettle(t, "eDone", "eFin", "eW") ELSE CheckStart(t, "eV", "eDone")
   /\ UNCHANGED <<execLive, hbLeft, crashes>>
 
-Event(t) == E1(t) \/ E2(t) \/ E2C(t) \/ E2V(t) \/ EWalk(t) \/ E2Unreadable(t) \/ EFin(t) \/ ER(t) \/ EF(t) \/ EC(t) \/ Walk(t)
+Event(t) == E1(t) \/ E2(t) \/ E2C(t) \/ E2V(t) \/ EWalk(t) \/ E2Unreadable(t) \/ EFin(t) \/ ER(t) \/ EF(t) \/ EC(t) \/ ES(t) \/ Walk(t)
 
 ----------------------------------------------------------------------------
 (* User actions (resume.ts)                                                *)
@@ -1644,7 +1711,10 @@ CompletedRunRouted ==
 
 \* Inv3f (F17, #4406): a completed run finished at least one branch: some node
 \* with no next target has a completed latest row. Checked by
-\* Probe-branch-end*.cfg and Probe-task-checks*.cfg.
+\* Probe-branch-end*.cfg, Probe-task-checks*.cfg, Probe-child-checks*.cfg,
+\* Probe-port-checks*.cfg and Probe-port-crash*.cfg (not the fan-out one, CX21).
+\* Open: CX22 (Probe-check-halt-retry.cfg), where H4 completes a run whose only
+\* branch halted.
 CompletedRunReachedEnd == run = "completed" => BranchEndDone
 
 \* Inv5 (liveness): the run eventually leaves running/waiting.

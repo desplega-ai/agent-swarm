@@ -33,6 +33,7 @@ import { stepFailureMode } from "./foreach-body";
 import { isForeachChildOwned, runForeachDrive } from "./foreach-driver";
 import { getSecretInputKeys } from "./input";
 import {
+  continueAfterResume,
   finalizeOrWait,
   recoverResolvedWaitState,
   resumeFromChildRun,
@@ -397,10 +398,9 @@ async function recoverApprovalWaitingRuns(registry: ExecutorRegistry): Promise<n
 
       const ctx = (run.context ?? {}) as Record<string, unknown>;
 
-      // The timeout write, the status re-read, and the step claim share 1
-      // transaction. A request cancelled or answered after the sweep snapshot
-      // routes on its current status, or not at all.
-      const routing = await getStorage().transaction(async () => {
+      // Resolve a pending timeout and read the winning decision together.
+      // Only pending approvals can change. Run any validator after commit.
+      const decision = await getStorage().transaction(async () => {
         // If still pending but expired, mark as timeout
         if (stuck.approvalStatus === "pending" && stuck.expiresAt) {
           await resolveApprovalRequest(stuck.approvalId, {
@@ -420,11 +420,13 @@ async function recoverApprovalWaitingRuns(registry: ExecutorRegistry): Promise<n
           return null;
         }
 
+        const step = await getWorkflowRunStep(stuck.stepId);
+        if (step?.status !== "waiting") return null;
         const { output: stepOutput, nextPort } = shapeApprovalResolution(
           registry,
           workflow.definition,
           stuck.nodeId,
-          (await getWorkflowRunStep(stuck.stepId))?.output,
+          step.output,
           {
             requestId: stuck.approvalId,
             status: approvalStatus,
@@ -432,38 +434,21 @@ async function recoverApprovalWaitingRuns(registry: ExecutorRegistry): Promise<n
           },
         );
 
-        // Use port-based routing to determine correct successors. Claimed: the
-        // live approval.resolved bus event may have routed this step between
-        // the sweep snapshot and here — routing it twice would create duplicate
-        // successor steps and duplicate spawned tasks.
-        return await checkpointPortStepAndResolveSuccessors(
-          workflow.definition,
-          stuck.runId,
-          stuck.stepId,
-          stuck.nodeId,
-          stepOutput,
-          nextPort,
-          ctx,
-          registry,
-        );
+        return { step, stepOutput, nextPort };
       });
-      if (!routing?.claimed) continue;
+      if (!decision) continue;
 
-      if (routing.successors.length > 0) {
-        const secretKeys = getSecretInputKeys(workflow.input);
-        await walkGraph(
-          workflow.definition,
-          stuck.runId,
-          ctx,
-          routing.successors,
-          registry,
-          workflow.id,
-          secretKeys,
-          { successorDebt: routing.successorDebt },
-        );
-      } else {
-        await finalizeOrWait(stuck.runId);
-      }
+      const routing = await checkpointPortStepAndResolveSuccessors(
+        workflow.definition,
+        stuck.runId,
+        decision.step,
+        decision.stepOutput,
+        decision.nextPort,
+        ctx,
+        registry,
+      );
+      if (!routing.claimed) continue;
+      await continueAfterResume(workflow, stuck.runId, ctx, registry, routing);
       recovered++;
     } catch (err) {
       if (await failRunOnUnreadableReplay(stuck.runId, err)) continue;

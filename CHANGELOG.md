@@ -6,6 +6,65 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.25.6] - 2027-01-02
+
+### Changed
+- Worker image: amp 0.0.1798804847-ga458a9, dsh 0.4.1-alpha.2 and qwen-code 0.36.0 (#4741, #4745).
+- Docs: the release playbook says that CI cuts the GitHub release when the release PR merges, and TLA+ specs synced with main (#4743).
+
+## [2.25.5] - 2027-01-01
+
+### Changed
+- agent-fs pins bumped 0.18.66 -> 0.18.67 (#4729). Other sites can embed shared images, video and audio, and a pending invite ends when its sender stops being an admin.
+- Worker image: amp 0.0.1798718440-gc73caf, qwen-code 0.35.1, vibe 3.2.10 and antigravity 1.6.7 (#4721, #4734).
+- Dependencies: a patched version of `js-yaml` in the docs site (#4728).
+- Docs: who a follow-up task belongs to on GitHub, GitLab, Bitbucket, Azure DevOps and Jira, what a workflow step reuses after a restart, a front page for the TLA+ models (#4722), and TLA+ specs synced with main (#4727).
+
+### Fixed
+- Task requester: a follow-up task belongs to the person who sent it. When that person has no linked swarm user, the task has no requester. Before, it took the requester of the earlier task. This covers mentions on GitHub, GitLab, Bitbucket, Azure DevOps and Jira (#4716) and replies in an AgentMail thread (#4714).
+- Workflows: after a restart, an interrupted step reuses the approval, reviewed decision or wait that it already saved, so the reviewer does not get a second request (#4724).
+- Workflows: when one event matches `wait` nodes in many runs, a slow run no longer makes another run time out (#4726).
+- Scripts: under `quickjs`, `Intl` dates and numbers print the same text as under `native`. Some amounts were one cent off (#4719). **When you upgrade:** three option combinations now throw a `RangeError`: `year` and `day` without `month`, `weekday` and `month` alone, and `hour` and `second` without `minute`.
+- Azure Boards: HTML entities such as `&#x27;` and `&mdash;` arrive as plain characters in the task text (#4627).
+- UI: keyboard focus on a task's answer stays in place when the transcript loads late (#4706).
+- CI: the merge queue cancels the runs of groups that it replaced (#4717).
+
+## [2.25.4] - 2026-12-31
+
+### Added
+- Scripts: the `quickjs` executor has `crypto.subtle.digest` for SHA-256 (#4707), and `Intl.DateTimeFormat` and `Intl.NumberFormat` for English locales, UTC, and USD, EUR and GBP (#4708).
+- Inbox, behind `AS_FF_NEW_INBOX` (off by default):
+  - The swarm reads what each finished result needs from you (#4713). Results that ask for something come first, and the rest is one card (#4715). `INBOX_ASK_ENABLED=false` turns this off.
+  - A failed run or step leaves the queue by itself when a newer run did the same work (#4680).
+
+### Changed
+- Transcription: the default OpenAI model is `gpt-transcribe`, because `whisper-1` shuts down (#4686). **When you upgrade:** if `TRANSCRIPTION_BASE_URL` names your own server and it does not accept `gpt-transcribe`, set `TRANSCRIPTION_MODEL`.
+- agent-fs pins bumped 0.18.65 -> 0.18.66. SQL queries keep to their memory and size limits, and agent-fs checks drive membership when it stores a share link.
+- Worker image: opencode 2.7.0, dsh 0.4.1-alpha.1, qwen-code 0.35.0, antigravity 1.6.6 and amp 0.0.1798632045-gdea413 (#4701, #4711).
+- Dependencies: patched versions of `hono`, `es-toolkit`, `parse5` and `postcss-selector-parser` (#4699).
+- Docs: what `crypto.subtle` and `Intl` can do under `quickjs`, and which workflow nodes check their output after a pause.
+
+### Fixed
+- Workflows: the `outputSchema` and `validation` of a `wait`, `human-in-the-loop` or `sub-workflow` node are checked before the next node starts (#4691). **When you upgrade:** a run can now fail at such a node, where the check was skipped before.
+- Approvals: `POST /api/approval-requests` refuses a request that names a workflow step with 403. Only the workflow engine creates those (#4677).
+- Task offers: a worker can use its tools while it reviews an offer and still accept or reject it (#4718), a worker with its own token can start the review (#4697), and an offer goes back to the pool when the review ends with no answer (#4696).
+- agent-fs: an `AGENT_FS_API_URL` in the API's deployment environment wins over a stored global row (#4636).
+- Repos: a repo that a non-lead agent token creates must have its clone path directly under `/workspace/personal/repos` (#4710).
+- Azure DevOps: an `AZURE_DEVOPS_BOT_NAME` saved in the swarm config works for mentions (#4633).
+- Chat: task list checkboxes stay in the task text (#4669).
+- Worker containers: the entrypoint's root steps use root's own home folder, not the worker's (#4643).
+- Inbox: the J and K keys work while the next page of Done loads (#4674).
+- CI and tests: the seeded schedules of the E2E database no longer run when a scenario starts (#4712).
+
+## [2.25.3] - 2026-12-30
+
+### Changed
+- Worker image: amp 0.0.1798502459-gb9954b, grok 1.0.122, qwen-code 0.34.0 and antigravity 1.6.5 (#4688).
+- Docs: how to write bold text in a Slack message, and TLA+ specs synced with main (#4689).
+
+### Fixed
+- Slack: the `slack-interaction` skill tells agents to write `**bold**`, so text meant as bold no longer arrives in italics (#4687).
+
 ## [2.25.2] - 2026-12-29
 
 ### Added
