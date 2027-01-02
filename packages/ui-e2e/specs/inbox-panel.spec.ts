@@ -798,6 +798,7 @@ test.describe("with a finger", () => {
     const all = item.locator("[data-outcome-text]");
     const view = page.locator("[data-inbox-stage] > div").first();
     await view.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await all.evaluate((element) => element.scrollIntoView({ block: "center" }));
     await select(all);
     await expect(async () => {
       const [text, button] = [await boxOf(all), await boxOf(cite)];
