@@ -134,6 +134,11 @@ export const PERMISSIONS = {
     description: "Join the presence room of a session the principal can view.",
     namespace: "task",
   },
+  "session.logs.write.any": {
+    description:
+      "Write session logs into a task the caller's agent does not hold (lead). The holder check runs in the handler.",
+    namespace: "task",
+  },
   "session.read.all": {
     description:
       "Opt in to read every user's tasks and sessions (the dashboard's All users scope). Read-only: writes and steering still need the principal's own access.",
